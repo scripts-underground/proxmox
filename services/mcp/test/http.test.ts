@@ -1,0 +1,74 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/index';
+import { sha256 } from '../src/data';
+import { RESULT_BUDGET } from '../src/results';
+
+async function fixture() {
+  const revision = '1234567890abcdef';
+  const prefix = `agent/v1/${revision}/`;
+  const source = '\ufeff' + 'hello \u00e9 \ud83d\ude80 "\\\n'.repeat(3000);
+  const sourceBytes = new TextEncoder().encode(source);
+  const variables = [
+    { name: 'var_lxc_git_repo', origin: 'script', label: 'Repository', help: null, sensitive: false, default: { kind: 'literal', value: 'owner/repo', operator: ':-' }, empty_semantics: 'uses_default', domain: { kind: 'git_repo' }, evidence: [{ file: 'fixture', line: 1 }] },
+    { name: 'var_lxc_git_tag', origin: 'script', label: 'Tag', help: null, sensitive: false, default: { kind: 'literal', value: '', operator: ':-' }, empty_semantics: 'uses_default', domain: { kind: 'git_ref', allow_empty: true }, evidence: [{ file: 'fixture', line: 2 }] }
+  ];
+  const detail = { schema_version: 1, type: 'lxc', slug: 'fixture', id: 'lxc/fixture', title: 'Fixture', description: '', tags: [], cpu: 1, ram: 512, disk: 4, port: 80, flags: {}, url: 'https://fixture/lxc/fixture', notes_markdown: '', links: { repo: null, site: null }, execution_context: 'run as root on the Proxmox host', variables,
+    source: { path: 'scripts/lxc/fixture.sh', artifact_path: 'source/lxc/fixture.sh', sha256: await sha256(sourceBytes) } };
+  const files = new Map([[`${prefix}scripts/lxc/fixture.json`, JSON.stringify(detail)], [`${prefix}source/lxc/fixture.sh`, source]]);
+  const artifacts = await Promise.all([...files].map(async ([path, body]) => ({ path, sha256: await sha256(new TextEncoder().encode(body)) })));
+  let dynamicCalls = 0;
+  const fetcher: typeof fetch = async input => {
+    const url = String(input);
+    if (url.startsWith('https://api.github.com')) { dynamicCalls++; return Response.json([{ name: 'v1' }]); }
+    const path = new URL(url).pathname.slice(1);
+    if (path.endsWith('manifest.json')) return Response.json({ schema_version: 1, revision, artifacts });
+    const bytes = files.get(path);
+    return bytes === undefined ? new Response('', { status: 404 }) : new Response(bytes);
+  };
+  return { app: createApp(fetcher), source, dynamicCalls: () => dynamicCalls };
+}
+const env = { ARTIFACTS_BASE_URL: 'https://fixture', ALLOWED_HOSTS: 'fixture', ALLOWED_ORIGINS: 'https://inspector.test' };
+function rpc(method: string, args?: unknown) {
+  return new Request('http://fixture/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: args }) });
+}
+test('shared GitHub cache survives fresh per-request MCP servers', async () => {
+  const { app, dynamicCalls } = await fixture();
+  for (let i = 0; i < 2; i++) {
+    const response = await app.fetch(rpc('tools/call', { name: 'get_script_variables', arguments: { type: 'lxc', slug: 'fixture', include_dynamic: true } }), env);
+    const body = await response.json();
+    assert.equal(body.result.structuredContent.dynamic.status, 'available');
+    assert.deepEqual(body.result.structuredContent.items[1].domain.suggestions, ['v1']);
+  }
+  assert.equal(dynamicCalls(), 2, 'one tags and one branches fetch, shared across HTTP requests');
+});
+test('source chunks obey byte budget and round-trip BOM, Unicode and escaped text', async () => {
+  const { app, source } = await fixture();
+  let offset: number | null = 0, joined = '', pages = 0;
+  do {
+    const response = await app.fetch(rpc('tools/call', { name: 'get_script_source', arguments: { type: 'lxc', slug: 'fixture', length: 8000, offset } }), env);
+    const body = await response.json();
+    assert.ok(Buffer.byteLength(JSON.stringify(body.result)) <= RESULT_BUDGET);
+    const data = body.result.structuredContent;
+    assert.ok(!body.result.isError, JSON.stringify(body));
+    joined += data.text; offset = data.next_offset; pages++;
+  } while (offset !== null);
+  assert.equal(joined, source); assert.ok(pages > 1);
+});
+test('all routing checks apply before MCP, and SDK validation cannot exceed budget', async () => {
+  const { app } = await fixture();
+  assert.equal((await app.fetch(new Request('http://fixture/'), env)).status, 200);
+  assert.equal((await app.fetch(new Request('http://evil/'), env)).status, 421);
+  assert.equal((await app.fetch(new Request('http://fixture/', { headers: { Host: 'evil@fixture' } }), env)).status, 421);
+  assert.equal((await app.fetch(new Request('http://fixture/', { headers: { Origin: 'https://inspector.test' } }), env)).status, 200);
+  assert.equal((await app.fetch(new Request('http://fixture/unknown'), env)).status, 404);
+  assert.equal((await app.fetch(new Request('http://fixture/mcp'), env)).status, 405);
+  assert.equal((await app.fetch(rpc('subscriptions/listen', {}), env)).status, 404);
+  const response = await app.fetch(rpc('tools/call', { name: 'get_script', arguments: { type: 'lxc', slug: 'fixture', ['x'.repeat(30000)]: true } }), env);
+  const body = await response.json();
+  assert.ok(Buffer.byteLength(JSON.stringify(body.result)) <= RESULT_BUDGET);
+  assert.equal(body.result.structuredContent.error.code, 'result_too_large');
+  const malformed = new Request('http://fixture/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: '{' });
+  assert.equal((await app.fetch(malformed, env)).status, 400);
+});
