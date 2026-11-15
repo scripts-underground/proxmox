@@ -134,10 +134,24 @@ test('compatibility rejects negative evidence but does not invent support lists'
 test('every command result states moving-main provenance even when invalid', () => {
   const detail = { variables: [descriptor('var_cpu', { domain: { kind: 'integer', min: 1 } })], source: { path: 'scripts/lxc/fixture.sh' }, execution_context: 'run as root on the Proxmox host' } as Detail;
   for (const values of [{}, { var_cpu: '0' }] as Record<string, string>[]) {
-    const r = buildCommand(detail, manifest, 'github', values);
+    const r = buildCommand(detail, manifest, 'github', values, true);
     assert.equal(r.installer_tracking_ref, 'main'); assert.equal(r.installer_pinned, false);
-    assert.ok(r.warnings.some(w => typeof w === 'string' && w.includes('downloaded code may differ')));
+    assert.ok(r.warnings.some(w => typeof w === 'string' && w.includes('may differ from inspected code')));
   }
+});
+test('compact commands still validate framework inputs and expose details only on request', () => {
+  const detail = { variables: [descriptor('var_cpu', { origin: 'framework', domain: { kind: 'integer', min: 1 }, default: { kind: 'literal', value: '2' } })],
+    source: { path: 'scripts/lxc/fixture.sh' }, execution_context: 'run as root on the Proxmox host' } as Detail;
+  const compact = buildCommand(detail, manifest, 'github', { var_cpu: '3' });
+  assert.deepEqual(Object.keys(compact).sort(), ['valid', 'command', 'errors', 'warnings', 'execution_context', 'revision'].sort());
+  assert.equal(compact.valid, true); assert.match(compact.command!, /var_cpu='3'/);
+  const invalid = buildCommand(detail, manifest, 'github', { var_cpu: '0' });
+  assert.equal(invalid.valid, false); assert.match(invalid.errors[0].guidance, /names=\["var_cpu"\]/);
+  assert.match(buildCommand(detail, manifest, 'github', { unknown: 'x' }).errors[0].guidance, /scope="all"/);
+  const detailed = buildCommand(detail, manifest, 'github', { var_cpu: '3' }, true);
+  assert.deepEqual(detailed.effective_values, { var_cpu: '3' });
+  assert.equal(detailed.command, compact.command); assert.deepEqual(detailed.errors, compact.errors);
+  assert.equal(detailed.installer_pinned, false);
 });
 test('byte budget shrinks pages without losing identifiers or accepting changed filters', () => {
   const p = page(Array.from({ length: 25 }, (_, id) => ({ id, text: '\u00e9'.repeat(1000) })), 0, 25, manifest.revision, 'scope');

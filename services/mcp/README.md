@@ -27,11 +27,11 @@ This server has no authentication, rate limiting or approval workflow.
 
 | # | Tool | Use |
 |---|---|---|
-| 1 | `search_scripts` | Case-insensitive words across title, slug, tags and description; all words AND canonicalized tags must match; max 25 per page |
-| 2 | `list_tags` | Prefix-filtered tags/counts; max 100 per page |
-| 3 | `get_script` | Metadata, complete notes, links, execution context and variable names |
-| 4 | `get_script_variables` | Compact variables, defaults, domains and shared rules; `include_evidence: true` adds origin/citations; follow `next_cursor` |
-| 5 | `build_install_command` | Validate string values and return an exact quoted command, never execute |
+| 1 | `search_scripts` | All words AND canonicalized tags must match; default 10, max 25; items contain id/slug/title/tags/snippet, not page URLs |
+| 2 | `list_tags` | Case-insensitive prefix-filtered tags/counts; default 30, max 100 |
+| 3 | `get_script` | Metadata, complete notes, links, execution context and variable names; ranged prose recovery when needed |
+| 4 | `get_script_variables` | Default script-declared descriptors and other accepted framework names; `scope`/`names` select descriptors; evidence/dynamic refs opt-in |
+| 5 | `build_install_command` | Validate every accepted input and return a quoted command; `include_details: true` adds the full effective-value/provenance audit |
 | 6 | `get_script_source` | Source chunks, max 8000 Unicode characters; follow `next_offset` |
 
 Only `type: "lxc"` is accepted (optional on search/tags). Unknown input
@@ -40,10 +40,23 @@ revision returned by discovery for coherent multi-call reads. Cursors pin
 revision and filters. An unpublished revision returns `revision_unavailable`.
 
 Every emitted tool result, including both structured JSON and the identical
-JSON text, fits 24 KiB. Pages shrink to fit. Variables use optional
-`limit`/`cursor` for larger sets, evidence and dynamic suggestions. No returned
-field is shortened. An indivisible oversized result returns
-`result_too_large`, rather than silently cutting content.
+JSON text, fits 24 KiB. Pages shrink to fit. If one entry still exceeds the
+budget, display prose (title, description, notes, variable label/help) may be
+shortened with ` [truncated]` and a `truncated` entry naming the field and
+`follow_up: {tool, args}`. Search descriptions become marked snippets of at
+most 160 Unicode characters; `get_script` reads the full description. Search
+still matches/ranks the entire description, not the snippet.
+
+Follow recovery handles before relying on abbreviated prose, especially notes.
+`get_script` with `field` (a prose JSON pointer), `offset` (default 0) and
+`length` (default/max 8000) returns `text`, `total_chars`, `next_offset` and
+`revision`. Offsets count Unicode code points, as in `get_script_source`.
+Follow `next_offset` to null to recover the exact text, including Unicode and
+newlines. Allowed pointers are `/title`, `/description`, `/notes_markdown`
+and `/variables/<index>/label` or `/variables/<index>/help`. No defaults or
+secrets are exposed through this route. Identities, commands, source, hashes,
+defaults, domains, rules and compatibility facts are never shortened. An
+irreducible oversized result returns `result_too_large`.
 
 Dynamic git suggestions are advisory, tokenless GitHub tag/branch lists
 (up to 50 each), cached for 15 minutes. Failures return
@@ -70,10 +83,26 @@ filters; no correction is applied silently. Tokens/vocabulary are prepared
 once per verified revision in memory. Cursors bind normalized words, canonical
 tags, search version and revision.
 
+Read the script and every page in the selected scope before building a command;
+read descriptors for every override, not every inherited input. Variable reads
+default to `scope: "script"`: only descriptors whose origin is script-declared
+(including sizing/OS defaults) are returned in `items`. Other accepted names
+appear in `framework_names`, with `framework_total`. `scope: "framework"`
+returns only inherited descriptors; `scope: "all"` restores the previous full
+view. `names: ["var_brg", "var_cpu"]` selects exactly those descriptors in
+request order, regardless of scope; duplicate names are collapsed, an empty
+list selects none, and any unknown name rejects the entire read without
+echoing inputs. The command builder always accepts/validates the full set.
+
+`limit`/`cursor` page descriptors followed by framework names in one stream;
+`total` counts selected descriptors, not framework names. Continue until
+`next_cursor` is null even if a page has no descriptors. Cursors bind slug,
+revision, scope, names, evidence and dynamic selectors; keep them unchanged.
 Variable pages omit null help, false sensitivity and redundant empty behavior:
 default operator `:-` restores the default on empty input; `-` permits empty.
 Without an operator, `default.empty_semantics` states that behavior explicitly.
-Variable `rules` IDs refer to the response-level `rules` array. Compatibility
+Variable `rules` IDs refer only to rules used on that page; unrelated rules
+are omitted. Compatibility
 facts appear once; evidence is opt-in. Dynamic tags/branches appear once in
 `dynamic`, not duplicated in each variable domain.
 
@@ -95,7 +124,7 @@ input also produces an `empty_uses_default` warning with `variable`,
 defaults have `default_value: null`; no shell expression is evaluated. Omitted
 inputs and `empty_allowed` inputs do not produce that warning. Sensitive inputs
 remain refused before default resolution. Warnings retain the string-or-object
-array contract, with each structured warning shape declared in outputSchema.
+array contract, with a common extensible warning object in outputSchema.
 
 `invalid_value` includes `reason`, `expected` domain and a format example.
 Integer bounds retain units/scope: framework config-file policy is CPU 1-128,
@@ -110,8 +139,16 @@ lists. Conflicting package-manager families or cited source guards return
 `incompatible_os`; other nondefault targets warn "not verified for this script".
 A default target still is not an independently tested installation.
 
-Every command result includes `installer_tracking_ref: "main"` and
-`installer_pinned: false`, including invalid results. Revision pins catalogue
+Command results default to `valid`, `command`, `errors`, concise `warnings`,
+`execution_context` and `revision`. `include_details: true` additionally returns
+`effective_values`, `requested_selection`, `effective_selection`,
+`installer_tracking_ref: "main"` and `installer_pinned: false`, including on
+validation failures. This changes the former full-audit default; clients needing
+those fields must opt in. Shadowing, empty-default and compatibility diagnostics
+remain in the compact result. Errors direct callers to the appropriate
+`get_script_variables` names/scope, without relaxing validation.
+
+Every command result retains a moving-main warning: revision pins catalogue
 and validation only. The command downloads the mirror's current main when run,
 which may differ from inspected bytes; keeping REPO_BASE on main lets installed
 containers receive framework/update changes. Source `source_url` instead names
@@ -136,15 +173,27 @@ node --import tsx test/search-corpus.mjs ../../_site
 `dist/worker.js` is a single ESM bundle; `dist/wrangler.json` has
 `no_bundle: true` for hosts without Node/esbuild. The source Wrangler config
 also runs the prebuilt bundle. For live integration, serve the built `_site`
-on `127.0.0.1:8000`, set `ARTIFACTS_BASE_URL=http://127.0.0.1:8000` and
+on an unused port such as `127.0.0.1:8011`, set `ARTIFACTS_BASE_URL=http://127.0.0.1:8011` and
 `ALLOWED_HOSTS=127.0.0.1,localhost` in `.dev.vars`, then start
-`celld dev --no-watch --host 127.0.0.1 --port 9876` in this directory and run:
+`celld dev --no-watch --host 127.0.0.1 --port 9887` in this directory and run:
 
 ```sh
-node test/integration.mjs http://127.0.0.1:9876/mcp
+ARTIFACTS_BASE_URL=http://127.0.0.1:8011 node test/integration.mjs http://127.0.0.1:9887/mcp
 ```
 
-The integration uses the official SDK client plus raw legacy exchanges.
+Do not reuse ports 8000/9876 or the frozen `/root/scripts-underground/demo`:
+they belong to the user's demo. Use a fresh site build and separate runtime
+directory/config for verification.
+
+The integration uses the official SDK client plus raw legacy exchanges. It
+explicitly validates every structured result against the advertised output
+schema (including tool errors, which SDK clients otherwise skip), checks scopes,
+defaults and recovery, and prints logical payload sizes for seven context
+samples. `test/context-sizes.mjs <mcp-url>` captures the same sizes separately;
+`--baseline` measures the old full-variable default for both variable samples.
+Sizes are UTF-8 JSON bytes, not token counts; result envelopes include both
+channels, whereas logical payload sizes count one copy. `tools/list` is measured
+as the SDK client's full returned catalog object.
 Command quoting is verified by replacing only the trailing installer
 invocation with `env -0`; the installer and its curl invocation never run.
 Stop the artifact server and celld by their recorded PIDs after each run.

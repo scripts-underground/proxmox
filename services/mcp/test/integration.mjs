@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { Client, StreamableHTTPClientTransport, SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/client';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/client/validators/ajv';
+import { contextSizes } from './context-sizes.mjs';
 
 const url = new URL(process.argv[2] ?? 'http://127.0.0.1:9876/mcp');
 const artifactsBase = process.env.ARTIFACTS_BASE_URL ?? 'http://127.0.0.1:8000';
@@ -17,7 +18,7 @@ let wireSampleRecorded = false;
 const wireSizes = [];
 const validators = new Map();
 const warningKinds = new Set();
-let commandSchemaChecks = 0;
+const schemaChecks = new Map();
 const transport = new StreamableHTTPClientTransport(url, { fetch: async (input, init) => {
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   const version = headers.get('MCP-Protocol-Version');
@@ -43,13 +44,14 @@ function measured(name, args, response) {
   assert.ok(bytes <= 24 * 1024, `${name}: ${bytes} bytes`);
   sizes.push({ tool: name, args, bytes });
   if (response.structuredContent) assert.deepEqual(JSON.parse(response.content[0].text), response.structuredContent);
-  if (name === 'build_install_command' && response.structuredContent) {
+  if (response.structuredContent) {
     // The SDK skips output-schema validation for isError responses. Explicitly
     // validate those as well, using the freshly advertised SDK/Ajv contract.
-    const checked = validators.get(name)(response.structuredContent);
+    const tool = name.split(' ')[0];
+    const checked = validators.get(tool)(response.structuredContent);
     assert.ok(checked.valid, checked.errorMessage);
-    commandSchemaChecks++;
-    for (const warning of response.structuredContent.warnings ?? []) warningKinds.add(typeof warning === 'string' ? 'string' : warning.code);
+    schemaChecks.set(tool, (schemaChecks.get(tool) ?? 0) + 1);
+    if (tool === 'build_install_command') for (const warning of response.structuredContent.warnings ?? []) warningKinds.add(typeof warning === 'string' ? 'string' : warning.code);
   }
   return response;
 }
@@ -73,6 +75,10 @@ try {
     validators.set(tool.name, new AjvJsonSchemaValidator().getValidator(tool.outputSchema));
   }
   const commandSchema = list.tools.find(t => t.name === 'build_install_command').outputSchema;
+  assert.equal(list.tools.find(t => t.name === 'search_scripts').inputSchema.properties.limit.default, 10);
+  assert.equal(list.tools.find(t => t.name === 'list_tags').inputSchema.properties.limit.default, 30);
+  assert.equal(list.tools.find(t => t.name === 'get_script_variables').inputSchema.properties.scope.default, 'script');
+  assert.equal(list.tools.find(t => t.name === 'build_install_command').inputSchema.properties.include_details.default, false);
   const warningSchema = commandSchema.properties.warnings.items;
   assert.ok(warningSchema.anyOf.some(s => s.type === 'string'));
   assert.ok(warningSchema.anyOf.some(s => s.type === 'object' && s.properties.variable && s.properties.default_value));
@@ -83,16 +89,29 @@ try {
   assert.equal(found.items[0].slug, 'jellyfin');
   await ok('search_scripts', { limit: 25 });
   await ok('list_tags', { limit: 100 });
+  const media = await ok('search_scripts', { query: 'media server' });
+  assert.equal(media.items.length, Math.min(media.total, 10));
+  assert.ok(media.items.every(item => !('url' in item) && !('description' in item) && item.id && typeof item.snippet === 'string'));
+  for (const item of media.items.filter(item => item.truncated)) {
+    assert.match(item.snippet, / \[truncated\]$/);
+    const follow = item.truncated.find(t => t.field === 'snippet').follow_up;
+    const full = await ok(follow.tool, follow.args);
+    assert.ok(full.description.length > item.snippet.length);
+  }
+  const tagsDefault = await ok('list_tags', {});
+  assert.equal(tagsDefault.items.length, Math.min(tagsDefault.total, 30));
   await ok('get_script', identity);
-  const descriptors = []; let cursor;
+  const descriptors = [], frameworkNames = []; let cursor;
   do {
     const variables = await ok('get_script_variables', { ...identity, ...(cursor ? { cursor } : {}) });
-    descriptors.push(...variables.items); cursor = variables.next_cursor;
+    descriptors.push(...variables.items); frameworkNames.push(...(variables.framework_names ?? [])); cursor = variables.next_cursor;
+    assert.deepEqual([...new Set(variables.items.flatMap(v => v.rules ?? []))].sort(), variables.rules.map(r => r.id).sort());
   } while (cursor);
   for (const name of ['var_lxc_git_repo', 'var_lxc_git_tag', 'var_lxc_pinned_commit', 'var_cpu']) assert.ok(descriptors.some(v => v.name === name), name);
   const manifest = await (await fetch(`${artifactsBase}/agent/v1/manifest.json`)).json();
   const published = await (await fetch(`${artifactsBase}/agent/v1/${manifest.revision}/scripts/lxc/cops.json`)).json();
-  assert.equal(descriptors.length, published.variables.length);
+  assert.equal(descriptors.length, published.variables.filter(v => v.origin === 'script').length);
+  assert.deepEqual(frameworkNames.sort(), published.variables.filter(v => v.origin === 'framework').map(v => v.name).sort());
   for (const v of descriptors) {
     const original = published.variables.find(p => p.name === v.name);
     assert.deepEqual(v.domain, original.domain);
@@ -101,6 +120,20 @@ try {
   }
   const evidence = await ok('get_script_variables', { ...identity, include_evidence: true });
   assert.ok(evidence.items.every(v => v.origin && v.evidence.length));
+  const all = await ok('get_script_variables', { ...identity, scope: 'all' });
+  assert.equal(all.items.length, published.variables.length);
+  const framework = await ok('get_script_variables', { ...identity, scope: 'framework' });
+  assert.equal(framework.items.length, frameworkNames.length);
+  const targeted = await ok('get_script_variables', { ...identity, names: ['var_brg', 'var_cpu'] });
+  assert.deepEqual(targeted.items.map(v => v.name), ['var_brg', 'var_cpu']);
+  assert.equal((await ok('get_script_variables', { ...identity, names: [] })).items.length, 0);
+  const unknownName = await call('get_script_variables', { ...identity, names: ['var_cpu', 'NEVER_ECHO_THIS'] });
+  assert.equal(unknownName.structuredContent.error.code, 'unknown_variable');
+  assert.ok(!JSON.stringify(unknownName).includes('NEVER_ECHO_THIS'));
+  const firstPage = await ok('get_script_variables', { ...identity, limit: 1 });
+  for (const selectors of [{ scope: 'all' }, { names: ['var_cpu'] }, { include_dynamic: true }, { include_evidence: true }]) {
+    assert.equal((await call('get_script_variables', { ...identity, limit: 1, cursor: firstPage.next_cursor, ...selectors })).structuredContent.error.code, 'invalid_value');
+  }
   for (const slug of ['jellyfin', 'odysseus', 'immich']) {
     const variables = await ok('get_script_variables', { type: 'lxc', slug });
     assert.equal(variables.next_cursor, null, `${slug}: ordinary variable set must fit one response`);
@@ -110,9 +143,16 @@ try {
   await ok('get_script_variables', { ...identity, include_dynamic: true });
   const command = await ok('build_install_command', { ...identity, mirror: 'github', values: { var_lxc_git_tag: 'v3.6.0', var_cpu: '3' } });
   assert.equal(command.valid, true); assert.match(command.command, /var_cpu='3'/); assert.match(command.command, /var_lxc_git_tag='v3.6.0'/);
+  assert.equal(command.effective_values, undefined); assert.equal(command.installer_pinned, undefined);
+  assert.ok(command.warnings.some(w => typeof w === 'string' && /not downloads.*main/.test(w)));
+  const detailedCommand = await ok('build_install_command', { ...identity, mirror: 'github', values: {}, include_details: true });
+  assert.equal(detailedCommand.installer_pinned, false); assert.equal(detailedCommand.installer_tracking_ref, 'main');
+  assert.ok(Object.hasOwn(detailedCommand.effective_values, 'var_brg'));
+  assert.equal((await ok('build_install_command', { ...identity, mirror: 'github', values: { var_brg: 'vmbr1' } })).valid, true);
   for (const [values, code] of [[{ not_a_variable: 'x' }, 'unknown_variable'], [{ var_pw: 'NEVER_ECHO_THIS' }, 'sensitive_variable'], [{ var_cpu: '0' }, 'invalid_value']]) {
     const invalid = await ok('build_install_command', { ...identity, mirror: 'github', values });
     assert.equal(invalid.valid, false); assert.equal(invalid.command, null); assert.ok(invalid.errors.some(e => e.code === code));
+    assert.ok(invalid.errors.every(e => e.guidance.includes('get_script_variables')));
     assert.ok(!JSON.stringify(invalid).includes('NEVER_ECHO_THIS'));
   }
   // Real published script, not a fixture: its nonempty :- commit shadows tags.
@@ -123,7 +163,7 @@ try {
   for (const slug of ['odysseus', 'strata', 'cops']) {
     const published = await (await fetch(`${artifactsBase}/agent/v1/${manifest.revision}/scripts/lxc/${slug}.json`)).json();
     const pin = published.variables.find(v => v.name === 'var_lxc_pinned_commit').default.value;
-    const restored = await ok('build_install_command', { type: 'lxc', slug, mirror: 'github', values: { var_lxc_pinned_commit: '' } });
+    const restored = await ok('build_install_command', { type: 'lxc', slug, mirror: 'github', values: { var_lxc_pinned_commit: '' }, include_details: true });
     assert.equal(restored.valid, true); assert.equal(restored.effective_values.var_lxc_pinned_commit, pin);
     assert.ok(!restored.command.includes(' var_lxc_pinned_commit='));
     assert.ok(restored.warnings.some(w => typeof w === 'object' && w.code === 'empty_uses_default' && w.variable === 'var_lxc_pinned_commit' && w.default_value === pin));
@@ -143,7 +183,7 @@ try {
   assert.equal(incompatible.command, null);
   assert.ok(incompatible.errors.some(e => e.code === 'incompatible_os' && e.evidence.length));
   for (const variable of ['var_ram', 'var_disk']) {
-    const invalid = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror: 'github', values: { [variable]: '9'.repeat(33) } });
+    const invalid = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror: 'github', values: { [variable]: '9'.repeat(33) }, include_details: true });
     assert.ok(invalid.errors.some(e => e.variable === variable && e.reason === 'above_maximum' && e.expected.bounds_scope.max));
     assert.equal(invalid.installer_tracking_ref, 'main'); assert.equal(invalid.installer_pinned, false);
   }
@@ -172,6 +212,20 @@ try {
   assert.equal(expired.structuredContent.error.code, 'revision_unavailable');
   assert.ok((await call('get_script', { ...identity, invented: true })).isError);
   assert.ok((await call('get_script', { type: 'addon', slug: 'cops' })).isError);
+  for (const [name, args] of [
+    ['search_scripts', { revision: '0000000000000000' }],
+    ['list_tags', { cursor: 'invalid' }],
+    ['get_script_variables', { ...identity, revision: '0000000000000000' }],
+    ['get_script_source', { type: 'lxc', slug: 'not-a-real-script' }],
+    ['get_script', { ...identity, field: '/variables/0/default/value' }],
+    ['get_script', { ...identity, offset: 1 }]
+  ]) assert.ok((await call(name, args)).isError);
+  let description = '', descriptionOffset = 0;
+  do {
+    const chunk = await ok('get_script', { ...identity, field: '/description', offset: descriptionOffset, length: 10 });
+    description += chunk.text; descriptionOffset = chunk.next_offset;
+  } while (descriptionOffset !== null);
+  assert.equal(description, published.description);
   const oversized = measured('get_script', { probe: 'unknown property name of 30000 characters' },
     await client.callTool({ name: 'get_script', arguments: { ...identity, ['x'.repeat(30000)]: true } }));
   assert.equal(oversized.structuredContent.error.code, 'result_too_large');
@@ -205,6 +259,8 @@ try {
   assert.ok(protocolVersions.has(modernRevision), `Current SDK revision not used: ${[...protocolVersions]}`);
   console.log(`Current SDK revision ${modernRevision}: JSON-only, no sessions`);
   assert.deepEqual([...warningKinds].sort(), ['empty_uses_default', 'selection_shadowed', 'string']);
-  console.log(JSON.stringify({ command_output_schema_checks: commandSchemaChecks, warning_shapes: [...warningKinds].sort(), result: 'PASS' }));
+  assert.equal(schemaChecks.size, 6);
+  console.log(JSON.stringify({ output_schema_checks: Object.fromEntries(schemaChecks), warning_shapes: [...warningKinds].sort(), result: 'PASS' }));
+  console.log(JSON.stringify({ context_sizes: await contextSizes(client, false, measured) }, null, 2));
   console.log(JSON.stringify({ tool_responses: sizes, maximum_bytes: Math.max(...sizes.map(v => v.bytes)), maximum_wire_bytes: Math.max(...wireSizes), result: 'PASS' }, null, 2));
 } finally { await client.close(); }

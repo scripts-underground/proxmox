@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/index';
-import { sha256 } from '../src/data';
+import { sha256, type Detail } from '../src/data';
 import { RESULT_BUDGET } from '../src/results';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/client/validators/ajv';
 
-async function fixture() {
+async function fixture(change: (detail: Detail) => void = () => {}) {
   const revision = '1234567890abcdef';
   const prefix = `agent/v1/${revision}/`;
   const source = '\ufeff' + 'hello \u00e9 \ud83d\ude80 "\\\n'.repeat(3000);
@@ -14,15 +16,17 @@ async function fixture() {
     { name: 'var_lxc_git_tag', origin: 'script', label: 'Tag', help: null, sensitive: false, default: { kind: 'literal', value: '', operator: ':-' }, empty_semantics: 'uses_default', domain: { kind: 'git_ref', allow_empty: true }, evidence: [{ file: 'fixture', line: 2 }] }
   ];
   const detail = { schema_version: 1, type: 'lxc', slug: 'fixture', id: 'lxc/fixture', title: 'Fixture', description: '', tags: [], cpu: 1, ram: 512, disk: 4, port: 80, flags: {}, url: 'https://fixture/lxc/fixture', notes_markdown: '', links: { repo: null, site: null }, execution_context: 'run as root on the Proxmox host', variables,
-    source: { path: 'scripts/lxc/fixture.sh', artifact_path: 'source/lxc/fixture.sh', sha256: await sha256(sourceBytes) } };
-  const files = new Map([[`${prefix}scripts/lxc/fixture.json`, JSON.stringify(detail)], [`${prefix}source/lxc/fixture.sh`, source]]);
+    source: { path: 'scripts/lxc/fixture.sh', artifact_path: 'source/lxc/fixture.sh', sha256: await sha256(sourceBytes) } } as Detail;
+  change(detail);
+  const files = new Map([[`${prefix}scripts/lxc/fixture.json`, JSON.stringify(detail)], [`${prefix}source/lxc/fixture.sh`, source],
+    [`${prefix}index.json`, JSON.stringify({ scripts: [detail] })], [`${prefix}tags.json`, JSON.stringify({ media: 1 })]]);
   const artifacts = await Promise.all([...files].map(async ([path, body]) => ({ path, sha256: await sha256(new TextEncoder().encode(body)) })));
   let dynamicCalls = 0;
   const fetcher: typeof fetch = async input => {
     const url = String(input);
     if (url.startsWith('https://api.github.com')) { dynamicCalls++; return Response.json([{ name: 'v1' }]); }
     const path = new URL(url).pathname.slice(1);
-    if (path.endsWith('manifest.json')) return Response.json({ schema_version: 1, revision, artifacts });
+    if (path.endsWith('manifest.json')) return Response.json({ schema_version: 1, revision, artifacts, mirrors: { github: { url: 'https://public.example/main' } } });
     const bytes = files.get(path);
     return bytes === undefined ? new Response('', { status: 404 }) : new Response(bytes);
   };
@@ -43,6 +47,61 @@ test('shared GitHub cache survives fresh per-request MCP servers', async () => {
     assert.equal(body.result.structuredContent.items[1].domain.suggestions, undefined, 'dynamic suggestions are not duplicated');
   }
   assert.equal(dynamicCalls(), 2, 'one tags and one branches fetch, shared across HTTP requests');
+});
+test('SDK client validates all six schemas on compact/detail/error/truncation paths', async () => {
+  const { app } = await fixture(detail => {
+    detail.notes_markdown = '\u00e9\ud83d\ude80\\"\n'.repeat(6000);
+    detail.description = 'A media server. '.repeat(30);
+    detail.variables[0].help = detail.notes_markdown;
+    detail.variables.push({ ...detail.variables[0], name: 'var_brg', origin: 'framework', help: null, domain: { kind: 'string' } });
+  });
+  const client = new Client({ name: 'schema-regression', version: '1' });
+  const checked = new Set<string>();
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL('http://fixture/mcp'), {
+      fetch: async (input, init) => app.fetch(new Request(input, init), env)
+    }));
+    const tools = (await client.listTools()).tools;
+    const validators = new Map(tools.map(tool => [tool.name, new AjvJsonSchemaValidator().getValidator(tool.outputSchema!)]));
+    const identity = { type: 'lxc', slug: 'fixture' };
+    async function call(name: string, args: Record<string, unknown>) {
+      const response = await client.callTool({ name, arguments: args });
+      assert.ok(response.structuredContent, JSON.stringify(response));
+      const validated = validators.get(name)!(response.structuredContent);
+      assert.ok(validated.valid, validated.errorMessage);
+      assert.deepEqual(JSON.parse((response.content[0] as { text: string }).text), response.structuredContent);
+      checked.add(name); return { ...response, structuredContent: response.structuredContent as Record<string, unknown> };
+    }
+    const found = await call('search_scripts', { query: 'media server' });
+    assert.match((found.structuredContent!.items as { snippet: string }[])[0].snippet, /\[truncated\]/);
+    await call('search_scripts', { query: 'absent' });
+    await call('list_tags', {});
+    const script = await call('get_script', identity);
+    assert.ok(script.structuredContent!.truncated);
+    const prose = await call('get_script', { ...identity, field: '/notes_markdown' });
+    assert.ok(prose.structuredContent!.next_offset);
+    for (const scope of ['script', 'framework', 'all']) {
+      await call('get_script_variables', { ...identity, scope });
+      await call('get_script_variables', { ...identity, scope, include_evidence: true, include_dynamic: true, limit: 1 });
+    }
+    const variables = await call('get_script_variables', { ...identity, names: ['var_lxc_git_repo'] });
+    assert.ok(variables.structuredContent!.truncated);
+    for (const include_details of [false, true]) {
+      await call('build_install_command', { ...identity, mirror: 'github', values: {}, include_details });
+      await call('build_install_command', { ...identity, mirror: 'github', values: { unknown: 'NEVER_ECHO_THIS' }, include_details });
+    }
+    await call('get_script_source', identity);
+    await call('get_script_source', { ...identity, offset: 999999 });
+    for (const tool of tools) {
+      const args = tool.name === 'build_install_command' ? { ...identity, mirror: 'github', values: {} }
+        : ['search_scripts', 'list_tags'].includes(tool.name) ? {} : identity;
+      const error = await call(tool.name, { ...args, revision: '0000000000000000' });
+      assert.equal(error.isError, true); assert.equal((error.structuredContent!.error as { code: string }).code, 'revision_unavailable');
+    }
+    assert.equal((await call('get_script_variables', { ...identity, names: ['unknown'] })).isError, true);
+    assert.equal((await call('get_script', { ...identity, field: '/variables/0/default' })).isError, true);
+    assert.equal(checked.size, 6);
+  } finally { await client.close(); }
 });
 test('source chunks obey byte budget and round-trip BOM, Unicode and escaped text', async () => {
   const { app, source } = await fixture();
