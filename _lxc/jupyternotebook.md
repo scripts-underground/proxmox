@@ -1,7 +1,7 @@
 ---
 slug: jupyternotebook
 title: JupyterNotebook
-tags: [ai, dev-tools]
+tags: [ai, developer-tools]
 logo: /assets/logos/jupyternotebook.webp
 by: Dave-code-creater
 co_author: [Tan Dat, Ta]

@@ -1,7 +1,7 @@
 ---
 slug: baikal
 title: Baikal
-tags: [Dav]
+tags: [dav]
 logo: /assets/logos/baikal.webp
 by: bvdberg01
 repo: https://github.com/sabre-io/Baikal

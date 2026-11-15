@@ -1,7 +1,7 @@
 ---
 slug: loki
 title: Loki
-tags: [monitoring, logs]
+tags: [monitoring, logging]
 logo: /assets/logos/loki.webp
 by: hoholms
 repo: https://github.com/grafana/loki

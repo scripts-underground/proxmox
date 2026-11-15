@@ -1,7 +1,7 @@
 ---
 slug: baserow
 title: Baserow
-tags: [database, nocode, spreadsheet]
+tags: [database, no-code, spreadsheet]
 logo: /assets/logos/baserow.webp
 by: MickLesk
 repo: https://github.com/baserow/baserow

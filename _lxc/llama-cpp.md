@@ -13,6 +13,8 @@ disk: 16
 maintainer: alexindigo
 ---
 
+llama.cpp runs large language and vision-language models using C/C++, with CPU and GPU backends. It provides an OpenAI-compatible API server and a built-in web interface.
+
 Native llama.cpp HTTP API and Web UI, installed as an empty multi-model router.
 Models load on demand; the native four-instance limit is configurable in
 `/etc/llama-cpp.env`. Installation does not download model weights.

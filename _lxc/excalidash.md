@@ -1,7 +1,7 @@
 ---
 slug: excalidash
 title: ExcaliDash
-tags: [documents, drawing, collaboration]
+tags: [document, drawing, collaboration]
 logo: /assets/logos/excalidash.webp
 by: MickLesk
 repo: https://github.com/ZimengXiong/ExcaliDash

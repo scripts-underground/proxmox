@@ -1,7 +1,7 @@
 ---
 slug: opencloud
 title: OpenCloud
-tags: [files, cloud]
+tags: [file, cloud]
 logo: /assets/logos/opencloud.webp
 by: vhsdream
 repo: https://github.com/opencloud-eu/opencloud

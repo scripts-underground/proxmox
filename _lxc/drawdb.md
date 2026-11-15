@@ -1,7 +1,7 @@
 ---
 slug: drawdb
 title: DrawDB
-tags: [database, dev-tools]
+tags: [database, developer-tools]
 logo: /assets/logos/drawdb.webp
 by: MickLesk
 repo: https://github.com/drawdb-io/drawdb

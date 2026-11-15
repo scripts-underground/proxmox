@@ -1,7 +1,7 @@
 ---
 slug: domain-locker
 title: Domain-Locker
-tags: [Monitoring]
+tags: [monitoring]
 logo: /assets/logos/domain-locker.webp
 by: CrazyWolf13
 repo: https://github.com/Lissy93/domain-locker

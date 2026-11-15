@@ -12,3 +12,5 @@ ram: 2048
 disk: 8
 maintainer: MickLesk
 ---
+
+Homelable is a self-hosted tool for visualizing, documenting, and monitoring homelab infrastructure. It discovers network devices and services, draws infrastructure diagrams, and tracks service health.

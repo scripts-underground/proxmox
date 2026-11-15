@@ -12,3 +12,5 @@ ram: 1024
 disk: 5
 maintainer: MickLesk
 ---
+
+MinIO is an S3-compatible object storage server. It stores data in buckets and works with S3 tools and client libraries.

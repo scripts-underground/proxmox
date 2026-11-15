@@ -9,7 +9,7 @@ site: https://dagu.readthedocs.io/
 port: 8080
 cpu: 1
 ram: 512
-disk: 2
+disk: 4
 maintainer: MickLesk
 ---
 DAG-based workflow executor. Simple task runner with web UI for monitoring.

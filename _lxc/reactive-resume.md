@@ -1,7 +1,7 @@
 ---
 slug: reactive-resume
 title: Reactive-Resume
-tags: [documents]
+tags: [document]
 logo: /assets/logos/reactive-resume.webp
 by: vhsdream
 co_author: [MickLesk]

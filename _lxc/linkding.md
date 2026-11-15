@@ -1,7 +1,7 @@
 ---
 slug: linkding
 title: linkding
-tags: [bookmarks, management]
+tags: [bookmark, management]
 logo: /assets/logos/linkding.webp
 by: MickLesk
 repo: https://github.com/sissbruecker/linkding

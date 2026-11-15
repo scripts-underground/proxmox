@@ -12,3 +12,5 @@ ram: 3072
 disk: 8
 maintainer: tteck
 ---
+
+PhotoPrism is a self-hosted application for browsing, organizing, and sharing photos and videos. It uses AI-assisted labeling and search to help find media in your collection.
