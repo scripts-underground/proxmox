@@ -39,3 +39,20 @@ test('GitHub failure is advisory and cached for fifteen minutes', async () => {
   await refs.suggestions(variables); assert.equal(calls, 2);
   now = 900_001; await refs.suggestions(variables); assert.equal(calls, 4);
 });
+test('overlapping cold loads own separate I/O; completed caches and refreshes remain shared', async () => {
+  let time = 0, calls = 0, release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  const manifest = { schema_version: 1, revision: '1234567890abcdef', artifacts: [] };
+  const data = new Artifacts('https://fixture', async () => { calls++; await gate; return Response.json(manifest); }, () => time);
+  const pending = Array.from({ length: 12 }, () => data.manifest());
+  assert.equal(calls, 12); release(); await Promise.all(pending);
+  await Promise.all(Array.from({ length: 12 }, () => data.manifest())); assert.equal(calls, 12);
+  time = 300_001;
+  await Promise.all(Array.from({ length: 12 }, () => data.manifest())); assert.equal(calls, 24);
+});
+test('a failed manifest request does not poison a later request', async () => {
+  let calls = 0;
+  const data = new Artifacts('https://fixture', async () => ++calls === 1 ? new Response('', { status: 503 }) : Response.json({ schema_version: 1, revision: '1234567890abcdef', artifacts: [] }));
+  await assert.rejects(data.manifest(), { code: 'upstream_unavailable' });
+  assert.equal((await data.manifest()).revision, '1234567890abcdef');
+});

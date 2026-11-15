@@ -1,9 +1,17 @@
-// Phase B wire types: tools/agent/README.md and agent/v1/schema/*.json.
+// Wire types: tools/agent/README.md and agent/v1/schema/*.json.
+import { prepareSearch, type SearchIndex, type TagAliases } from './search';
 export interface Domain {
   kind: 'enum' | 'integer' | 'string' | 'git_ref' | 'git_repo' | 'commit';
-  values?: string[]; min?: number; max?: number; pattern?: string;
+  values?: string[]; min?: number | string; max?: number | string; pattern?: string;
   suggestions?: string[]; allow_empty?: boolean; max_length?: number;
   format?: 'ipv4' | 'ipv4_network' | 'absolute_path';
+  unit?: string; bounds_scope?: { min?: string; max?: string }; example?: string;
+}
+export interface Evidence { file: string; line: number }
+export interface Compatibility {
+  declared_target: { os: string; version: string };
+  package_managers: { manager: string; command: string; hook: string; evidence: Evidence[] }[];
+  requirements: { kind: string; message: string; os?: string; version?: string; excluded_os?: string[]; architecture?: string; evidence: Evidence[] }[];
 }
 export interface Descriptor {
   name: string; origin: 'script' | 'framework'; label: string; help: string | null;
@@ -22,12 +30,13 @@ export interface Detail extends Entry {
   schema_version: 1; notes_markdown: string; links: { repo: string | null; site: string | null };
   execution_context: string; variables: Descriptor[];
   source: { path: string; artifact_path: string; sha256: string };
+  compatibility?: Compatibility;
 }
 export interface Manifest {
   schema_version: 1; revision: string; generated_at: string;
   counts: { scripts: number; lxc: number; tags: number };
   artifacts: { path: string; sha256: string }[];
-  mirrors: Record<string, { url: string }>; site_url: string;
+  mirrors: Record<string, { url: string }>; site_url?: string | null;
 }
 export class ToolError extends Error {
   constructor(public code: string, message: string) { super(message); }
@@ -58,25 +67,23 @@ export async function sha256(bytes: Uint8Array): Promise<string> {
 }
 export class Artifacts {
   private cached?: { manifest: Manifest; expires: number };
-  private loading?: Promise<Manifest>;
   private files = new Lru<string>();
+  private prepared?: { key: string; value: SearchIndex<Entry> };
   constructor(public base: string, private fetcher: typeof fetch = fetch, private now = Date.now) {
     this.base = base.replace(/\/+$/, '');
   }
   async manifest(): Promise<Manifest> {
     if (this.cached && this.cached.expires > this.now()) return this.cached.manifest;
-    if (this.loading) return this.loading;
-    this.loading = (async () => {
-      try {
+    // Pending I/O stays in this request. Only fully consumed plain values are
+    // published across requests; a shared pending Promise loses celld ownership.
+    try {
         const response = await this.fetcher(`${this.base}/agent/v1/manifest.json`);
         if (!response.ok) throw new Error();
         const manifest = await response.json() as Manifest;
         if (manifest.schema_version !== 1 || !/^[a-f0-9]{16}$/.test(manifest.revision) || !Array.isArray(manifest.artifacts)) throw new Error();
         this.cached = { manifest, expires: this.now() + 300_000 };
         return manifest;
-      } catch { throw new ToolError('upstream_unavailable', 'Cannot load the artifact manifest. Retry later.'); }
-    })();
-    try { return await this.loading; } finally { this.loading = undefined; }
+    } catch { throw new ToolError('upstream_unavailable', 'Cannot load the artifact manifest. Retry later.'); }
   }
   async revision(requested?: string): Promise<Manifest> {
     const manifest = await this.manifest();
@@ -110,5 +117,16 @@ export class Artifacts {
   async detail(manifest: Manifest, slug: string): Promise<Detail> {
     if (!manifest.artifacts.some(a => a.path === `agent/v1/${manifest.revision}/scripts/lxc/${slug}.json`)) throw new ToolError('script_not_found', 'Unknown LXC slug. Use search_scripts first.');
     return this.json<Detail>(manifest, `scripts/lxc/${slug}.json`);
+  }
+  async searchIndex(manifest: Manifest): Promise<SearchIndex<Entry>> {
+    const path = `agent/v1/${manifest.revision}/index.json`;
+    const key = `${path}:${manifest.artifacts.find(a => a.path === path)?.sha256}`;
+    if (this.prepared?.key === key) return this.prepared.value;
+    const index = await this.json<{ scripts: Entry[]; tag_aliases?: TagAliases }>(manifest, 'index.json');
+    // Another independent miss may already have published this completed value.
+    if (this.prepared?.key === key) return this.prepared.value;
+    const value = prepareSearch(index.scripts, index.tag_aliases);
+    this.prepared = { key, value };
+    return value;
   }
 }

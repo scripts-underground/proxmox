@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { buildCommand, quote } from '../src/command';
-import { resolveValues, validDomain } from '../src/variables';
+import { checkCompatibility, domainReason, resolveValues, validDomain } from '../src/variables';
 import { type Descriptor, type Detail, type Manifest } from '../src/data';
 import { budget, resultSize, RESULT_BUDGET } from '../src/results';
 import { decodeCursor, page } from '../src/catalogue';
@@ -60,15 +60,84 @@ test('unknown and sensitive values rejected without echoing secrets', () => {
 test(':- versus - semantics and commit > tag > branch', () => {
   const commit = descriptor('var_lxc_pinned_commit', { domain: { kind: 'commit', allow_empty: true }, default: { kind: 'literal', value: 'abc1234', operator: ':-' } });
   const tag = descriptor('var_lxc_git_tag', { domain: { kind: 'git_ref', allow_empty: true } });
-  assert.equal(resolveValues([commit, tag], { var_lxc_git_tag: 'v1' }).errors[0].code, 'cannot_clear_default');
+  const omitted = resolveValues([commit, tag], { var_lxc_git_tag: 'v1' });
+  assert.equal(omitted.errors[0].code, 'shadowed_by_default');
+  assert.equal(omitted.errors[0].requested_selection?.mode, 'tag');
+  assert.equal(omitted.errors[0].effective_selection?.value, 'abc1234');
+  assert.equal(omitted.errors[0].blocking_variable, commit.name);
+  assert.equal(omitted.errors[0].default?.operator, ':-');
+  assert.match(omitted.errors[0].message, /omitted/);
   assert.equal(resolveValues([commit, tag], { var_lxc_pinned_commit: '', var_lxc_git_tag: 'v1' }).errors[0].code, 'cannot_clear_default');
   const clearable = { ...commit, default: { ...commit.default, operator: '-' as const }, empty_semantics: 'empty_allowed' as const };
   assert.deepEqual(resolveValues([clearable, tag], { var_lxc_pinned_commit: '', var_lxc_git_tag: 'v1' }).errors, []);
-  assert.equal(resolveValues([clearable, tag], { var_lxc_git_tag: 'v1' }).warnings[0], 'var_lxc_pinned_commit takes precedence over var_lxc_git_tag.');
+  assert.equal(resolveValues([clearable, tag], { var_lxc_git_tag: 'v1' }).errors[0].code, 'shadowed_by_default');
   const both = resolveValues([commit, tag], { var_lxc_pinned_commit: '1234567', var_lxc_git_tag: 'v1' });
   assert.equal(both.errors.length, 0);
   assert.ok(both.warnings.length);
+  assert.equal((both.warnings[0] as any).code, 'selection_shadowed');
+  assert.deepEqual(resolveValues([commit, tag], { var_lxc_pinned_commit: '' }).errors, []);
+  const branch = descriptor('var_lxc_git_branch', { domain: { kind: 'git_ref' } });
+  const defaultTag = { ...tag, default: { ...tag.default, value: 'v2' } };
+  assert.equal(resolveValues([defaultTag, branch], { var_lxc_git_branch: 'main' }).errors[0].blocking_variable, tag.name);
   assert.equal(resolveValues([descriptor('var_expr', { default: { kind: 'expression', value: '$(hostname)' } })], {}).effective_values.var_expr, null);
+});
+test('invalid values are self-correcting and huge decimal values are compared exactly', () => {
+  const domain = { kind: 'integer' as const, min: 256, max: '9223372036854775807', unit: 'MiB', bounds_scope: { min: 'framework policy', max: 'signed 64-bit comparison' }, example: '4096' };
+  const ram = descriptor('var_ram', { domain, default: { kind: 'literal', value: '1024', operator: ':-' } });
+  for (const [value, reason] of [['100', 'below_minimum'], ['x', 'not_integer'], ['9223372036854775808', 'above_maximum'], ['9'.repeat(33), 'above_maximum']]) {
+    const r = resolveValues([ram], { var_ram: value });
+    assert.equal(r.errors[0].reason, reason); assert.deepEqual(r.errors[0].expected, domain);
+    assert.equal(r.errors[0].example, '4096'); assert.match(r.errors[0].message, /MiB.*framework policy/);
+  }
+  assert.equal(validDomain('9223372036854775807', domain), true);
+  assert.equal(validDomain('8796093022207', { kind: 'integer', max: 8796093022207 }), true);
+  assert.equal(domainReason('8796093022208', { kind: 'integer', max: 8796093022207 }), 'above_maximum');
+  assert.equal(domainReason('no', { kind: 'enum', values: ['yes'] }), 'not_in_enum');
+  const ns = descriptor('var_ns', { domain: { kind: 'string', pattern: '^-nameserver[= ][0-9.]+$', example: '-nameserver=1.1.1.1' } });
+  assert.equal(resolveValues([ns], { var_ns: '1.1.1.1' }).errors[0].example, '-nameserver=1.1.1.1');
+});
+test('explicit empty inputs diagnose default restoration for every accepted variable', () => {
+  const inputs = [
+    descriptor('var_lxc_pinned_commit', { default: { kind: 'literal', value: '93107c5', operator: ':-' } }),
+    descriptor('var_cpu', { domain: { kind: 'integer', min: 1 }, default: { kind: 'literal', value: '2', operator: ':-' } }),
+    descriptor('var_optional'),
+    descriptor('var_expression', { default: { kind: 'expression', value: '$(never-run)', operator: ':-' } }),
+    descriptor('var_host', { default: { kind: 'host_derived', value: 'NEXTID', operator: ':-' } })
+  ];
+  const result = resolveValues(inputs, Object.fromEntries(inputs.map(d => [d.name, ''])));
+  assert.deepEqual(result.errors, []); assert.deepEqual(result.emitted, {});
+  const warnings = result.warnings.filter(w => typeof w !== 'string' && w.code === 'empty_uses_default');
+  assert.deepEqual(warnings.map(w => typeof w !== 'string' && [w.variable, w.default_value]), [
+    ['var_lxc_pinned_commit', '93107c5'], ['var_cpu', '2'], ['var_optional', ''], ['var_expression', null], ['var_host', null]
+  ]);
+  assert.deepEqual(result.effective_values, { var_lxc_pinned_commit: '93107c5', var_cpu: '2', var_optional: '', var_expression: null, var_host: null });
+  const emptyAllowed = descriptor('var_clearable', { default: { kind: 'literal', value: 'default', operator: '-' }, empty_semantics: 'empty_allowed' });
+  for (const [descriptors, values] of [[inputs, {}], [inputs, { var_cpu: '3' }], [[emptyAllowed], { var_clearable: '' }]] as [Descriptor[], Record<string, string>][]) {
+    assert.ok(!resolveValues(descriptors, values).warnings.some(w => typeof w !== 'string' && w.code === 'empty_uses_default'));
+  }
+  const rejected = resolveValues([descriptor('var_secret', { sensitive: true })], { var_secret: '' });
+  assert.equal(rejected.errors[0].code, 'sensitive_variable');
+  assert.ok(!rejected.warnings.some(w => typeof w !== 'string' && w.code === 'empty_uses_default'), 'refused secrets are never resolved');
+});
+test('compatibility rejects negative evidence but does not invent support lists', () => {
+  const facts = { declared_target: { os: 'debian', version: '13' }, package_managers: [{ manager: 'apt', command: 'apt', hook: 'install_script', evidence: [{ file: 'scripts/lxc/jellyfin.sh', line: 41 }] }], requirements: [] };
+  assert.deepEqual(checkCompatibility(facts, { var_os: 'debian', var_version: '13' }), { errors: [], warnings: [] });
+  const alpine = checkCompatibility(facts, { var_os: 'alpine', var_version: '3.22' });
+  assert.equal(alpine.errors[0].code, 'incompatible_os'); assert.equal(alpine.errors[0].evidence?.[0].line, 41);
+  const ubuntu = checkCompatibility(facts, { var_os: 'ubuntu', var_version: '24.04' });
+  assert.equal(ubuntu.errors.length, 0); assert.match(ubuntu.warnings[0] as string, /not verified for this script/);
+  assert.equal(checkCompatibility({ ...facts, package_managers: [] }, { var_os: 'alpine', var_version: '3.22' }).errors.length, 0);
+  for (const requirement of [{ kind: 'target', os: 'ubuntu', version: '24.04', message: 'Strata guard', evidence: [] }, { kind: 'target', os: 'debian', version: '12', message: 'Frigate guard', evidence: [] }, { kind: 'libc', excluded_os: ['alpine'], message: 'glibc >=2.27', evidence: [] }]) {
+    assert.equal(checkCompatibility({ ...facts, package_managers: [], requirements: [requirement] }, { var_os: 'alpine', var_version: '3.22' }).errors[0].code, 'incompatible_os');
+  }
+});
+test('every command result states moving-main provenance even when invalid', () => {
+  const detail = { variables: [descriptor('var_cpu', { domain: { kind: 'integer', min: 1 } })], source: { path: 'scripts/lxc/fixture.sh' }, execution_context: 'run as root on the Proxmox host' } as Detail;
+  for (const values of [{}, { var_cpu: '0' }] as Record<string, string>[]) {
+    const r = buildCommand(detail, manifest, 'github', values);
+    assert.equal(r.installer_tracking_ref, 'main'); assert.equal(r.installer_pinned, false);
+    assert.ok(r.warnings.some(w => typeof w === 'string' && w.includes('downloaded code may differ')));
+  }
 });
 test('byte budget shrinks pages without losing identifiers or accepting changed filters', () => {
   const p = page(Array.from({ length: 25 }, (_, id) => ({ id, text: '\u00e9'.repeat(1000) })), 0, 25, manifest.revision, 'scope');

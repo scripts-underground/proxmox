@@ -39,7 +39,8 @@ test('shared GitHub cache survives fresh per-request MCP servers', async () => {
     const response = await app.fetch(rpc('tools/call', { name: 'get_script_variables', arguments: { type: 'lxc', slug: 'fixture', include_dynamic: true } }), env);
     const body = await response.json();
     assert.equal(body.result.structuredContent.dynamic.status, 'available');
-    assert.deepEqual(body.result.structuredContent.items[1].domain.suggestions, ['v1']);
+    assert.deepEqual(body.result.structuredContent.dynamic.tags, ['v1']);
+    assert.equal(body.result.structuredContent.items[1].domain.suggestions, undefined, 'dynamic suggestions are not duplicated');
   }
   assert.equal(dynamicCalls(), 2, 'one tags and one branches fetch, shared across HTTP requests');
 });
@@ -51,10 +52,29 @@ test('source chunks obey byte budget and round-trip BOM, Unicode and escaped tex
     const body = await response.json();
     assert.ok(Buffer.byteLength(JSON.stringify(body.result)) <= RESULT_BUDGET);
     const data = body.result.structuredContent;
+    assert.equal(data.source_url, null, 'no public site URL means no public provenance URL');
     assert.ok(!body.result.isError, JSON.stringify(body));
     joined += data.text; offset = data.next_offset; pages++;
   } while (offset !== null);
   assert.equal(joined, source); assert.ok(pages > 1);
+});
+test('compact variable projection preserves semantics, rules and opt-in evidence', async () => {
+  const { app } = await fixture();
+  for (const include_evidence of [false, true]) {
+    const response = await app.fetch(rpc('tools/call', { name: 'get_script_variables', arguments: { type: 'lxc', slug: 'fixture', include_evidence } }), env);
+    const body = await response.json(), v = body.result.structuredContent.items[0];
+    assert.equal(v.default.operator, ':-'); assert.equal(v.default.empty_semantics, undefined, 'operator conveys the empty-input behavior without duplication');
+    assert.equal(v.sensitive, undefined); assert.equal(v.help, undefined);
+    assert.equal(v.origin, include_evidence ? 'script' : undefined);
+    assert.equal(Boolean(v.evidence), include_evidence);
+  }
+});
+test('changing artifact configuration never tears down a concurrent request', async () => {
+  const { app } = await fixture();
+  const responses = await Promise.all(Array.from({ length: 12 }, (_, i) => app.fetch(rpc('tools/call', { name: 'get_script_variables', arguments: { type: 'lxc', slug: 'fixture' } }), { ...env, ARTIFACTS_BASE_URL: `https://fixture-${i % 2}` })));
+  for (const response of responses) {
+    assert.equal(response.status, 200); const body = await response.json(); assert.ok(!body.result.isError, JSON.stringify(body));
+  }
 });
 test('all routing checks apply before MCP, and SDK validation cannot exceed budget', async () => {
   const { app } = await fixture();

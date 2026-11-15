@@ -18,7 +18,7 @@ export function checkRequest(request: Request, env: Env): Response | undefined {
   if (origin !== null && !split(env.ALLOWED_ORIGINS).includes(origin)) return new Response('Origin not allowed', { status: 403 });
 }
 export function createApp(fetcher: typeof fetch = fetch) {
-  let active: { key: string; handler: ReturnType<typeof createMcpHandler>; data: Artifacts; git: GitRefs } | undefined;
+  const configurations = new Map<string, { handler: ReturnType<typeof createMcpHandler>; data: Artifacts; git: GitRefs }>();
   return { async fetch(request: Request, env: Env = {}): Promise<Response> {
     const rejected = checkRequest(request, env);
     if (rejected) return rejected;
@@ -32,11 +32,12 @@ export function createApp(fetcher: typeof fetch = fetch) {
       if ((await request.clone().json())?.method === 'subscriptions/listen') return new Response('Not found', { status: 404 });
     } catch { /* Let the SDK produce its normal malformed-body response. */ }
     const key = env.ARTIFACTS_BASE_URL ?? 'https://scripts-underground.org';
-    if (active?.key !== key) {
-      if (active) await active.handler.close();
+    let active = configurations.get(key);
+    if (!active) {
       const data = new Artifacts(key, fetcher);
       const git = new GitRefs(fetcher);
-      active = { key, data, git, handler: createMcpHandler(() => createServer(data, git), { legacy: 'reject', responseMode: 'json', onerror: () => console.error('MCP transport rejected request') }) };
+      active = { data, git, handler: createMcpHandler(() => createServer(data, git), { legacy: 'reject', responseMode: 'json', onerror: () => console.error('MCP transport rejected request') }) };
+      configurations.set(key, active);
     }
     // The SDK's built-in legacy fallback defaults to SSE. Its public transport
     // supports JSON explicitly; use that transport unmodified for 2025 clients.
