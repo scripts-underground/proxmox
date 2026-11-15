@@ -8,20 +8,20 @@ framework:
     label: CPU cores
     help: Number of container CPU cores.
     default: {kind: literal, value: '1', operator: ':-'}
-    domain: {kind: integer, min: 1, max: 128}
+    domain: {kind: integer, min: 1, max: 128, unit: cores, bounds_scope: {min: framework config-file policy, max: framework config-file policy}, example: '4'}
     evidence: ['misc/build.func:1342', 'misc/build.func:1577', 'misc/build.func:4045']
   - name: var_ram
     label: Memory (MiB)
     help: Container memory in MiB.
     default: {kind: literal, value: '1024', operator: ':-'}
-    domain: {kind: integer, min: 256}
+    domain: {kind: integer, min: 256, max: '9223372036854775807', unit: MiB, bounds_scope: {min: framework config-file policy, max: signed 64-bit Bash resource comparison}, example: '4096'}
     evidence: ['misc/build.func:1343', 'misc/build.func:1583', 'misc/build.func:4046']
   - name: var_disk
-    label: Disk (GB)
-    help: Root filesystem size in GB; sufficient host storage must be available.
+    label: Disk (GiB)
+    help: Root filesystem size in GiB; sufficient host storage must be available.
     default: {kind: literal, value: '4', operator: ':-'}
-    domain: {kind: integer, min: 1}
-    evidence: ['misc/build.func:1341', 'misc/build.func:1589', 'misc/build.func:3987', 'misc/build.func:6071']
+    domain: {kind: integer, min: 1, max: 8796093022207, unit: GiB, bounds_scope: {min: framework config-file policy, max: signed 64-bit Bash GiB-to-KiB conversion}, example: '32'}
+    evidence: ['misc/build.func:1341', 'misc/build.func:1589', 'misc/build.func:3987', 'misc/build.func:5391', 'misc/build.func:6071']
   - name: var_os
     label: Operating system
     help: Template OS family; the app may support fewer families.
@@ -64,7 +64,7 @@ framework:
     label: IPv4 configuration
     help: dhcp, an IPv4/CIDR address (prefix 1-32), or a same-prefix start/end range. Range scanning chooses a free address or falls back to DHCP.
     default: {kind: literal, value: dhcp, operator: ':-'}
-    domain: {kind: string, format: ipv4_network}
+    domain: {kind: string, format: ipv4_network, example: '192.168.1.50/24-192.168.1.60/24'}
     evidence: ['misc/build.func:1009', 'misc/build.func:1408', 'misc/build.func:1411', 'misc/build.func:3911']
   - name: var_gateway
     label: IPv4 gateway
@@ -100,13 +100,13 @@ framework:
     label: Nameserver option
     help: 'Full pct option, not a bare IP: -nameserver=ADDRESS or -nameserver ADDRESS. Default mode passes this string verbatim.'
     default: {kind: literal, value: '', operator: ':-'}
-    domain: {kind: string, pattern: '^-nameserver[= ][0-9A-Fa-f:.]+$', allow_empty: true}
+    domain: {kind: string, pattern: '^-nameserver[= ][0-9A-Fa-f:.]+$', allow_empty: true, example: '-nameserver=1.1.1.1'}
     evidence: ['misc/build.func:1440', 'misc/build.func:4036', 'misc/build.func:4038']
   - name: var_storage
     label: Search domain option
     help: 'Legacy name: full -searchdomain=DOMAIN or -searchdomain DOMAIN pct option. This is not a storage ID; use var_container_storage for that.'
     default: {kind: literal, value: '', operator: ':-'}
-    domain: {kind: string, pattern: '^-searchdomain[= ][A-Za-z0-9.-]+$', allow_empty: true}
+    domain: {kind: string, pattern: '^-searchdomain[= ][A-Za-z0-9.-]+$', allow_empty: true, example: '-searchdomain=home.arpa'}
     evidence: ['misc/build.func:1439', 'misc/build.func:1962', 'misc/build.func:4030', 'misc/build.func:4032']
   - name: var_container_storage
     label: Container storage
@@ -346,6 +346,26 @@ scripts:
       help: Release tag or latest passed to the release verifier.
       domain: {kind: git_ref}
       evidence: ['scripts/lxc/kosmozoo.sh:266']
+
+compatibility:
+  strata:
+    - kind: target
+      os: ubuntu
+      version: '24.04'
+      architecture: amd64
+      message: Strata explicitly requires Ubuntu 24.04 amd64; architecture is determined on the target host.
+      evidence: ['scripts/lxc/strata.sh:27']
+  frigate:
+    - kind: target
+      os: debian
+      version: '12'
+      message: Frigate requires Debian 12 (Bookworm) for Python 3.11 and its Debian repositories.
+      evidence: ['scripts/lxc/frigate.sh:24', 'scripts/lxc/frigate.sh:25', 'scripts/lxc/frigate.sh:33']
+  kosmozoo:
+    - kind: libc
+      excluded_os: [alpine]
+      message: Native Kosmozoo requires glibc >=2.27, not musl/Alpine; the installer checks the actual libc.
+      evidence: ['scripts/lxc/kosmozoo.sh:36', 'scripts/lxc/kosmozoo.sh:37', 'scripts/lxc/kosmozoo.sh:38']
 
 metadata_only:
   - name: var_arm64
