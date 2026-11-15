@@ -116,3 +116,23 @@ test('digest-matching invalid index and tag bodies yield typed artifact errors',
   await assert.rejects(data.searchIndex(manifest), { code: 'upstream_unavailable' });
   await assert.rejects(data.tags(manifest), { code: 'upstream_unavailable' });
 });
+
+test('deployment paths are revision-bound and new payloads are validated after hashing', async () => {
+  const manifest = manifestFixture();
+  const files = new Map<string, unknown>([
+    ['framework/lxc.json', { schema_version: 1, effects: null }],
+    ['deployment/lxc/fixture/effects.json', { schema_version: 1, section: 'verification', items: [], evidence: {}, authored_status: 'not_authored' }],
+  ]);
+  const prefix = `agent/v1/${manifest.revision}/`;
+  for (const [name, value] of files) manifest.artifacts.push({ path: prefix + name, sha256: await sha256(new TextEncoder().encode(JSON.stringify(value))) });
+  const data = new Artifacts('https://fixture', async input => {
+    const path = new URL(String(input)).pathname.slice(1);
+    return Response.json(path.endsWith('/manifest.json') ? manifest : files.get(path.slice(prefix.length)));
+  });
+  const snapshot = await data.manifest();
+  await assert.rejects(data.framework(snapshot), { code: 'upstream_unavailable' });
+  await assert.rejects(data.deploymentSection(snapshot, 'fixture', 'effects'), { code: 'upstream_unavailable' });
+  manifest.artifacts[1].path = `${prefix}deployment/lxc/fixture/unknown.json`;
+  const invalid = new Artifacts('https://fixture', async () => Response.json(manifest));
+  await assert.rejects(invalid.manifest(), { code: 'upstream_unavailable' });
+});

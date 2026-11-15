@@ -7,6 +7,8 @@ require 'fileutils'
 require 'tempfile'
 require 'time'
 require 'optparse'
+require_relative 'agent/evidence'
+require_relative 'agent/deployment'
 
 module AgentArtifacts
   class Error < StandardError; end
@@ -22,9 +24,7 @@ module AgentArtifacts
       raise Error, 'duplicate LXC slug in scripts.json' unless @scripts.map { |s| s['slug'] }.uniq.size == @scripts.size
       @registry = YAML.safe_load(read('tools/agent/lxc-variables.yml'))
       @tag_aliases = Tags.aliases(YAML.safe_load(read('tools/agent/tags.yml')))
-      @mirrors = YAML.safe_load(read('_data/mirrors.yml')).transform_values do |m|
-        m.merge('url' => m.fetch('url').gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox'))
-      end
+      @mirrors = AgentArtifacts.enabled_mirrors(YAML.safe_load(read('_data/mirrors.yml')))
       @documents, @asts, @sources = {}, {}, {}
       @scripts.each do |script|
         slug = script.fetch('slug')
@@ -49,6 +49,12 @@ module AgentArtifacts
 
     def overrides(slug)
       asts.fetch(slug).fetch('assigns').select { |a| a['name'].start_with?('var_') && a['value_is_param_default'] }
+    end
+  end
+
+  def self.enabled_mirrors(mirrors)
+    mirrors.reject { |_, m| m['enabled'] == false }.transform_values do |m|
+      {'url' => m.fetch('url').gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox')}
     end
   end
 
@@ -159,6 +165,7 @@ module AgentArtifacts
   class DescriptorBuilder
     def initialize(loader)
       @loader = loader
+      @evidence = SourceEvidence.new(loader)
       registry = loader.registry
       raise Error, 'registry must contain framework/conventions/scripts/metadata_only/compatibility' unless registry.keys.sort == %w[compatibility conventions framework metadata_only scripts]
       @framework = entries(registry.fetch('framework'), 'framework')
@@ -212,18 +219,19 @@ module AgentArtifacts
     end
 
     def evidence(reference)
-      match = /\A(.+):(\d+)\z/.match(reference)
-      raise Error, "invalid registry evidence #{reference}" unless match
-      path, line = match[1], match[2].to_i
-      raise Error, "unknown registry evidence #{reference}" unless line.positive? && line <= @loader.lines(path).size
-      {'file' => path, 'line' => line}
+      @evidence.resolve(reference)
     end
 
     def validate_references!
-      build = @loader.read('misc/build.func')
       declared = @loader.scripts.flat_map { |s| @loader.overrides(s['slug']).map { |a| a['name'] } }.uniq
       @framework.each do |name, entry|
-        unless build.match?(/\b#{Regexp.escape(name)}\b/) && entry['evidence'].any? { |e| e.start_with?('misc/build.func:') && @loader.lines('misc/build.func')[e.split(':').last.to_i - 1].match?(/\b#{Regexp.escape(name)}\b/) }
+        # At least one citation must point to an actual parameter read, not just
+        # an allowlist, case label, comment or variable name in another record.
+        reads = /\$(?:\{#{Regexp.escape(name)}(?=[^a-zA-Z0-9_]|$)|#{Regexp.escape(name)}(?![a-zA-Z0-9_]))/
+        unless entry['evidence'].map { |e| evidence(e) }.any? { |e|
+          line = @loader.lines(e['file'])[e['line'] - 1]
+          e['file'] == 'misc/build.func' && !line.lstrip.start_with?('#') && reads.match?(line)
+        }
           raise Error, "framework registry names unknown variable #{name} (no cited build.func read)"
         end
         raise Error, "#{name}: missing framework default" unless entry['default'].is_a?(Hash)
@@ -300,13 +308,12 @@ module AgentArtifacts
         raise Error, "#{slug}: missing literal declared #{key}" unless assignment.size == 1 && assignment[0]['default_is_literal']
         [key, assignment[0].fetch('default_value')]
       end
-      hook = ast.fetch('functions').find { |f| f['name'] == 'install_script' }
-      managers = ast.fetch('tokens').filter_map do |token|
-        next unless hook && token['kind'] == 'command' && token['start_line'] >= hook['start_line'] && token['end_line'] <= hook['end_line'] && token['start_line'] == token['end_line']
-        command = ast.fetch('source_lines')[token['start_line'] - 1].byteslice(token['start_col'] - 1, token['end_col'] - token['start_col'])
+      managers = []
+      HookCommands.each(ast) do |token, command, hook, _|
+        next unless hook['name'] == 'install_script' && token['kind'] == 'command'
         manager = {'apt' => 'apt', 'apt-get' => 'apt', 'apk' => 'apk', 'dnf' => 'dnf', 'yum' => 'dnf', 'zypper' => 'zypper', 'pacman' => 'pacman', 'emerge' => 'emerge'}[command]
         next unless manager
-        {'manager' => manager, 'command' => command, 'hook' => 'install_script', 'evidence' => [{'file' => "scripts/lxc/#{slug}.sh", 'line' => token['start_line']}]}
+        managers << {'manager' => manager, 'command' => command, 'hook' => 'install_script', 'evidence' => [{'file' => "scripts/lxc/#{slug}.sh", 'line' => token['start_line']}]}
       end
       requirements = @loader.registry.fetch('compatibility').fetch(slug, []).map { |r| r.merge('evidence' => r['evidence'].map { |e| evidence(e) }) }
       {'declared_target' => target, 'package_managers' => managers.uniq, 'requirements' => requirements}
@@ -364,6 +371,7 @@ module AgentArtifacts
                               'package_managers' => {'type' => 'array', 'items' => object({'manager' => string, 'command' => string, 'hook' => string, 'evidence' => {'type' => 'array', 'items' => evidence}})},
                               'requirements' => {'type' => 'array', 'items' => object({'kind' => string, 'message' => string, 'os' => string, 'version' => string, 'excluded_os' => {'type' => 'array', 'items' => string}, 'architecture' => string, 'evidence' => {'type' => 'array', 'items' => evidence}}, %w[kind message evidence])}})
       detail = fields.merge('schema_version' => {'const' => 1}, 'notes_markdown' => string, 'compatibility' => compatibility,
+                             'deployment' => DeploymentSchema.summary,
                             'links' => object({'repo' => nullable, 'site' => nullable}), 'execution_context' => {'const' => 'run as root on the Proxmox host'},
                             'variables' => {'type' => 'array', 'items' => variable},
                             'source' => object({'path' => string, 'artifact_path' => string, 'sha256' => digest}))
@@ -374,9 +382,9 @@ module AgentArtifacts
                          'artifacts' => {'type' => 'array', 'items' => object({'path' => string, 'sha256' => digest})},
                          'mirrors' => {'type' => 'object', 'additionalProperties' => object({'url' => string})}, 'site_url' => string})
       schemas = {'manifest' => manifest,
-                  'index' => object({'schema_version' => {'const' => 1}, 'tag_aliases' => {'type' => 'object', 'additionalProperties' => {'oneOf' => [string, {'type' => 'array', 'items' => string}]}}, 'scripts' => {'type' => 'array', 'items' => object(fields)}}),
+                 'index' => object({'schema_version' => {'const' => 1}, 'tag_aliases' => {'type' => 'object', 'additionalProperties' => {'oneOf' => [string, {'type' => 'array', 'items' => string}]}}, 'scripts' => {'type' => 'array', 'items' => object(fields)}}),
                  'tags' => {'type' => 'object', 'additionalProperties' => {'type' => 'integer', 'minimum' => 1}},
-                 'script' => object(detail)}
+                 'script' => object(detail)}.merge(DeploymentSchema.published)
       schemas.transform_values { |schema| {'$schema' => 'http://json-schema.org/draft-07/schema#'}.merge(schema) }
     end
   end
@@ -406,7 +414,10 @@ module AgentArtifacts
 
     def run
       descriptors = DescriptorBuilder.new(@loader)
+      deployments = DeploymentBuilder.new(@loader)
+      contracts = Schemas.all
       payload, tags, index = {}, Hash.new(0), []
+      payload['framework/lxc.json'] = deployment_json(deployments.framework, contracts.fetch('framework-lxc'), 'framework/lxc.json')
       @loader.scripts.each do |script|
         slug = script.fetch('slug')
         frontmatter, body = @loader.documents.fetch(slug)
@@ -425,10 +436,14 @@ module AgentArtifacts
         source = @loader.sources.fetch(slug)
         source_path = "source/lxc/#{slug}.sh"
         notes = [frontmatter['note'], body].compact.reject(&:empty?).join("\n\n")
-        detail = entry.merge('schema_version' => 1, 'notes_markdown' => notes,
+        variables = descriptors.build(script)
+        deployment, sections = deployments.build(script, variables)
+        DeploymentSchema.validate!(deployment, DeploymentSchema.summary, "#{slug}/deployment")
+        sections.each { |path, document| payload[path] = deployment_json(document, contracts.fetch('deployment-section'), path) }
+        detail = entry.merge('schema_version' => 1, 'notes_markdown' => notes, 'deployment' => deployment,
                              'links' => {'repo' => frontmatter['repo'], 'site' => frontmatter['site']},
                              'execution_context' => 'run as root on the Proxmox host',
-                              'variables' => descriptors.build(script), 'compatibility' => descriptors.compatibility(script),
+                             'variables' => variables, 'compatibility' => descriptors.compatibility(script),
                              'source' => {'path' => "scripts/lxc/#{slug}.sh", 'artifact_path' => source_path,
                                           'sha256' => Digest::SHA256.hexdigest(source)})
         payload["scripts/lxc/#{slug}.json"] = json(detail)
@@ -436,7 +451,7 @@ module AgentArtifacts
       end
       payload['index.json'] = json({'schema_version' => 1, 'tag_aliases' => @loader.tag_aliases, 'scripts' => index})
       payload['tags.json'] = json(tags.sort.to_h)
-      schemas = Schemas.all.to_h { |name, schema| ["schema/#{name}.json", json(schema)] }
+      schemas = contracts.to_h { |name, schema| ["schema/#{name}.json", json(schema)] }
       # Revision is a digest of sorted logical paths and hashes, before inserting
       # the revision in public URLs. Details use revision-relative source paths,
       # so there is no content-hash/URL circular dependency.
@@ -454,6 +469,13 @@ module AgentArtifacts
       files.merge(schemas).sort.each { |path, bytes| publish_bytes(path, bytes) }
       publish_bytes('manifest.json', manifest_json)
       manifest
+    end
+
+    private
+
+    def deployment_json(document, contract, path)
+      DeploymentSchema.validate!(document, contract, path)
+      JSON.generate(document) + "\n"
     end
   end
 

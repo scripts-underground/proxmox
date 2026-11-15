@@ -6,6 +6,8 @@ require_relative '../agent-artifacts'
 
 class AgentArtifactsTest < Minitest::Test
   ROOT = File.expand_path('../..', __dir__)
+  FIXTURES = File.join(__dir__, 'fixtures')
+  GLOBNOTES_DOCUMENT = YAML.safe_load(File.read(File.join(FIXTURES, 'globnotes-deployment.yml'))).freeze
   INPUTS = AgentArtifacts::Loader.new(ROOT)
 
   def setup
@@ -13,6 +15,12 @@ class AgentArtifactsTest < Minitest::Test
     @registry = Marshal.load(Marshal.dump(INPUTS.registry))
     @loader.instance_variable_set(:@registry, @registry)
     @script = INPUTS.scripts.find { |s| s['slug'] == 'cops' }.dup
+    # Unit and writer tests always exercise the golden authored case, even at
+    # commits before the catalogue authors it. Keep INPUTS untouched for the
+    # single optional live-entry check below. Other catalogue inputs stay real.
+    frontmatter, notes = INPUTS.documents.fetch('globnotes')
+    fixture = Marshal.load(Marshal.dump(GLOBNOTES_DOCUMENT))
+    @loader.instance_variable_set(:@documents, INPUTS.documents.merge('globnotes' => [frontmatter.merge(fixture), notes]))
   end
 
   def builder
@@ -173,12 +181,79 @@ class AgentArtifactsTest < Minitest::Test
   end
 
   def test_bad_evidence_fails
-    @registry['framework'][0]['evidence'] << 'misc/build.func:999999'
-    assert_failure(/unknown registry evidence/) { builder }
+    @registry['framework'][0]['evidence'] << {'file' => 'misc/build.func', 'match' => 'missing-source-anchor-fixture'}
+    assert_failure(/misc\/build.func: missing anchor.*missing-source-anchor-fixture/) { builder }
+  end
+
+  def test_ambiguous_evidence_anchor_fails_without_disambiguation
+    @registry['framework'][0]['evidence'] << {'file' => 'misc/build.func', 'match' => 'local '}
+    assert_failure(/misc\/build.func: ambiguous anchor.*add exact context or occurrence/) { builder }
+  end
+
+  def test_resolved_anchor_must_actually_read_its_framework_variable
+    @registry['framework'][0]['evidence'] = [{'file' => 'misc/build.func', 'match' => '-cores $CORE_COUNT'}]
+    assert_failure(/unknown variable var_cpu \(no cited build.func read\)/) { builder }
+    # An allowlist/case label contains var_cpu but does not read its value.
+    @registry['framework'][0]['evidence'] = [{'file' => 'misc/build.func', 'match' => 'var_cpu)'}]
+    assert_failure(/unknown variable var_cpu \(no cited build.func read\)/) { builder }
+  end
+
+  def with_source(path, source)
+    loader = @loader.dup
+    loader.instance_variable_set(:@text, @loader.instance_variable_get(:@text).merge(path => source))
+    loader.instance_variable_set(:@lines, @loader.instance_variable_get(:@lines).merge(path => source.lines))
+    loader
+  end
+
+  def test_anchor_resolution_survives_line_insertions_and_preserves_wire_shape
+    anchor = @registry['framework'][0]['evidence'][0]
+    before = AgentArtifacts::SourceEvidence.new(@loader).resolve(anchor)
+    @loader = with_source('misc/build.func', "# unrelated inserted line\n\n" + @loader.read('misc/build.func'))
+    after = builder.evidence(anchor)
+    assert_equal before.merge('line' => before['line'] + 2), after
+    vars = variables
+    assert_includes vars['var_cpu']['evidence'], after
+    assert vars.values.flat_map { |v| v['evidence'] }.all? { |e| e.keys.sort == %w[file line] }
+    assert_equal %w[0 1], vars['var_onboot']['domain']['values']
+    assert_includes vars['var_ssh']['help'], 'This does not disable SSH or close port 22.'
+    assert_includes vars['var_ssh_authorized_key']['help'], 'independently of var_ssh'
+  end
+
+  def test_anchor_context_occurrence_and_failure_contract
+    path = 'misc/build.func'
+    loader = with_source(path, "first block\n  repeated read\nsecond block\n  repeated read\n")
+    resolver = AgentArtifacts::SourceEvidence.new(loader)
+    anchor = {'file' => path, 'match' => 'repeated read'}
+    assert_failure(/ambiguous anchor/) { resolver.resolve(anchor) }
+    assert_equal({'file' => path, 'line' => 4}, resolver.resolve(anchor.merge('occurrence' => 2)))
+    assert_equal({'file' => path, 'line' => 2}, resolver.resolve(anchor.merge('context' => "first block\n  repeated read")))
+    assert_failure(/occurrence 3 missing/) { resolver.resolve(anchor.merge('occurrence' => 3)) }
+    assert_failure(/missing context/) { resolver.resolve(anchor.merge('context' => 'absent context')) }
+    assert_failure(/not found within context/) { resolver.resolve(anchor.merge('context' => 'second block')) }
+    assert_failure(/occurrence must be a positive integer/) { resolver.resolve(anchor.merge('occurrence' => 0)) }
+    assert_failure(/context must be a nonempty/) { resolver.resolve(anchor.merge('context' => '')) }
+    assert_failure(/must be an anchor/) { resolver.resolve('misc/build.func:1') }
+    assert_failure(/must be an anchor/) { resolver.resolve(anchor.merge('line' => 1)) }
+    assert_failure(/source file does not exist inside repository/) { resolver.resolve(anchor.merge('file' => 'absent-file')) }
+    assert_failure(/source file does not exist inside repository/) { resolver.resolve(anchor.merge('file' => '../misc/build.func')) }
+  end
+
+  def test_repeated_registry_anchors_keep_the_reviewed_source_ownership
+    %w[var_os var_version].each do |name|
+      anchor = @registry['framework'].find { |r| r['name'] == name }['evidence'].find { |r| r['match'].start_with?('TEMPLATE_SEARCH=') }
+      ref = builder.evidence(anchor)
+      assert_includes @loader.lines(ref['file'])[ref['line']], 'case "$PCT_OSTYPE" in'
+    end
+    hook = @loader.asts['kosmozoo']['functions'].find { |f| f['name'] == 'install_script' }
+    %w[var_lxc_kosmozoo_state var_lxc_kosmozoo_cache].each do |name|
+      anchor = @registry['scripts']['kosmozoo'].find { |r| r['name'] == name }['evidence'].find { |r| r['match'].start_with?('[[ "$path/"') }
+      ref = builder.evidence(anchor)
+      assert ref['line'].between?(hook['start_line'], hook['end_line'])
+    end
   end
 
   def test_ambiguous_registry_sections_fail
-    @registry['metadata_only'] << {'name' => 'var_cpu', 'reason' => 'test conflict', 'evidence' => ['misc/build.func:1348']}
+    @registry['metadata_only'] << {'name' => 'var_cpu', 'reason' => 'test conflict', 'evidence' => [@registry['framework'][0]['evidence'][0]]}
     assert_failure(/metadata_only conflicts/) { builder }
   end
 
@@ -309,9 +384,12 @@ class AgentArtifactsTest < Minitest::Test
       second = writer.run
       assert_equal first.reject { |k, _| k == 'generated_at' }, second.reject { |k, _| k == 'generated_at' }
       before.each { |path, bytes| assert_equal bytes, File.binread(path), path unless path.end_with?('/manifest.json') }
-      assert_equal first['counts']['lxc'] * 2 + 6, first['artifacts'].size
+      # Three core artifacts (index/tags/framework), one effects artifact per
+      # script, plus the two optional authored sections for Globnotes.
+      authored_sections = @loader.documents.values.sum { |frontmatter, _| frontmatter['deployment'] ? 2 : 0 }
+      assert_equal first['counts']['lxc'] * 3 + 3 + AgentArtifacts::Schemas.all.size + authored_sections, first['artifacts'].size
       schema_aliases = Dir.glob("#{out}/agent/v1/schema/*.json")
-      assert_equal 4, schema_aliases.size
+      assert_equal AgentArtifacts::Schemas.all.size, schema_aliases.size
       assert_equal first['artifacts'].size + 1 + schema_aliases.size, before.size
       first['artifacts'].each { |a| assert_equal a['sha256'], Digest::SHA256.file(File.join(out, a['path'])).hexdigest }
       first['counts']['lxc'].times do |i|
@@ -330,6 +408,340 @@ class AgentArtifactsTest < Minitest::Test
         end
       end
       assert_equal @loader.tag_aliases, index['tag_aliases']
+    end
+  end
+
+  def deployment_builder
+    AgentArtifacts::DeploymentBuilder.new(@loader)
+  end
+
+  def globnotes
+    @loader.scripts.find { |s| s['slug'] == 'globnotes' }
+  end
+
+  def authored
+    Marshal.load(Marshal.dump(GLOBNOTES_DOCUMENT.fetch('deployment')))
+  end
+
+  def multi_authored
+    YAML.safe_load(File.read(File.join(FIXTURES, 'multi-upstream-deployment.yml')))
+  end
+
+  def deployment_variables
+    @loader.overrides('globnotes').map { |v| {'name' => v['name']} }
+  end
+
+  def validate_deployment(value)
+    deployment_builder.validate_authored!(value, globnotes, deployment_variables)
+  end
+
+  def test_enabled_mirrors_filter_and_reenable_without_publishing_flag
+    fixture_path = File.join(FIXTURES, 'mirrors.yml')
+    mirrors = YAML.safe_load(File.read(fixture_path))
+    assert_equal ['github'], AgentArtifacts.enabled_mirrors(mirrors).keys
+    mirrors['codeberg']['enabled'] = true
+    enabled = AgentArtifacts.enabled_mirrors(mirrors)
+    assert_equal %w[github codeberg], enabled.keys
+    assert_equal ['url'], enabled['codeberg'].keys
+    assert_includes enabled['codeberg']['url'], 'scripts-underground/proxmox'
+    regen = @loader.read('tools/regen-scripts-json.rb')
+    # Exercise the standalone generator's actual mirror owner without running
+    # its catalogue-writing CLI a second time inside this fixture.
+    method = regen[regen.index('def load_mirrors(root)')...regen.index('def install_cmd')]
+    mirror_reader = Object.new
+    mirror_reader.instance_eval(method)
+    Dir.mktmpdir('agent-mirrors-', ENV.fetch('TMPDIR')) do |root|
+      FileUtils.mkdir_p(File.join(root, '_data'))
+      config = File.join(root, '_data/mirrors.yml')
+      FileUtils.cp(fixture_path, config)
+      assert_equal ['github'], mirror_reader.send(:load_mirrors, root).keys
+      File.write(config, YAML.dump(mirrors))
+      assert_equal %w[github codeberg], mirror_reader.send(:load_mirrors, root).keys
+    end
+  end
+
+  def test_fixture_authored_globnotes_schema_crosschecks_and_missing_metadata
+    refs = validate_deployment(authored)
+    assert refs.values.flatten.all? { |r| r['review_status'] != 'needs_review' }
+    assert refs['gn260-endpoint'][0]['url'].include?('/blob/4ae61de1c5c6cb58a2297ecf2a0677e3a45fd3af/')
+    summary, sections = deployment_builder.build(globnotes, deployment_variables)
+    assert_equal 'current', summary['authored']['status']
+    assert_equal 'deno', summary['authored']['runtimes'][0]['name']
+    assert_equal %w[effects persistence verification], summary['sections'].keys.sort
+    assert_equal 3, sections.values.find { |s| s['section'] == 'verification' }['items'].size
+    assert_operator JSON.generate(summary).bytesize, :<=, 2048
+    summary, sections = deployment_builder.build(@script, [])
+    assert_equal 'not_authored', summary['authored']['status']
+    assert_equal ['effects'], summary['sections'].keys
+    refute sections.values[0].key?('verification')
+  end
+
+  def test_live_globnotes_deployment_when_authored
+    value = INPUTS.documents.fetch('globnotes')[0]['deployment']
+    skip '_lxc/globnotes.md has no deployment object at this commit; validator coverage uses fixtures' unless value
+    refs = AgentArtifacts::DeploymentBuilder.new(INPUTS).validate_authored!(value, globnotes, deployment_variables)
+    assert_equal value.fetch('evidence').keys.sort, refs.keys.sort
+  end
+
+  def test_named_upstreams_resolve_each_reference_to_its_own_commit
+    value = multi_authored
+    refs = validate_deployment(value).fetch('shared-path')
+    assert_equal %w[core packaging docs], refs.map { |ref| ref['repository'] }
+    value['reviewed_against']['upstreams'].zip(refs).each do |identity, ref|
+      assert_equal identity['repo'], ref['repo']
+      assert_equal identity['commit'], ref['commit']
+      assert_equal "#{identity['repo']}/blob/#{identity['commit']}/README.md#L1-L10", ref['url']
+      assert_equal 'pinned_source_review_only', ref['review_status']
+    end
+    # The display tag is never used as the immutable citation selector.
+    value['reviewed_against']['upstreams'][0]['tag'] = 'another-display-label'
+    assert_equal refs, validate_deployment(value).fetch('shared-path')
+  end
+
+  def test_legacy_application_and_named_upstreams_share_one_namespace
+    value = authored
+    legacy = validate_deployment(value)
+    value['reviewed_against']['upstreams'] = multi_authored['reviewed_against']['upstreams']
+    value['evidence']['multiple'] = multi_authored['evidence']['shared-path']
+    refs = validate_deployment(value)
+    legacy.each { |id, references| assert_equal references, refs[id], id }
+    assert_equal %w[core packaging docs], refs['multiple'].map { |ref| ref['repository'] }
+    value['reviewed_against']['upstreams'] << value['reviewed_against']['application'].merge('name' => 'application')
+    assert_failure(/duplicate upstream name/) { validate_deployment(value) }
+
+    # The list can express application without the legacy field as well.
+    value = authored
+    identity = value['reviewed_against'].delete('application')
+    value['reviewed_against']['upstreams'] = [identity.merge('name' => 'application')]
+    assert_equal legacy, validate_deployment(value)
+  end
+
+  def test_named_upstreams_reject_missing_pins_unknown_names_and_malformed_entries
+    cases = {
+      'unknown reference' => [->(v) { v['evidence']['shared-path'][0]['repository'] = 'absent' }, /unknown upstream name/],
+      'no application fallback' => [->(v) { v['evidence']['shared-path'][0]['repository'] = 'application' }, /unknown upstream name/],
+      'duplicate name' => [->(v) { v['reviewed_against']['upstreams'] << v['reviewed_against']['upstreams'][0].dup }, /duplicate upstream name/],
+      'missing commit despite tag' => [->(v) { v['reviewed_against']['upstreams'][0].delete('commit') }, /missing fields commit/],
+      'short commit' => [->(v) { v['reviewed_against']['upstreams'][0]['commit'] = '83d0d0e' }, /invalid format/],
+      'branch instead of commit' => [->(v) { v['reviewed_against']['upstreams'][0]['commit'] = 'main' }, /invalid format/],
+      'unused missing commit' => [->(v) { v['reviewed_against']['upstreams'] << {'name' => 'unused', 'repo' => 'https://github.com/example/unused'} }, /missing fields commit/],
+      'missing name' => [->(v) { v['reviewed_against']['upstreams'][0].delete('name') }, /missing fields name/],
+      'missing repo' => [->(v) { v['reviewed_against']['upstreams'][0].delete('repo') }, /missing fields repo/],
+      'invalid repo' => [->(v) { v['reviewed_against']['upstreams'][0]['repo'] = 'http://example.test/repo' }, /invalid format/],
+      'credentials' => [->(v) { v['reviewed_against']['upstreams'][0]['repo'] = 'https://user:secret@example.test/repo' }, /invalid format/],
+      'unknown field' => [->(v) { v['reviewed_against']['upstreams'][0]['typo'] = true }, /unknown fields typo/],
+      'invalid tag type' => [->(v) { v['reviewed_against']['upstreams'][0]['tag'] = {} }, /wrong type/],
+      'empty list' => [->(v) { v['reviewed_against']['upstreams'] = [] }, /empty array/],
+      'not a list' => [->(v) { v['reviewed_against']['upstreams'] = {} }, /wrong type/]
+    }
+    cases.each do |label, (change, message)|
+      value = multi_authored
+      change.call(value)
+      assert_match message, assert_raises(AgentArtifacts::Error, label) { validate_deployment(value) }.message, label
+    end
+  end
+
+  def test_writer_publishes_named_upstream_schemas_and_commit_pinned_evidence
+    value = multi_authored
+    docs = Marshal.load(Marshal.dump(@loader.documents))
+    docs['jellyfin'][0]['deployment'] = value
+    @loader.instance_variable_set(:@documents, docs)
+    Dir.mktmpdir('agent-upstreams-', ENV.fetch('TMPDIR')) do |out|
+      manifest = AgentArtifacts::Writer.new(@loader, out, 'https://example.test').run
+      root = File.join(out, 'agent/v1')
+      schema = JSON.parse(File.read(File.join(root, 'schema/deployment-authored.json')))
+      AgentArtifacts::DeploymentSchema.validate!(value, schema)
+      invalid = Marshal.load(Marshal.dump(value))
+      invalid['reviewed_against']['upstreams'][0].delete('commit')
+      assert_failure(/missing fields commit/) { AgentArtifacts::DeploymentSchema.validate!(invalid, schema) }
+      detail = JSON.parse(File.read(File.join(root, manifest['revision'], 'scripts/lxc/jellyfin.json')))
+      assert_equal value['reviewed_against'], detail['deployment']['authored']['reviewed_against']
+      section = JSON.parse(File.read(File.join(root, manifest['revision'], 'deployment/lxc/jellyfin/effects.json')))
+      assert_equal value['reviewed_against'], section['reviewed_against']
+      assert_equal validate_deployment(value)['shared-path'], section['evidence']['shared-path']
+      %w[script deployment-section].zip([detail, section]).each do |name, document|
+        contract = JSON.parse(File.read(File.join(root, "schema/#{name}.json")))
+        assert AgentArtifacts::DeploymentSchema.validate!(document, contract)
+      end
+    end
+  end
+
+  def test_authored_validator_rejects_malformed_unknown_nested_and_credential_fields
+    assert_failure(/wrong type/) { validate_deployment([]) }
+    cases = [
+      ->(v) { v['typo'] = true },
+      ->(v) { v['effects'][0]['runtime']['typo'] = true },
+      ->(v) { v['first_run']['password'] = 'not-for-publication' },
+      ->(v) { v['reviewed_against']['application']['commit'] = 'main' },
+      ->(v) { v['verification'][1]['method'] = 'POST' },
+      ->(v) { v['verification'][1]['body'] = 'not-allowed' },
+      ->(v) { v['verification'][1]['headers'] = {'Authorization' => 'not-allowed'} },
+      ->(v) { v['verification'][1]['follow_redirects'] = true },
+      ->(v) { v['verification'][1]['json'][0]['pointer'] = '/bad~2pointer' },
+      ->(v) { v['effects'][0]['complete'] = true },
+      ->(v) { v['effects'][0]['condition'] = false }
+    ]
+    cases.each do |change|
+      value = authored
+      change.call(value)
+      assert_raises(AgentArtifacts::Error) { validate_deployment(value) }
+    end
+  end
+
+  def test_authored_validator_rejects_bad_ranges_paths_ports_and_references
+    cases = {
+      'missing file' => [->(v) { v['evidence']['gn-build']['file'] = 'missing/source.sh' }, /file must exist/],
+      'bad range' => [->(v) { v['evidence']['gn-build']['end_line'] = 999999 }, /range does not exist/],
+      'reversed range' => [->(v) { v['evidence']['gn-build']['start_line'] = 200 }, /range does not exist/],
+      'unreviewed source' => [->(v) { v['evidence']['gn-build'].delete('sha256') }, /requires reviewed sha256/],
+      'unknown evidence' => [->(v) { v['effects'][0]['evidence'] = ['missing'] }, /unknown evidence/],
+      'unknown hook' => [->(v) { v['effects'][0]['hook'] = 'missing_script' }, /unknown hook/],
+      'context conflict' => [->(v) { v['effects'][0]['context'] = 'host' }, /context\/phase conflict/],
+      'phase conflict' => [->(v) { v['effects'][0]['phase'] = 'update' }, /context\/phase conflict/],
+      'primary mismatch' => [->(v) { v['listeners'][0]['port_default'] = 8080 }, /primary port/],
+      'unknown listener' => [->(v) { v['verification'][1]['listener'] = 'missing' }, /unknown listener/],
+      'wrong service' => [->(v) { v['verification'][0]['unit'] = 'wrong.service' }, /service differs/],
+      'wrong service manager' => [->(v) { v['verification'][0]['manager'] = 'openrc' }, /service differs/],
+      'unknown input' => [->(v) { v['persistence'][1]['path']['install_input'] = 'var_lxc_typo' }, /unknown install input/],
+      'unknown root' => [->(v) { v['backup']['include'] = ['missing'] }, /unknown persistence/],
+      'unknown preserve' => [->(v) { v['cleanup']['preserve'] = ['missing'] }, /unknown persistence/],
+      'fallback conflict' => [->(v) { v['persistence'][1]['path']['fallback_root'] = 'missing' }, /invalid fallback/],
+      'notes mismatch' => [->(v) { v['notes_ref'] = '/lxc/cops/' }, /notes_ref/],
+      'duplicate IDs' => [->(v) { v['effects'] << v['effects'][0].dup }, /duplicate IDs/],
+      'configuration path' => [->(v) { v['listeners'][0]['configuration']['file'] = 'relative' }, /configuration path/],
+      'undeclared prefix' => [->(v) { v['verification'][1]['path_prefix_from'] = 'GLOBNOTES_OTHER' }, /undeclared HTTP prefix/],
+      'upstream identity missing' => [->(v) { v['reviewed_against'].delete('application') }, /unknown upstream name/]
+    }
+    cases.each do |label, (change, message)|
+      value = authored
+      change.call(value)
+      assert_match message, assert_raises(AgentArtifacts::Error, label) { validate_deployment(value) }.message, label
+    end
+    ['relative', '/a/../b', '/a//b', '/a/', "/a\nb", '/a/$HOME'].each do |path|
+      value = authored
+      value['persistence'][0]['path']['default'] = path
+      assert_failure(/path must be absolute normalized/) { validate_deployment(value) }
+    end
+    ['http://example.test/', '//example.test/', '/a/../b', '/path?secret=x', '/%2e%2e/x', '/path#fragment'].each do |path|
+      value = authored
+      value['verification'][1]['path'] = path
+      assert_failure(/HTTP path/) { validate_deployment(value) }
+    end
+    assert deployment_builder.normalized_path?('/var/lib/app state')
+    assert deployment_builder.normalized_path?('/')
+    assert deployment_builder.http_path?('/asset%20name')
+    refute deployment_builder.http_path?('/asset%0aname')
+  end
+
+  def test_authored_drift_is_visible_without_losing_guidance
+    docs = Marshal.load(Marshal.dump(@loader.documents))
+    docs['globnotes'][0]['deployment']['evidence']['gn-build']['sha256'] = '0' * 64
+    @loader.instance_variable_set(:@documents, docs)
+    summary, sections = deployment_builder.build(globnotes, deployment_variables)
+    assert_equal 'needs_review', summary['authored']['status']
+    assert_equal 7, sections.values.find { |s| s['section'] == 'persistence' }['items'].size
+    assert summary['authored']['warnings'].any? { |s| s.include?('needs review') }
+  end
+
+  def test_primary_listener_crosschecks_actual_frontmatter_not_only_catalogue
+    docs = Marshal.load(Marshal.dump(@loader.documents))
+    docs['globnotes'][0]['port'] = 8080
+    @loader.instance_variable_set(:@documents, docs)
+    assert_failure(/primary port differs from frontmatter/) { validate_deployment(authored) }
+  end
+
+  def test_observed_facts_preserve_hook_context_arguments_and_coverage
+    items, coverage = deployment_builder.observed('globnotes')
+    assert_equal 'partial', coverage['status']
+    refute coverage.key?('complete')
+    assert_equal %w[package_command runtime_helper_call service_definition user_command], items.map { |i| i['kind'] }.uniq.sort
+    helper = items.find { |i| i['command'] == 'fetch_and_deploy_gh_release' }
+    assert_equal 'install_script', helper['hook']
+    assert_equal 'gn_download', helper['enclosing_function']
+    assert_equal 'unknown', helper['condition']
+    assert_equal 'globnotes', helper['args'][0]['value']
+    assert_equal 'symbolic', helper['args'][3]['kind']
+    assert_equal 'symbolic', helper['inputs']['HOME']['kind']
+    service = items.find { |i| i['kind'] == 'service_definition' }
+    assert_equal 'globnotes.service', service['name']
+    assert_equal 'guest', service['context']
+    assert_equal 213, service['evidence'][0]['start_line']
+    refute service.key?('required')
+    jellyfin, = deployment_builder.observed('jellyfin')
+    assert_empty jellyfin.select { |i| i['kind'] == 'service_definition' }, 'empty AST is not service-free installation proof'
+    uptime, = deployment_builder.observed('uptimekuma')
+    node = uptime.find { |i| i['command'] == 'setup_nodejs' }
+    assert_equal({'kind' => 'literal', 'value' => '22'}, node['inputs']['NODE_VERSION'])
+  end
+
+  def test_observed_ignores_prose_and_retains_host_and_update_ownership
+    %w[graylog authentik urbackupserver].each do |slug|
+      items, coverage = deployment_builder.observed(slug)
+      assert_equal 'partial', coverage['status']
+      assert items.all? { |i| i['condition'] == 'unknown' && i['evidence'].all? { |e| e['file'] == "scripts/lxc/#{slug}.sh" } }
+    end
+    ast = Marshal.load(Marshal.dump(@loader.asts['cops']))
+    hook = ast['functions'].find { |f| f['name'] == 'post_install_script' }
+    line = hook['start_line'] + 1
+    ast['source_lines'][line - 1] = 'apt install "literal" "$symbolic"'
+    ast['tokens'] = [{'kind' => 'command', 'start_line' => line, 'end_line' => line, 'start_col' => 1, 'end_col' => 4},
+                     {'kind' => 'string-sq', 'start_line' => line + 1, 'end_line' => line + 1, 'start_col' => 1, 'end_col' => 4}]
+    @loader.instance_variable_set(:@asts, @loader.asts.merge('cops' => ast))
+    items, = deployment_builder.observed('cops')
+    package = items.find { |i| i['kind'] == 'package_command' }
+    assert_equal 'host', package['context']
+    assert_equal 'post_install_script', package['hook']
+    assert_equal %w[literal literal symbolic], package['args'].map { |a| a['kind'] }
+    assert_equal 1, items.count { |i| i['kind'] == 'package_command' }
+  end
+
+  def test_argument_decoder_never_executes_or_invents_expansion_values
+    args = AgentArtifacts::HookCommands.arguments(%q{ install 'literal $value' "${version}" plain\ word || ignored})
+    assert_equal %w[literal literal symbolic literal], args.map { |a| a['kind'] }
+    assert_equal 'literal $value', args[1]['value']
+    assert_equal 'plain word', args[3]['value']
+    assert_equal [{'kind' => 'literal', 'value' => 'install'}], AgentArtifacts::HookCommands.arguments(' install 2>/dev/null')
+    args = AgentArtifacts::HookCommands.arguments(' "$(exit 99)" next')
+    assert_equal [{'kind' => 'symbolic', 'value' => '"$(exit 99)" next', 'opaque' => true}], args
+  end
+
+  def test_framework_artifact_cites_actual_option_sequence_ssh_and_hashes
+    artifact = deployment_builder.framework
+    assert_equal 'current', artifact['review_status']
+    assert_equal %w[setting_up_container network_check update_os install_script motd_ssh setup_lxc cleanup_lxc], artifact['install_sequence']
+    assert_equal 8, artifact['source_hashes'].size
+    artifact['source_hashes'].each { |path, sha| assert_equal Digest::SHA256.hexdigest(@loader.read(path)), sha }
+    line = artifact['onboot']['evidence'][0]['line']
+    assert_equal @loader.lines('misc/build.func')[line - 1].strip, artifact['onboot']['option_expression']
+    assert artifact['effects'].find { |e| e['id'] == 'root-ssh' }['summary'].include?('does not disable SSH')
+    assert artifact['helpers'].key?('setup_nodejs')
+    refute artifact['helpers'].key?('setup_deno')
+    assert artifact['helpers'].values.flat_map { |h| h['evidence'] }.all? { |e| e.keys.sort == %w[file line] }
+    assert artifact['effects'].flat_map { |e| e['evidence'] }.all? { |e| e.keys.sort == %w[file line] }
+  end
+
+  def test_framework_source_drift_marks_review_without_breaking_anchors
+    @loader = with_source('misc/build.func', "# unrelated insertion\n" + @loader.read('misc/build.func'))
+    artifact = deployment_builder.framework
+    assert_equal 'needs_review', artifact['review_status']
+    assert_equal 8, artifact['source_hashes'].size
+  end
+
+  def test_deployment_output_schemas_cover_every_catalogue_script
+    contracts = AgentArtifacts::DeploymentSchema.published
+    deployments = deployment_builder
+    AgentArtifacts::DeploymentSchema.validate!(deployments.framework, contracts['framework-lxc'], 'framework')
+    @loader.scripts.each do |script|
+      vars = @loader.overrides(script['slug']).map { |v| {'name' => v['name']} }
+      summary, sections = deployments.build(script, vars)
+      AgentArtifacts::DeploymentSchema.validate!(summary, AgentArtifacts::DeploymentSchema.summary, script['slug'])
+      sections.each do |path, document|
+        AgentArtifacts::DeploymentSchema.validate!(document, contracts['deployment-section'], path)
+        refute JSON.generate(document).include?('"complete":true'), path
+        summary['sections'].each_value do |ref|
+          assert sections.key?(ref['artifact_path']), path
+        end
+      end
     end
   end
 

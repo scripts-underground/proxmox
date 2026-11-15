@@ -295,26 +295,17 @@ preflight_storage_space() {
 # ------------------------------------------------------------------------------
 # preflight_network_bridge()
 #
-# - Checks if at least one network bridge exists (vmbr*)
-# - Verifies vmbr0 specifically (default bridge used by most scripts)
+# - Reports host bridge inventory, before settings have been resolved
+# - Selected-bridge admission belongs to build_container, after pre_build_script
 # ------------------------------------------------------------------------------
 preflight_network_bridge() {
   local bridges
-  bridges=$(ip -o link show type bridge 2> /dev/null | grep -oE 'vmbr[0-9]+' | sort -u)
+  bridges=$(network_bridge_inventory)
 
   if [[ -z "$bridges" ]]; then
-    preflight_fail "No network bridge (vmbr*) found" 116
-    echo -e "    ${TAB}${INFO} Create a bridge in Network → Create → Linux Bridge"
-    return 0
-  fi
-
-  if echo "$bridges" | grep -qx "vmbr0"; then
-    preflight_pass "Default network bridge vmbr0 available"
+    preflight_warn "Network bridge inventory is empty; selected bridge will be checked before creation"
   else
-    local first_bridge
-    first_bridge=$(echo "$bridges" | head -1)
-    preflight_warn "Default bridge vmbr0 not found, but ${first_bridge} is available"
-    echo -e "    ${TAB}${INFO} Scripts default to vmbr0 — use Advanced Settings to select ${first_bridge}"
+    preflight_pass "Network bridge inventory: $(paste -sd ',' <<< "$bridges") (selection checked before creation)"
   fi
   return 0
 }
@@ -945,21 +936,45 @@ validate_ipv6_address() {
 }
 
 # ------------------------------------------------------------------------------
+# network_bridge_inventory()
+#
+# - Reports existing Linux and Open vSwitch bridges, regardless of name
+# ------------------------------------------------------------------------------
+network_bridge_inventory() {
+  {
+    ip -o link show type bridge 2> /dev/null | awk '{sub(/:$/, "", $2); sub(/@.*/, "", $2); print $2}' || true
+    if command -v ovs-vsctl > /dev/null 2>&1; then
+      local bridge
+      while IFS= read -r bridge; do
+        [[ -n "$bridge" ]] || continue
+        ip link show dev "$bridge" &> /dev/null && printf '%s\n' "$bridge"
+      done < <(ovs-vsctl list-br 2> /dev/null || true)
+    fi
+  } | sort -u
+}
+
+# ------------------------------------------------------------------------------
 # validate_bridge()
 #
-# - Validates that network bridge exists and is active
+# - Validates exact link existence and Linux/OVS bridge identity, not link state
 # - Returns 0 if valid, 1 if invalid
 # ------------------------------------------------------------------------------
 validate_bridge() {
   local bridge="$1"
   [[ -z "$bridge" ]] && return 1
 
-  # Check if bridge interface exists
-  if ! ip link show "$bridge" &> /dev/null; then
-    return 1
+  ip link show dev "$bridge" &> /dev/null || return 1
+  local linux_bridge
+  linux_bridge=$(ip -o link show dev "$bridge" type bridge 2> /dev/null) || return 1
+  if [[ -n "$linux_bridge" ]]; then
+    return 0
   fi
+  command -v ovs-vsctl > /dev/null 2>&1 && ovs-vsctl br-exists "$bridge" &> /dev/null
+}
 
-  return 0
+# Host-only pct flag: accept canonical strings, never numeric truthiness.
+validate_onboot() {
+  [[ "$1" == "0" || "$1" == "1" ]]
 }
 
 # ------------------------------------------------------------------------------
@@ -1452,6 +1467,11 @@ base_settings() {
   ENABLE_NESTING=${var_nesting:-"1"}
   ENABLE_KEYCTL=${var_keyctl:-"0"}
   ENABLE_MKNOD=${var_mknod:-"0"}
+  ONBOOT=${var_onboot:-"1"}
+  if ! validate_onboot "$ONBOOT"; then
+    msg_error "Invalid var_onboot '$ONBOOT' (must be 0 or 1)"
+    exit 65
+  fi
   PROTECT_CT=${var_protection:-"no"}
   CT_TIMEZONE=${var_timezone:-"$timezone"}
   [[ "${CT_TIMEZONE:-}" == Etc/* ]] && CT_TIMEZONE="host" # pct doesn't accept Etc/* zones
@@ -1483,7 +1503,7 @@ load_vars_file() {
   local VAR_WHITELIST=(
     var_apt_cacher var_apt_cacher_ip var_brg var_cpu var_disk var_fuse var_gpu var_keyctl
     var_gateway var_hostname var_ipv6_method var_mac var_mknod var_mount_fs var_mtu
-    var_net var_nesting var_ns var_protection var_pw var_ram var_tags var_timezone var_tun var_unprivileged
+    var_net var_nesting var_ns var_onboot var_protection var_pw var_ram var_tags var_timezone var_tun var_unprivileged
     var_verbose var_vlan var_ssh var_ssh_authorized_key var_container_storage var_template_storage
   )
 
@@ -1609,6 +1629,12 @@ load_vars_file() {
               continue
             fi
             ;;
+          var_onboot)
+            if ! validate_onboot "$var_val"; then
+              msg_warn "Invalid var_onboot '$var_val' in $file (must be 0 or 1), ignoring"
+              continue
+            fi
+            ;;
           var_net)
             # var_net can be: dhcp, static IP/CIDR, or IP range
             if [[ "$var_val" != "dhcp" ]]; then
@@ -1661,7 +1687,7 @@ default_var_settings() {
   local VAR_WHITELIST=(
     var_apt_cacher var_apt_cacher_ip var_brg var_cpu var_disk var_fuse var_gpu var_keyctl
     var_gateway var_hostname var_ipv6_method var_mac var_mknod var_mount_fs var_mtu
-    var_net var_nesting var_ns var_protection var_pw var_ram var_tags var_timezone var_tun var_unprivileged
+    var_net var_nesting var_ns var_onboot var_protection var_pw var_ram var_tags var_timezone var_tun var_unprivileged
     var_verbose var_vlan var_ssh var_ssh_authorized_key var_container_storage var_template_storage
   )
 
@@ -1746,6 +1772,7 @@ var_keyctl=0           # Allow keyctl() - needed for Docker (systemd-networkd wo
 var_mknod=0            # Allow device node creation (requires kernel 5.3+, experimental)
 var_mount_fs=          # Allow specific filesystems: nfs,fuse,ext4,etc (leave empty for defaults)
 var_protection=no      # Prevent accidental deletion of container
+var_onboot=1           # Start container when the Proxmox host boots
 var_timezone=          # Container timezone (e.g. Europe/Berlin, leave empty for host timezone)
 var_tags=community-script
 var_verbose=no
@@ -1822,7 +1849,7 @@ if ! declare -p VAR_WHITELIST > /dev/null 2>&1; then
   declare -ag VAR_WHITELIST=(
     var_apt_cacher var_apt_cacher_ip var_brg var_cpu var_disk var_fuse var_gpu
     var_gateway var_hostname var_ipv6_method var_mac var_mtu
-    var_net var_ns var_pw var_ram var_tags var_tun var_unprivileged
+    var_net var_ns var_onboot var_pw var_ram var_tags var_tun var_unprivileged
     var_verbose var_vlan var_ssh var_ssh_authorized_key var_container_storage var_template_storage
   )
 fi
@@ -1920,7 +1947,7 @@ _build_vars_diff() {
 
 # Build a temporary <app>.vars file from current advanced settings
 _build_current_app_vars_tmp() {
-  tmpf="$(mktemp /tmp/${NSAPP:-app}.vars.new.XXXXXX)"
+  tmpf="$(mktemp "${TMPDIR:-/tmp}/${NSAPP:-app}.vars.new.XXXXXX")"
 
   # NET/GW
   _net="${NET:-}"
@@ -1975,6 +2002,7 @@ _build_current_app_vars_tmp() {
   _mknod="${ENABLE_MKNOD:-0}"
   _mount_fs="${ALLOW_MOUNT_FS:-}"
   _protect="${PROTECT_CT:-no}"
+  _onboot="${ONBOOT:-1}"
   _timezone="${CT_TIMEZONE:-}"
   _tags="${TAGS:-}"
   _verbose="${VERBOSE:-no}"
@@ -2025,6 +2053,7 @@ _build_current_app_vars_tmp() {
     [ -n "$_mknod" ] && echo "var_mknod=$(_sanitize_value "$_mknod")"
     [ -n "$_mount_fs" ] && echo "var_mount_fs=$(_sanitize_value "$_mount_fs")"
     [ -n "$_protect" ] && echo "var_protection=$(_sanitize_value "$_protect")"
+    echo "var_onboot=$(_sanitize_value "$_onboot")"
     [ -n "$_timezone" ] && echo "var_timezone=$(_sanitize_value "$_timezone")"
     [ -n "$_tags" ] && echo "var_tags=$(_sanitize_value "$_tags")"
     [ -n "$_verbose" ] && echo "var_verbose=$(_sanitize_value "$_verbose")"
@@ -2173,7 +2202,7 @@ advanced_settings() {
   # Initialize defaults
   TAGS="community-script;${var_tags:-}"
   local STEP=1
-  local MAX_STEP=28
+  local MAX_STEP=29
 
   # Store values for back navigation - inherit from var_* app defaults
   local _ct_type="${var_unprivileged:-1}"
@@ -2207,6 +2236,7 @@ advanced_settings() {
   local _enable_mknod="${var_mknod:-0}"
   local _mount_fs="${var_mount_fs:-}"
   local _protect_ct="${var_protection:-no}"
+  local _onboot="${ONBOOT}"
 
   # Detect host timezone for default (if not set via var_timezone)
   local _host_timezone=""
@@ -2231,27 +2261,7 @@ advanced_settings() {
   local BRIDGES=""
   local BRIDGE_MENU_OPTIONS=()
   _detect_bridges() {
-    IFACE_FILEPATH_LIST="/etc/network/interfaces"$'\n'$(find "/etc/network/interfaces.d/" -type f 2> /dev/null)
-    BRIDGES=""
-    local OLD_IFS=$IFS
-    IFS=$'\n'
-    for iface_filepath in ${IFACE_FILEPATH_LIST}; do
-      local iface_indexes_tmpfile=$(mktemp -q -u '.iface-XXXX')
-      (grep -Pn '^\s*iface' "${iface_filepath}" 2> /dev/null | cut -d':' -f1 && wc -l "${iface_filepath}" 2> /dev/null | cut -d' ' -f1) | awk 'FNR==1 {line=$0; next} {print line":"$0-1; line=$0}' > "${iface_indexes_tmpfile}" 2> /dev/null || true
-      if [ -f "${iface_indexes_tmpfile}" ]; then
-        while read -r pair; do
-          local start=$(echo "${pair}" | cut -d':' -f1)
-          local end=$(echo "${pair}" | cut -d':' -f2)
-          if awk "NR >= ${start} && NR <= ${end}" "${iface_filepath}" 2> /dev/null | grep -qP '^\s*(bridge[-_](ports|stp|fd|vlan-aware|vids)|ovs_type\s+OVSBridge)\b'; then
-            local iface_name=$(sed "${start}q;d" "${iface_filepath}" | awk '{print $2}')
-            BRIDGES="${iface_name}"$'\n'"${BRIDGES}"
-          fi
-        done < "${iface_indexes_tmpfile}"
-        rm -f "${iface_indexes_tmpfile}"
-      fi
-    done
-    IFS=$OLD_IFS
-    BRIDGES=$(echo "$BRIDGES" | grep -v '^\s*$' | sort | uniq)
+    BRIDGES=$(network_bridge_inventory)
 
     # Build bridge menu
     BRIDGE_MENU_OPTIONS=()
@@ -2474,27 +2484,22 @@ advanced_settings() {
       # ═══════════════════════════════════════════════════════════════════════════
       8)
         if [[ ${#BRIDGE_MENU_OPTIONS[@]} -eq 0 ]]; then
-          # Validate default bridge exists
-          if validate_bridge "vmbr0"; then
-            _bridge="vmbr0"
-            ((STEP++))
-          else
-            whiptail --msgbox "Default bridge 'vmbr0' not found!\n\nPlease configure a network bridge in Proxmox first." 10 58
-            exit 1
-          fi
+          whiptail --msgbox "No bridges were found. Keeping '$_bridge'; it will be checked after the pre-build hook, before creation." 10 64
+          ((STEP++))
         else
           if result=$(whiptail --backtitle "Proxmox VE Helper Scripts [Step $STEP/$MAX_STEP]" \
             --title "NETWORK BRIDGE" \
             --ok-button "Next" --cancel-button "Back" \
             --menu "\nSelect network bridge:" 16 58 6 \
             "${BRIDGE_MENU_OPTIONS[@]}" \
+            --default-item "$_bridge" \
             3>&1 1>&2 2>&3); then
-            local bridge_test="${result:-vmbr0}"
+            local bridge_test="$result"
             if validate_bridge "$bridge_test"; then
               _bridge="$bridge_test"
               ((STEP++))
             else
-              whiptail --msgbox "Bridge '$bridge_test' is not available or not active." 8 58
+              whiptail --msgbox "Bridge '$bridge_test' is not an existing bridge." 8 58
             fi
           else
             ((STEP--))
@@ -3041,9 +3046,32 @@ advanced_settings() {
         ;;
 
       # ═══════════════════════════════════════════════════════════════════════════
-      # STEP 28: Verbose Mode & Confirmation
-      # ═══════════════════════════════════════════════════════════════════════════
+      # STEP 28: Container Autostart
+      # -----------------------------------------------------------------------
       28)
+        local onboot_default_flag=""
+        [[ "$_onboot" == "0" ]] && onboot_default_flag="--defaultno"
+        if whiptail --backtitle "Proxmox VE Helper Scripts [Step $STEP/$MAX_STEP]" \
+          --title "CONTAINER AUTOSTART" \
+          --yes-button "Enable" --no-button "Disable" \
+          $onboot_default_flag \
+          --yesno "\nStart this container when the Proxmox host boots?\n\nThis does not change the immediate start needed for installation.\n\nPress ESC to go back." 14 62; then
+          _onboot="1"
+        else
+          if [ $? -eq 1 ]; then
+            _onboot="0"
+          else
+            ((STEP--))
+            continue
+          fi
+        fi
+        ((STEP++))
+        ;;
+
+      # -----------------------------------------------------------------------
+      # STEP 29: Verbose Mode & Confirmation
+      # ═══════════════════════════════════════════════════════════════════════════
+      29)
         local verbose_default_flag="--defaultno"
         [[ "$_verbose" == "yes" ]] && verbose_default_flag=""
 
@@ -3067,6 +3095,8 @@ advanced_settings() {
 
         local protect_desc="No"
         [[ "$_protect_ct" == "yes" || "$_protect_ct" == "1" ]] && protect_desc="Yes"
+        local onboot_desc="Disabled"
+        [[ "$_onboot" == "1" ]] && onboot_desc="Enabled"
 
         local tz_display="${_ct_timezone:-Host TZ}"
         local apt_display="${_apt_cacher:-no}"
@@ -3075,6 +3105,7 @@ advanced_settings() {
         local summary="Container Type: $ct_type_desc
 Container ID: $_ct_id
 Hostname: $_hostname
+Autostart: $onboot_desc
 
 Resources:
   Disk: ${_disk_size} GB
@@ -3133,6 +3164,7 @@ Advanced:
   ENABLE_MKNOD="$_enable_mknod"
   ALLOW_MOUNT_FS="$_mount_fs"
   PROTECT_CT="$_protect_ct"
+  ONBOOT="$_onboot"
   CT_TIMEZONE="$_ct_timezone"
   APT_CACHER="$_apt_cacher"
   APT_CACHER_IP="$_apt_cacher_ip"
@@ -3147,6 +3179,7 @@ Advanced:
   var_mknod="$_enable_mknod"
   var_mount_fs="$_mount_fs"
   var_protection="$_protect_ct"
+  var_onboot="$_onboot"
   var_timezone="$_ct_timezone"
   var_apt_cacher="$_apt_cacher"
   var_apt_cacher_ip="$_apt_cacher_ip"
@@ -3178,6 +3211,7 @@ Advanced:
   echo -e "${CONTAINERTYPE}${BOLD}${DGN}Container Type: ${BGN}$([ "$CT_TYPE" == "1" ] && echo "Unprivileged" || echo "Privileged")${CL}"
   echo -e "${CONTAINERID}${BOLD}${DGN}Container ID: ${BGN}$CT_ID${CL}"
   echo -e "${HOSTNAME}${BOLD}${DGN}Hostname: ${BGN}$HN${CL}"
+  echo -e "${INFO}${BOLD}${DGN}Autostart: ${BGN}$([ "$ONBOOT" == "1" ] && echo "Enabled" || echo "Disabled")${CL}"
   echo -e "${DISKSIZE}${BOLD}${DGN}Disk Size: ${BGN}${DISK_SIZE} GB${CL}"
   echo -e "${CPUCORE}${BOLD}${DGN}CPU Cores: ${BGN}$CORE_COUNT${CL}"
   echo -e "${RAMSIZE}${BOLD}${DGN}RAM Size: ${BGN}${RAM_SIZE} MiB${CL}"
@@ -3203,6 +3237,7 @@ Advanced:
   log_msg "Container Type: $([ "$CT_TYPE" == "1" ] && echo "Unprivileged" || echo "Privileged")"
   log_msg "Container ID: $CT_ID"
   log_msg "Hostname: $HN"
+  log_msg "Autostart: $([ "$ONBOOT" == "1" ] && echo "Enabled" || echo "Disabled")"
   log_msg "Disk Size: ${DISK_SIZE} GB"
   log_msg "CPU Cores: $CORE_COUNT"
   log_msg "RAM Size: ${RAM_SIZE} MiB"
@@ -3299,6 +3334,8 @@ echo_default() {
   echo -e "${DISKSIZE}${BOLD}${DGN}Disk Size: ${BGN}${DISK_SIZE} GB${CL}"
   echo -e "${CPUCORE}${BOLD}${DGN}CPU Cores: ${BGN}${CORE_COUNT}${CL}"
   echo -e "${RAMSIZE}${BOLD}${DGN}RAM Size: ${BGN}${RAM_SIZE} MiB${CL}"
+  echo -e "${INFO}${BOLD}${DGN}Autostart: ${BGN}$([ "$ONBOOT" == "1" ] && echo "Enabled" || echo "Disabled")${CL}"
+  echo -e "${BRIDGE}${BOLD}${DGN}Bridge: ${BGN}$BRG${CL}"
   if [[ -n "${var_gpu:-}" && "${var_gpu}" == "yes" ]]; then
     echo -e "${GPU}${BOLD}${DGN}GPU Passthrough: ${BGN}Enabled${CL}"
   fi
@@ -3318,6 +3355,8 @@ echo_default() {
   log_msg "Disk Size: ${DISK_SIZE} GB"
   log_msg "CPU Cores: ${CORE_COUNT}"
   log_msg "RAM Size: ${RAM_SIZE} MiB"
+  log_msg "Autostart: $([ "$ONBOOT" == "1" ] && echo "Enabled" || echo "Disabled")"
+  log_msg "Bridge: $BRG"
   [[ -n "${var_gpu:-}" && "${var_gpu}" == "yes" ]] && log_msg "GPU Passthrough: Enabled"
   [[ "$VERBOSE" == "yes" ]] && log_msg "Verbose Mode: Enabled"
   log_msg "Session ID: ${SESSION_ID}"
@@ -3897,7 +3936,18 @@ build_container() {
   execute_optional_hook pre_build_script
   #  if [ "$VERBOSE" == "yes" ]; then set -x; fi
 
-  NET_STRING="-net0 name=eth0,bridge=${BRG:-vmbr0}"
+  # Admit the resolved settings after the hook, before any create effects.
+  if ! validate_onboot "${ONBOOT-}"; then
+    msg_error "Invalid var_onboot/ONBOOT '${ONBOOT-}' (must be 0 or 1)"
+    exit 65
+  fi
+  if ! validate_bridge "${BRG-}"; then
+    msg_error "Selected network bridge '${BRG-}' does not exist or is not a Linux/OVS bridge"
+    exit 116
+  fi
+  msg_ok "Selected network bridge: $BRG"
+  log_msg "Effective bridge: $BRG; Autostart: $([ "$ONBOOT" == "1" ] && echo "Enabled" || echo "Disabled") ($ONBOOT)"
+  NET_STRING="-net0 name=eth0,bridge=$BRG"
 
   # MAC
   if [[ -n "$MAC" ]]; then
@@ -4041,7 +4091,7 @@ $PCT_OPTIONS_STRING"
   # Network configuration
   PCT_OPTIONS_STRING="$PCT_OPTIONS_STRING
   $NET_STRING
-  -onboot 1
+  -onboot $ONBOOT
   -cores $CORE_COUNT
   -memory $RAM_SIZE
   -unprivileged $CT_TYPE"
@@ -4912,7 +4962,7 @@ PROFILE
           echo -e "${YW}Rebuilding with preserved settings:${CL}"
           echo -e "  Container ID: ${old_ctid} → ${CTID}"
           echo -e "  RAM: ${RAM_SIZE} MiB | CPU: ${CORE_COUNT} cores | Disk: ${DISK_SIZE} GB"
-          echo -e "  Network: ${NET:-dhcp} | Bridge: ${BRG:-vmbr0}"
+          echo -e "  Network: ${NET:-dhcp} | Bridge: ${BRG}"
           echo -e "  Verbose: ${GN}enabled${CL}"
           echo ""
           msg_info "Restarting installation..."
@@ -5029,7 +5079,7 @@ PROFILE
             echo -e "  Container ID: ${old_ctid} → ${CTID}"
             echo -e "  RAM: ${old_ram} → ${GN}${RAM_SIZE}${CL} MiB (x2)"
             echo -e "  CPU: ${old_cpu} → ${GN}${CORE_COUNT}${CL} cores (x2)"
-            echo -e "  Disk: ${DISK_SIZE} GB | Network: ${NET:-dhcp} | Bridge: ${BRG:-vmbr0}"
+            echo -e "  Disk: ${DISK_SIZE} GB | Network: ${NET:-dhcp} | Bridge: ${BRG}"
             echo -e "  Verbose: ${GN}enabled${CL}"
             echo ""
             msg_info "Restarting installation..."

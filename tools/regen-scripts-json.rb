@@ -38,7 +38,7 @@ def load_mirrors(root)
   }
   mirror_file = File.join(root, '_data', 'mirrors.yml')
   custom = File.exist?(mirror_file) ? (YAML.load_file(mirror_file) || {}) : {}
-  defaults.merge(custom)
+  defaults.merge(custom).reject { |_, mirror| mirror['enabled'] == false }
 end
 
 def install_cmd(base_url, type, slug)

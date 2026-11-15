@@ -50,7 +50,10 @@ test('shared GitHub cache survives fresh per-request MCP servers', async () => {
   assert.equal(dynamicCalls(), 2, 'one tags and one branches fetch, shared across HTTP requests');
 });
 test('SDK client validates all six schemas on compact/detail/error/truncation paths', async () => {
+  const deployment = { authored: { status: 'not_authored' }, observed: { status: 'partial', counts: {} }, conflicts: [],
+    framework: { artifact_path: 'framework/lxc.json' }, sections: { effects: { artifact_path: 'deployment/lxc/fixture/effects.json', total: 0 } } };
   const { app } = await fixture(detail => {
+    Object.assign(detail, { deployment });
     detail.notes_markdown = '\u00e9\ud83d\ude80\\"\n'.repeat(6000);
     detail.description = 'A media server. '.repeat(30);
     detail.variables[0].help = detail.notes_markdown;
@@ -78,6 +81,7 @@ test('SDK client validates all six schemas on compact/detail/error/truncation pa
     await call('search_scripts', { query: 'absent' });
     await call('list_tags', {});
     const script = await call('get_script', identity);
+    assert.deepEqual(script.structuredContent!.deployment, deployment, 'additive deployment metadata survives the output schema');
     assert.ok(script.structuredContent!.truncated);
     const prose = await call('get_script', { ...identity, field: '/notes_markdown' });
     assert.ok(prose.structuredContent!.next_offset);
@@ -90,6 +94,9 @@ test('SDK client validates all six schemas on compact/detail/error/truncation pa
     for (const include_details of [false, true]) {
       await call('build_install_command', { ...identity, mirror: 'github', values: {}, include_details });
       await call('build_install_command', { ...identity, mirror: 'github', values: { unknown: 'NEVER_ECHO_THIS' }, include_details });
+      const unavailable = await call('build_install_command', { ...identity, mirror: 'codeberg', values: {}, include_details });
+      assert.equal(unavailable.isError, true);
+      assert.deepEqual(unavailable.structuredContent.error, { code: 'upstream_unavailable', message: 'Mirror base is not available.' });
     }
     await call('get_script_source', identity);
     await call('get_script_source', { ...identity, offset: 999999 });

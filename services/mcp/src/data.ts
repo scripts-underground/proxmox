@@ -1,7 +1,9 @@
 import type { ZodType } from 'zod';
 import { artifactSchemas, manifestSchema, type Detail, type Entry, type Manifest } from './artifact-schema';
+import { deploymentPath, deploymentSectionSchemas, frameworkPath, frameworkSchema, type DeploymentSection, type SectionDocument } from './deployment-artifact-schema';
 import { prepareSearch, type SearchIndex } from './search';
 export type { Compatibility, Descriptor, Detail, Domain, Entry, Evidence, Manifest } from './artifact-schema';
+export type { DeploymentSection, FrameworkDocument, JsonObject, SectionDocument } from './deployment-artifact-schema';
 export class ToolError extends Error {
   constructor(public code: string, message: string) { super(message); }
 }
@@ -91,6 +93,12 @@ export class Artifacts {
   }
   async tags(manifest: Manifest): Promise<Record<string, number>> {
     return this.json(manifest, 'tags.json', artifactSchemas.tags);
+  }
+  async framework(manifest: Manifest) {
+    return this.json(manifest, frameworkPath, frameworkSchema);
+  }
+  async deploymentSection(manifest: Manifest, slug: string, section: Exclude<DeploymentSection, 'framework'>) {
+    return this.json<SectionDocument>(manifest, deploymentPath(slug, section), deploymentSectionSchemas[section]);
   }
   async searchIndex(manifest: Manifest): Promise<SearchIndex<Entry>> {
     const path = `agent/v1/${manifest.revision}/index.json`;

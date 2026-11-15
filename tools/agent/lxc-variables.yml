@@ -1,5 +1,5 @@
 # Only inputs reaching container creation/setup through setup_script's default
-# arm (misc/build.func:3409-3417) belong in framework. Domains describe strings
+# arm (setup_script -> base_settings) belong in framework. Domains describe strings
 # supplied by a caller, not JSON booleans. Host inventories are never enums.
 # A missing annotation is permitted ONLY for a declared var_lxc_*: plain string,
 # label equal to the name and help null. All other unclassified overrides fail.
@@ -9,222 +9,228 @@ framework:
     help: Number of container CPU cores.
     default: {kind: literal, value: '1', operator: ':-'}
     domain: {kind: integer, min: 1, max: 128, unit: cores, bounds_scope: {min: framework config-file policy, max: framework config-file policy}, example: '4'}
-    evidence: ['misc/build.func:1342', 'misc/build.func:1577', 'misc/build.func:4045']
+    evidence: [{file: misc/build.func, match: 'local final_cpu="${var_cpu:-1}"'}, {file: misc/build.func, match: 'if ! [[ "$var_val" =~ ^[0-9]+$ ]] || ((var_val < 1 || var_val > 128)); then'}, {file: misc/build.func, match: '-cores $CORE_COUNT'}]
   - name: var_ram
     label: Memory (MiB)
     help: Container memory in MiB.
     default: {kind: literal, value: '1024', operator: ':-'}
     domain: {kind: integer, min: 256, max: '9223372036854775807', unit: MiB, bounds_scope: {min: framework config-file policy, max: signed 64-bit Bash resource comparison}, example: '4096'}
-    evidence: ['misc/build.func:1343', 'misc/build.func:1583', 'misc/build.func:4046']
+    evidence: [{file: misc/build.func, match: 'local final_ram="${var_ram:-1024}"'}, {file: misc/build.func, match: 'if ! [[ "$var_val" =~ ^[0-9]+$ ]] || ((var_val < 256)); then'}, {file: misc/build.func, match: '-memory $RAM_SIZE'}]
   - name: var_disk
     label: Disk (GiB)
     help: Root filesystem size in GiB; sufficient host storage must be available.
     default: {kind: literal, value: '4', operator: ':-'}
     domain: {kind: integer, min: 1, max: 8796093022207, unit: GiB, bounds_scope: {min: framework config-file policy, max: signed 64-bit Bash GiB-to-KiB conversion}, example: '32'}
-    evidence: ['misc/build.func:1341', 'misc/build.func:1589', 'misc/build.func:3987', 'misc/build.func:5391', 'misc/build.func:6071']
+    evidence: [{file: misc/build.func, match: 'local final_disk="${var_disk:-4}"'}, {file: misc/build.func, match: 'if ! [[ "$var_val" =~ ^[0-9]+$ ]] || ((var_val < 1)); then'}, {file: misc/build.func, match: 'export PCT_DISK_SIZE="$DISK_SIZE"'}, {file: misc/build.func, match: 'local required_kb=$((required_gb * 1024 * 1024))', occurrence: 2}, {file: misc/build.func, match: 'PCT_OPTIONS="$PCT_OPTIONS', occurrence: 2}]
   - name: var_os
     label: Operating system
     help: Template OS family; the app may support fewer families.
     default: {kind: literal, value: debian, operator: ':-'}
     domain: {kind: enum, values: [debian, ubuntu, devuan, alpine, fedora, rocky, rockylinux, alma, almalinux, centos, openeuler, opensuse, arch, archlinux, gentoo]}
     rules: [{kind: host_template, variables: [var_os, var_version], message: A matching OS/version template for the host architecture must be available in storage or via pveam.}]
-    evidence: ['misc/build.func:1460', 'misc/build.func:3985', 'misc/build.func:4352', 'misc/build.func:4564', 'misc/build.func:4592', 'misc/build.func:5857', 'misc/build.func:5544']
+    evidence: [{file: misc/build.func, match: 'if [ -z "$var_os" ]; then'}, {file: misc/build.func, match: 'export PCT_OSTYPE="$var_os"'}, {file: misc/build.func, match: 'elif [[ "$var_os" =~ ^(debian|ubuntu|devuan)$ ]]; then'}, {file: misc/build.func, match: 'fedora | rocky | rockylinux | alma | almalinux | centos | openeuler | opensuse | archlinux | arch)'}, {file: misc/build.func, match: 'case "$var_os" in', occurrence: 2}, {file: misc/build.func, match: 'TEMPLATE_SEARCH="${PCT_OSTYPE}-${PCT_OSVERSION:-}"', context: "  TEMPLATE_SEARCH=\"${PCT_OSTYPE}-${PCT_OSVERSION:-}\"\n  case \"$PCT_OSTYPE\" in"}]
   - name: var_version
     label: OS version
     help: OS template version (e.g. Arch base or Gentoo current). The catalog filters by host architecture when listed. No version fallback without a terminal.
     default: {kind: literal, value: '12', operator: ':-'}
     domain: {kind: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'}
     rules: [{kind: host_template, variables: [var_os, var_version], message: The OS/version pair must match a target-host template; no static list proves availability.}]
-    evidence: ['misc/build.func:1463', 'misc/build.func:3986', 'misc/build.func:5857', 'misc/build.func:5895', 'misc/build.func:5921', 'misc/build.func:5973']
+    evidence: [{file: misc/build.func, match: 'if [ -z "$var_version" ]; then'}, {file: misc/build.func, match: 'export PCT_OSVERSION="$var_version"', occurrence: 1}, {file: misc/build.func, match: 'TEMPLATE_SEARCH="${PCT_OSTYPE}-${PCT_OSVERSION:-}"', context: "  TEMPLATE_SEARCH=\"${PCT_OSTYPE}-${PCT_OSVERSION:-}\"\n  case \"$PCT_OSTYPE\" in"}, {file: misc/build.func, match: '_template_catalog_names() {'}, {file: misc/build.func, match: 'not found; no terminal to choose another version'}, {file: misc/build.func, match: 'not found; not switching version without a terminal'}]
   - name: var_unprivileged
     label: Unprivileged container
     help: '1 creates an unprivileged container; 0 creates a privileged container.'
     default: {kind: literal, value: '1', operator: ':-'}
     domain: {kind: enum, values: ['0', '1']}
-    evidence: ['misc/build.func:1337', 'misc/build.func:1595', 'misc/build.func:4047']
+    evidence: [{file: misc/build.func, match: 'CT_TYPE=${var_unprivileged:-"1"}'}, {file: misc/build.func, match: 'if [[ "$var_val" != "0" && "$var_val" != "1" ]]; then', context: "var_unprivileged)\n            if [[ \"$var_val\" != \"0\" && \"$var_val\" != \"1\" ]]; then"}, {file: misc/build.func, match: '-unprivileged $CT_TYPE"'}]
+  - name: var_onboot
+    label: Autostart
+    help: '1 starts the container when the Proxmox host boots; 0 leaves it stopped at host boot. Both values still start the container immediately for installation. Applies to new LXC creation only, not VM creation or updates.'
+    default: {kind: literal, value: '1', operator: ':-'}
+    domain: {kind: enum, values: ['0', '1']}
+    evidence: [{file: misc/build.func, match: 'ONBOOT=${var_onboot:-"1"}'}, {file: misc/build.func, match: 'if ! validate_onboot "$ONBOOT"; then'}, {file: misc/build.func, match: 'if ! validate_onboot "${ONBOOT-}"; then'}, {file: misc/build.func, match: '-onboot $ONBOOT'}]
   - name: var_hostname
     label: Hostname
     help: Lowercase DNS hostname or FQDN, up to 253 characters and 63 per label. Defaults to the normalized application name.
     default: {kind: host_derived, value: NSAPP, operator: ':-'}
     domain: {kind: string, max_length: 253, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'}
-    evidence: ['misc/build.func:823', 'misc/build.func:1397', 'misc/build.func:4015']
+    evidence: [{file: misc/build.func, match: 'validate_hostname() {'}, {file: misc/build.func, match: 'local requested_hostname="${var_hostname:-$NSAPP}"'}, {file: misc/build.func, match: 'PCT_OPTIONS_STRING="  -hostname $HN"'}]
   - name: var_ctid
     label: Container ID
     help: ID 100 or higher. Settings use the next free ID if the requested one is used by a VM, LXC or LVM.
     default: {kind: host_derived, value: NEXTID, operator: ':-'}
     domain: {kind: integer, min: 100, pattern: '^[0-9]+$'}
-    evidence: ['misc/build.func:776', 'misc/build.func:1386', 'misc/build.func:3981', 'misc/build.func:5764']
+    evidence: [{file: misc/build.func, match: 'validate_container_id() {'}, {file: misc/build.func, match: 'local requested_id="${var_ctid:-$NEXTID}"'}, {file: misc/build.func, match: 'export CTID="$CT_ID"'}, {file: misc/build.func, match: '[[ "$CTID" -ge 100 ]] || {'}]
   - name: var_brg
     label: Network bridge
-    help: Name of an existing network bridge on the target host.
+    help: Exact Linux or Open vSwitch bridge name on the target host. The resolved bridge is checked after the pre-build hook, before creation; no other bridge is substituted.
     default: {kind: literal, value: vmbr0, operator: ':-'}
     domain: {kind: string, pattern: '^[A-Za-z0-9_.:-]+$'}
-    evidence: ['misc/build.func:953', 'misc/build.func:1407', 'misc/build.func:3900']
+    evidence: [{file: misc/build.func, match: 'validate_bridge() {'}, {file: misc/build.func, match: 'BRG=${var_brg:-"vmbr0"}'}, {file: misc/build.func, match: 'if ! validate_bridge "${BRG-}"; then'}, {file: misc/build.func, match: 'NET_STRING="-net0 name=eth0,bridge=$BRG"'}]
   - name: var_net
     label: IPv4 configuration
     help: dhcp, an IPv4/CIDR address (prefix 1-32), or a same-prefix start/end range. Range scanning chooses a free address or falls back to DHCP.
     default: {kind: literal, value: dhcp, operator: ':-'}
     domain: {kind: string, format: ipv4_network, example: '192.168.1.50/24-192.168.1.60/24'}
-    evidence: ['misc/build.func:1009', 'misc/build.func:1408', 'misc/build.func:1411', 'misc/build.func:3911']
+    evidence: [{file: misc/build.func, match: 'validate_ip_address() {'}, {file: misc/build.func, match: 'NET=${var_net:-"dhcp"}'}, {file: misc/build.func, match: 'if is_ip_range "$NET"; then'}, {file: misc/build.func, match: 'NET_STRING+=",ip=${NET:-dhcp}"'}]
   - name: var_gateway
     label: IPv4 gateway
     help: IPv4 gateway without CIDR; empty omits the gateway option.
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: string, format: ipv4, allow_empty: true}
-    evidence: ['misc/build.func:1046', 'misc/build.func:1422', 'misc/build.func:3914']
+    evidence: [{file: misc/build.func, match: 'validate_gateway_ip() {'}, {file: misc/build.func, match: 'GATE=${var_gateway:-""}'}, {file: misc/build.func, match: 'if [[ -n "$GATE" ]]; then'}]
   - name: var_ipv6_method
     label: IPv6 method
     help: auto uses SLAAC, dhcp uses DHCPv6, none omits IPv6 configuration. Static IPv6 requires advanced-mode address fields, which default mode does not populate.
     default: {kind: literal, value: none, operator: ':-'}
     domain: {kind: enum, values: [auto, dhcp, none]}
-    evidence: ['misc/build.func:1421', 'misc/build.func:3938', 'misc/build.func:3942']
+    evidence: [{file: misc/build.func, match: 'IPV6_METHOD=${var_ipv6_method:-"none"}'}, {file: misc/build.func, match: 'case "$IPV6_METHOD" in'}, {file: misc/build.func, match: 'NET_STRING="$NET_STRING,ip6=$IPV6_ADDR"'}]
   - name: var_mtu
     label: MTU
     help: Network MTU; empty leaves the Proxmox default.
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: integer, min: 576, max: 65535, allow_empty: true}
-    evidence: ['misc/build.func:886', 'misc/build.func:1438', 'misc/build.func:3930']
+    evidence: [{file: misc/build.func, match: 'validate_mtu() {'}, {file: misc/build.func, match: 'MTU=${var_mtu:-""}'}, {file: misc/build.func, match: 'if [[ -n "$MTU" ]]; then'}]
   - name: var_vlan
     label: VLAN tag
     help: VLAN tag; empty leaves the network untagged.
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: integer, min: 1, max: 4094, allow_empty: true}
-    evidence: ['misc/build.func:870', 'misc/build.func:1442', 'misc/build.func:3922']
+    evidence: [{file: misc/build.func, match: 'validate_vlan_tag() {'}, {file: misc/build.func, match: 'VLAN=${var_vlan:-""}'}, {file: misc/build.func, match: 'if [[ -n "$VLAN" ]]; then'}]
   - name: var_mac
     label: MAC address
     help: Six colon-separated hexadecimal octets; empty lets Proxmox generate a MAC.
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: string, pattern: '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$', allow_empty: true}
-    evidence: ['misc/build.func:854', 'misc/build.func:1441', 'misc/build.func:3903']
+    evidence: [{file: misc/build.func, match: 'validate_mac_address() {'}, {file: misc/build.func, match: 'MAC=${var_mac:-""}'}, {file: misc/build.func, match: 'if [[ -n "$MAC" ]]; then'}]
   - name: var_ns
     label: Nameserver option
     help: 'Full pct option, not a bare IP: -nameserver=ADDRESS or -nameserver ADDRESS. Default mode passes this string verbatim.'
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: string, pattern: '^-nameserver[= ][0-9A-Fa-f:.]+$', allow_empty: true, example: '-nameserver=1.1.1.1'}
-    evidence: ['misc/build.func:1440', 'misc/build.func:4036', 'misc/build.func:4038']
+    evidence: [{file: misc/build.func, match: 'NS=${var_ns:-""}'}, {file: misc/build.func, match: 'if [ -n "$NS" ]; then'}, {file: misc/build.func, match: '$NS"', context: "    PCT_OPTIONS_STRING=\"$PCT_OPTIONS_STRING\n  $NS\"\n  fi"}]
   - name: var_storage
     label: Search domain option
     help: 'Legacy name: full -searchdomain=DOMAIN or -searchdomain DOMAIN pct option. This is not a storage ID; use var_container_storage for that.'
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: string, pattern: '^-searchdomain[= ][A-Za-z0-9.-]+$', allow_empty: true, example: '-searchdomain=home.arpa'}
-    evidence: ['misc/build.func:1439', 'misc/build.func:1962', 'misc/build.func:4030', 'misc/build.func:4032']
+    evidence: [{file: misc/build.func, match: 'SD=${var_storage:-""}'}, {file: misc/build.func, match: '-searchdomain=*) _searchdomain=$(echo "$SD" | sed ''s/^-searchdomain=//'') ;;'}, {file: misc/build.func, match: 'if [ -n "$SD" ]; then'}, {file: misc/build.func, match: '$SD"', context: "    PCT_OPTIONS_STRING=\"$PCT_OPTIONS_STRING\n  $SD\"\n  fi"}]
   - name: var_container_storage
     label: Container storage
     help: Target-host storage ID supporting rootdir with enough free space. Empty invokes host storage selection.
     default: {kind: host_derived, value: host storage selection, operator: ':-'}
     domain: {kind: string, pattern: '^[A-Za-z][A-Za-z0-9_-]*$', allow_empty: true}
-    evidence: ['misc/build.func:4072', 'misc/build.func:4078', 'misc/build.func:5832']
+    evidence: [{file: misc/build.func, match: 'export CONTAINER_STORAGE="${var_container_storage:-}"'}, {file: misc/build.func, match: 'if ! validate_storage_space "$CONTAINER_STORAGE" "$DISK_SIZE" "no"; then'}, {file: misc/build.func, match: 'pvesm status -content rootdir 2> /dev/null | awk ''NR>1{print $1}'' | grep -qx "$CONTAINER_STORAGE" || exit 213'}]
   - name: var_template_storage
     label: Template storage
     help: Target-host storage ID supporting vztmpl. Empty invokes host storage selection.
     default: {kind: host_derived, value: host storage selection, operator: ':-'}
     domain: {kind: string, pattern: '^[A-Za-z][A-Za-z0-9_-]*$', allow_empty: true}
-    evidence: ['misc/build.func:4071', 'misc/build.func:5839', 'misc/build.func:6081']
+    evidence: [{file: misc/build.func, match: 'export TEMPLATE_STORAGE="${var_template_storage:-}"'}, {file: misc/build.func, match: 'if ! pvesm status -content vztmpl 2> /dev/null | awk ''NR>1{print $1}'' | grep -qx "$TEMPLATE_STORAGE"; then'}, {file: misc/build.func, match: 'if ! pct create "$CTID" "${TEMPLATE_STORAGE}:vztmpl/${TEMPLATE}" $PCT_OPTIONS > "$LOGFILE" 2>&1; then'}]
   - name: var_nesting
     label: Nesting
     help: '1 enables the nesting feature; 0 omits it.'
     default: {kind: literal, value: '1', operator: ':-'}
     domain: {kind: enum, values: ['0', '1']}
-    evidence: ['misc/build.func:1452', 'misc/build.func:1601', 'misc/build.func:3952']
+    evidence: [{file: misc/build.func, match: 'ENABLE_NESTING=${var_nesting:-"1"}'}, {file: misc/build.func, match: 'if [[ "$var_val" != "0" && "$var_val" != "1" ]]; then', context: "var_nesting)\n            if [[ \"$var_val\" != \"0\" && \"$var_val\" != \"1\" ]]; then"}, {file: misc/build.func, match: 'if [ "${ENABLE_NESTING:-1}" == "1" ]; then'}]
   - name: var_fuse
     label: FUSE
     help: Enable the FUSE feature and container setup with yes.
     default: {kind: literal, value: 'no', operator: ':-'}
     domain: {kind: enum, values: ['yes', 'no']}
-    evidence: ['misc/build.func:1447', 'misc/build.func:1623', 'misc/build.func:3962', 'misc/build.func:3983']
+    evidence: [{file: misc/build.func, match: 'ENABLE_FUSE=${var_fuse:-"${1:-no}"}'}, {file: misc/build.func, match: 'var_fuse | var_tun | var_gpu | var_ssh | var_verbose | var_protection)'}, {file: misc/build.func, match: 'if [ "$ENABLE_FUSE" == "yes" ]; then'}, {file: misc/build.func, match: 'export ENABLE_FUSE="$ENABLE_FUSE"'}]
   - name: var_tun
     label: TUN device
     help: Enable TUN passthrough with yes.
     default: {kind: literal, value: 'no', operator: ':-'}
     domain: {kind: enum, values: ['yes', 'no']}
-    evidence: ['misc/build.func:1448', 'misc/build.func:1623', 'misc/build.func:3984', 'misc/build.func:4249']
+    evidence: [{file: misc/build.func, match: 'ENABLE_TUN=${var_tun:-"${1:-no}"}'}, {file: misc/build.func, match: 'var_fuse | var_tun | var_gpu | var_ssh | var_verbose | var_protection)'}, {file: misc/build.func, match: 'export ENABLE_TUN="$ENABLE_TUN"'}, {file: misc/build.func, match: 'if [ "$ENABLE_TUN" == "yes" ]; then'}]
   - name: var_gpu
     label: GPU passthrough
     help: Enable host GPU device passthrough with yes; requires suitable hardware and drivers on the target host.
     default: {kind: literal, value: 'no', operator: ':-'}
     domain: {kind: enum, values: ['yes', 'no']}
-    evidence: ['misc/build.func:1451', 'misc/build.func:1623', 'misc/build.func:3989', 'misc/build.func:4107']
+    evidence: [{file: misc/build.func, match: 'ENABLE_GPU=${var_gpu:-"no"}'}, {file: misc/build.func, match: 'var_fuse | var_tun | var_gpu | var_ssh | var_verbose | var_protection)'}, {file: misc/build.func, match: 'export ENABLE_GPU="$ENABLE_GPU"'}, {file: misc/build.func, match: '[[ "${ENABLE_GPU:-${var_gpu:-no}}" == yes ]]'}]
   - name: var_ssh
     label: Root SSH
-    help: Yes requests SSH install if needed and root login setup. No does not disable SSH or close port 22.
+    help: With yes, request SSH server installation if needed and attempt root-login configuration. With no, skip this root setup. This does not disable SSH or close port 22. Key provisioning and opt-in app-account SSH setup are separate.
     default: {kind: literal, value: 'no', operator: ':-'}
     domain: {kind: enum, values: ['yes', 'no']}
-    evidence: ['misc/build.func:1443', 'misc/build.func:1623', 'misc/build.func:3979', 'misc/install.func:1417', 'misc/install.func:1447']
+    evidence: [{file: misc/build.func, match: 'SSH=${var_ssh:-"no"}'}, {file: misc/build.func, match: 'var_fuse | var_tun | var_gpu | var_ssh | var_verbose | var_protection)'}, {file: misc/build.func, match: 'export SSH_ROOT="${SSH}"'}, {file: misc/install.func, match: 'if [[ "${SSH_ROOT:-}" == "yes" ]]; then'}, {file: misc/build.func, match: '_apply_lxc_ssh_access || return $?'}]
   - name: var_ssh_authorized_key
     label: SSH public key
-    help: Root public key; guest setup can write it independently of var_ssh. Does not start SSH or guarantee login. Never use a private key.
+    help: Public authorized_keys entry that may be written independently of var_ssh; never supply a private key. Providing a key does not install or start an SSH server or prove that authentication succeeds.
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: string, pattern: '^(ssh-|ecdsa-|sk-)[^\r\n]+$', allow_empty: true}
-    evidence: ['misc/build.func:735', 'misc/build.func:742', 'misc/build.func:1444', 'misc/build.func:3980', 'misc/install.func:1602']
+    evidence: [{file: misc/build.func, match: 'if [[ -z "$SSH_KEYS_FILE" || ! -s "$SSH_KEYS_FILE" ]] && [[ -n "${SSH_AUTHORIZED_KEY:-}" ]]; then'}, {file: misc/build.func, match: 'SSH_AUTHORIZED_KEY=${var_ssh_authorized_key:-""}'}, {file: misc/build.func, match: 'export SSH_AUTHORIZED_KEY'}, {file: misc/install.func, match: 'echo "${SSH_AUTHORIZED_KEY}" > /root/.ssh/authorized_keys'}]
   - name: var_tags
     label: Tags
     help: Semicolon-separated alphanumeric tags with hyphens and underscores. The framework prepends community-script.
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: string, pattern: '^[A-Za-z0-9_;-]+$', allow_empty: true}
-    evidence: ['misc/build.func:1097', 'misc/build.func:1446', 'misc/build.func:4020']
+    evidence: [{file: misc/build.func, match: 'validate_tags() {'}, {file: misc/build.func, match: 'TAGS="community-script,${var_tags:-}"'}, {file: misc/build.func, match: '-tags $TAGS"'}]
   - name: var_timezone
     label: Timezone
     help: host or a target-host zoneinfo name. Etc/* is mapped to host by the framework.
     default: {kind: host_derived, value: timezone, operator: ':-'}
     domain: {kind: string, pattern: '^[A-Za-z0-9_+.-]+(/[A-Za-z0-9_+.-]+)*$'}
     rules: [{kind: host_zoneinfo, message: A non-host timezone must exist in the target host zoneinfo directory.}]
-    evidence: ['misc/build.func:1077', 'misc/build.func:1456', 'misc/build.func:3348', 'misc/build.func:4056']
+    evidence: [{file: misc/build.func, match: 'validate_timezone() {'}, {file: misc/build.func, match: 'CT_TIMEZONE=${var_timezone:-"$timezone"}'}, {file: misc/build.func, match: '# Get timezone using timedatectl (Debian 13+ compatible)'}, {file: misc/build.func, match: 'if [ -n "${CT_TIMEZONE:-}" ]; then'}]
   - name: var_protection
     label: Deletion protection
     help: yes or 1 enables Proxmox deletion protection; no or 0 omits the protection option.
     default: {kind: literal, value: 'no', operator: ':-'}
     domain: {kind: enum, values: ['yes', 'no', '0', '1']}
-    evidence: ['misc/build.func:1455', 'misc/build.func:4050']
+    evidence: [{file: misc/build.func, match: 'PROTECT_CT=${var_protection:-"no"}'}, {file: misc/build.func, match: 'if [ "${PROTECT_CT:-}" == "1" ] || [ "${PROTECT_CT:-}" == "yes" ]; then'}]
   - name: var_verbose
     label: Verbose output
     help: Enable verbose installation output with yes.
     default: {kind: literal, value: 'no', operator: ':-'}
     domain: {kind: enum, values: ['yes', 'no']}
-    evidence: ['misc/build.func:1367', 'misc/build.func:1623', 'misc/build.func:3978']
+    evidence: [{file: misc/build.func, match: 'VERBOSE=${var_verbose:-"${1:-no}"}'}, {file: misc/build.func, match: 'var_fuse | var_tun | var_gpu | var_ssh | var_verbose | var_protection)'}, {file: misc/build.func, match: 'export VERBOSE="$VERBOSE"'}]
   - name: var_pw
     label: Root password
     help: Sensitive. Command builders must reject this variable; set it locally on the Proxmox host using a placeholder rather than sharing a real password with an agent.
     sensitive: true
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: string}
-    evidence: ['misc/build.func:1369', 'misc/build.func:1381', 'misc/build.func:4064']
+    evidence: [{file: misc/build.func, match: 'if [[ -n "${var_pw:-}" ]]; then'}, {file: misc/build.func, match: 'PW="--password $_pw_raw"'}, {file: misc/build.func, match: 'if [ -n "$PW" ]; then'}]
   - name: var_apt_cacher
     label: APT cache
     help: yes enables the cache at var_apt_cacher_ip on port 3142; a failed reachability check disables it.
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: enum, values: ['yes', 'no'], allow_empty: true}
-    evidence: ['misc/build.func:1423', 'misc/build.func:1427', 'misc/build.func:3972', 'misc/build.func:4617']
+    evidence: [{file: misc/build.func, match: 'APT_CACHER=${var_apt_cacher:-""}'}, {file: misc/build.func, match: 'if [[ -n "$APT_CACHER_IP" && "$APT_CACHER" == "yes" ]]; then'}, {file: misc/build.func, match: 'export CACHER="$APT_CACHER"', context: "  export SESSION_ID=\"$SESSION_ID\"\n  export CACHER=\"$APT_CACHER\"\n  export CACHER_IP=\"$APT_CACHER_IP\""}, {file: misc/build.func, match: 'export CACHER="$APT_CACHER" CACHER_IP="$APT_CACHER_IP"'}]
   - name: var_apt_cacher_ip
     label: APT cache address
     help: Cache host IPv4 address or DNS name; used only when var_apt_cacher is yes.
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: string, pattern: '^[A-Za-z0-9.-]+$', allow_empty: true}
-    evidence: ['misc/build.func:1424', 'misc/build.func:1428', 'misc/build.func:3973', 'misc/build.func:4617']
+    evidence: [{file: misc/build.func, match: 'APT_CACHER_IP=${var_apt_cacher_ip:-""}'}, {file: misc/build.func, match: 'if ! curl -s --connect-timeout 2 "http://${APT_CACHER_IP}:3142" > /dev/null 2>&1; then'}, {file: misc/build.func, match: 'export CACHER_IP="$APT_CACHER_IP"'}, {file: misc/build.func, match: 'export CACHER="$APT_CACHER" CACHER_IP="$APT_CACHER_IP"'}]
 
 conventions:
   - name: var_lxc_git_repo
     label: GitHub repository
     help: GitHub owner/repository used by this script.
     domain: {kind: git_repo, pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'}
-    evidence: ['misc/github.func:28', 'misc/github.func:37']
+    evidence: [{file: misc/github.func, match: 'local repo="$2"'}, {file: misc/github.func, match: '_git_deploy_checkout "https://github.com/$repo.git" "$branch" "$tag" "$commit" "$target" || return $?'}]
   - name: var_lxc_git_branch
     label: Git branch
     help: Selected if no tag or commit is set; also used for the initial clone in commit mode.
     domain: {kind: git_ref, allow_empty: true}
     rules: [{kind: git_precedence, variables: [var_lxc_pinned_commit, var_lxc_git_tag, var_lxc_git_branch], message: 'Nonempty commit takes precedence over tag, then branch.'}]
-    evidence: ['misc/github.func:29', 'misc/github.func:48', 'misc/github.func:49']
+    evidence: [{file: misc/github.func, match: 'local branch="${3:-main}"'}, {file: misc/github.func, match: 'local -a args=(--depth 1 --branch "${tag:-$branch}")'}, {file: misc/github.func, match: '[[ -z "$commit" ]] || args=(--branch "$branch")'}]
   - name: var_lxc_git_tag
     label: Git tag
     help: Tag used when no commit is selected.
     domain: {kind: git_ref, allow_empty: true}
     rules: [{kind: git_precedence, variables: [var_lxc_pinned_commit, var_lxc_git_tag, var_lxc_git_branch], message: 'Nonempty commit takes precedence over tag, then branch.'}]
-    evidence: ['misc/github.func:30', 'misc/github.func:39', 'misc/github.func:40', 'misc/github.func:48']
+    evidence: [{file: misc/github.func, match: 'local tag="${4:-}"'}, {file: misc/github.func, match: 'local -a args=(--depth 1 --branch "${tag:-$branch}")'}, {file: misc/github.func, match: '[[ -z "$commit" ]] || args=(--branch "$branch")'}]
   - name: var_lxc_pinned_commit
     label: Pinned commit
     help: Git commit hash; a nonempty commit overrides tag and branch.
     domain: {kind: commit, pattern: '^[A-Fa-f0-9]{7,40}$', allow_empty: true}
     rules: [{kind: git_precedence, variables: [var_lxc_pinned_commit, var_lxc_git_tag, var_lxc_git_branch], message: 'Nonempty commit takes precedence over tag, then branch.'}]
-    evidence: ['misc/github.func:31', 'misc/github.func:49', 'misc/github.func:53']
+    evidence: [{file: misc/github.func, match: 'local commit="${5:-}"'}, {file: misc/github.func, match: '[[ -z "$commit" ]] || args=(--branch "$branch")'}, {file: misc/github.func, match: '$STD git -C "$stage/repo" checkout "$commit" || rc=$?'}]
 
 scripts:
   kasm:
@@ -232,120 +238,120 @@ scripts:
       label: Fallback Kasm version
       help: Used only when the online latest-version lookup fails.
       domain: {kind: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'}
-      evidence: ['scripts/lxc/kasm.sh:37', 'scripts/lxc/kasm.sh:40']
+      evidence: [{file: scripts/lxc/kasm.sh, match: 'msg_warn "Unable to fetch latest Kasm release online, falling back to v${var_kasm_version}"', occurrence: 1}, {file: scripts/lxc/kasm.sh, match: 'KASM_VERSION="${KASM_VERSION:-$var_kasm_version}"', occurrence: 1}]
   mediamanager:
     - name: var_admin_email
       label: Administrator email
       help: Replaces the initial administrator email in the application environment file.
       domain: {kind: string, pattern: '^[A-Za-z0-9_.+%-]+@[A-Za-z0-9.-]+$'}
-      evidence: ['scripts/lxc/mediamanager.sh:61']
+      evidence: [{file: scripts/lxc/mediamanager.sh, match: '-e "s/admin@example.com/$var_admin_email/" \'}]
   llama-cpp:
     - name: var_lxc_backend
       label: Inference backend
       help: auto detects the GPU vendor; cuda and sycl require amd64, while cpu and vulkan also support arm64.
       domain: {kind: enum, values: [auto, cpu, vulkan, cuda, sycl]}
-      evidence: ['scripts/lxc/llama-cpp.sh:46', 'scripts/lxc/llama-cpp.sh:53']
+      evidence: [{file: scripts/lxc/llama-cpp.sh, match: 'if [[ "$backend" == auto ]]; then'}, {file: scripts/lxc/llama-cpp.sh, match: 'case "$backend-$arch" in', context: "  fi\n  case \"$backend-$arch\" in\n    cpu-x64 | cpu-arm64) asset=\"bin-ubuntu-$arch\" ;;"}]
     - name: var_lxc_models_max
       label: Maximum loaded models
       help: Maximum models loaded by the native model router.
       domain: {kind: integer, min: 1, pattern: '^[1-9][0-9]*$'}
-      evidence: ['scripts/lxc/llama-cpp.sh:74', 'scripts/lxc/llama-cpp.sh:111']
+      evidence: [{file: scripts/lxc/llama-cpp.sh, match: '[[ "$var_lxc_models_max" =~ ^[1-9][0-9]*$ && "$var_lxc_port" =~ ^[0-9]+$ ]] || exit 65'}, {file: scripts/lxc/llama-cpp.sh, match: 'LLAMA_ARG_MODELS_MAX=$var_lxc_models_max'}]
     - name: var_lxc_port
       label: HTTP port
       help: Port used by the native model router.
       domain: {kind: integer, min: 1, max: 65535}
-      evidence: ['scripts/lxc/llama-cpp.sh:74', 'scripts/lxc/llama-cpp.sh:107']
+      evidence: [{file: scripts/lxc/llama-cpp.sh, match: '[[ "$var_lxc_models_max" =~ ^[1-9][0-9]*$ && "$var_lxc_port" =~ ^[0-9]+$ ]] || exit 65'}, {file: scripts/lxc/llama-cpp.sh, match: 'LLAMA_ARG_PORT=$var_lxc_port'}]
     - name: var_lxc_release
       label: Release
       help: latest resolves the latest stable release; otherwise uses the specified release tag.
       domain: {kind: git_ref}
-      evidence: ['scripts/lxc/llama-cpp.sh:78', 'scripts/lxc/llama-cpp.sh:82']
+      evidence: [{file: scripts/lxc/llama-cpp.sh, match: 'release="$var_lxc_release"'}, {file: scripts/lxc/llama-cpp.sh, match: 'HOME="$stage" USE_ORIGINAL_FILENAME=true FORCE_DEPLOY=1 fetch_and_deploy_gh_release "llama-cpp-designation" "ggml-org/llama.cpp" "singlefile" "$var_appversion" "$stage/designation" "nightly-tag.txt"', occurrence: 1}]
   ollama:
     - name: var_lxc_port
       label: HTTP port
       help: Port used in the Ollama service and CLI host setting.
       domain: {kind: integer, min: 1, max: 65535}
-      evidence: ['scripts/lxc/ollama.sh:74', 'scripts/lxc/ollama.sh:80']
+      evidence: [{file: scripts/lxc/ollama.sh, match: '[[ "$var_lxc_port" =~ ^[0-9]+$ ]] || {'}, {file: scripts/lxc/ollama.sh, match: 'OLLAMA_HOST=0.0.0.0:$var_lxc_port'}]
     - name: var_lxc_release
       label: Release
       help: Release passed to the GitHub release installer; latest selects the current release.
       domain: {kind: git_ref}
-      evidence: ['scripts/lxc/ollama.sh:46']
+      evidence: [{file: scripts/lxc/ollama.sh, match: 'var_appversion="$var_lxc_release"'}]
   immich:
     - name: var_lxc_release
       label: Release
       help: Release tag used for the Immich source and matching machine-learning dependencies.
       domain: {kind: git_ref}
-      evidence: ['scripts/lxc/immich.sh:25', 'scripts/lxc/immich.sh:50', 'scripts/lxc/immich.sh:196']
+      evidence: [{file: scripts/lxc/immich.sh, match: 'local RELEASE="${var_appversion:-$var_lxc_release}" retry_rc', context: "function install_script() {\n  local RELEASE=\"${var_appversion:-$var_lxc_release}\" retry_rc\n  ARCH_RAW=$(uname -m)"}, {file: scripts/lxc/immich.sh, match: 'curl_with_retry "https://raw.githubusercontent.com/${var_lxc_git_repo}/${RELEASE}/machine-learning/Dockerfile" "Dockerfile"', occurrence: 1}, {file: scripts/lxc/immich.sh, match: 'fetch_and_deploy_gh_release "Immich" "$var_lxc_git_repo" tarball "$RELEASE" "$SRC_DIR"'}]
   strata:
     - name: var_lxc_pinned_commit
       label: Strata commit
       help: Full lowercase Strata source commit, verified after checkout.
       domain: {kind: commit, pattern: '^[a-f0-9]{40}$'}
-      evidence: ['scripts/lxc/strata.sh:28', 'scripts/lxc/strata.sh:59']
+      evidence: [{file: scripts/lxc/strata.sh, match: '[[ "$var_lxc_pinned_commit" =~ ^[a-f0-9]{40}$ && "$var_lxc_ggml_commit" =~ ^[a-f0-9]{40}$ &&', occurrence: 1}, {file: scripts/lxc/strata.sh, match: '[[ "$(git -C "$stage/source" rev-parse HEAD)" == "$var_lxc_pinned_commit" &&', occurrence: 1}]
     - name: var_lxc_ggml_commit
       label: GGML commit
       help: Full lowercase llama.cpp engine commit, verified after checkout.
       domain: {kind: commit, pattern: '^[a-f0-9]{40}$'}
-      evidence: ['scripts/lxc/strata.sh:28', 'scripts/lxc/strata.sh:58']
+      evidence: [{file: scripts/lxc/strata.sh, match: '[[ "$var_lxc_pinned_commit" =~ ^[a-f0-9]{40}$ && "$var_lxc_ggml_commit" =~ ^[a-f0-9]{40}$ &&', occurrence: 1}, {file: scripts/lxc/strata.sh, match: 'GIT_LFS_SKIP_SMUDGE=1 HOME="$stage/home" clone_and_deploy_gh_commit strata-ggml ggml-org/llama.cpp master '''' "$var_lxc_ggml_commit" "$stage/ggml"', occurrence: 1}]
     - name: var_lxc_cuda_arch
       label: CUDA architecture
       help: Numeric CMake CUDA architecture code.
       domain: {kind: integer, min: 0}
-      evidence: ['scripts/lxc/strata.sh:29', 'scripts/lxc/strata.sh:66']
+      evidence: [{file: scripts/lxc/strata.sh, match: '"$var_lxc_cuda_arch" =~ ^[0-9]+$ && "$var_lxc_build_jobs" =~ ^[1-9][0-9]*$ &&'}, {file: scripts/lxc/strata.sh, match: '-DCMAKE_MAKE_PROGRAM="$runtime/bin/ninja" -DCMAKE_CUDA_ARCHITECTURES="$var_lxc_cuda_arch" -DSTRATA_PORTABLE=ON \', occurrence: 1}]
     - name: var_lxc_build_jobs
       label: Build jobs
       help: Positive number of parallel CMake build jobs.
       domain: {kind: integer, min: 1, pattern: '^[1-9][0-9]*$'}
-      evidence: ['scripts/lxc/strata.sh:29', 'scripts/lxc/strata.sh:68']
+      evidence: [{file: scripts/lxc/strata.sh, match: '"$var_lxc_cuda_arch" =~ ^[0-9]+$ && "$var_lxc_build_jobs" =~ ^[1-9][0-9]*$ &&'}, {file: scripts/lxc/strata.sh, match: '$STD "$runtime/bin/cmake" --build "$stage/build" --target strata -j "$var_lxc_build_jobs"', occurrence: 1}]
     - name: var_lxc_port
       label: HTTP port
       help: Port written to the Strata server configuration.
       domain: {kind: integer, min: 1, max: 65535}
-      evidence: ['scripts/lxc/strata.sh:30', 'scripts/lxc/strata.sh:171']
+      evidence: [{file: scripts/lxc/strata.sh, match: '"$var_lxc_port" =~ ^[0-9]+$ && "$var_lxc_memory_max_mib" =~ ^[1-9][0-9]*$ ]] || exit 65'}, {file: scripts/lxc/strata.sh, match: '"port": $var_lxc_port,'}]
     - name: var_lxc_memory_max_mib
       label: Service memory limit (MiB)
       help: Positive systemd MemoryMax value; the default is a shell arithmetic expression based on var_ram, never evaluated by the generator.
       domain: {kind: integer, min: 1, pattern: '^[1-9][0-9]*$'}
-      evidence: ['scripts/lxc/strata.sh:30', 'scripts/lxc/strata.sh:201']
+      evidence: [{file: scripts/lxc/strata.sh, match: '"$var_lxc_port" =~ ^[0-9]+$ && "$var_lxc_memory_max_mib" =~ ^[1-9][0-9]*$ ]] || exit 65'}, {file: scripts/lxc/strata.sh, match: 'MemoryMax=${var_lxc_memory_max_mib}M'}]
   readarr:
     - name: var_lxc_tmpdir
       label: Container temporary directory
       help: Absolute normalized non-root receiver path, with no symlink components. The framework prepares it before guest package commands and also uses it for the install bundle.
       domain: {kind: string, format: absolute_path}
-      evidence: ['misc/build.func:3896', 'misc/build.func:4344', 'misc/build.func:4624', 'misc/bundle.func:20', 'misc/bundle.func:56']
+      evidence: [{file: misc/build.func, match: '_prepare_receiving_context || _rc_status=$?'}, {file: misc/build.func, match: 'local install_tmpdir="${var_lxc_tmpdir:-/tmp}"'}, {file: misc/bundle.func, match: '_validate_lxc_tmpdir() ('}, {file: misc/bundle.func, match: 'if [ -L "$path" ]; then'}]
   globnotes:
     - name: var_lxc_globnotes_index_path
       label: Index state directory
       help: Index directory inside the container, separate from cache and code. The installer normalizes paths and verifies account access.
       domain: {kind: string, format: absolute_path, allow_empty: true}
-      evidence: ['scripts/lxc/globnotes.sh:35', 'scripts/lxc/globnotes.sh:179']
+      evidence: [{file: scripts/lxc/globnotes.sh, match: 'gn_roots() {', context: "  }\n  gn_roots() {\n    local notes=$1 state=$2 cache=$3 fixed"}, {file: scripts/lxc/globnotes.sh, match: 'state=$(gn_path "${var_lxc_globnotes_index_path:-$notes/.globnotes}") || return $?'}]
     - name: var_lxc_globnotes_initial_release
       label: Initial release
       help: Initial release tag or latest; the installer verifies its release manifest.
       domain: {kind: git_ref}
-      evidence: ['scripts/lxc/globnotes.sh:197']
+      evidence: [{file: scripts/lxc/globnotes.sh, match: 'gn_download "${var_appversion:-$var_lxc_globnotes_initial_release}" || status=$?'}]
   kosmozoo:
     - name: var_lxc_kosmozoo_state
       label: State directory
       help: Absolute canonical non-root state directory. Must not overlap cache, plugins, temporary storage or code, or use protected system paths; receiver checks ownership and access.
       domain: {kind: string, format: absolute_path}
-      evidence: ['scripts/lxc/kosmozoo.sh:96', 'scripts/lxc/kosmozoo.sh:105', 'scripts/lxc/kosmozoo.sh:119']
+      evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_path() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'local -a paths=("$var_lxc_kosmozoo_state" "$var_lxc_kosmozoo_cache" /data/plugins /data/tmp)'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$path/" != "$other/"* && "$other/" != "$path/"* ]] || {', occurrence: 1}]
     - name: var_lxc_kosmozoo_cache
       label: Cache directory
       help: Absolute canonical non-root cache directory, separate from all other persistent roles. Receiver checks protected paths, ownership and access.
       domain: {kind: string, format: absolute_path}
-      evidence: ['scripts/lxc/kosmozoo.sh:96', 'scripts/lxc/kosmozoo.sh:105', 'scripts/lxc/kosmozoo.sh:119']
+      evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_path() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'local -a paths=("$var_lxc_kosmozoo_state" "$var_lxc_kosmozoo_cache" /data/plugins /data/tmp)'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$path/" != "$other/"* && "$other/" != "$path/"* ]] || {', occurrence: 1}]
     - name: var_lxc_kosmozoo_hosts
       label: Initial sources
       help: Comma-separated unique name=host[:port] or name=folder:/absolute/path entries; ports 1-65535, no controls or empty entries. Folder sources must already be accessible inside the container.
       domain: {kind: string, pattern: '^[^\x00-\x1f\x7f]*$', allow_empty: true}
-      evidence: ['scripts/lxc/kosmozoo.sh:126', 'scripts/lxc/kosmozoo.sh:138', 'scripts/lxc/kosmozoo.sh:153', 'scripts/lxc/kosmozoo.sh:174']
+      evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_seed_error() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'if [[ -n "$var_lxc_kosmozoo_hosts" ]]; then'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$name" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ && ! -v ''names[$name]'' ]] || {'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ ${#port} -le 5 ]] && ((10#$port >= 1 && 10#$port <= 65535)) || {'}]
     - name: var_lxc_kosmozoo_initial_release
       label: Initial release
       help: Release tag or latest passed to the release verifier.
       domain: {kind: git_ref}
-      evidence: ['scripts/lxc/kosmozoo.sh:266']
+      evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'check_for_gh_release kosmozoo alexindigo/kosmozoo "$var_lxc_kosmozoo_initial_release" || rc=$?'}]
 
 compatibility:
   strata:
@@ -354,26 +360,26 @@ compatibility:
       version: '24.04'
       architecture: amd64
       message: Strata explicitly requires Ubuntu 24.04 amd64; architecture is determined on the target host.
-      evidence: ['scripts/lxc/strata.sh:27']
+      evidence: [{file: scripts/lxc/strata.sh, match: '[[ "$OS_TYPE" == ubuntu && "$OS_VERSION" == 24.04 && "$(get_system_arch)" == amd64 ]] || exit 65'}]
   frigate:
     - kind: target
       os: debian
       version: '12'
       message: Frigate requires Debian 12 (Bookworm) for Python 3.11 and its Debian repositories.
-      evidence: ['scripts/lxc/frigate.sh:24', 'scripts/lxc/frigate.sh:25', 'scripts/lxc/frigate.sh:33']
+      evidence: [{file: scripts/lxc/frigate.sh, match: 'if [[ "$VERSION_ID" != "12" ]]; then'}, {file: scripts/lxc/frigate.sh, match: 'msg_error "Frigate requires Debian 12 (Bookworm) due to Python 3.11 dependencies"'}, {file: scripts/lxc/frigate.sh, match: 'URIs: http://deb.debian.org/debian', occurrence: 1}]
   kosmozoo:
     - kind: libc
       excluded_os: [alpine]
       message: Native Kosmozoo requires glibc >=2.27, not musl/Alpine; the installer checks the actual libc.
-      evidence: ['scripts/lxc/kosmozoo.sh:36', 'scripts/lxc/kosmozoo.sh:37', 'scripts/lxc/kosmozoo.sh:38']
+      evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'libc=$(getconf GNU_LIBC_VERSION) || return 65'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$libc" =~ ^glibc\ ([0-9]+\.[0-9]+)$ && "$(printf ''%s\n'' 2.27 "${BASH_REMATCH[1]}" | sort -V | tail -n 1)" == "${BASH_REMATCH[1]}" ]] || {'}, {file: scripts/lxc/kosmozoo.sh, match: 'msg_error ''Native Kosmozoo requires glibc >=2.27 (not musl/Alpine)'' >&2', occurrence: 1}]
 
 metadata_only:
   - name: var_arm64
     reason: Legacy architecture capability marker, not a user-selectable install input; no build.func consumer. Architecture comes from arch_check on the host.
-    evidence: ['scripts/lxc/cops.sh:18', 'misc/build.func:3339']
+    evidence: [{file: scripts/lxc/cops.sh, match: 'var_arm64="${var_arm64:-yes}"'}, {file: misc/build.func, match: 'arch_check'}]
   - name: var_keyctl
     reason: Declared flag has no default-path effect. base_settings reads it, but FEATURES enables keyctl solely when CT_TYPE is 1, without reading ENABLE_KEYCTL.
-    evidence: ['misc/build.func:1453', 'misc/build.func:3956', 'misc/build.func:3959']
+    evidence: [{file: misc/build.func, match: 'ENABLE_KEYCTL=${var_keyctl:-"0"}'}, {file: misc/build.func, match: '# Keyctl for unprivileged containers (needed for Docker)'}, {file: misc/build.func, match: 'FEATURES="${FEATURES}keyctl=1"'}]
   - name: var_port
     reason: Nomad declares this name but never consumes it; compose maps port 80 with a literal replacement.
-    evidence: ['scripts/lxc/nomad.sh:17', 'scripts/lxc/nomad.sh:87']
+    evidence: [{file: scripts/lxc/nomad.sh, match: 'var_port="${var_port:-80}"'}, {file: scripts/lxc/nomad.sh, match: 'sed -i ''s|"8080:8080"|"80:8080"|g'' ${NOMAD_DIR}/compose.yml'}]

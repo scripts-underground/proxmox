@@ -63,6 +63,15 @@ async function ok(name, args) {
   assert.ok(!response.isError, JSON.stringify(response));
   return response.structuredContent;
 }
+async function pages(name, args) {
+  const results = [], seen = new Set(); let cursor;
+  do {
+    const page = await ok(name, { ...args, ...(cursor ? { cursor } : {}) });
+    results.push(page); cursor = page.next_cursor;
+    if (cursor) { assert.ok(!seen.has(cursor), `${name}: repeated cursor`); seen.add(cursor); }
+  } while (cursor);
+  return results;
+}
 const identity = { type: 'lxc', slug: 'cops' };
 try {
   await client.connect(transport);
@@ -85,10 +94,73 @@ try {
   const validateCommand = validators.get('build_install_command');
   assert.equal(validateCommand({ warnings: [false] }).valid, false);
   assert.equal(validateCommand({ warnings: [{ code: 'empty_uses_default', variable: 42, default_value: 'pin', message: 'wrong variable type' }] }).valid, false);
+  const manifestResponse = await fetch(`${artifactsBase}/agent/v1/manifest.json`);
+  assert.equal(manifestResponse.status, 200);
+  const manifest = await manifestResponse.json();
+  async function artifact(relative) {
+    const path = `agent/v1/${manifest.revision}/${relative}`;
+    const record = manifest.artifacts.find(a => a.path === path);
+    assert.ok(record, `Unpublished artifact: ${path}`);
+    const response = await fetch(`${artifactsBase}/${path}`); assert.equal(response.status, 200);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), record.sha256, path);
+    return JSON.parse(bytes);
+  }
+  const catalogue = await artifact('index.json'), tagCounts = await artifact('tags.json');
+  assert.equal(catalogue.scripts.length, manifest.counts.lxc);
+  assert.equal(Object.keys(tagCounts).length, manifest.counts.tags);
+  const details = new Map();
+  async function detail(slug) {
+    if (!details.has(slug)) details.set(slug, await artifact(`scripts/lxc/${slug}.json`));
+    return details.get(slug);
+  }
+  const published = await detail(identity.slug);
+  const mirrorChoices = list.tools.find(t => t.name === 'build_install_command').inputSchema.properties.mirror.enum;
+  const mirrors = Object.keys(manifest.mirrors);
+  assert.ok(mirrors.length, 'Published manifest must offer an install mirror');
+  for (const mirror of mirrors) assert.ok(mirrorChoices.includes(mirror), `Server cannot select published mirror ${mirror}`);
+  const mirror = mirrors[0];
+  async function variables(args) {
+    const original = await detail(args.slug);
+    const expected = args.names ? [...new Set(args.names)].map(name => original.variables.find(v => v.name === name))
+      : original.variables.filter(v => !args.scope || args.scope === 'script' ? v.origin === 'script' : args.scope === 'all' || v.origin === args.scope);
+    const frameworkNames = args.names || (args.scope && args.scope !== 'script') ? [] : original.variables.filter(v => v.origin === 'framework').map(v => v.name);
+    const results = await pages('get_script_variables', { ...args, revision: manifest.revision });
+    for (const page of results) {
+      assert.equal(page.total, expected.length);
+      assert.equal(page.revision, manifest.revision);
+      if (frameworkNames.length) assert.equal(page.framework_total, frameworkNames.length);
+      assert.deepEqual([...new Set(page.items.flatMap(v => v.rules ?? []))].sort(), page.rules.map(r => r.id).sort());
+      for (const v of page.items) {
+        const source = expected.find(p => p.name === v.name); assert.ok(source, v.name);
+        const { rules, ...descriptor } = v;
+        assert.deepEqual(descriptor, { name: source.name, label: source.label, ...(source.help !== null ? { help: source.help } : {}),
+          default: { ...source.default, ...(!source.default.operator ? { empty_semantics: source.empty_semantics } : {}) }, domain: source.domain,
+          ...(source.sensitive ? { sensitive: true } : {}), ...(args.include_evidence ? { origin: source.origin, evidence: source.evidence } : {}) });
+        assert.deepEqual((rules ?? []).map(id => { const { id: _, ...rule } = page.rules.find(r => r.id === id); return rule; }), source.rules ?? []);
+      }
+    }
+    const items = results.flatMap(page => page.items);
+    assert.deepEqual(items.map(v => v.name), expected.map(v => v.name));
+    assert.deepEqual(results.flatMap(page => page.framework_names ?? []), frameworkNames);
+    return { items, total: expected.length, pages: results.length };
+  }
+  async function metadata(slug) {
+    const source = await detail(slug), actual = await ok('get_script', { type: 'lxc', slug, revision: manifest.revision });
+    const { variables, source: _, ...expected } = source;
+    assert.deepEqual(actual, { ...expected, variable_names: variables.map(v => v.name), revision: manifest.revision });
+    // The deployment summary is additive metadata, not a new server feature.
+    if (source.deployment?.framework) await artifact(source.deployment.framework.artifact_path);
+    return actual;
+  }
   const found = await ok('search_scripts', { query: 'jellyfin' });
   assert.equal(found.items[0].slug, 'jellyfin');
-  await ok('search_scripts', { limit: 25 });
-  await ok('list_tags', { limit: 100 });
+  const cataloguePages = await pages('search_scripts', { limit: 25, revision: manifest.revision });
+  for (const page of cataloguePages) assert.equal(page.total, catalogue.scripts.length);
+  assert.deepEqual(cataloguePages.flatMap(page => page.items.map(v => v.id)).sort(), catalogue.scripts.map(v => v.id).sort());
+  const tagPages = await pages('list_tags', { limit: 100, revision: manifest.revision });
+  for (const page of tagPages) assert.equal(page.total, Object.keys(tagCounts).length);
+  assert.deepEqual(tagPages.flatMap(page => page.items), Object.keys(tagCounts).sort().map(tag => ({ tag, count: tagCounts[tag] })));
   const media = await ok('search_scripts', { query: 'media server' });
   assert.equal(media.items.length, Math.min(media.total, 10));
   assert.ok(media.items.every(item => !('url' in item) && !('description' in item) && item.id && typeof item.snippet === 'string'));
@@ -96,37 +168,47 @@ try {
     assert.match(item.snippet, / \[truncated\]$/);
     const follow = item.truncated.find(t => t.field === 'snippet').follow_up;
     const full = await ok(follow.tool, follow.args);
+    assert.equal(full.description, (await detail(item.slug)).description);
     assert.ok(full.description.length > item.snippet.length);
   }
   const tagsDefault = await ok('list_tags', {});
-  assert.equal(tagsDefault.items.length, Math.min(tagsDefault.total, 30));
-  await ok('get_script', identity);
-  const descriptors = [], frameworkNames = []; let cursor;
-  do {
-    const variables = await ok('get_script_variables', { ...identity, ...(cursor ? { cursor } : {}) });
-    descriptors.push(...variables.items); frameworkNames.push(...(variables.framework_names ?? [])); cursor = variables.next_cursor;
-    assert.deepEqual([...new Set(variables.items.flatMap(v => v.rules ?? []))].sort(), variables.rules.map(r => r.id).sort());
-  } while (cursor);
+  assert.equal(tagsDefault.total, Object.keys(tagCounts).length);
+  assert.deepEqual(tagsDefault.items, Object.keys(tagCounts).sort().slice(0, 30).map(tag => ({ tag, count: tagCounts[tag] })));
+  const tag = Object.keys(tagCounts).sort()[0];
+  const tagged = await pages('search_scripts', { tags: [tag], revision: manifest.revision });
+  for (const page of tagged) assert.equal(page.total, tagCounts[tag]);
+  assert.deepEqual(tagged.flatMap(page => page.items.map(v => v.id)).sort(), catalogue.scripts.filter(v => v.tags.includes(tag)).map(v => v.id).sort());
+  const prefix = tag.slice(0, 1).toUpperCase();
+  const prefixed = await pages('list_tags', { prefix, revision: manifest.revision });
+  const matchingTags = Object.keys(tagCounts).sort().filter(tag => tag.startsWith(prefix.toLowerCase()));
+  for (const page of prefixed) assert.equal(page.total, matchingTags.length);
+  assert.deepEqual(prefixed.flatMap(page => page.items), matchingTags.map(tag => ({ tag, count: tagCounts[tag] })));
+  await metadata(identity.slug);
+  const descriptors = (await variables(identity)).items;
   for (const name of ['var_lxc_git_repo', 'var_lxc_git_tag', 'var_lxc_pinned_commit', 'var_cpu']) assert.ok(descriptors.some(v => v.name === name), name);
-  const manifest = await (await fetch(`${artifactsBase}/agent/v1/manifest.json`)).json();
-  const published = await (await fetch(`${artifactsBase}/agent/v1/${manifest.revision}/scripts/lxc/cops.json`)).json();
   assert.equal(descriptors.length, published.variables.filter(v => v.origin === 'script').length);
-  assert.deepEqual(frameworkNames.sort(), published.variables.filter(v => v.origin === 'framework').map(v => v.name).sort());
   for (const v of descriptors) {
     const original = published.variables.find(p => p.name === v.name);
     assert.deepEqual(v.domain, original.domain);
     assert.deepEqual(v.default, { ...original.default, ...(!original.default.operator ? { empty_semantics: original.empty_semantics } : {}) });
     assert.equal(v.origin, undefined); assert.equal(v.evidence, undefined);
   }
-  const evidence = await ok('get_script_variables', { ...identity, include_evidence: true });
+  const evidence = await variables({ ...identity, include_evidence: true });
   assert.ok(evidence.items.every(v => v.origin && v.evidence.length));
-  const all = await ok('get_script_variables', { ...identity, scope: 'all' });
+  const all = await variables({ ...identity, scope: 'all' });
   assert.equal(all.items.length, published.variables.length);
-  const framework = await ok('get_script_variables', { ...identity, scope: 'framework' });
-  assert.equal(framework.items.length, frameworkNames.length);
-  const targeted = await ok('get_script_variables', { ...identity, names: ['var_brg', 'var_cpu'] });
+  const framework = await variables({ ...identity, scope: 'framework' });
+  assert.equal(framework.items.length, published.variables.filter(v => v.origin === 'framework').length);
+  const targeted = await variables({ ...identity, names: ['var_brg', 'var_cpu'] });
   assert.deepEqual(targeted.items.map(v => v.name), ['var_brg', 'var_cpu']);
-  assert.equal((await ok('get_script_variables', { ...identity, names: [] })).items.length, 0);
+  assert.equal((await variables({ ...identity, names: [] })).items.length, 0);
+  const onboot = published.variables.find(v => v.name === 'var_onboot');
+  assert.ok(onboot, 'Published framework must describe var_onboot');
+  const onbootValue = onboot.domain.values.find(value => value !== onboot.default.value);
+  assert.ok(onbootValue !== undefined);
+  const autostart = await ok('build_install_command', { ...identity, mirror, values: { [onboot.name]: onbootValue }, include_details: true });
+  assert.equal(autostart.valid, true); assert.equal(autostart.effective_values[onboot.name], onbootValue);
+  assert.ok(autostart.command.includes(`${onboot.name}='${onbootValue}'`));
   const unknownName = await call('get_script_variables', { ...identity, names: ['var_cpu', 'NEVER_ECHO_THIS'] });
   assert.equal(unknownName.structuredContent.error.code, 'unknown_variable');
   assert.ok(!JSON.stringify(unknownName).includes('NEVER_ECHO_THIS'));
@@ -135,66 +217,81 @@ try {
     assert.equal((await call('get_script_variables', { ...identity, limit: 1, cursor: firstPage.next_cursor, ...selectors })).structuredContent.error.code, 'invalid_value');
   }
   for (const slug of ['jellyfin', 'odysseus', 'immich']) {
-    const variables = await ok('get_script_variables', { type: 'lxc', slug });
-    assert.equal(variables.next_cursor, null, `${slug}: ordinary variable set must fit one response`);
-    assert.equal(variables.items.length, variables.total);
-    console.log(JSON.stringify({ compact_variables: slug, count: variables.total, bytes: Buffer.byteLength(JSON.stringify(variables)) }));
+    await metadata(slug);
+    const view = await variables({ type: 'lxc', slug });
+    assert.equal(view.items.length, (await detail(slug)).variables.filter(v => v.origin === 'script').length);
+    console.log(JSON.stringify({ compact_variables: slug, count: view.total, pages: view.pages }));
   }
   await ok('get_script_variables', { ...identity, include_dynamic: true });
-  const command = await ok('build_install_command', { ...identity, mirror: 'github', values: { var_lxc_git_tag: 'v3.6.0', var_cpu: '3' } });
-  assert.equal(command.valid, true); assert.match(command.command, /var_cpu='3'/); assert.match(command.command, /var_lxc_git_tag='v3.6.0'/);
+  const cpu = published.variables.find(v => v.name === 'var_cpu');
+  const cpuOverride = String(BigInt(cpu.default.value) < BigInt(cpu.domain.max) ? BigInt(cpu.default.value) + 1n : BigInt(cpu.default.value) - 1n);
+  const tagOverride = `${published.variables.find(v => v.name === 'var_lxc_git_tag').default.value || 'v3.6.0'}-integration`;
+  const command = await ok('build_install_command', { ...identity, mirror, values: { var_lxc_git_tag: tagOverride, var_cpu: cpuOverride } });
+  assert.equal(command.valid, true); assert.ok(command.command.includes(`var_cpu='${cpuOverride}'`)); assert.ok(command.command.includes(`var_lxc_git_tag='${tagOverride}'`));
   assert.equal(command.effective_values, undefined); assert.equal(command.installer_pinned, undefined);
   assert.ok(command.warnings.some(w => typeof w === 'string' && /not downloads.*main/.test(w)));
-  const detailedCommand = await ok('build_install_command', { ...identity, mirror: 'github', values: {}, include_details: true });
+  const detailedCommand = await ok('build_install_command', { ...identity, mirror, values: {}, include_details: true });
   assert.equal(detailedCommand.installer_pinned, false); assert.equal(detailedCommand.installer_tracking_ref, 'main');
   assert.ok(Object.hasOwn(detailedCommand.effective_values, 'var_brg'));
-  assert.equal((await ok('build_install_command', { ...identity, mirror: 'github', values: { var_brg: 'vmbr1' } })).valid, true);
-  for (const [values, code] of [[{ not_a_variable: 'x' }, 'unknown_variable'], [{ var_pw: 'NEVER_ECHO_THIS' }, 'sensitive_variable'], [{ var_cpu: '0' }, 'invalid_value']]) {
-    const invalid = await ok('build_install_command', { ...identity, mirror: 'github', values });
+  assert.deepEqual(detailedCommand.effective_values, Object.fromEntries(published.variables.filter(v => !v.sensitive).map(v => [v.name, v.default.kind === 'literal' ? v.default.value : null])));
+  assert.equal((await ok('build_install_command', { ...identity, mirror, values: { var_brg: 'vmbr1' } })).valid, true);
+  const sensitiveName = published.variables.find(v => v.sensitive).name;
+  for (const [values, code] of [[{ not_a_variable: 'x' }, 'unknown_variable'], [{ [sensitiveName]: 'NEVER_ECHO_THIS' }, 'sensitive_variable'], [{ var_cpu: String(BigInt(cpu.domain.min) - 1n) }, 'invalid_value']]) {
+    const invalid = await ok('build_install_command', { ...identity, mirror, values });
     assert.equal(invalid.valid, false); assert.equal(invalid.command, null); assert.ok(invalid.errors.some(e => e.code === code));
     assert.ok(invalid.errors.every(e => e.guidance.includes('get_script_variables')));
     assert.ok(!JSON.stringify(invalid).includes('NEVER_ECHO_THIS'));
   }
   // Real published script, not a fixture: its nonempty :- commit shadows tags.
-  const shadowed = await ok('build_install_command', { type: 'lxc', slug: 'odysseus', mirror: 'github', values: { var_lxc_git_tag: 'v1', var_lxc_pinned_commit: '' } });
+  const shadowed = await ok('build_install_command', { type: 'lxc', slug: 'odysseus', mirror, values: { var_lxc_git_tag: 'v1', var_lxc_pinned_commit: '' } });
   assert.ok(shadowed.errors.some(e => e.code === 'cannot_clear_default'));
-  const omittedPin = await ok('build_install_command', { type: 'lxc', slug: 'odysseus', mirror: 'github', values: { var_lxc_git_branch: 'main' } });
+  const omittedPin = await ok('build_install_command', { type: 'lxc', slug: 'odysseus', mirror, values: { var_lxc_git_branch: 'main' } });
   assert.ok(omittedPin.errors.some(e => e.code === 'shadowed_by_default' && e.blocking_variable === 'var_lxc_pinned_commit'));
   for (const slug of ['odysseus', 'strata', 'cops']) {
-    const published = await (await fetch(`${artifactsBase}/agent/v1/${manifest.revision}/scripts/lxc/${slug}.json`)).json();
+    const published = await detail(slug);
     const pin = published.variables.find(v => v.name === 'var_lxc_pinned_commit').default.value;
-    const restored = await ok('build_install_command', { type: 'lxc', slug, mirror: 'github', values: { var_lxc_pinned_commit: '' }, include_details: true });
+    const restored = await ok('build_install_command', { type: 'lxc', slug, mirror, values: { var_lxc_pinned_commit: '' }, include_details: true });
     assert.equal(restored.valid, true); assert.equal(restored.effective_values.var_lxc_pinned_commit, pin);
     assert.ok(!restored.command.includes(' var_lxc_pinned_commit='));
     assert.ok(restored.warnings.some(w => typeof w === 'object' && w.code === 'empty_uses_default' && w.variable === 'var_lxc_pinned_commit' && w.default_value === pin));
     console.log(JSON.stringify({ empty_default: slug, warning: restored.warnings.find(w => typeof w === 'object' && w.code === 'empty_uses_default') }));
   }
-  const invalidAndEmpty = await ok('build_install_command', { ...identity, mirror: 'github', values: { var_cpu: '', var_ram: '100' } });
+  const ram = published.variables.find(v => v.name === 'var_ram');
+  const invalidAndEmpty = await ok('build_install_command', { ...identity, mirror, values: { var_cpu: '', var_ram: String(BigInt(ram.domain.min) - 1n) } });
   assert.equal(invalidAndEmpty.valid, false);
-  assert.ok(invalidAndEmpty.warnings.some(w => typeof w === 'object' && w.code === 'empty_uses_default' && w.variable === 'var_cpu' && w.default_value === published.cpu.toString()));
-  await ok('build_install_command', { type: 'lxc', slug: 'odysseus', mirror: 'github', values: { var_lxc_pinned_commit: '93107c5', var_lxc_git_tag: 'v1', var_lxc_git_branch: 'main' } });
-  const commandError = await call('build_install_command', { type: 'lxc', slug: 'not-a-real-script', mirror: 'github', values: {} });
+  assert.ok(invalidAndEmpty.warnings.some(w => typeof w === 'object' && w.code === 'empty_uses_default' && w.variable === 'var_cpu' && w.default_value === cpu.default.value));
+  await ok('build_install_command', { type: 'lxc', slug: 'odysseus', mirror, values: { var_lxc_pinned_commit: 'abcdef0', var_lxc_git_tag: 'v1', var_lxc_git_branch: 'main' } });
+  const commandError = await call('build_install_command', { type: 'lxc', slug: 'not-a-real-script', mirror, values: {} });
   assert.equal(commandError.structuredContent.error.code, 'script_not_found');
-  assert.ok((await call('build_install_command', { ...identity, mirror: 'github', values: {}, revision: '0000000000000000' })).isError);
+  assert.ok((await call('build_install_command', { ...identity, mirror, values: {}, revision: '0000000000000000' })).isError);
   const oversizedCommand = measured('build_install_command', { probe: 'unknown variable of 30000 characters' },
-    await client.callTool({ name: 'build_install_command', arguments: { ...identity, mirror: 'github', values: { ['x'.repeat(30000)]: 'value' } } }));
+    await client.callTool({ name: 'build_install_command', arguments: { ...identity, mirror, values: { ['x'.repeat(30000)]: 'value' } } }));
   assert.equal(oversizedCommand.structuredContent.error.code, 'result_too_large');
-  const incompatible = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror: 'github', values: { var_os: 'alpine', var_version: '3.22' } });
+  const incompatible = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror, values: { var_os: 'alpine', var_version: '3.22' } });
   assert.equal(incompatible.command, null);
   assert.ok(incompatible.errors.some(e => e.code === 'incompatible_os' && e.evidence.length));
   for (const variable of ['var_ram', 'var_disk']) {
-    const invalid = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror: 'github', values: { [variable]: '9'.repeat(33) }, include_details: true });
+    const domain = (await detail('jellyfin')).variables.find(v => v.name === variable).domain;
+    const invalid = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror, values: { [variable]: String(BigInt(domain.max) + 1n) }, include_details: true });
     assert.ok(invalid.errors.some(e => e.variable === variable && e.reason === 'above_maximum' && e.expected.bounds_scope.max));
     assert.equal(invalid.installer_tracking_ref, 'main'); assert.equal(invalid.installer_pinned, false);
   }
   const literal = "ssh-ed25519 AAAA agent's $(printf INJECTION) `printf BACKTICK`";
-  const quoted = await ok('build_install_command', { ...identity, mirror: 'codeberg', values: { var_ssh_authorized_key: literal } });
-  assert.equal(quoted.valid, true); assert.ok(quoted.command.includes("agent'\\''s $(printf INJECTION)"));
-  const prefix = quoted.command.slice(0, quoted.command.lastIndexOf(' bash -c '));
-  const environment = execFileSync('bash', ['-c', `${prefix} env -0`]).toString().split('\0');
-  assert.ok(environment.includes(`var_ssh_authorized_key=${literal}`));
-  assert.ok(environment.includes('mode=default'));
-  assert.ok(environment.includes(`REPO_BASE=${manifest.mirrors.codeberg.url}`));
+  for (const mirror of mirrors) {
+    const quoted = await ok('build_install_command', { ...identity, mirror, values: { var_ssh_authorized_key: literal } });
+    assert.equal(quoted.valid, true); assert.ok(quoted.command.includes("agent'\\''s $(printf INJECTION)"));
+    const prefix = quoted.command.slice(0, quoted.command.lastIndexOf(' bash -c '));
+    const environment = execFileSync('bash', ['-c', `${prefix} env -0`]).toString().split('\0');
+    assert.ok(environment.includes(`var_ssh_authorized_key=${literal}`));
+    assert.ok(environment.includes('mode=default'));
+    assert.ok(environment.includes(`REPO_BASE=${manifest.mirrors[mirror].url}`));
+  }
+  for (const mirror of mirrorChoices.filter(name => !mirrors.includes(name))) {
+    const unavailable = await call('build_install_command', { ...identity, mirror, values: {} });
+    assert.equal(unavailable.isError, true);
+    assert.deepEqual(unavailable.structuredContent, { error: { code: 'upstream_unavailable', message: 'Mirror base is not available.' } });
+    console.log(JSON.stringify({ unavailable_mirror: mirror, error: unavailable.structuredContent.error }));
+  }
   console.log('shell environment prefix: exact byte-for-byte values; no curl or installer executed');
   let text = '', offset = 0, digest, sourceUrl;
   do {
@@ -203,8 +300,9 @@ try {
   } while (offset !== null);
   assert.equal(createHash('sha256').update(text).digest('hex'), digest);
   const sourcePath = `/agent/v1/${manifest.revision}/${published.source.artifact_path}`;
-  assert.equal(sourceUrl, manifest.site_url.replace(/\/+$/, '') + sourcePath);
-  assert.ok(!sourceUrl.startsWith(artifactsBase), 'public provenance must not expose private fetch origin');
+  assert.equal(digest, published.source.sha256);
+  assert.equal(sourceUrl, manifest.site_url ? manifest.site_url.replace(/\/+$/, '') + sourcePath : null);
+  if (sourceUrl) assert.ok(!sourceUrl.startsWith(artifactsBase), 'public provenance must not expose private fetch origin');
   assert.deepEqual(Buffer.from(text), Buffer.from(await (await fetch(artifactsBase + sourcePath)).arrayBuffer()));
   const missing = await call('get_script', { type: 'lxc', slug: 'not-a-real-script' });
   assert.equal(missing.structuredContent.error.code, 'script_not_found');
@@ -247,12 +345,13 @@ try {
       if (method === 'tools/list') assert.deepEqual(rpc.result.tools.find(t => t.name === 'build_install_command').outputSchema.properties.warnings, commandSchema.properties.warnings);
       if (method === 'tools/call') measured(`search_scripts (${version})`, { query: 'jellyfin' }, rpc.result);
     }
-    const args = { type: 'lxc', slug: 'odysseus', mirror: 'github', values: { var_lxc_pinned_commit: '' } };
+    const args = { type: 'lxc', slug: 'odysseus', mirror, values: { var_lxc_pinned_commit: '' } };
     const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'build_install_command', arguments: args } }) });
     assert.equal(response.status, 200);
     const rpc = await response.json(); assert.ok(!rpc.error, JSON.stringify(rpc));
     measured('build_install_command', args, rpc.result);
-    assert.ok(rpc.result.structuredContent.warnings.some(w => typeof w === 'object' && w.code === 'empty_uses_default' && w.default_value === '93107c5'));
+    const pin = (await detail('odysseus')).variables.find(v => v.name === 'var_lxc_pinned_commit').default.value;
+    assert.ok(rpc.result.structuredContent.warnings.some(w => typeof w === 'object' && w.code === 'empty_uses_default' && w.default_value === pin));
     console.log(`${version}: initialize, ping, tools/list, tools/call all JSON, no session`);
   }
   await Promise.all(Array.from({ length: 6 }, () => ok('search_scripts', { query: 'cops' })));
@@ -261,6 +360,6 @@ try {
   assert.deepEqual([...warningKinds].sort(), ['empty_uses_default', 'selection_shadowed', 'string']);
   assert.equal(schemaChecks.size, 6);
   console.log(JSON.stringify({ output_schema_checks: Object.fromEntries(schemaChecks), warning_shapes: [...warningKinds].sort(), result: 'PASS' }));
-  console.log(JSON.stringify({ context_sizes: await contextSizes(client, false, measured) }, null, 2));
+  console.log(JSON.stringify({ context_sizes: await contextSizes(client, false, measured, manifest) }, null, 2));
   console.log(JSON.stringify({ tool_responses: sizes, maximum_bytes: Math.max(...sizes.map(v => v.bytes)), maximum_wire_bytes: Math.max(...wireSizes), result: 'PASS' }, null, 2));
 } finally { await client.close(); }

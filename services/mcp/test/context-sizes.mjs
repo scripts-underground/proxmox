@@ -1,8 +1,11 @@
 // Shared by integration and the before/after measurement. Run in CT 811 only.
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { pathToFileURL } from 'node:url';
+import assert from 'node:assert/strict';
 
-export async function contextSizes(client, baseline = false, observe = () => {}) {
+export async function contextSizes(client, baseline = false, observe = () => {}, manifest) {
+  const mirror = Object.keys(manifest.mirrors)[0];
+  assert.ok(mirror, 'Published manifest must offer an install mirror');
   const bytes = value => Buffer.byteLength(JSON.stringify(value));
   const rows = [{ sample: 'tools/list', payload_bytes: bytes(await client.listTools()) }];
   for (const [sample, name, args] of [
@@ -10,7 +13,7 @@ export async function contextSizes(client, baseline = false, observe = () => {})
     ['get_script jellyfin', 'get_script', { type: 'lxc', slug: 'jellyfin' }],
     ['variables jellyfin default', 'get_script_variables', { type: 'lxc', slug: 'jellyfin' }],
     ['variables jellyfin all', 'get_script_variables', { type: 'lxc', slug: 'jellyfin', ...(!baseline ? { scope: 'all' } : {}) }],
-    ['command cops', 'build_install_command', { type: 'lxc', slug: 'cops', mirror: 'github', values: {} }],
+    ['command cops', 'build_install_command', { type: 'lxc', slug: 'cops', mirror, values: {} }],
     ['list_tags default', 'list_tags', {}]
   ]) {
     const response = await client.callTool({ name, arguments: args });
@@ -25,6 +28,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const client = new Client({ name: 'context-sizes', version: '1' });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(process.argv[2])));
-    console.log(JSON.stringify(await contextSizes(client, process.argv.includes('--baseline')), null, 2));
+    const response = await fetch(`${process.env.ARTIFACTS_BASE_URL ?? 'http://127.0.0.1:8000'}/agent/v1/manifest.json`);
+    assert.equal(response.status, 200);
+    console.log(JSON.stringify(await contextSizes(client, process.argv.includes('--baseline'), undefined, await response.json()), null, 2));
   } finally { await client.close(); }
 }

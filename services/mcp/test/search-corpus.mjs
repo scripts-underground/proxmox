@@ -27,7 +27,8 @@ assert.ok(!get('ebook library').some(s => ['kavita', 'calibre-web', 'komga'].inc
 assert.equal(get('password manager')[0], 'vaultwarden');
 includes('password manager', ['alpine-vaultwarden', 'aliasvault', 'passbolt']);
 includes('dns adblock', ['adguard', 'alpine-adguard', 'blocky', 'pihole']);
-assert.deepEqual(runSearch(index, '', ['dns', 'adblock']).items.map(e => e.slug).sort(), ['adguard', 'alpine-adguard', 'blocky', 'pihole']);
+assert.deepEqual(runSearch(index, '', ['dns', 'adblock']).items.map(e => e.slug).sort(),
+  catalogue.scripts.filter(e => ['dns', 'adblock'].every(tag => e.tags.includes(tag))).map(e => e.slug).sort());
 assert.deepEqual(get('media server').slice(0, 2), ['jellyfin', 'plex']); includes('media server', ['mediamtx', 'emby', 'komga']);
 includes('vpn', ['gluetun', 'headscale', 'netbird', 'wireguard', 'alpine-wireguard']);
 assert.deepEqual(get('wiki').slice(0, 2), ['leafwiki', 'wikijs']); includes('wiki', ['notediscovery', 'bookstack', 'docmost', 'outline']);
@@ -42,11 +43,17 @@ if (process.argv[3]) {
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(process.argv[3])));
     for (const row of rows) {
-      const result = await client.callTool({ name: 'search_scripts', arguments: { query: row.query, revision: manifest.revision } });
-      assert.ok(!result.isError, JSON.stringify(result));
-      assert.equal(result.structuredContent.total, row.total);
-      assert.deepEqual(result.structuredContent.items.map(e => e.slug), row.slugs);
-      if (row.suggestions.length) assert.deepEqual(result.structuredContent.suggestions, row.suggestions);
+      const slugs = [], cursors = new Set(); let cursor;
+      do {
+        const result = await client.callTool({ name: 'search_scripts', arguments: { query: row.query, revision: manifest.revision, ...(cursor ? { cursor } : {}) } });
+        assert.ok(!result.isError, JSON.stringify(result));
+        assert.equal(result.structuredContent.total, row.total);
+        slugs.push(...result.structuredContent.items.map(e => e.slug));
+        if (row.suggestions.length) assert.deepEqual(result.structuredContent.suggestions, row.suggestions);
+        cursor = result.structuredContent.next_cursor;
+        if (cursor) { assert.ok(!cursors.has(cursor), 'repeated search cursor'); cursors.add(cursor); }
+      } while (cursor);
+      assert.deepEqual(slugs, row.slugs);
     }
     console.log('PASS: ten live MCP searches match the shared corpus owner');
   } finally { await client.close(); }
