@@ -49,7 +49,7 @@ test('shared GitHub cache survives fresh per-request MCP servers', async () => {
   }
   assert.equal(dynamicCalls(), 2, 'one tags and one branches fetch, shared across HTTP requests');
 });
-test('SDK client validates all six schemas on compact/detail/error/truncation paths', async () => {
+test('SDK client validates all schemas on compact/detail/error/truncation paths', async () => {
   const deployment = { authored: { status: 'not_authored' }, observed: { status: 'partial', counts: {} }, conflicts: [],
     framework: { artifact_path: 'framework/lxc.json' }, sections: { effects: { artifact_path: 'deployment/lxc/fixture/effects.json', total: 0 } } };
   const { app } = await fixture(detail => {
@@ -81,7 +81,8 @@ test('SDK client validates all six schemas on compact/detail/error/truncation pa
     await call('search_scripts', { query: 'absent' });
     await call('list_tags', {});
     const script = await call('get_script', identity);
-    assert.deepEqual(script.structuredContent!.deployment, deployment, 'additive deployment metadata survives the output schema');
+    assert.deepEqual(script.structuredContent!.deployment, { authored: deployment.authored, observed: deployment.observed,
+      framework: deployment.framework, sections: { effects: { total: 0 } } }, 'compact deployment metadata survives the output schema');
     assert.ok(script.structuredContent!.truncated);
     const prose = await call('get_script', { ...identity, field: '/notes_markdown' });
     assert.ok(prose.structuredContent!.next_offset);
@@ -94,21 +95,22 @@ test('SDK client validates all six schemas on compact/detail/error/truncation pa
     for (const include_details of [false, true]) {
       await call('build_install_command', { ...identity, mirror: 'github', values: {}, include_details });
       await call('build_install_command', { ...identity, mirror: 'github', values: { unknown: 'NEVER_ECHO_THIS' }, include_details });
-      const unavailable = await call('build_install_command', { ...identity, mirror: 'codeberg', values: {}, include_details });
+      const unavailable = await client.callTool({ name: 'build_install_command', arguments: { ...identity, mirror: 'codeberg', values: {}, include_details } });
       assert.equal(unavailable.isError, true);
-      assert.deepEqual(unavailable.structuredContent.error, { code: 'upstream_unavailable', message: 'Mirror base is not available.' });
+      assert.match(JSON.stringify(unavailable), /github/);
+      await call('plan_deployment', { ...identity, mirror: 'github', values: {}, include_details });
     }
     await call('get_script_source', identity);
     await call('get_script_source', { ...identity, offset: 999999 });
     for (const tool of tools) {
-      const args = tool.name === 'build_install_command' ? { ...identity, mirror: 'github', values: {} }
+      const args = ['build_install_command', 'plan_deployment'].includes(tool.name) ? { ...identity, mirror: 'github', values: {} }
         : ['search_scripts', 'list_tags'].includes(tool.name) ? {} : identity;
       const error = await call(tool.name, { ...args, revision: '0000000000000000' });
       assert.equal(error.isError, true); assert.equal((error.structuredContent!.error as { code: string }).code, 'revision_unavailable');
     }
     assert.equal((await call('get_script_variables', { ...identity, names: ['unknown'] })).isError, true);
     assert.equal((await call('get_script', { ...identity, field: '/variables/0/default' })).isError, true);
-    assert.equal(checked.size, 6);
+    assert.equal(checked.size, 7);
   } finally { await client.close(); }
 });
 test('source chunks obey byte budget and round-trip BOM, Unicode and escaped text', async () => {
@@ -199,5 +201,15 @@ test('request admission rejects an over-limit stream before remaining reads or t
   assert.equal(cancelled, true);
   assert.equal(dispatched, false);
   assert.equal((await app.fetch(rpc('subscriptions/listen', {}), env)).status, 404);
+  assert.equal(dispatched, false);
   assert.equal((await app.fetch(rpc('tools/list'), env)).status, 200);
+});
+
+test('manifest outages leave legacy tool discovery available without admitting commands', async () => {
+  const app = createApp(async () => new Response('', { status: 503 }));
+  const list = await app.fetch(rpc('tools/list'), env);
+  const tools = (await list.json()).result.tools;
+  assert.equal(tools.find((tool: { name: string }) => tool.name === 'plan_deployment').inputSchema.properties.mirror.type, 'string');
+  const plan = await app.fetch(rpc('tools/call', { name: 'plan_deployment', arguments: { type: 'lxc', slug: 'fixture', mirror: 'github', values: {} } }), env);
+  assert.equal((await plan.json()).result.structuredContent.error.code, 'upstream_unavailable');
 });

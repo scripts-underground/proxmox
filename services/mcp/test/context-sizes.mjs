@@ -14,7 +14,13 @@ export async function contextSizes(client, baseline = false, observe = () => {},
     ['variables jellyfin default', 'get_script_variables', { type: 'lxc', slug: 'jellyfin' }],
     ['variables jellyfin all', 'get_script_variables', { type: 'lxc', slug: 'jellyfin', ...(!baseline ? { scope: 'all' } : {}) }],
     ['command cops', 'build_install_command', { type: 'lxc', slug: 'cops', mirror, values: {} }],
-    ['list_tags default', 'list_tags', {}]
+    ['list_tags default', 'list_tags', {}],
+    ...(!baseline ? [
+      ['get_script globnotes', 'get_script', { type: 'lxc', slug: 'globnotes' }],
+      ['plan globnotes default', 'plan_deployment', { type: 'lxc', slug: 'globnotes', mirror, values: { var_brg: 'backbone', var_onboot: '0' } }],
+      ['plan globnotes details', 'plan_deployment', { type: 'lxc', slug: 'globnotes', mirror, values: { var_brg: 'backbone', var_onboot: '0' }, include_details: true }],
+      ...['effects', 'verification', 'persistence', 'framework'].map(section => [`globnotes ${section}`, 'get_script', { type: 'lxc', slug: 'globnotes', section }])
+    ] : [])
   ]) {
     const response = await client.callTool({ name, arguments: args });
     observe(name, args, response);

@@ -76,7 +76,7 @@ export function createApp(fetcher: typeof fetch = fetch, maxRequestBytes = DEFAU
     // supports JSON explicitly; use that transport unmodified for 2025 clients.
     let response: Response;
     if (await isLegacyRequest(admitted.request, parsedBody)) {
-      const server = createServer(active.data, active.git);
+      const server = await createServer(active.data, active.git);
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       try { await server.connect(transport); response = await transport.handleRequest(admitted.request, { parsedBody }); }
       finally { await transport.close(); await server.close(); }

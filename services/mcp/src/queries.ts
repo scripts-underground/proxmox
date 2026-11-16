@@ -1,17 +1,19 @@
 // Plain read workflows, independent of MCP/Worker transport and schemas.
-import { Artifacts, ToolError } from './data';
+import { Artifacts, ToolError, type DeploymentSection } from './data';
 import { decodeCursor, page, summary, windowPage } from './catalogue';
 import { canonicalTags, compare, queryWords, runSearch, SEARCH_VERSION } from './search';
 import { buildCommand } from './command';
 import { GitRefs } from './git-refs';
 import { resultSize, RESULT_BUDGET } from './results';
 import { fitProse, type ProseField } from './prose';
+import { projectCompatibility, projectVariables } from './projection';
+import { deploymentPlan, deploymentSummary, sectionContents, sectionPage, variableScope } from './deployment';
 
 interface PageInput { revision?: string; cursor?: string; limit: number }
 interface Identity { slug: string; revision?: string }
 export class Queries {
   constructor(private data: Artifacts, private git: GitRefs) {}
-  private async window(args: PageInput, scope: string) {
+  private async window(args: Pick<PageInput, 'cursor' | 'revision'>, scope: string) {
     const cursor = decodeCursor(args.cursor, scope);
     const manifest = await this.data.revision(args.revision ?? cursor?.revision);
     if (cursor && cursor.revision !== manifest.revision) throw new ToolError('revision_unavailable', 'Cursor revision no longer matches. Restart pagination.');
@@ -26,7 +28,7 @@ export class Queries {
     const offset = cursor?.offset ?? 0;
     const found = runSearch(index, args.query, args.tags);
     const extra: { suggestions?: typeof found.suggestions; guidance?: string } = found.items.length ? {} : { suggestions: found.suggestions, guidance: found.guidance };
-    const items = found.items.map(entry => summary(entry, manifest.revision));
+    const items = found.hits.map(({ entry, matched }) => ({ ...summary(entry, manifest.revision), matched }));
     return windowPage(items, offset, args.limit, manifest.revision, scope, (rows, pagination, recover) => {
       const output = { ...extra, items: rows.map(row => ({ ...row })), total: items.length, ...pagination };
       return fitProse(output, recover ? output.items.map((row, i) => ({ object: row, key: 'title', field: `items/${i}/title`,
@@ -40,8 +42,21 @@ export class Queries {
     const tags = await this.data.tags(manifest);
     return page(Object.entries(tags).filter(([tag]) => tag.startsWith(prefix)).sort(([a], [b]) => compare(a, b)).map(([tag, count]) => ({ tag, count })), offset, args.limit, manifest.revision, scope);
   }
-  async script(args: Identity & { field?: string; offset?: number; length?: number }) {
-    const manifest = await this.data.revision(args.revision), detail = await this.data.detail(manifest, args.slug);
+  async script(args: Identity & { field?: string; offset?: number; length?: number; section?: DeploymentSection; cursor?: string; limit?: number; include_evidence?: boolean }) {
+    if (args.section && (args.field !== undefined || args.offset !== undefined || args.length !== undefined)) throw new ToolError('invalid_value', 'section paging and field/offset/length reads are mutually exclusive.');
+    if (!args.section && (args.cursor !== undefined || args.limit !== undefined || args.include_evidence !== undefined)) throw new ToolError('invalid_value', 'cursor, limit and include_evidence require section.');
+    const scope = JSON.stringify(['deployment', args.slug, args.section, args.include_evidence ?? false]);
+    const { manifest, offset } = await this.window(args, scope), detail = await this.data.detail(manifest, args.slug);
+    if (args.section) {
+      const deployment = detail.deployment;
+      const reference = args.section === 'framework' ? deployment?.framework : deployment?.sections[args.section];
+      if (!reference) return { section: args.section, authored_status: deployment?.authored.status ?? 'not_authored', items: [], total: 0, next_cursor: null, revision: manifest.revision };
+      const document = args.section === 'framework' ? await this.data.framework(manifest) : await this.data.deploymentSection(manifest, args.slug, args.section);
+      const contents = sectionContents(document);
+      if ('total' in reference && contents.items.length !== reference.total) throw new ToolError('upstream_unavailable', 'Deployment section count disagrees with the script detail.');
+      return windowPage(contents.items, offset, args.limit ?? 100, manifest.revision, scope, rows => ({ section: args.section,
+        ...sectionPage(rows, contents.context, contents.evidence, args.include_evidence ?? false), total: contents.items.length }));
+    }
     if (args.field !== undefined) {
       // A ranged, lossless recovery route for prose only. No sensitive defaults
       // or arbitrary artifact internals are exposed through this selector.
@@ -61,14 +76,14 @@ export class Queries {
     }
     if (args.offset !== undefined || args.length !== undefined) throw new ToolError('invalid_value', 'offset and length require field.');
     const { variables, source, ...metadata } = detail;
-    const output = { ...metadata, variable_names: variables.map(v => v.name), revision: manifest.revision };
+    const output = { ...metadata, deployment: deploymentSummary(detail), variable_names: variables.map(v => v.name), revision: manifest.revision };
     return fitProse(output, ['description', 'title', 'notes_markdown'].map(key => ({ object: output, key, field: key,
       follow_up: { tool: 'get_script', args: { type: 'lxc', slug: args.slug, revision: manifest.revision, field: `/${key}` } } })));
   }
   async variables(args: Identity & PageInput & { include_dynamic: boolean; include_evidence?: boolean; scope?: 'script' | 'framework' | 'all'; names?: string[] }) {
     const selectedScope = args.scope ?? 'script';
     const names = args.names === undefined ? undefined : [...new Set(args.names)];
-    const scope = JSON.stringify(['variables', args.slug, selectedScope, names, args.include_dynamic, args.include_evidence ?? false]);
+    const scope = variableScope(args.slug, selectedScope, names, args.include_dynamic, args.include_evidence ?? false);
     const { manifest, offset } = await this.window(args, scope);
     const detail = await this.data.detail(manifest, args.slug);
     const byName = new Map(detail.variables.map(v => [v.name, v]));
@@ -76,41 +91,31 @@ export class Queries {
     const selected = names ? names.map(name => byName.get(name)!) : detail.variables.filter(v => selectedScope === 'all' || v.origin === selectedScope);
     const frameworkNames = !names && selectedScope === 'script' ? detail.variables.filter(v => v.origin === 'framework').map(v => v.name) : [];
     const dynamic = args.include_dynamic ? await this.git.suggestions(detail.variables) : undefined;
-    const compatibility = detail.compatibility && (args.include_evidence ? detail.compatibility : {
-      declared_target: detail.compatibility.declared_target,
-      package_managers: [...new Map(detail.compatibility.package_managers.map(({ evidence, ...fact }) => [JSON.stringify(fact), fact])).values()],
-      requirements: detail.compatibility.requirements.map(({ evidence, ...requirement }) => requirement)
-    });
+    const compatibility = projectCompatibility(detail.compatibility, args.include_evidence);
     // One cursor walks descriptors then inherited names. This bounds name-only
     // discovery too, without dropping names or inventing a second page stream.
     const rows = [...selected.map(variable => ({ variable })), ...frameworkNames.map(name => ({ name }))];
     return windowPage(rows, offset, args.limit, manifest.revision, scope, (rows, pagination, recover) => {
-      const rules: NonNullable<typeof detail.variables[number]['rules']> = [], prose: ProseField[] = [];
-      const items = rows.flatMap(row => {
-        if (!('variable' in row)) return [];
-        const v = row.variable;
-        const references = (v.rules ?? []).map(rule => {
-          let i = rules.findIndex(r => JSON.stringify(r) === JSON.stringify(rule));
-          if (i < 0) { i = rules.length; rules.push(rule); }
-          return `rule-${i + 1}`;
-        });
-        const item = { name: v.name, label: v.label, ...(v.help !== null ? { help: v.help } : {}),
-          default: { ...v.default, ...(!v.default.operator ? { empty_semantics: v.empty_semantics } : {}) }, domain: v.domain,
-          ...(v.sensitive ? { sensitive: true } : {}), ...(references.length ? { rules: references } : {}),
-          ...(args.include_evidence ? { origin: v.origin, evidence: v.evidence } : {}) };
+      const { items, rules } = projectVariables(rows.flatMap(row => 'variable' in row ? [row.variable] : []), args.include_evidence);
+      const prose: ProseField[] = [];
+      items.forEach(item => {
+        const v = detail.variables.find(v => v.name === item.name)!;
         for (const key of ['help', 'label']) prose.push({ object: item, key, field: `${v.name}/${key}`,
           follow_up: { tool: 'get_script', args: { type: 'lxc', slug: args.slug, revision: manifest.revision, field: `/variables/${detail.variables.indexOf(v)}/${key}` } } });
-        return [item];
       });
-      const output = { items, total: selected.length, rules: rules.map((rule, i) => ({ id: `rule-${i + 1}`, ...rule })),
+      const output = { items, total: selected.length, rules,
         ...(frameworkNames.length ? { framework_names: rows.flatMap(row => 'name' in row ? [row.name] : []), framework_total: frameworkNames.length } : {}),
         ...(compatibility ? { compatibility } : {}), ...(dynamic ? { dynamic } : {}), ...pagination };
       return fitProse(output, recover ? prose : []);
     });
   }
-  async command(args: Identity & { mirror: 'github' | 'codeberg'; values: Record<string, string>; include_details?: boolean }) {
+  async command(args: Identity & { mirror: string; values: Record<string, string>; include_details?: boolean }) {
     const manifest = await this.data.revision(args.revision);
     return buildCommand(await this.data.detail(manifest, args.slug), manifest, args.mirror, args.values, args.include_details);
+  }
+  async plan(args: Identity & { mirror: string; values: Record<string, string>; include_details?: boolean }) {
+    const manifest = await this.data.revision(args.revision);
+    return deploymentPlan(await this.data.detail(manifest, args.slug), manifest, args.mirror, args.values, args.include_details);
   }
   async source(args: Identity & { offset: number; length: number }) {
     const manifest = await this.data.revision(args.revision), detail = await this.data.detail(manifest, args.slug);

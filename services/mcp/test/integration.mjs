@@ -76,7 +76,7 @@ const identity = { type: 'lxc', slug: 'cops' };
 try {
   await client.connect(transport);
   const list = await client.listTools();
-  assert.deepEqual(list.tools.map(t => t.name).sort(), ['search_scripts', 'list_tags', 'get_script', 'get_script_variables', 'build_install_command', 'get_script_source'].sort());
+  assert.deepEqual(list.tools.map(t => t.name).sort(), ['search_scripts', 'list_tags', 'get_script', 'get_script_variables', 'build_install_command', 'plan_deployment', 'get_script_source'].sort());
   for (const tool of list.tools) {
     assert.equal(tool.inputSchema.additionalProperties, false);
     assert.equal(tool.annotations.readOnlyHint, true); assert.equal(tool.annotations.idempotentHint, true);
@@ -118,7 +118,8 @@ try {
   const mirrorChoices = list.tools.find(t => t.name === 'build_install_command').inputSchema.properties.mirror.enum;
   const mirrors = Object.keys(manifest.mirrors);
   assert.ok(mirrors.length, 'Published manifest must offer an install mirror');
-  for (const mirror of mirrors) assert.ok(mirrorChoices.includes(mirror), `Server cannot select published mirror ${mirror}`);
+  assert.deepEqual([...mirrorChoices].sort(), [...mirrors].sort(), 'Only manifest-enabled mirrors advertised');
+  assert.deepEqual(list.tools.find(t => t.name === 'plan_deployment').inputSchema.properties.mirror.enum, mirrorChoices);
   const mirror = mirrors[0];
   async function variables(args) {
     const original = await detail(args.slug);
@@ -147,17 +148,25 @@ try {
   }
   async function metadata(slug) {
     const source = await detail(slug), actual = await ok('get_script', { type: 'lxc', slug, revision: manifest.revision });
-    const { variables, source: _, ...expected } = source;
-    assert.deepEqual(actual, { ...expected, variable_names: variables.map(v => v.name), revision: manifest.revision });
-    // The deployment summary is additive metadata, not a new server feature.
+    const { variables, source: _, deployment, ...expected } = source;
+    assert.deepEqual(actual, { ...expected, deployment: compactDeployment(deployment), variable_names: variables.map(v => v.name), revision: manifest.revision });
     if (source.deployment?.framework) await artifact(source.deployment.framework.artifact_path);
     return actual;
   }
+  function compactDeployment(deployment) {
+    if (!deployment) return { authored: { status: 'not_authored' } };
+    const { reviewed_against, ...authored } = deployment.authored;
+    return { authored, ...(deployment.observed ? { observed: deployment.observed } : {}), framework: deployment.framework,
+      sections: Object.fromEntries(Object.entries(deployment.sections).map(([section, { total }]) => [section, { total }])),
+      ...(deployment.conflicts?.length ? { conflicts: deployment.conflicts } : {}) };
+  }
   const found = await ok('search_scripts', { query: 'jellyfin' });
   assert.equal(found.items[0].slug, 'jellyfin');
+  assert.ok(found.items[0].matched.includes('title'));
   const cataloguePages = await pages('search_scripts', { limit: 25, revision: manifest.revision });
   for (const page of cataloguePages) assert.equal(page.total, catalogue.scripts.length);
   assert.deepEqual(cataloguePages.flatMap(page => page.items.map(v => v.id)).sort(), catalogue.scripts.map(v => v.id).sort());
+  assert.ok(cataloguePages.every(page => page.items.every(item => item.matched.length === 0)), 'Tag filters/empty query are not word hits');
   const tagPages = await pages('list_tags', { limit: 100, revision: manifest.revision });
   for (const page of tagPages) assert.equal(page.total, Object.keys(tagCounts).length);
   assert.deepEqual(tagPages.flatMap(page => page.items), Object.keys(tagCounts).sort().map(tag => ({ tag, count: tagCounts[tag] })));
@@ -292,6 +301,65 @@ try {
     assert.deepEqual(unavailable.structuredContent, { error: { code: 'upstream_unavailable', message: 'Mirror base is not available.' } });
     console.log(JSON.stringify({ unavailable_mirror: mirror, error: unavailable.structuredContent.error }));
   }
+  const disabledMirror = ['codeberg', 'disabled_fixture'].find(name => !mirrors.includes(name));
+  for (const name of ['build_install_command', 'plan_deployment']) {
+    const rejected = await call(name, { ...identity, mirror: disabledMirror, values: {} });
+    assert.equal(rejected.isError, true, 'Disabled/unknown mirrors fail schema validation');
+  }
+  function withoutEvidence(value) {
+    if (Array.isArray(value)) return value.map(withoutEvidence);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'evidence').map(([key, child]) => [key, withoutEvidence(child)]));
+    return value;
+  }
+  for (const slug of ['globnotes', 'cops', 'jellyfin']) {
+    const original = await detail(slug);
+    const inputs = { type: 'lxc', slug, mirror, values: { var_brg: 'backbone', var_onboot: '0' }, revision: manifest.revision };
+    for (const include_details of [false, true]) {
+      const plan = await ok('plan_deployment', { ...inputs, include_details });
+      const command = await ok('build_install_command', { ...inputs, include_details });
+      for (const key of ['valid', 'command', 'errors', 'warnings', 'revision', 'execution_context']) assert.deepEqual(plan[key], command[key]);
+      assert.deepEqual(plan.deployment, include_details ? original.deployment : compactDeployment(original.deployment));
+      assert.equal(plan.host_facts.status, 'unchecked');
+      assert.deepEqual(plan.host_facts.items.find(f => f.id === 'bridge_exists').target, { var_brg: 'backbone' });
+      assert.deepEqual(plan.host_facts.items.find(f => f.id === 'onboot_effect').target, { var_onboot: '0' });
+      assert.deepEqual(plan.script_variable_names, original.variables.filter(v => v.origin === 'script').map(v => v.name));
+      const descriptorNames = [...plan.variables.items.map(v => v.name)];
+      if (plan.variables.follow_up) {
+        const follow = plan.variables.follow_up;
+        descriptorNames.push(...(await pages(follow.tool, follow.args)).flatMap(page => page.items.map(v => v.name)));
+      }
+      const expected = original.variables.filter(v => !v.sensitive && (include_details || Object.hasOwn(inputs.values, v.name))).map(v => v.name);
+      assert.deepEqual(descriptorNames, expected);
+      if (slug === 'globnotes' && !include_details) console.log(JSON.stringify({ example_plan_deployment: plan, payload_bytes: Buffer.byteLength(JSON.stringify(plan)) }));
+    }
+    const secret = original.variables.find(v => v.sensitive);
+    if (secret) {
+      const rejected = await ok('plan_deployment', { ...inputs, values: { [secret.name]: 'NEVER_ECHO_THIS' }, include_details: true });
+      assert.equal(rejected.valid, false); assert.ok(!JSON.stringify(rejected).includes('NEVER_ECHO_THIS'));
+    }
+    for (const section of ['effects', 'verification', 'persistence', 'framework']) for (const include_evidence of [false, true]) {
+      const selected = section === 'framework' ? original.deployment?.framework : original.deployment?.sections[section];
+      const results = await pages('get_script', { type: 'lxc', slug, section, include_evidence, limit: 2, revision: manifest.revision });
+      const rows = results.flatMap(page => page.items);
+      if (!selected) { assert.equal(rows.length, 0); assert.equal(results[0].authored_status, original.deployment?.authored.status ?? 'not_authored'); continue; }
+      const source = await artifact(selected.artifact_path);
+      const expected = section === 'framework' ? [...source.effects, ...Object.entries(source.helpers).map(([name, helper]) => ({ kind: 'helper', name, ...helper }))] : source.items;
+      assert.deepEqual(rows, include_evidence ? expected : withoutEvidence(expected));
+      for (const page of results) {
+        assert.equal(page.total, expected.length);
+        if (section === 'persistence') {
+          assert.deepEqual(page.context.backup, include_evidence ? source.backup : withoutEvidence(source.backup));
+          assert.deepEqual(page.context.cleanup, include_evidence ? source.cleanup : withoutEvidence(source.cleanup));
+        }
+      }
+      const first = results[0];
+      if (first.next_cursor) for (const changes of [{ include_evidence: !include_evidence }, { section: section === 'effects' ? 'framework' : 'effects' }]) {
+        const rejected = await call('get_script', { type: 'lxc', slug, section, include_evidence, cursor: first.next_cursor, ...changes });
+        assert.equal(rejected.structuredContent.error.code, 'invalid_value');
+      }
+    }
+  }
+  for (const invalid of [{ section: 'effects', field: '/title' }, { cursor: 'x' }, { section: 'effects', offset: 0 }, { include_evidence: true }]) assert.ok((await call('get_script', { ...identity, ...invalid })).isError);
   console.log('shell environment prefix: exact byte-for-byte values; no curl or installer executed');
   let text = '', offset = 0, digest, sourceUrl;
   do {
@@ -358,7 +426,7 @@ try {
   assert.ok(protocolVersions.has(modernRevision), `Current SDK revision not used: ${[...protocolVersions]}`);
   console.log(`Current SDK revision ${modernRevision}: JSON-only, no sessions`);
   assert.deepEqual([...warningKinds].sort(), ['empty_uses_default', 'selection_shadowed', 'string']);
-  assert.equal(schemaChecks.size, 6);
+  assert.equal(schemaChecks.size, 7);
   console.log(JSON.stringify({ output_schema_checks: Object.fromEntries(schemaChecks), warning_shapes: [...warningKinds].sort(), result: 'PASS' }));
   console.log(JSON.stringify({ context_sizes: await contextSizes(client, false, measured, manifest) }, null, 2));
   console.log(JSON.stringify({ tool_responses: sizes, maximum_bytes: Math.max(...sizes.map(v => v.bytes)), maximum_wire_bytes: Math.max(...wireSizes), result: 'PASS' }, null, 2));

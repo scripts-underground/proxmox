@@ -16,7 +16,7 @@ const work = await mkdtemp(join(process.env.TMPDIR, 'mcp-cold-burst-'));
 const revision = '1234567890abcdef';
 const indexPath = `/agent/v1/${revision}/index.json`;
 const index = JSON.stringify({ schema_version: 1, tag_aliases: {}, scripts: [{ id: 'lxc/jellyfin', type: 'lxc', slug: 'jellyfin', title: 'Jellyfin Media Server', description: 'A media server', tags: ['media-streaming'], cpu: 2, ram: 2048, disk: 8, port: 80, flags: {}, url: 'https://public.example/lxc/jellyfin' }] });
-const manifest = JSON.stringify({ schema_version: 1, revision, generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 1, lxc: 1, tags: 1 }, site_url: 'https://public.example', mirrors: {}, artifacts: [{ path: indexPath.slice(1), sha256: createHash('sha256').update(index).digest('hex') }] });
+const manifest = JSON.stringify({ schema_version: 1, revision, generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 1, lxc: 1, tags: 1 }, site_url: 'https://public.example', mirrors: { github: { url: 'https://public.example/main' } }, artifacts: [{ path: indexPath.slice(1), sha256: createHash('sha256').update(index).digest('hex') }] });
 const counts = { manifest: 0, index: 0 };
 let firstResult = false, startedCalls = 0;
 const held = new Set();
@@ -45,20 +45,33 @@ await new Promise(r => reservation.close(r));
 await copyFile(bundle, join(work, 'worker.js'));
 await writeFile(join(work, 'wrangler.json'), JSON.stringify({ name: 'mcp-cold-burst-test', main: 'worker.js', no_bundle: true, compatibility_date: '2026-11-14', vars: { ARTIFACTS_BASE_URL: `http://127.0.0.1:${artifactPort}` } }));
 let log = '';
-const worker = spawn('celld', ['dev', work, '--no-watch', '--logs', '--host', '127.0.0.1', '--port', String(port)], {
-  detached: true, env: { ...process.env, CELLD_MAX_STATELESS_ISOLATES: '1', CELLD_HANDLER_BUDGET_S: '2' }, stdio: ['ignore', 'pipe', 'pipe']
-});
-worker.stdout.on('data', b => { log += b; }); worker.stderr.on('data', b => { log += b; });
+function startWorker() {
+  const child = spawn('celld', ['dev', work, '--no-watch', '--logs', '--host', '127.0.0.1', '--port', String(port)], {
+    detached: true, env: { ...process.env, CELLD_MAX_STATELESS_ISOLATES: '1', CELLD_HANDLER_BUDGET_S: '2' }, stdio: ['ignore', 'pipe', 'pipe']
+  });
+  child.stdout.on('data', b => { log += b; }); child.stderr.on('data', b => { log += b; });
+  return child;
+}
+let worker = startWorker();
+async function stopWorker() {
+  if (worker.exitCode !== null || worker.signalCode !== null) return;
+  const exited = once(worker, 'exit');
+  try { process.kill(-worker.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+  await exited;
+}
 const client = new Client({ name: 'mcp-cold-burst-test', version: '1' }, { supportedProtocolVersions: ['2026-07-28', ...SUPPORTED_PROTOCOL_VERSIONS], versionNegotiation: { mode: { pin: '2026-07-28' } } });
 const wireErrors = [];
 let report;
-try {
+async function ready() {
   const deadline = Date.now() + 30_000;
   for (;;) {
     try { if ((await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1000) })).ok) break; } catch {}
     assert.ok(worker.exitCode === null && Date.now() < deadline, `celld readiness failed: ${log}`);
     await new Promise(r => setTimeout(r, 100));
   }
+}
+try {
+  await ready();
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { fetch: async (input, init) => {
     if (typeof init?.body === 'string' && JSON.parse(init.body).method === 'tools/call') startedCalls++;
     const response = await fetch(input, { ...init, signal: AbortSignal.timeout(7000) });
@@ -67,7 +80,14 @@ try {
     return response;
   } }));
   await client.listTools();
-  assert.deepEqual(counts, { manifest: 0, index: 0 }, 'initialization/list-tools must not warm data');
+  assert.deepEqual(counts, { manifest: expectedFailure ? 0 : 1, index: 0 }, 'mirror enum reads the manifest only');
+  // Retain SDK-advertised schemas, but discard the registration-warmed server
+  // isolate. Stateless transport can call the fresh process without a session.
+  // This keeps BOTH manifest and index cold for the original ownership proof.
+  await stopWorker();
+  counts.manifest = 0; counts.index = 0;
+  worker = startWorker();
+  await ready();
   async function burst() {
     return Promise.allSettled(Array.from({ length: 12 }, async () => {
       const output = await client.callTool({ name: 'search_scripts', arguments: { query: 'jellyfin' } }, undefined, { timeout: 8000 });
@@ -97,6 +117,7 @@ try {
     assert.equal(report.warm_successes, 12);
     console.log('PASS: original-bundle negative control reproduced cold failures');
   } else {
+    assert.equal(report.counts.manifest, 12, 'twelve independently owned cold manifest reads');
     assert.equal(report.cold_successes, 12); assert.equal(report.warm_successes, 12);
     assert.equal(wireErrors.length, 0);
     console.log('PASS: cold 12/12, warm 12/12, warm fetch delta zero');
@@ -106,9 +127,7 @@ try {
   for (const timer of timers) clearTimeout(timer);
   for (const response of held) response.destroy();
   fixture.closeAllConnections(); await new Promise(r => fixture.close(r));
-  const exited = once(worker, 'exit');
-  try { process.kill(-worker.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
-  if (worker.exitCode === null && worker.signalCode === null) await exited;
+  await stopWorker();
   await writeFile(join(work, 'celld.log'), log);
   if (report) await writeFile(join(work, 'results.json'), JSON.stringify(report, null, 2));
 }

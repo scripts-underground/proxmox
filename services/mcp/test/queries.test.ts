@@ -20,7 +20,7 @@ async function fixture(site_url?: string, change: (detail: Detail) => void = () 
   let indexCalls = 0;
   const data = new Artifacts('http://private.example', async input => {
     const path = new URL(String(input)).pathname;
-    if (path.endsWith('/manifest.json')) return Response.json({ schema_version: 1, revision, site_url, artifacts, mirrors: {},
+    if (path.endsWith('/manifest.json')) return Response.json({ schema_version: 1, revision, site_url, artifacts, mirrors: { github: { url: 'https://example/main' } },
       generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 2, lxc: 2, tags: 1 } });
     const relative = path.slice(`/agent/v1/${revision}/`.length);
     if (relative === 'index.json') indexCalls++;
