@@ -811,6 +811,8 @@ refuses with the installed/configured state, without changing repositories or
 pending bytes. Direct-apk app hooks cannot bypass the terminal runner's check.
 No release migration is selected implicitly, including on already-drifted CTs.
 Existing frozen commands are not refreshed by a framework source update.
+An application can opt in to explicit receiving-side publication on its
+current-source update path (see section 4.1.7); ordinary frozen execution is unchanged.
 
 The same parser owns the effective apk inventory: main file first, then the
 sorted union of non-hidden `.list` names in `/etc/apk/repositories.d` and
@@ -1025,6 +1027,21 @@ update and uninstall bundles:
 The update bundle is a first-class command. The user triggers updates by
 running `/usr/local/sbin/update` inside the LXC — no wrapper path, no
 re-downloading the CT script.
+
+`publish_lxc_update_bundle` is the receiving-side adapter for an explicit
+current-source update that needs to replace a frozen command. It borrows the
+current matching maintenance owner (or acquires it for publication in its own
+subshell). Its caller supplies the literal source ID, decimal CPU/RAM requirements
+and the `update_script` hook. Only public runtime context belongs in the hook and
+baked `var_lxc_*` values. It uses the LXC inventory and producer in `bundle.func`
+with a private framework cache, not the host delivery or addon path. A private
+sibling must be nonempty, pass `bash -n` and have mode0700 before atomic rename.
+It retains the exact root-owned `/usr/bin/update` symlink, refuses foreign names
+and removes an alias it created if publication fails. Checked failure preserves
+the previous command and its status, including under conditional callers.
+Ordinary frozen runs do not fetch the producer to execute. Drain old unguarded
+updates before cutover; an explicitly refreshed command is the retry path if
+subsequent application work fails, not a rollback of that work.
 
 For addons, the naming follows the same convention:
 `/usr/local/sbin/update_<slug>` and `/usr/local/sbin/uninstall_<slug>`,
@@ -1692,6 +1709,7 @@ Required build/migration errors retain the update-pending flag for a normal retr
 | Kima-Hub | Both analyzers use an isolated Python3.11 environment and the source's compatible NumPy/ONNX/Essentia pins, without system pip or TensorFlow. Public model inputs/exports and the offline tokenizer cache retain upstream checksum gates; native MusiCNN/CLAP parity gates precede service startup. Existing user models and unit options remain intact. |
 | Paperclip | The selected pnpm version first performs a frozen install. Only a completed status1 with exclusively exact structured `ERR_PNPM_OUTDATED_LOCKFILE` errors permits one unlocked retry. Native Node dotenv parsing protects custom home/config paths and supplies the saved migration environment; network/auth/build/malformed/mixed errors remain failures. |
 | Paperless-ngx | Default v2.20.15 remains pinned. A read-only native Dotenv/JSON/source-version preflight runs before hook maintenance or service/source/config changes. Explicit v3 overrides convert only proven exact glob semantics; unrepresentable directory globs, absolute-root collisions and malformed/ambiguous provenance return65 with actionable diagnostics. |
+| Tube Archivist | Install/update share a definition-only, checked installed recipe transported in public LXC bundle context. Live source requires the publisher and, after admission, publishes the frozen retry command before mutating the app. Native EnvironmentFile reads supply persistent paths; mount roots and inode checks in the updater's namespace identify in-tree backing paths for literal keeps. Retained paths must not overlap generated runtime paths. The recipe rebuilds a recognized `.venv` with `uv venv --clear` only after checking its path and mounts. Updates admit only stock/generated units and check the effective Nginx includes and port before retiring the owned site; the moved site link records reload work across interruptions. Activation requires web health, a healthy provider listener owned by the managed service, a worker reply and real beat initialization. The persisted provider URL is initialized only when empty and verified with a new AppConfig read. |
 
 Paperless format provenance is an app-owned comment in the existing config, not
 separate transaction state. A glob-v2 comment records unchanged current values
