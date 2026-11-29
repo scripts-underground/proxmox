@@ -478,6 +478,68 @@ _write_bundle() {
   _bundle_contents lxc "$@"
 }
 
+# Receiving-side source refresh only; frozen update execution does not use it.
+# Subshell scopes a fresh maintenance owner and temporary context to publication.
+publish_lxc_update_bundle() (
+  local _plu_dest=/usr/local/sbin/update _plu_alias=/usr/bin/update
+  local _plu_id _plu_cpu _plu_ram _plu_count _plu_num _plu_target='' _plu_uid=''
+  local _plu_cache _plu_stage='' _plu_status=0 _plu_cleanup_status=0 _plu_created_alias=0
+  if [[ $EUID != 0 ]]; then
+    printf 'Publishing an LXC update command requires root.\n' >&2
+    return 69
+  fi
+  if [[ $# != 8 || $1 != update_script || -z ${APP:-} || -z ${REPO_BASE:-} ]] || ! declare -F update_script > /dev/null; then
+    printf 'Expected the LXC update_script hook with explicit source identity and requirements.\n' >&2
+    return 65
+  fi
+  shift
+  _lxc_bundle_args _plu_id _plu_cpu _plu_ram _plu_count "$@" || return $?
+  if [[ -z "$_plu_id" || $_plu_count != "$#" ]] ||
+    ! _container_resource_decimal "$_plu_cpu" _plu_num || ! _container_resource_decimal "$_plu_ram" _plu_num; then
+    printf 'Expected explicit LXC source identity and decimal CPU/RAM requirements.\n' >&2
+    return 65
+  fi
+  _validate_lxc_tmpdir "${var_lxc_tmpdir:-}" || return $?
+  app_maintenance_acquire "${NSAPP:-}" || return $?
+  if [[ -e "$_plu_alias" || -L "$_plu_alias" ]]; then
+    if [[ -L "$_plu_alias" ]]; then
+      # Keep trailing newlines in the link text distinct from readlink's newline.
+      _plu_target=$(readlink -- "$_plu_alias" && printf '.') || return $?
+      _plu_uid=$(stat -c %u -- "$_plu_alias") || return $?
+    fi
+    if [[ "$_plu_target" != "$_plu_dest"$'\n.' || $_plu_uid != 0 ]]; then
+      printf 'Refusing to replace foreign update alias: %s\n' "$_plu_alias" >&2
+      return 69
+    fi
+  fi
+  mkdir -p -- "${_plu_dest%/*}" || return $?
+  _prepare_lxc_tmpdir "${var_lxc_tmpdir:-}" || return $?
+  # A private instance of the canonical cache cannot reuse an earlier partial
+  # fetch or a different source's bytes. Keep its native fetch status.
+  _plu_cache=$(mktemp -d "${TMPDIR:-/tmp}/lxc-update-framework.XXXXXX") || return $?
+  _framework_library_fetch lxc "$_plu_cache" || _plu_status=$?
+  if [[ $_plu_status == 0 ]]; then _plu_stage=$(mktemp "${_plu_dest}.XXXXXX") || _plu_status=$?; fi
+  if [[ $_plu_status == 0 ]]; then
+    _bundle_contents lxc update update_script "$_plu_cache" "$@" 'run_update_script "$@"' > "$_plu_stage" || _plu_status=$?
+  fi
+  rm -rf -- "$_plu_cache" || _plu_cleanup_status=$?
+  if [[ $_plu_status == 0 ]]; then _plu_status=$_plu_cleanup_status; fi
+  if [[ $_plu_status == 0 ]]; then
+    [[ -s "$_plu_stage" ]] && bash -n "$_plu_stage" || _plu_status=$?
+  fi
+  if [[ $_plu_status == 0 ]]; then chmod 0700 "$_plu_stage" || _plu_status=$?; fi
+  if [[ $_plu_status == 0 && -z "$_plu_target" ]]; then
+    if ln -sT -- "$_plu_dest" "$_plu_alias"; then _plu_created_alias=1; else _plu_status=$?; fi
+  fi
+  if [[ $_plu_status == 0 ]]; then mv -fT -- "$_plu_stage" "$_plu_dest" || _plu_status=$?; fi
+  if [[ $_plu_status != 0 ]]; then
+    if [[ $_plu_created_alias == 1 ]]; then rm -f -- "$_plu_alias" || true; fi
+    if [[ -n "$_plu_stage" ]]; then rm -f -- "$_plu_stage" || true; fi
+    printf 'LXC update command not published (status %s).\n' "$_plu_status" >&2
+  fi
+  return "$_plu_status"
+)
+
 build_bundle() {
   local name="$1" hook="$2" dest="$3" mode="$4"
   shift 4

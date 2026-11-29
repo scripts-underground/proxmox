@@ -145,6 +145,19 @@ menus and passes them through `build_container [id] [cpu] [ram]` and
 Every new update bundle emits both checked LXC_REQUIRED fields, even for an old
 positional writer call with an unknown pair. Install/uninstall emit neither.
 
+`publish_lxc_update_bundle update_script --script-id <id> -- --requirements <cpu> <ram> --`
+(`bundle.func`) publishes only the persistent LXC updater inside the receiving CT
+as root. Pass the literal source footer ID (independent of NSAPP) and both explicit
+decimal requirements; no caller-supplied destination, pipeline or update flags.
+The hook, `APP`, `NSAPP`, `REPO_BASE` and `var_lxc_*` context come from current
+source. Keep credentials out of that baked context. It validates `var_lxc_tmpdir`,
+borrows the matching maintenance owner or scopes a fresh owner, and checks cache
+fetch, bundle emission, syntax, mode0700 and alias before rename. Failure returns
+the producer status (65 invalid input, 69 for a foreign alias or non-root caller)
+and preserves the previous `/usr/local/sbin/update` and `/usr/bin/update` alias.
+The cold command still runs `run_update_script "$@"` with normal pending and
+`--clean` semantics. The publisher is not called during ordinary frozen runs.
+
 ### Menu & settings
 
 Called by `setup_script`:

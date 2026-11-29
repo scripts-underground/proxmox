@@ -811,6 +811,8 @@ refuses with the installed/configured state, without changing repositories or
 pending bytes. Direct-apk app hooks cannot bypass the terminal runner's check.
 No release migration is selected implicitly, including on already-drifted CTs.
 Existing frozen commands are not refreshed by a framework source update.
+An application can opt in to explicit receiving-side publication on its
+current-source update path (see section 4.1.7); ordinary frozen execution is unchanged.
 
 The same parser owns the effective apk inventory: main file first, then the
 sorted union of non-hidden `.list` names in `/etc/apk/repositories.d` and
@@ -1025,6 +1027,21 @@ update and uninstall bundles:
 The update bundle is a first-class command. The user triggers updates by
 running `/usr/local/sbin/update` inside the LXC — no wrapper path, no
 re-downloading the CT script.
+
+`publish_lxc_update_bundle` is the receiving-side adapter for an explicit
+current-source update that needs to replace a frozen command. It borrows the
+current matching maintenance owner (or acquires it for publication in its own
+subshell). Its caller supplies the literal source ID, decimal CPU/RAM requirements
+and the `update_script` hook. Only public runtime context belongs in the hook and
+baked `var_lxc_*` values. It uses the LXC inventory and producer in `bundle.func`
+with a private framework cache, not the host delivery or addon path. A private
+sibling must be nonempty, pass `bash -n` and have mode0700 before atomic rename.
+It retains the exact root-owned `/usr/bin/update` symlink, refuses foreign names
+and removes an alias it created if publication fails. Checked failure preserves
+the previous command and its status, including under conditional callers.
+Ordinary frozen runs do not fetch the producer to execute. Drain old unguarded
+updates before cutover; an explicitly refreshed command is the retry path if
+subsequent application work fails, not a rollback of that work.
 
 For addons, the naming follows the same convention:
 `/usr/local/sbin/update_<slug>` and `/usr/local/sbin/uninstall_<slug>`,
