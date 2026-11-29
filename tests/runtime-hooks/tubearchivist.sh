@@ -19,7 +19,7 @@ runtime_hooks_model() {
     ) || return "$?"
     : > "$c/initial-units"
   fi
-  apt() { :; }
+  apt() { printf '%s\n' "$*" >> "$c/packages"; }
   setup_deb822_repo() { printf '%s\n' "$1" >> "$c/repos"; }
   install() {
     if [[ "$1 $2" == '-d -o' ]]; then
@@ -191,6 +191,11 @@ runtime_hooks_failure_services_assert() {
 
 runtime_hooks_assert() {
   runtime_hooks_configuration_assert
+  if [[ "$role" == install ]]; then
+    # The cold fixture already has system Python. The normal runtime package
+    # transaction retains it; there must be no separate bootstrap transaction.
+    check "$(grep -Ec '(^| )python3( |$)' "$c/packages" || true)" 1 "$app/$variant needs no separate system Python bootstrap"
+  fi
   if [[ "$role" == update ]]; then
     check "$(cat "$c/opt/$app/cache with spaces/db.sqlite3-wal")" 'existing SQLite sidecar' "$app/$variant retains whole configured cache"
     check "$(stat -c '%i %a %u %g' "$c/opt/$app/media/video.mp4")" "$(cat "$c/before-stat")" "$app/$variant retains media inode/mode/owner"

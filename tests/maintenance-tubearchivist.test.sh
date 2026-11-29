@@ -115,12 +115,15 @@ expect() {
 }
 
 missing_publisher() (
-  unset -f publish_lxc_update_bundle
-  # The baseline bundle owner has the identity parser, but no publisher.
-  git -c "safe.directory=$ROOT" -C "$ROOT" show c8f3a1d4bd79858167ab7d3336e79b282652613d:misc/bundle.func > "$work/baseline-bundle" || return "$?"
+  local parsed_id='' parsed_count=0
+  # Keep the real identity parser but model a framework without the publisher.
   # shellcheck source=/dev/null
-  source "$work/baseline-bundle" || return "$?"
+  source "$ROOT/misc/bundle.func" || return "$?"
+  declare -F publish_lxc_update_bundle > /dev/null || return 1
+  unset -f publish_lxc_update_bundle
   declare -F _lxc_script_identity_args > /dev/null || return 1
+  _lxc_script_identity_args parsed_id parsed_count --script-id tubearchivist -- || return "$?"
+  [[ "$parsed_id:$parsed_count" == tubearchivist:3 ]] || return 1
   printf 'old updater\n' > "$work/old-updater"
   var_lxc_ta_recipe='ta_publish_recipe() { touch "$work/recipe-entered"; return 74; }'
   local status=0
@@ -128,8 +131,84 @@ missing_publisher() (
   printf 'stale source publisher status=%s\n' "$status"
   [[ "$status" == 65 && ! -e "$work/recipe-entered" && $(cat "$work/old-updater") == 'old updater' ]]
 )
-case_name='source paired with baseline bundle owner refuses before recipe or updater changes'
+case_name='source paired with an identity-aware bundle owner without a publisher refuses before recipe or updater changes'
 expect missing_publisher
+
+fresh_python() (
+  local scenario=$1 fresh="$work/fresh-$1" STD='' status=0
+  local packages='' expected_status=71
+  mkdir -p "$fresh/bin" "$fresh/home"
+  export HOME="$fresh/home"
+  # Relocate the absolute interpreter path along with the fresh install roots.
+  # The package seam exposes real system Python, not a substitute parser.
+  var_lxc_ta_recipe=$(sed -e "s|/usr/bin/python3|$fresh/bin/python3|g" \
+    -e "s|/opt/tubearchivist|$fresh/source|g" -e "s|/usr/local/lib|$fresh/lib|g" \
+    -e "s|/etc/|$fresh/etc/|g" "$work/recipe.sh") || return "$?"
+  case "$scenario" in
+    present)
+      ln -s /usr/bin/python3 "$fresh/bin/python3"
+      packages=runtime
+      ;;
+    failed)
+      expected_status=42
+      packages='install -y --no-install-recommends python3'
+      ;;
+    absent) packages=$'install -y --no-install-recommends python3\nruntime' ;;
+    units | provider) expected_status=65 ;;
+    inventory)
+      expected_status=65
+      packages='install -y --no-install-recommends python3'
+      mkdir -p "$fresh/source"
+      ln -s "$fresh/foreign" "$fresh/source/.venv"
+      ;;
+  esac
+  : > "$fresh/packages"
+  msg_info() { :; }
+  msg_ok() { printf '%s\n' "$*"; }
+  systemctl() {
+    [[ "$1" == show && ! -s "$fresh/packages" ]] || return 80
+    if [[ "$scenario" == units ]]; then
+      printf 'LoadState=loaded\nFragmentPath=/foreign.service\nDropInPaths=\n'
+    else
+      printf 'LoadState=not-found\nFragmentPath=\nDropInPaths=\n'
+    fi
+  }
+  ss() {
+    [[ ! -s "$fresh/packages" ]] || return 80
+    if [[ "$scenario" == provider ]]; then printf 'independent listener\n'; fi
+  }
+  apt() {
+    case "$*" in
+      'install -y --no-install-recommends python3')
+        printf '%s\n' "$*" >> "$fresh/packages"
+        [[ "$scenario" != failed ]] || return 42
+        ln -s /usr/bin/python3 "$fresh/bin/python3"
+        ;;
+      'install -y build-essential git redis-server atomicparsley python3 libldap2-dev libsasl2-dev libssl-dev sqlite3 ffmpeg')
+        printf 'runtime\n' >> "$fresh/packages"
+        return 71 # Stop at the next package boundary, before writing app data.
+        ;;
+      *) return 81 ;;
+    esac
+  }
+  install_script > "$fresh/output" 2>&1 || status=$?
+  printf 'fresh Python scenario=%s status=%s\n' "$scenario" "$status"
+  if [[ "$status" != "$expected_status" || $(cat "$fresh/packages") != "$packages" ]]; then
+    cat "$fresh/output" >&2
+    return 1
+  fi
+  [[ ! -e "$fresh/source/backend" && ! -e "$HOME/.tubearchivist-native-v1" ]] &&
+    ! grep -qF 'Tube Archivist is ready' "$fresh/output" || return 1
+  case "$scenario" in
+    present | absent) [[ -s "$fresh/lib/tubearchivist-deploy.sh" ]] ;;
+    inventory) [[ ! -e "$fresh/lib" ]] && grep -qF 'managed .venv is not a plain directory' "$fresh/output" ;;
+    *) [[ ! -e "$fresh/lib" && ! -e "$fresh/source" && ! -e "$fresh/bin/python3" ]] ;;
+  esac
+)
+for scenario in absent failed present units provider inventory; do
+  case_name="fresh conditional install enforces Python prerequisite and admission order ($scenario)"
+  expect fresh_python "$scenario"
+done
 
 # Use the installed recipe with only the filesystem roots relocated. Models
 # below supply external release/build/service effects, not the deployment flow.

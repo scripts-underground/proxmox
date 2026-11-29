@@ -968,12 +968,21 @@ ta_recipe_main() {
     if [[ "$ta_provider_loaded" == yes ]]; then systemctl stop ta-bgutil || return "$?"; fi
   else
     ta_check_units || return "$?"
-    ta_context null || return "$?"
     ta_provider_admit || return "$?"
+    # The template need not ship the system interpreter for semantic inventory.
+    # Only this prerequisite can be installed before inventory admits the paths.
+    if [[ ! -x /usr/bin/python3 ]]; then
+      msg_info 'Installing system Python for Tube Archivist inventory'
+      $STD apt install -y --no-install-recommends python3 || return "$?"
+      msg_ok 'Installed system Python'
+    fi
+    ta_context null || return "$?"
     if [[ "$ta_prepare" == yes ]]; then ta_prepare_deploy || return "$?"; fi
   fi
 
   msg_info 'Preparing Tube Archivist runtime dependencies'
+  # Keep system Python an explicit dependency so framework autoremove cannot
+  # retire an initially auto-installed interpreter needed by later updates.
   $STD apt install -y build-essential git redis-server atomicparsley python3 libldap2-dev libsasl2-dev libssl-dev sqlite3 ffmpeg || return "$?"
   if [[ "$ta_mode" == install ]]; then
     mkdir -p -- "$ta_backend" || return "$?"
