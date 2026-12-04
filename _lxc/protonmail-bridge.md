@@ -1,7 +1,7 @@
 ---
 slug: protonmail-bridge
 title: Proton Mail Bridge
-tags: [mail, proton]
+tags: [email, proton]
 logo: /assets/logos/protonmail-bridge.webp
 by: steveonjava
 repo: https://github.com/ProtonMail/proton-bridge

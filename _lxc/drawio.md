@@ -1,7 +1,7 @@
 ---
 slug: drawio
 title: DrawIO
-tags: [diagrams]
+tags: [diagram]
 logo: /assets/logos/drawio.webp
 by: tremor021
 repo: https://github.com/jgraph/drawio
@@ -12,3 +12,5 @@ ram: 2048
 disk: 4
 maintainer: tremor021
 ---
+
+draw.io is a browser-based diagramming and whiteboarding application for creating and editing diagrams.

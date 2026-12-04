@@ -12,3 +12,5 @@ ram: 512
 disk: 4
 maintainer: bvdberg01
 ---
+
+listmonk is a self-hosted newsletter and mailing list manager. It manages subscribers and campaigns, supports email templates and transactional messages, and provides campaign analytics.

@@ -20,6 +20,17 @@ MCP_STATE="/var/lib/proxmox-mcp"
 MCP_CONFIG="/etc/proxmox-mcp"
 MCP_UNIT="/etc/systemd/system/proxmox-mcp.service"
 MCP_STAGE=""
+MCP_UNIT_STAGE=""
+MCP_INSTALL_PENDING=0
+MCP_UPDATE_PENDING=0
+MCP_WAS_ACTIVE=0
+MCP_OWNED_ACCOUNT=0
+MCP_OWNED_STATE=0
+MCP_OWNED_CONFIG=0
+MCP_OWNED_UNIT=0
+MCP_PAYLOAD=(celld/celld app/worker.js app/wrangler.json celld/version)
+MCP_CONFIG_FILES=()
+declare -A MCP_CONFIG_METADATA=()
 
 function header_info() {
   printf '\nproxmox-mcp - read-only scripts-underground LXC catalogue\n\n'
@@ -30,9 +41,50 @@ function fail() {
   exit 1
 }
 
-function cleanup_download() {
-  if [[ -n "$MCP_STAGE" ]]; then rm -rf -- "$MCP_STAGE"; fi
+function rollback_install() {
+  local path metadata owner mode status=0
+  if ((MCP_OWNED_UNIT)); then
+    systemctl disable --now "$APP" || status=1
+    rm -f -- "$MCP_UNIT" || status=1
+    systemctl daemon-reload || status=1
+    systemctl reset-failed "$APP" 2> /dev/null || true
+  fi
+  for path in "${MCP_CONFIG_FILES[@]}"; do rm -f -- "$path" || status=1; done
+  if ((MCP_OWNED_CONFIG)); then rmdir -- "$MCP_CONFIG" || status=1; fi
+  for path in "${!MCP_CONFIG_METADATA[@]}"; do
+    metadata=${MCP_CONFIG_METADATA[$path]}
+    read -r owner mode <<< "$metadata"
+    chown -- "$owner" "$path" || status=1
+    chmod -- "$mode" "$path" || status=1
+  done
+  if ((MCP_OWNED_STATE)); then rm -rf -- "$MCP_STATE" || status=1; fi
+  if ((MCP_OWNED_ACCOUNT)); then
+    userdel "$APP" || status=1
+    if getent group "$APP" > /dev/null; then groupdel "$APP" || status=1; fi
+  fi
+  rm -rf -- "$MCP_ROOT" || status=1
+  return "$status"
+}
+
+function cleanup_installation() {
+  local status=$? keep_stage=0
+  trap - EXIT
+  if ((MCP_INSTALL_PENDING)); then
+    rollback_install || printf 'Incomplete proxmox-mcp install rollback; inspect remaining resources.\n' >&2
+  elif ((MCP_UPDATE_PENDING)); then
+    if restore_update; then
+      printf 'Update failed; previous proxmox-mcp payload and service restored.\n' >&2
+    else
+      keep_stage=1
+      printf 'Update rollback incomplete; inspect recovery stages %s and %s.\n' "$MCP_STAGE" "$MCP_UNIT_STAGE" >&2
+    fi
+  fi
+  if ((!keep_stage)); then
+    if [[ -n "$MCP_STAGE" ]]; then rm -rf -- "$MCP_STAGE"; fi
+    if [[ -n "$MCP_UNIT_STAGE" ]]; then rm -rf -- "$MCP_UNIT_STAGE"; fi
+  fi
   stop_spinner
+  exit "$status"
 }
 
 function default_hosts() {
@@ -44,44 +96,118 @@ function default_hosts() {
   } | awk 'NF && !seen[tolower($0)]++ {print tolower($0)}' | paste -sd, -
 }
 
+function validate_listener() {
+  local bind=$1 port=$2
+  [[ "$bind" =~ ^[a-zA-Z0-9.:_-]+$ && "$bind" != -* ]] || fail "Invalid MCP bind: use an IP address or hostname."
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1 && 10#$port <= 65535)) || fail "MCP port must be an integer from 1 to 65535."
+}
+
 function validate_settings() {
-  [[ "$var_mcp_bind" =~ ^[a-zA-Z0-9.:_-]+$ && "$var_mcp_bind" != -* ]] || fail "Invalid var_mcp_bind: use an IP address or hostname."
-  [[ "$var_mcp_port" =~ ^[0-9]{1,5}$ ]] || fail "var_mcp_port must be an integer from 1 to 65535."
-  ((10#$var_mcp_port >= 1 && 10#$var_mcp_port <= 65535)) || fail "var_mcp_port must be from 1 to 65535."
+  validate_listener "$var_mcp_bind" "$var_mcp_port"
   var_mcp_port=$((10#$var_mcp_port))
   [[ "$var_mcp_artifacts" =~ ^https?://[^[:space:]\"\'\\]+$ ]] || fail "var_mcp_artifacts must be a single HTTP(S) URL without quotes or whitespace."
+}
+
+function download_bundle() {
+  local base="${REPO_BASE%/}/services/mcp/dist" digest file
+  local -A hashes=()
+  # Resolve main's pair once per run. The two files must match this completed
+  # snapshot even if the mirror advances before either subsequent GET.
+  curl -fsSL --retry 3 -o "$MCP_STAGE/SHA256SUMS" "$base/SHA256SUMS"
+  while read -r digest file; do
+    [[ "$digest" =~ ^[a-f0-9]{64}$ && ("$file" == worker.js || "$file" == wrangler.json) ]] || fail "Invalid MCP bundle SHA256SUMS."
+    [[ ! ${hashes[$file]+present} ]] || fail "Duplicate MCP bundle checksum: $file."
+    hashes[$file]=$digest
+  done < "$MCP_STAGE/SHA256SUMS"
+  for file in worker.js wrangler.json; do
+    [[ ${hashes[$file]+present} ]] || fail "Missing MCP bundle checksum: $file."
+    curl -fsSL --retry 3 -o "$MCP_STAGE/next/app/$file" "$base/$file"
+    test -s "$MCP_STAGE/next/app/$file"
+    printf '%s  %s\n' "${hashes[$file]}" "$MCP_STAGE/next/app/$file" | sha256sum -c -
+  done
 }
 
 function download_payload() {
   msg_info "Downloading celld ${CELLD_VERSION} and the prebuilt MCP bundle"
   MCP_STAGE=$(mktemp -d "$MCP_ROOT/.download.XXXXXX")
+  mkdir -p "$MCP_STAGE/next/celld" "$MCP_STAGE/next/app"
   # The PVE bootstrap does not load github.func. Download the exact pinned
   # asset and verify its compressed bytes before extracting or executing it.
   curl -fsSL --retry 3 -o "$MCP_STAGE/celld.gz" "https://github.com/denoland/celld/releases/download/v${CELLD_VERSION}/celld-x86_64-unknown-linux-gnu.gz"
   printf '%s  %s\n' "$CELLD_SHA256" "$MCP_STAGE/celld.gz" | sha256sum -c -
-  gzip -dc "$MCP_STAGE/celld.gz" > "$MCP_STAGE/celld"
-  chmod 0755 "$MCP_STAGE/celld"
-  curl -fsSL --retry 3 -o "$MCP_STAGE/worker.js" "$REPO_BASE/services/mcp/dist/worker.js"
-  curl -fsSL --retry 3 -o "$MCP_STAGE/wrangler.json" "$REPO_BASE/services/mcp/dist/wrangler.json"
-  test -s "$MCP_STAGE/worker.js"
-  test -s "$MCP_STAGE/wrangler.json"
-  msg_ok "Verified celld ${CELLD_VERSION} SHA256; downloaded prebuilt bundle"
+  gzip -dc "$MCP_STAGE/celld.gz" > "$MCP_STAGE/next/celld/celld"
+  printf '%s\n' "$CELLD_VERSION" > "$MCP_STAGE/next/celld/version"
+  download_bundle
+  chmod 0755 "$MCP_STAGE/next/celld/celld"
+  chmod 0644 "$MCP_STAGE/next/celld/version" "$MCP_STAGE/next/app/worker.js" "$MCP_STAGE/next/app/wrangler.json"
+  MCP_UNIT_STAGE=$(mktemp -d "${MCP_UNIT%/*}/.proxmox-mcp.XXXXXX")
+  write_unit "$MCP_UNIT_STAGE/next.service"
+  msg_ok "Verified celld ${CELLD_VERSION} and MCP bundle SHA256"
 }
 
-function publish_payload() {
-  install -m 0755 "$MCP_STAGE/celld" "$MCP_ROOT/celld/celld.new"
-  install -m 0644 "$MCP_STAGE/worker.js" "$MCP_ROOT/app/worker.js.new"
-  install -m 0644 "$MCP_STAGE/wrangler.json" "$MCP_ROOT/app/wrangler.json.new"
-  mv -f "$MCP_ROOT/celld/celld.new" "$MCP_ROOT/celld/celld"
-  mv -f "$MCP_ROOT/app/worker.js.new" "$MCP_ROOT/app/worker.js"
-  mv -f "$MCP_ROOT/app/wrangler.json.new" "$MCP_ROOT/app/wrangler.json"
-  printf '%s\n' "$CELLD_VERSION" > "$MCP_ROOT/celld/version"
-  rm -rf -- "$MCP_STAGE"
-  MCP_STAGE=""
+function promote_generation() {
+  local generation=$1 path
+  for path in "${MCP_PAYLOAD[@]}"; do
+    mv -fT -- "$MCP_STAGE/$generation/$path" "$MCP_ROOT/$path" || return
+  done
+  mv -fT -- "$MCP_UNIT_STAGE/$generation.service" "$MCP_UNIT" || return
+  systemctl daemon-reload
+}
+
+function stage_previous_generation() {
+  local path
+  mkdir -p "$MCP_STAGE/previous/celld" "$MCP_STAGE/previous/app"
+  for path in "${MCP_PAYLOAD[@]}"; do
+    cp -p -- "$MCP_ROOT/$path" "$MCP_STAGE/previous/$path"
+  done
+  cp -p -- "$MCP_UNIT" "$MCP_UNIT_STAGE/previous.service"
+}
+
+function restore_update() {
+  systemctl stop "$APP" || return
+  promote_generation previous || return
+  if ((MCP_WAS_ACTIVE)); then
+    systemctl reset-failed "$APP" || return
+    systemctl restart "$APP" || return
+    wait_for_service || return
+  fi
+}
+
+function read_saved_listener() {
+  local saved bind
+  local -a settings
+  # Use systemd's EnvironmentFile parser, not shell evaluation or inherited
+  # installer defaults. Allow the same quoting as the installed unit.
+  saved=$(systemd-run --quiet --wait --pipe --collect --property="EnvironmentFile=$MCP_CONFIG/service.env" /usr/bin/printenv MCP_BIND MCP_PORT)
+  mapfile -t settings <<< "$saved"
+  [[ ${#settings[@]} == 2 ]] || fail "Cannot read saved MCP bind and port."
+  validate_listener "${settings[0]}" "${settings[1]}"
+  bind=${settings[0]}
+  MCP_PORT=$((10#${settings[1]}))
+  case "$bind" in
+    0.0.0.0) bind=127.0.0.1 ;;
+    ::) bind='[::1]' ;;
+    *:*) bind="[$bind]" ;;
+  esac
+  MCP_PROBE_URL="http://$bind:$MCP_PORT/"
+}
+
+function wait_for_service() {
+  local attempt response
+  for ((attempt = 0; attempt < 20; attempt++)); do
+    if systemctl is-active --quiet "$APP" &&
+      response=$(curl -fsS --noproxy '*' --max-time 1 --max-filesize 256 "$MCP_PROBE_URL" 2> /dev/null) &&
+      [[ "$response" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  printf 'proxmox-mcp did not become ready at %s; see journalctl -u %s.\n' "$MCP_PROBE_URL" "$APP" >&2
+  return 1
 }
 
 function write_unit() {
-  cat > "$MCP_UNIT" << 'EOF'
+  cat > "$1" << 'EOF'
 [Unit]
 Description=Read-only scripts-underground MCP catalogue
 Wants=network-online.target
@@ -114,24 +240,28 @@ ReadWritePaths=/var/lib/proxmox-mcp
 [Install]
 WantedBy=multi-user.target
 EOF
-  chmod 0644 "$MCP_UNIT"
-  systemctl daemon-reload
+  chmod 0644 "$1"
 }
 
-function install_script() {
-  validate_settings
-  # Never adopt an unrelated account, unit or directory and later delete it.
-  [[ ! -e "$MCP_ROOT" && ! -L "$MCP_ROOT" ]] || fail "$MCP_ROOT already exists but is not a managed installation."
-  [[ ! -e "$MCP_STATE" && ! -L "$MCP_STATE" ]] || fail "$MCP_STATE already exists."
-  [[ ! -e "$MCP_UNIT" && ! -L "$MCP_UNIT" ]] || fail "$MCP_UNIT already exists."
-  if getent passwd "$APP" > /dev/null || getent group "$APP" > /dev/null; then fail "The proxmox-mcp account/group already exists. Refusing to adopt it."; fi
+function prepare_config() {
+  local path
   [[ ! -L "$MCP_CONFIG" ]] || fail "$MCP_CONFIG must not be a symlink."
-  install -d -m 0755 "$MCP_ROOT" "$MCP_ROOT/celld" "$MCP_ROOT/app"
-  printf '%s\n' 'scripts-underground/proxmox-mcp' > "$MCP_ROOT/.managed"
-  download_payload
-  msg_info "Creating dedicated user, configuration and hardened service"
-  useradd --system --user-group --home-dir "$MCP_STATE" --no-create-home --shell /usr/sbin/nologin "$APP"
-  install -d -o "$APP" -g "$APP" -m 0750 "$MCP_STATE" "$MCP_STATE/.celld" "$MCP_STATE/tmp"
+  if [[ -e "$MCP_CONFIG" ]]; then
+    [[ -d "$MCP_CONFIG" ]] || fail "$MCP_CONFIG is not a directory."
+    MCP_CONFIG_METADATA[$MCP_CONFIG]=$(stat -c '%u:%g %a' -- "$MCP_CONFIG")
+  else
+    mkdir -- "$MCP_CONFIG"
+    MCP_OWNED_CONFIG=1
+  fi
+  for path in "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"; do
+    [[ ! -L "$path" ]] || fail "$path must not be a symlink."
+    if [[ -e "$path" ]]; then
+      [[ -f "$path" ]] || fail "$path is not a regular file."
+      MCP_CONFIG_METADATA[$path]=$(stat -c '%u:%g %a' -- "$path")
+    else
+      MCP_CONFIG_FILES+=("$path")
+    fi
+  done
   install -d -o root -g "$APP" -m 0750 "$MCP_CONFIG"
   if [[ ! -e "$MCP_CONFIG/.dev.vars" ]]; then
     cat > "$MCP_CONFIG/.dev.vars" << EOF
@@ -148,19 +278,42 @@ EOF
   fi
   chown root:"$APP" "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"
   chmod 0640 "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"
+}
+
+function install_script() {
+  validate_settings
+  # Never adopt an unrelated account, unit or directory and later delete it.
+  [[ ! -e "$MCP_ROOT" && ! -L "$MCP_ROOT" ]] || fail "$MCP_ROOT already exists but is not a managed installation."
+  [[ ! -e "$MCP_STATE" && ! -L "$MCP_STATE" ]] || fail "$MCP_STATE already exists."
+  [[ ! -e "$MCP_UNIT" && ! -L "$MCP_UNIT" ]] || fail "$MCP_UNIT already exists."
+  if getent passwd "$APP" > /dev/null || getent group "$APP" > /dev/null; then fail "The proxmox-mcp account/group already exists. Refusing to adopt it."; fi
+  mkdir -m 0755 -- "$MCP_ROOT"
+  MCP_INSTALL_PENDING=1
+  download_payload
+  install -d -m 0755 "$MCP_ROOT/celld" "$MCP_ROOT/app"
+  msg_info "Creating dedicated user, configuration and hardened service"
+  useradd --system --user-group --home-dir "$MCP_STATE" --no-create-home --shell /usr/sbin/nologin "$APP"
+  MCP_OWNED_ACCOUNT=1
+  mkdir -- "$MCP_STATE"
+  MCP_OWNED_STATE=1
+  install -d -o "$APP" -g "$APP" -m 0750 "$MCP_STATE" "$MCP_STATE/.celld" "$MCP_STATE/tmp"
+  prepare_config
+  read_saved_listener
   ln -s "$MCP_CONFIG/.dev.vars" "$MCP_ROOT/app/.dev.vars"
   ln -s "$MCP_STATE/.celld" "$MCP_ROOT/app/.celld"
-  publish_payload
-  write_unit
+  MCP_OWNED_UNIT=1
+  promote_generation next
   systemctl enable --now "$APP"
+  wait_for_service
+  printf '%s\n' 'scripts-underground/proxmox-mcp' > "$MCP_ROOT/.managed"
+  MCP_INSTALL_PENDING=0
   msg_ok "Installed proxmox-mcp (celld ${CELLD_VERSION})"
 }
 
 function post_install_script() {
-  local host_ip port url
+  local host_ip url
   host_ip=$(ip -o -4 addr show scope global | awk 'NR==1 {split($4, address, "/"); print address[1]}')
-  port=$(sed -n 's/^MCP_PORT=//p' "$MCP_CONFIG/service.env")
-  url="http://${host_ip:-127.0.0.1}:${port}/mcp"
+  url="http://${host_ip:-127.0.0.1}:${MCP_PORT}/mcp"
   cat << EOF
 
 MCP URL: $url
@@ -182,11 +335,16 @@ EOF
 
 function update_script() {
   download_payload
+  stage_previous_generation
+  read_saved_listener
+  if systemctl is-active --quiet "$APP"; then MCP_WAS_ACTIVE=1; fi
   msg_info "Updating binary and bundle; preserving /etc/proxmox-mcp"
   systemctl stop "$APP"
-  publish_payload
-  write_unit
+  MCP_UPDATE_PENDING=1
+  promote_generation next
   systemctl restart "$APP"
+  wait_for_service
+  MCP_UPDATE_PENDING=0
   msg_ok "Updated proxmox-mcp (celld ${CELLD_VERSION}); configuration kept"
 }
 
@@ -223,7 +381,7 @@ function uninstall_script() {
 source <(curl -fsSL "$REPO_BASE/misc/bootstrap/pve") 2> /dev/null
 
 load_functions
-trap cleanup_download EXIT
+trap cleanup_installation EXIT
 header_info
 [[ "$EUID" -eq 0 ]] || fail "Run this script as root on a Proxmox host."
 [[ "$(dpkg --print-architecture)" == amd64 ]] || fail "proxmox-mcp supports amd64 only (pinned celld x86_64 Linux build)."

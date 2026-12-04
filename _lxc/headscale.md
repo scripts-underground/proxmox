@@ -1,7 +1,7 @@
 ---
 slug: headscale
 title: Headscale
-tags: [networking, vpn]
+tags: [network, vpn]
 logo: /assets/logos/headscale.webp
 by: tteck (tteckster)
 repo: https://github.com/juanfont/headscale

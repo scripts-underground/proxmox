@@ -40,6 +40,10 @@ Jekyll::Hooks.register :documents, :pre_render do |doc|
   doc.data['created_at'] = entry['created_at']
 end
 
+def artifact_site_url(site)
+  Liquid::Template.parse("{{ '' | absolute_url }}").render!({}, registers: { site: site })
+end
+
 Jekyll::Hooks.register :site, :post_write do |site|
   scripts_src = File.join(site.source, 'scripts.json')
   scripts_dst = File.join(site.dest, 'scripts.json')
@@ -52,5 +56,5 @@ Jekyll::Hooks.register :site, :post_write do |site|
     FileUtils.cp_r(ast_src, ast_dst)
   end
 
-  AgentArtifacts.generate(root: site.source, out_dir: site.dest, site_url: site.config.fetch('url'))
+  AgentArtifacts.generate(root: site.source, out_dir: site.dest, site_url: artifact_site_url(site))
 end

@@ -1,7 +1,7 @@
 ---
 slug: komga
 title: Komga
-tags: [media, eBook, comic]
+tags: [media, ebook, comic]
 logo: /assets/logos/komga.webp
 by: DysfunctionalProgramming
 co_author: [Håvard Gjøby Thom, CanbiZ]

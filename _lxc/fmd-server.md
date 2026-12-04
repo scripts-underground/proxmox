@@ -1,7 +1,7 @@
 ---
 slug: fmd-server
 title: FMD-Server
-tags: [FMD]
+tags: [fmd]
 logo: /assets/logos/fmd-server.webp
 by: tremor021
 repo: https://gitlab.com/fmd-foss/fmd-server

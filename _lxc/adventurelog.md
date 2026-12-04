@@ -1,7 +1,7 @@
 ---
 slug: adventurelog
 title: AdventureLog
-tags: [traveling]
+tags: [travel]
 logo: /assets/logos/adventurelog.webp
 by: MickLesk
 repo: https://github.com/seanmorley15/AdventureLog

@@ -4,6 +4,7 @@ require 'json'
 require 'yaml'
 require 'digest'
 require 'fileutils'
+require 'tempfile'
 require 'time'
 require 'optparse'
 
@@ -12,7 +13,7 @@ module AgentArtifacts
 
   # Load all inputs once. AST source identity prevents publishing stale defaults.
   class Loader
-    attr_reader :root, :scripts, :registry, :mirrors, :documents, :asts, :sources
+    attr_reader :root, :scripts, :registry, :mirrors, :documents, :asts, :sources, :tag_aliases
 
     def initialize(root)
       @root = root
@@ -20,6 +21,7 @@ module AgentArtifacts
       @scripts = JSON.parse(read('scripts.json')).fetch('scripts').select { |s| s['type'] == 'lxc' }.sort_by { |s| s.fetch('slug') }
       raise Error, 'duplicate LXC slug in scripts.json' unless @scripts.map { |s| s['slug'] }.uniq.size == @scripts.size
       @registry = YAML.safe_load(read('tools/agent/lxc-variables.yml'))
+      @tag_aliases = Tags.aliases(YAML.safe_load(read('tools/agent/tags.yml')))
       @mirrors = YAML.safe_load(read('_data/mirrors.yml')).transform_values do |m|
         m.merge('url' => m.fetch('url').gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox'))
       end
@@ -50,11 +52,36 @@ module AgentArtifacts
     end
   end
 
+  module Tags
+    ID = /\A[a-z0-9]+(-[a-z0-9]+)*\z/
+
+    def self.aliases(registry)
+      aliases = registry.fetch('aliases')
+      raise Error, 'tags.yml: aliases must be a mapping' unless aliases.is_a?(Hash)
+      aliases.each do |key, value|
+        targets = value.is_a?(Array) ? value : [value]
+        unless key.is_a?(String) && !targets.empty? && targets.all? { |t| t.is_a?(String) && ID.match?(t) && !aliases.key?(t) }
+          raise Error, "tags.yml: invalid alias #{key.inspect} (targets must be canonical IDs)"
+        end
+      end
+      aliases
+    end
+
+    def self.validate!(tags, aliases, context)
+      tags.each do |tag|
+        if aliases.key?(tag)
+          raise Error, "#{context}: alias tag #{tag.inspect}; replace with #{Array(aliases[tag]).join(', ')}"
+        end
+        raise Error, "#{context}: invalid tag #{tag.inspect}; expected lowercase hyphenated ID" unless tag.is_a?(String) && ID.match?(tag)
+      end
+    end
+  end
+
   # Domain semantics are shared by every descriptor; values always remain strings.
   module Domain
     KINDS = %w[enum integer string git_ref git_repo commit].freeze
     FORMATS = %w[ipv4 ipv4_network absolute_path].freeze
-    KEYS = %w[kind values min max pattern suggestions allow_empty max_length format].freeze
+    KEYS = %w[kind values min max pattern suggestions allow_empty max_length format unit bounds_scope example].freeze
 
     def self.check!(domain, context)
       raise Error, "#{context}: descriptor without a domain" unless domain.is_a?(Hash) && KINDS.include?(domain['kind'])
@@ -62,10 +89,19 @@ module AgentArtifacts
       raise Error, "#{context}: unknown domain fields #{unknown.join(', ')}" unless unknown.empty?
       raise Error, "#{context}: enum requires string values" if domain['kind'] == 'enum' && (!domain['values'].is_a?(Array) || domain['values'].empty? || !domain['values'].all? { |v| v.is_a?(String) })
       raise Error, "#{context}: unknown domain format" if domain['format'] && !FORMATS.include?(domain['format'])
-      %w[min max max_length].each do |key|
-        raise Error, "#{context}: #{key} must be an integer" if domain.key?(key) && !domain[key].is_a?(Integer)
+      %w[min max].each do |key|
+        next unless domain.key?(key)
+        bound = domain[key]
+        unless (bound.is_a?(Integer) && bound.abs <= 9_007_199_254_740_991) || (bound.is_a?(String) && /\A[0-9]+\z/.match?(bound))
+          raise Error, "#{context}: #{key} must be an exact JSON integer or decimal string"
+        end
       end
-      raise Error, "#{context}: inverted integer bounds" if domain['min'] && domain['max'] && domain['min'] > domain['max']
+      raise Error, "#{context}: max_length must be an integer" if domain.key?('max_length') && !domain['max_length'].is_a?(Integer)
+      raise Error, "#{context}: inverted integer bounds" if domain['min'] && domain['max'] && domain['min'].to_i > domain['max'].to_i
+      %w[unit example].each { |key| raise Error, "#{context}: #{key} must be a string" if domain.key?(key) && !domain[key].is_a?(String) }
+      if domain.key?('bounds_scope') && (!domain['bounds_scope'].is_a?(Hash) || (domain['bounds_scope'].keys - %w[min max]).any? || !domain['bounds_scope'].values.all? { |v| v.is_a?(String) })
+        raise Error, "#{context}: invalid bounds_scope"
+      end
       raise Error, "#{context}: allow_empty must be boolean" if domain.key?('allow_empty') && ![true, false].include?(domain['allow_empty'])
       Regexp.new(domain['pattern']) if domain['pattern']
     rescue RegexpError => e
@@ -93,8 +129,8 @@ module AgentArtifacts
         return false unless domain.fetch('values').include?(value)
       when 'integer'
         return false unless /\A[0-9]+\z/.match?(value)
-        return false if domain['min'] && value.to_i < domain['min']
-        return false if domain['max'] && value.to_i > domain['max']
+        return false if domain['min'] && value.to_i < domain['min'].to_i
+        return false if domain['max'] && value.to_i > domain['max'].to_i
       when 'git_ref'
         # git-check-ref-format --allow-onelevel semantics, without running git.
         return false if value.empty? || value == '@' || value.end_with?('.', '/') || value.start_with?('-', '/')
@@ -124,7 +160,7 @@ module AgentArtifacts
     def initialize(loader)
       @loader = loader
       registry = loader.registry
-      raise Error, 'registry must contain framework/conventions/scripts/metadata_only' unless registry.keys.sort == %w[conventions framework metadata_only scripts]
+      raise Error, 'registry must contain framework/conventions/scripts/metadata_only/compatibility' unless registry.keys.sort == %w[compatibility conventions framework metadata_only scripts]
       @framework = entries(registry.fetch('framework'), 'framework')
       @conventions = entries(registry.fetch('conventions'), 'conventions')
       @metadata = entries(registry.fetch('metadata_only'), 'metadata_only', domain: false)
@@ -136,6 +172,16 @@ module AgentArtifacts
         parsed = entries(annotations, "scripts/#{slug}")
         parsed.each_key { |name| raise Error, "#{slug}: registry names unknown variable #{name}" unless names.include?(name) }
         [slug, parsed]
+      end
+      registry.fetch('compatibility').each do |slug, requirements|
+        raise Error, "compatibility names unknown script #{slug}" unless loader.asts.key?(slug)
+        requirements.each do |r|
+          unless (r.keys - %w[kind message os version excluded_os architecture evidence]).empty? && %w[target libc].include?(r['kind']) && r['message'].is_a?(String)
+            raise Error, "#{slug}: invalid compatibility requirement"
+          end
+          raise Error, "#{slug}: missing compatibility evidence" unless r['evidence'].is_a?(Array) && !r['evidence'].empty?
+          r['evidence'].each { |e| evidence(e) }
+        end
       end
       validate_references!
     end
@@ -242,6 +288,43 @@ module AgentArtifacts
         result
       end
     end
+
+    # Direct invocations are negative constraints, not a support allowlist.
+    # AST command spans exclude comments, strings and heredoc prose, including
+    # the command word following the framework's $STD wrapper.
+    def compatibility(script)
+      slug = script.fetch('slug')
+      ast = @loader.asts.fetch(slug)
+      target = %w[os version].to_h do |key|
+        assignment = @loader.overrides(slug).select { |a| a['name'] == "var_#{key}" }
+        raise Error, "#{slug}: missing literal declared #{key}" unless assignment.size == 1 && assignment[0]['default_is_literal']
+        [key, assignment[0].fetch('default_value')]
+      end
+      hook = ast.fetch('functions').find { |f| f['name'] == 'install_script' }
+      managers = ast.fetch('tokens').filter_map do |token|
+        next unless hook && token['kind'] == 'command' && token['start_line'] >= hook['start_line'] && token['end_line'] <= hook['end_line'] && token['start_line'] == token['end_line']
+        command = ast.fetch('source_lines')[token['start_line'] - 1].byteslice(token['start_col'] - 1, token['end_col'] - token['start_col'])
+        manager = {'apt' => 'apt', 'apt-get' => 'apt', 'apk' => 'apk', 'dnf' => 'dnf', 'yum' => 'dnf', 'zypper' => 'zypper', 'pacman' => 'pacman', 'emerge' => 'emerge'}[command]
+        next unless manager
+        {'manager' => manager, 'command' => command, 'hook' => 'install_script', 'evidence' => [{'file' => "scripts/lxc/#{slug}.sh", 'line' => token['start_line']}]}
+      end
+      requirements = @loader.registry.fetch('compatibility').fetch(slug, []).map { |r| r.merge('evidence' => r['evidence'].map { |e| evidence(e) }) }
+      {'declared_target' => target, 'package_managers' => managers.uniq, 'requirements' => requirements}
+    end
+
+    def validate_resources!(script, frontmatter)
+      slug = script.fetch('slug')
+      %w[cpu ram disk].each do |key|
+        assignments = @loader.overrides(slug).select { |a| a['name'] == "var_#{key}" }
+        unless assignments.size == 1 && assignments[0]['default_is_literal'] && /\A[0-9]+\z/.match?(assignments[0]['default_value'])
+          raise Error, "#{slug}: missing literal resource default var_#{key}"
+        end
+        value = assignments[0]['default_value'].to_i
+        unless frontmatter[key] == value && script[key] == value
+          raise Error, "_lxc/#{slug}.md: #{key}=#{frontmatter[key].inspect} (scripts.json #{script[key].inspect}) differs from script default #{value}; regenerate catalogue after fixing metadata"
+        end
+      end
+    end
   end
 
   module Schemas
@@ -258,7 +341,8 @@ module AgentArtifacts
                         'operator' => {'enum' => %w[:- -]}}, ['kind'])
       default['allOf'] = [{'if' => {'properties' => {'kind' => {'enum' => %w[literal expression]}}}, 'then' => {'required' => ['value']}}]
       domain = object({'kind' => {'enum' => Domain::KINDS}, 'values' => {'type' => 'array', 'items' => string, 'minItems' => 1},
-                       'min' => {'type' => 'integer'}, 'max' => {'type' => 'integer'}, 'pattern' => string,
+                        'min' => {'type' => ['integer', 'string']}, 'max' => {'type' => ['integer', 'string']}, 'pattern' => string,
+                        'unit' => string, 'example' => string, 'bounds_scope' => object({'min' => string, 'max' => string}, []),
                        'suggestions' => {'type' => 'array', 'items' => string}, 'allow_empty' => {'type' => 'boolean'},
                        'max_length' => {'type' => 'integer', 'minimum' => 1}, 'format' => {'enum' => Domain::FORMATS}}, ['kind'])
       domain['allOf'] = [{'if' => {'properties' => {'kind' => {'const' => 'enum'}}}, 'then' => {'required' => ['values']}}]
@@ -276,7 +360,10 @@ module AgentArtifacts
                 'cpu' => {'type' => ['integer', 'null']}, 'ram' => {'type' => ['integer', 'null']},
                 'disk' => {'type' => ['integer', 'null']}, 'port' => {'type' => ['integer', 'string', 'null']},
                 'flags' => {'type' => 'object', 'additionalProperties' => {'type' => 'boolean'}}, 'url' => string}
-      detail = fields.merge('schema_version' => {'const' => 1}, 'notes_markdown' => string,
+      compatibility = object({'declared_target' => object({'os' => string, 'version' => string}),
+                              'package_managers' => {'type' => 'array', 'items' => object({'manager' => string, 'command' => string, 'hook' => string, 'evidence' => {'type' => 'array', 'items' => evidence}})},
+                              'requirements' => {'type' => 'array', 'items' => object({'kind' => string, 'message' => string, 'os' => string, 'version' => string, 'excluded_os' => {'type' => 'array', 'items' => string}, 'architecture' => string, 'evidence' => {'type' => 'array', 'items' => evidence}}, %w[kind message evidence])}})
+      detail = fields.merge('schema_version' => {'const' => 1}, 'notes_markdown' => string, 'compatibility' => compatibility,
                             'links' => object({'repo' => nullable, 'site' => nullable}), 'execution_context' => {'const' => 'run as root on the Proxmox host'},
                             'variables' => {'type' => 'array', 'items' => variable},
                             'source' => object({'path' => string, 'artifact_path' => string, 'sha256' => digest}))
@@ -287,7 +374,7 @@ module AgentArtifacts
                          'artifacts' => {'type' => 'array', 'items' => object({'path' => string, 'sha256' => digest})},
                          'mirrors' => {'type' => 'object', 'additionalProperties' => object({'url' => string})}, 'site_url' => string})
       schemas = {'manifest' => manifest,
-                 'index' => object({'schema_version' => {'const' => 1}, 'scripts' => {'type' => 'array', 'items' => object(fields)}}),
+                  'index' => object({'schema_version' => {'const' => 1}, 'tag_aliases' => {'type' => 'object', 'additionalProperties' => {'oneOf' => [string, {'type' => 'array', 'items' => string}]}}, 'scripts' => {'type' => 'array', 'items' => object(fields)}}),
                  'tags' => {'type' => 'object', 'additionalProperties' => {'type' => 'integer', 'minimum' => 1}},
                  'script' => object(detail)}
       schemas.transform_values { |schema| {'$schema' => 'http://json-schema.org/draft-07/schema#'}.merge(schema) }
@@ -304,14 +391,31 @@ module AgentArtifacts
       JSON.pretty_generate(value) + "\n"
     end
 
+    def publish_bytes(path, bytes)
+      dest = File.join(@out_dir, 'agent/v1', path)
+      return if File.file?(dest) && File.binread(dest) == bytes.b
+
+      parent = File.dirname(dest)
+      FileUtils.mkdir_p(parent)
+      Tempfile.create('.agent-artifact-', parent) do |stage|
+        raise IOError, "Incomplete artifact write: #{path}" unless File.binwrite(stage.path, bytes) == bytes.bytesize
+        stage.chmod(0o644)
+        File.rename(stage.path, dest)
+      end
+    end
+
     def run
       descriptors = DescriptorBuilder.new(@loader)
       payload, tags, index = {}, Hash.new(0), []
       @loader.scripts.each do |script|
         slug = script.fetch('slug')
         frontmatter, body = @loader.documents.fetch(slug)
+        Tags.validate!(frontmatter.fetch('tags'), @loader.tag_aliases, "_lxc/#{slug}.md")
+        Tags.validate!(script.fetch('tags'), @loader.tag_aliases, "scripts.json lxc/#{slug}")
+        raise Error, "#{slug}: tags differ from frontmatter; regenerate catalogue" unless frontmatter['tags'].uniq.sort == script['tags'].uniq.sort
+        descriptors.validate_resources!(script, frontmatter)
         entry = {'id' => "lxc/#{slug}", 'type' => 'lxc', 'slug' => slug, 'title' => script.fetch('title'),
-                 'description' => body.gsub(/^\#.*$/, '').strip.split(/\n\n+/).first.to_s.gsub(/\s+/, ' '),
+                  'description' => script.fetch('description'),
                  'tags' => script.fetch('tags').uniq.sort, 'cpu' => script['cpu'], 'ram' => script['ram'],
                  'disk' => script['disk'], 'port' => script['port'],
                  'flags' => script.select { |key, _| key.start_with?('has_') }.sort.to_h,
@@ -324,13 +428,13 @@ module AgentArtifacts
         detail = entry.merge('schema_version' => 1, 'notes_markdown' => notes,
                              'links' => {'repo' => frontmatter['repo'], 'site' => frontmatter['site']},
                              'execution_context' => 'run as root on the Proxmox host',
-                             'variables' => descriptors.build(script),
+                              'variables' => descriptors.build(script), 'compatibility' => descriptors.compatibility(script),
                              'source' => {'path' => "scripts/lxc/#{slug}.sh", 'artifact_path' => source_path,
                                           'sha256' => Digest::SHA256.hexdigest(source)})
         payload["scripts/lxc/#{slug}.json"] = json(detail)
         payload[source_path] = source
       end
-      payload['index.json'] = json({'schema_version' => 1, 'scripts' => index})
+      payload['index.json'] = json({'schema_version' => 1, 'tag_aliases' => @loader.tag_aliases, 'scripts' => index})
       payload['tags.json'] = json(tags.sort.to_h)
       schemas = Schemas.all.to_h { |name, schema| ["schema/#{name}.json", json(schema)] }
       # Revision is a digest of sorted logical paths and hashes, before inserting
@@ -338,18 +442,17 @@ module AgentArtifacts
       # so there is no content-hash/URL circular dependency.
       hashes = payload.merge(schemas).sort.to_h.transform_values { |bytes| Digest::SHA256.hexdigest(bytes) }
       revision = Digest::SHA256.hexdigest(JSON.generate(hashes))[0, 16]
-      files = payload.to_h { |path, bytes| ["#{revision}/#{path}", bytes] }.merge(schemas)
+      files = payload.merge(schemas).to_h { |path, bytes| ["#{revision}/#{path}", bytes] }
       manifest = {'schema_version' => 1, 'revision' => revision, 'generated_at' => Time.now.utc.iso8601,
                   'counts' => {'scripts' => index.size, 'lxc' => index.size, 'tags' => tags.size},
                   'artifacts' => files.sort.map { |path, bytes| {'path' => "agent/v1/#{path}", 'sha256' => Digest::SHA256.hexdigest(bytes)} },
                   'mirrors' => @loader.mirrors.sort.to_h, 'site_url' => @site_url}
       # Complete validation and serialization before writing any published file.
-      files['manifest.json'] = json(manifest)
-      files.sort_by { |path, _| [path == 'manifest.json' ? 1 : 0, path] }.each do |path, bytes|
-        dest = File.join(@out_dir, 'agent/v1', path)
-        FileUtils.mkdir_p(File.dirname(dest))
-        File.binwrite(dest, bytes)
-      end
+      manifest_json = json(manifest)
+      # Public schema aliases stay discoverable. Manifests only name the
+      # immutable revisioned copies, so alias changes cannot invalidate them.
+      files.merge(schemas).sort.each { |path, bytes| publish_bytes(path, bytes) }
+      publish_bytes('manifest.json', manifest_json)
       manifest
     end
   end

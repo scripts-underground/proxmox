@@ -1,7 +1,7 @@
 ---
 slug: podman-homeassistant
 title: Podman Home Assistant
-tags: [podman, smarthome]
+tags: [podman, smart-home]
 logo: /assets/logos/podman-homeassistant.webp
 by: tteck
 repo: https://github.com/community-scripts/ProxmoxVE
@@ -12,6 +12,8 @@ ram: 2048
 disk: 16
 maintainer: tteck
 ---
+
+Home Assistant is an open-source home automation platform that prioritizes local control and privacy. It connects smart home devices and services, automates routines, and provides customizable dashboards to monitor and control your home.
 
 Home Assistant running as a Podman container with optional Portainer or Portainer Agent support.
 

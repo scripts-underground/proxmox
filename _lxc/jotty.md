@@ -8,8 +8,8 @@ repo: https://github.com/fccview/jotty
 site: https://github.com/fccview/jotty
 port: 3000
 cpu: 1
-ram: 512
-disk: 2
+ram: 1024
+disk: 4
 maintainer: vhsdream
 ---
 Tasks and notes management with web UI. Simple productivity tool.

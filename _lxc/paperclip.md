@@ -1,7 +1,7 @@
 ---
 slug: paperclip
 title: Paperclip
-tags: [ai, automation, dev-tools]
+tags: [ai, automation, developer-tools]
 logo: /assets/logos/paperclip.webp
 by: fpulch
 repo: https://github.com/paperclipai/paperclip

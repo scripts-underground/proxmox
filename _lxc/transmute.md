@@ -1,7 +1,7 @@
 ---
 slug: transmute
 title: Transmute
-tags: [files, converter]
+tags: [file, converter]
 logo: /assets/logos/transmute.webp
 by: MickLesk
 repo: https://github.com/transmute-app/transmute

@@ -1,7 +1,7 @@
 ---
 slug: investbrain
 title: Investbrain
-tags: [finance, portfolio, investing]
+tags: [finance, portfolio, investment]
 logo: /assets/logos/investbrain.webp
 by: b3ni
 repo: https://github.com/investbrainapp/investbrain
