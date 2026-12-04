@@ -71,6 +71,146 @@ check() {
   fi
 }
 
+check_recipe_status() {
+  local expected=$1 label=$2 actual=0
+  shift 2
+  "$@" || actual=$?
+  check "$actual" "$expected" "$label"
+}
+
+recipe_contract() {
+  local dir="$work/recipe" actual
+  mkdir "$dir"
+  # Load precisely the literal code extracted by the bundle owner; do not run
+  # the source script's bootstrap or either app hook for these small checks.
+  # shellcheck source=/dev/null
+  source <(sed -n "/<< 'GN_RECIPE'/,/^GN_RECIPE\$/{ /GN_RECIPE/d; p; }" "$subject")
+  if ! declare -F gn_select_release > /dev/null; then
+    check missing loaded 'baked recipe is present'
+    return
+  fi
+  check "$(gn_version_major v2.2)" 2 'version parser preserves stable two-part version shape'
+  check "$(gn_version_major 3.12.1)" 3 'version parser recognizes an unprefixed stable v3'
+  check_recipe_status 65 'version parser rejects release suffixes' gn_version_major v3.1.0-rc.1
+  check_recipe_status 65 'major admission rejects unsupported versions' gn_require_major v4.0.0 4
+  check_recipe_status 65 'major admission rejects valid but foreign versions' gn_require_major v3.1.0 2
+
+  printf '2.2\n' > "$dir/VERSION"
+  cp "$dir/VERSION" "$dir/marker"
+  printf 'GLOBNOTES_REVISION="%040d"\n' 0 > "$dir/release.env"
+  check "$(gn_installed_version "$dir/VERSION" "$dir/marker" "$dir/release.env")" 2.2 'matching installed identity retains exact VERSION'
+  check_recipe_status 65 'missing marker refuses installed identity' gn_installed_version "$dir/VERSION" "$dir/absent" "$dir/release.env"
+  check_recipe_status 0 'archive admission accepts same-major exact VERSION' gn_admit_archive "$dir/VERSION" v2.2 2
+  check_recipe_status 250 'same-major archive with a different numeric version is refused' gn_admit_archive "$dir/VERSION" v2.2.0 2
+  check_recipe_status 250 'archive carrying a different major is refused' gn_admit_archive "$dir/VERSION" v2.2 3
+
+  jq -nc 'def release($id;$tag): {id:$id,tag_name:$tag,draft:false,prerelease:false,published_at:"2026-10-01T00:00:00Z",url:("https://api.github.com/repos/alexindigo/globnotes/releases/"+($id|tostring))};
+    [release(2;"v2.9.9"), release(3;"2.10.0"), release(4;"v3.0.0"), (release(5;"v3.99.0")|.prerelease=true), release(6;"v3.100.0\n")]' > "$dir/list"
+  check "$(gn_release_tags "$dir/list")" $'v3.0.0\n2.10.0\nv2.9.9' 'published Release ordering is numeric and ignores the optional v prefix'
+  jq '.[2]' "$dir/list" > "$dir/release"
+  check_recipe_status 0 'Release admission accepts selected raw tag and major' gn_release "$dir/release" v3.0.0 3
+  check_recipe_status 250 'Release admission refuses a foreign major' gn_release "$dir/release" v3.0.0 2
+  check_recipe_status 250 'Release admission refuses different raw tag' gn_release "$dir/release" 3.0.0 3
+  actual=$(
+    _github_release_list() { cp "$dir/list" "$2"; }
+    local selected held_back
+    gn_select_release latest 2 "$dir" selected held_back && printf '%s:%s' "$selected" "$held_back"
+  ) || actual='selection failed'
+  check "$actual" '2.10.0:v3.0.0' 'selection stays on v2 and reports the highest eligible v3'
+
+  (
+    # Scoped stdout only; errors from this stub never hit a real framework.
+    msg_error() { printf '%s\n' "$*" >&2; }
+    export UPDATE_FORCE=0
+    gn_update_due latest 2.9.9 2.10.0 && printf 'newer\n'
+    ! gn_update_due latest 2.9.9 v2.9.9 && printf 'current\n'
+    gn_update_due v2.2 2.9.9 v2.2 && printf 'pinned\n'
+    export UPDATE_FORCE=1
+    gn_update_due latest 2.9.9 v2.9.9 && printf 'forced\n'
+    gn_update_due latest 2.9.9 v2.2 || printf 'older:%s\n' "$?"
+  ) > "$dir/due" 2> "$dir/due-errors"
+  check "$(< "$dir/due")" $'newer\ncurrent\npinned\nforced\nolder:65' 'update policy distinguishes supported pins, force and automatic downgrades'
+  actual=$(
+    msg_warn() { printf '%s\n' "$*"; }
+    gn_report_hold_back ''
+    gn_report_hold_back v3.0.0
+  )
+  check "$actual" 'Globnotes v3.0.0 requires migration and is held back; this installation stays on v2.' 'hold-back is a persistent warning only when an eligible v3 was seen'
+
+  # gn_config_contract sets these locally scoped keys; gn_install_env reads them.
+  # shellcheck disable=SC2034
+  local gn_notes_key gn_state_key gn_host_key gn_port_key
+  local gn_health_path gn_cache_entries
+  local notes=/notes state=/state cache=/cache index_path=/state metadata_path=''
+  gn_config_contract 2
+  actual=$(gn_install_env 2 "$index_path" | grep '^GLOBNOTES_')
+  check "$actual" $'GLOBNOTES_HOST="0.0.0.0"\nGLOBNOTES_PORT="80"\nGLOBNOTES_PATH="/notes"\nGLOBNOTES_INDEX_PATH="/state"' 'fresh v2 writes only its own configuration keys'
+  check_recipe_status 0 'recipe recognizes the v3 configuration contract' gn_config_contract 3
+  actual=$(gn_install_env 3 "$index_path" | grep '^GLOBNOTES_')
+  check "$actual" $'GLOBNOTES__SERVER_HOST="0.0.0.0"\nGLOBNOTES__SERVER_PORT="80"\nGLOBNOTES_GLOBNOTES_PATH="/notes"\nGLOBNOTES__METADATA_PATH="/state"' 'fresh v3 writes only its own configuration keys'
+  check "${gn_health_path-}:${gn_cache_entries[*]-}" '/_/api/health:server/main.ts server/config/cli.ts server/auth/cli.ts' 'v3 contract binds health and build graph'
+  check "$(gn_install_state 3 "$notes" "$index_path" "$metadata_path" 2> /dev/null || true)" /var/lib/globnotes/state 'v3 install-state default ignores v2 input'
+  metadata_path='/vault/custom state'
+  check "$(gn_install_state 3 "$notes" "$index_path" "$metadata_path" 2> /dev/null || true)" '/vault/custom state' 'v3 install-state chooses metadata override'
+  check "$(gn_install_state 2 "$notes" "$index_path" "$metadata_path" 2> /dev/null || true)" /state 'v2 install-state ignores v3 metadata override'
+
+  local -A launch=()
+  cat > "$dir/launch" << 'LAUNCH_RECORDS'
+LAUNCH_NOTES='/test/a '\''quoted'\'' $literal'
+LAUNCH_VAULT_METADATA='/state/vault'
+LAUNCH_INSTANCE_METADATA='/state/_'
+LAUNCH_HOST='::'
+LAUNCH_PORT='8181'
+LAUNCH_PREFIX='/notes'
+LAUNCH_HEALTH_HOST=''
+LAUNCH_RECORDS
+  check_recipe_status 0 'tagged parser accepts seven records with literal escapes' gn_parse_launch "$dir/launch" launch
+  check "${launch[LAUNCH_NOTES]:-missing}" "/test/a 'quoted' \$literal" 'tagged parser decodes only the literal apostrophe escape'
+  check "${launch[LAUNCH_HEALTH_HOST]-missing}" '' 'tagged parser distinguishes an empty value from an absent record'
+  head -c -1 "$dir/launch" > "$dir/no-newline"
+  check_recipe_status 65 'tagged parser refuses an unterminated last record' gn_parse_launch "$dir/no-newline" launch
+  printf '\0' >> "$dir/launch"
+  check_recipe_status 65 'tagged parser refuses bytes Bash read would discard' gn_parse_launch "$dir/launch" launch
+
+  local digest
+  digest=$(gn_v3_root_digest /notes /state/vault /state/_ /cache)
+  check "$digest" "$(printf '/notes\0/state/vault\0/state/_\0/cache\0' | sha256sum | cut -d ' ' -f1)" 'root digest hashes four ordered NUL-terminated paths'
+  check "$(test "$digest" != "$(gn_v3_root_digest /notes /state/_ /state/vault /cache)" && printf distinct)" distinct 'root digest distinguishes metadata roles'
+  check "$(test "$(gn_v3_root_digest /a /bc /state/_ /cache)" != "$(gn_v3_root_digest /ab /c /state/_ /cache)" && printf distinct)" distinct 'root digest distinguishes path boundaries'
+  printf 'UNRELATED=value\0SU_GLOBNOTES_ROOTS_SHA256=%s\0' "$digest" > "$dir/environ"
+  check "$(gn_v3_read_root_digest "$dir/environ")" "$digest" 'startup digest uses the exact env record'
+  printf 'SU_GLOBNOTES_ROOTS_SHA256=%s\0' "$digest" >> "$dir/environ"
+  check_recipe_status 65 'startup digest rejects duplicate records even when equal' gn_v3_read_root_digest "$dir/environ"
+  printf 'SU_GLOBNOTES_ROOTS_SHA256=%s' "$digest" > "$dir/environ"
+  check_recipe_status 65 'startup digest rejects a record missing its NUL terminator' gn_v3_read_root_digest "$dir/environ"
+  printf 'SU_GLOBNOTES_ROOTS_SHA256=bad\0' > "$dir/environ"
+  check_recipe_status 65 'startup digest rejects malformed records' gn_v3_read_root_digest "$dir/environ"
+  printf 'OTHER_SU_GLOBNOTES_ROOTS_SHA256=%s\0' "$digest" > "$dir/environ"
+  check_recipe_status 65 'startup digest refuses an absent exact key' gn_v3_read_root_digest "$dir/environ"
+
+  printf '/cache/../cache with spaces\0' > "$dir/cache"
+  check "$(gn_read_cache "$dir/cache")" '/cache with spaces' 'cache reader canonicalizes one literal NUL-terminated path'
+  printf '/cache\0/other\0' > "$dir/cache"
+  check_recipe_status 65 'cache reader refuses extra records' gn_read_cache "$dir/cache"
+  printf '/cache\0trailing bytes' > "$dir/cache"
+  check_recipe_status 65 'cache reader refuses unterminated trailing bytes' gn_read_cache "$dir/cache"
+  printf '/cache' > "$dir/cache"
+  check_recipe_status 65 'cache reader requires a NUL terminator' gn_read_cache "$dir/cache"
+  check_recipe_status 0 'v3 accepts four disjoint canonical roots' gn_v3_roots /notes /state/vault /state/_ /cache
+  check_recipe_status 65 'v3 refuses nested metadata roots' gn_v3_roots /notes /state /state/_ /cache
+  check_recipe_status 65 'v3 checks the second metadata root against the cache' gn_v3_roots /notes /state/vault /cache/_ /cache
+  mkdir -p "$dir/state"
+  ln -s "$dir/notes" "$dir/state/_"
+  check_recipe_status 65 'v3 fresh roots refuse a metadata child alias' gn_v3_install_roots "$dir/notes" "$dir/state" "$dir/cache-path"
+  check_recipe_status 0 'health accepts IPv6, path prefix and literal allowed Host' gn_health_authority :: 8181 /notes 'globnotes.home:8181'
+  check_recipe_status 65 'health refuses an out-of-range port' gn_health_authority :: 65536 /notes ''
+  check_recipe_status 65 'health refuses URL authority injection' gn_health_authority example@localhost 80 '' ''
+  check_recipe_status 65 'health refuses query delimiters in prefix' gn_health_authority localhost 80 '/notes?x' ''
+  check_recipe_status 65 'health refuses newline in allowed Host' gn_health_authority localhost 80 '' $'globnotes.home\nX-Other: value'
+}
+
+if [[ "${1:-}" == --native ]]; then recipe_contract; fi
+
 make_case() {
   c="$work/$1"
   mkdir -p "$c/root"/{usr,dev,proc,source,fixture,work/tmp,etc/systemd/system,etc/globnotes,opt,root,var/cache,var/lib,sys/fs/cgroup/fixture-writers} "$c/local/bin" "$c/root/fixture/archive/source"
@@ -104,18 +244,45 @@ make_case() {
   printf 'install\n' > "$c/root/fixture/role"
   cat > "$c/root/fixture/start-running" << 'RUNNING'
 if [[ -e /fixture/was-active ]]; then
-  mkfifo /fixture/hold
-  exec 9<> /fixture/hold
-  mapfile -d '' -t running < /fixture/running.env0
-  env -i "${running[@]}" /opt/globnotes/runtime/deno -c 'read -rt 300 -u 9' &
-  printf '%s\n' "$!" > /fixture/pid
+  if [[ -e /fixture/v3-update ]]; then
+    fixture_start_v3 || exit $?
+  else
+    [[ -p /fixture/hold ]] || mkfifo /fixture/hold
+    exec 9<> /fixture/hold
+    mapfile -d '' -t running < /fixture/running.env0
+    env -i "${running[@]}" /opt/globnotes/runtime/deno -c 'read -rt 300 -u 9' &
+    printf '%s\n' "$!" > /fixture/pid
+  fi
   printf 'active\n' > /fixture/state
+  if [[ -f /fixture/unapplied.toml ]]; then
+    cp /fixture/unapplied.toml /etc/globnotes/operator.toml
+    rm /fixture/unapplied.toml
+  fi
+  if [[ -f /fixture/unapplied-projection ]]; then
+    mv /fixture/unapplied-projection /fixture/launch-projection
+  fi
+  if [[ -f /fixture/unapplied.env0 ]]; then
+    mv /fixture/unapplied.env0 /fixture/configured.env0
+  fi
 fi
 RUNNING
   cat > "$c/root/fixture/deno" << 'DENO'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == --version ]]; then printf 'deno %s (stable)\n' "$(cat /fixture/pin 2>/dev/null || printf 2.9.6)"; exit; fi
+if [[ "$*" == *server/config/cli.ts* && "$1" == run ]]; then
+  printf '%s|%s|%s|%s|%s\n' "$PWD" "$*" "$(id -u)" "${GLOBNOTES_CONFIG-}" "${GLOBNOTES_REVISION-}" >> /fixture/projected
+  [[ "$(id -u)" == 60123 && "$PWD" == /opt/globnotes && "${*: -1}" == --shell ]] || exit 89
+  [[ "$(cat /fixture/fault)" != projection-error ]] || exit 79
+  if [[ -n "${GLOBNOTES_CONFIG:-}" ]] && grep -Fxq 'path = "/vault/edited"' "$GLOBNOTES_CONFIG"; then
+    sed "s@^LAUNCH_NOTES=.*@LAUNCH_NOTES='/vault/edited'@" /fixture/launch-projection
+  elif [[ $(cat /fixture/fault) == candidate-roots && $(cat VERSION) == 3.0.1 ]]; then
+    sed "s@^LAUNCH_NOTES=.*@LAUNCH_NOTES='/vault/candidate-drift'@" /fixture/launch-projection
+  else
+    cat /fixture/launch-projection
+  fi
+  exit
+fi
 printf '%s|%s|%s|%s\n' "$PWD" "$*" "$DENO_DIR" "$(id -u)" >> /fixture/builds
 [[ "$(id -u)" != 0 ]] || exit 89
 [[ -d "$DENO_DIR" && -w "$DENO_DIR" ]] || exit 88
@@ -146,14 +313,18 @@ clone_and_deploy_gh_commit() { return 92; }
 apt() { printf '%s\n' "$*" >> /fixture/apt; }
 sleep() { :; }
 curl() {
-  local out='' format='' url='' x
+  local out='' format='' url='' header='' x
   while (($#)); do
-    case "$1" in -o|--output) out=$2; shift ;; -w|--write-out) format=$2; shift ;; http*) url=$1 ;; esac
+    case "$1" in -o|--output) out=$2; shift ;; -w|--write-out) format=$2; shift ;; -H|--header) header=$2; shift ;; http*) url=$1 ;; esac
     shift
   done
   local fault body tag revision release_id
   fault=$(cat /fixture/fault)
   [[ "$fault" != transport ]] || return 18
+  if [[ ( "$url" == */_/api/health || "$url" == */_/api/config ) && -e /fixture/expected-health-header ]]; then
+    printf '%s|%s|%s\n' "$url" "$header" "$(cat /root/.globnotes)" >> /fixture/health-context
+    [[ "$header" == "$(cat /fixture/expected-health-header)" ]] || return 7
+  fi
   case "$url" in
     */git/ref/tags/*)
       [[ "$fault" != ref-transport ]] || return 18
@@ -170,6 +341,11 @@ curl() {
       body="{\"object\":{\"type\":\"commit\",\"sha\":\"$x\"}}"
       [[ "$fault" != peel-cycle ]] || body='{"object":{"type":"tag","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
       ;;
+    *'/_/api/health')
+      printf '%s\n' "$url" >> /fixture/health-urls
+      [[ "$fault" != v3-health ]] || return 22
+      body='"OK"'
+      ;;
     *'/_/api/config')
       printf '%s\n' "$url" >> /fixture/health-urls
       [[ ! -e /fixture/expected-health-url || "$url" == "$(cat /fixture/expected-health-url)" ]] || return 7
@@ -177,6 +353,7 @@ curl() {
       # Model the HTTP boundary using the actually published identity files.
       # This is not native application acceptance; the compiler remains modeled.
       tag=$(cat /opt/globnotes/VERSION)
+      [[ "$fault" != wrong-version ]] || tag=3.0.1
       revision=$(sed -n 's/^GLOBNOTES_REVISION="\([0-9a-f]*\)"$/\1/p' /opt/globnotes/runtime/release.env)
       [[ "$fault" != identity ]] || revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       body=$(jq -cn --arg version "$tag" --arg revision "$revision" '{version:$version,revision:$revision}')
@@ -184,6 +361,17 @@ curl() {
     *denoland/deno/releases*)
       x=$(cat /fixture/pin 2>/dev/null || printf 2.9.6)
       body="{\"tag_name\":\"v$x\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"browser_download_url\":\"https://fixture.invalid/v$x/deno-x86_64-unknown-linux-gnu.zip\"}]}"
+      ;;
+    *'alexindigo/globnotes/releases?per_page=100&page='*)
+      printf '%s\n' "$url" >> /fixture/selections
+      if [[ "$url" == *'&page=2' && -e /fixture/release-list-page2 ]]; then
+        body=$(cat /fixture/release-list-page2)
+      elif [[ -e /fixture/release-list ]]; then
+        body=$(cat /fixture/release-list)
+      else
+        # Shuffled, mixed majors, not a GitHub `latest` object.
+        body=$(jq -nc '["v3.0.0", "v2.4.0", "v2.2", "v2.3.3", "v2.99.0-rc.1"] | to_entries | map({id:(.key+1),tag_name:.value,draft:false,prerelease:false,published_at:"2026-10-01T00:00:00Z",url:("https://api.github.com/repos/alexindigo/globnotes/releases/"+((.key+1)|tostring))})')
+      fi
       ;;
     *alexindigo/globnotes/releases*)
       tag=${url##*/}
@@ -198,6 +386,8 @@ curl() {
       [[ "$fault" != bad-url ]] || body=${body/releases\/$release_id/releases\/999}
       [[ "$fault" != unpublished ]] || body=${body/2026-10-01T00:00:00Z/}
       [[ "$fault" != string-id ]] || body=${body/\"id\":$release_id/\"id\":\"$release_id\"}
+      # The exact release changes between selection and the downloader's lookup.
+      if [[ "$fault" == deployed-release-major && -e /fixture/refs ]]; then body=${body/\"tag_name\":\"$tag\"/\"tag_name\":\"v3.0.0\"}; fi
       ;;
     *) printf 'unexpected curl %s\n' "$url" >&2; return 97 ;;
   esac
@@ -214,14 +404,68 @@ curl_download() {
     tar -czf "$1" -C /fixture/archive source
   fi
 }
-systemd-run() { [[ "$(cat /fixture/fault)" != env-probe ]] || return 79; cat /fixture/configured.env0; }
+timeout() {
+  if [[ "$1 $2 $3" == '--kill-after=2 45 systemd-run' ]]; then shift 2; "$@"; else command timeout "$@"; fi
+}
+systemd-run() {
+  if [[ "$*" == *server/config/cli.ts* ]]; then
+    printf '%s\n' "$@" > /fixture/projection-unit
+    [[ "$*" == *User=globnotes*Group=globnotes* && "$*" == *WorkingDirectory=/opt/globnotes* && "$*" == *EnvironmentFile=/etc/globnotes/env*EnvironmentFile=/opt/globnotes/runtime/release.env* && "$*" == *'server/config/cli.ts --shell'* ]] || return 77
+    local -a effective
+    mapfile -d '' -t effective < /fixture/configured.env0
+    while [[ $# -gt 0 && "$1" != -- ]]; do shift; done
+    [[ $# -gt 1 ]] || return 77
+    shift
+    (cd /opt/globnotes && runuser -u globnotes -- env -i PATH=/usr/bin:/bin "${effective[@]}" "$@")
+  elif [[ "$*" == *'/usr/bin/printenv --null DENO_DIR' ]]; then
+    local -a effective
+    mapfile -d '' -t effective < /fixture/configured.env0
+    env -i "${effective[@]}" /usr/bin/printenv --null DENO_DIR
+  else
+    [[ "$(cat /fixture/fault)" != env-probe ]] || return 79
+    cat /fixture/configured.env0
+  fi
+}
 stat() { [[ "$(cat /fixture/fault)" != stat-producer ]] || return 81; command stat "$@"; }
+fixture_start_v3() {
+  local main revision pid i
+  local -a effective start
+  mapfile -d '' -t effective < /fixture/configured.env0
+  revision=$(sed -n 's/^GLOBNOTES_REVISION="\([0-9a-f]\{40\}\)"$/\1/p' /opt/globnotes/runtime/release.env) || return $?
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || return 77
+  main=$(sed -n 's/^ExecStart=//p' /etc/systemd/system/globnotes.service) || return $?
+  read -r -a start <<< "$main"
+  if [[ $(cat /fixture/fault) == missing-proof ]]; then
+    start=("${start[@]:1}")
+    for i in "${!effective[@]}"; do
+      if [[ "${effective[$i]}" == SU_GLOBNOTES_ROOTS_SHA256=* ]]; then unset 'effective[i]'; fi
+    done
+  fi
+  command rm -f /fixture/ready
+  (cd /opt/globnotes && exec setpriv --reuid=60123 --regid=60123 --clear-groups -- \
+    env -i PATH=/usr/bin:/bin "${effective[@]}" "GLOBNOTES_REVISION=$revision" "${start[@]}") &
+  pid=$!
+  for ((i = 0; i < 200; i++)); do
+    if [[ -f /fixture/ready && "/proc/$pid/exe" -ef /opt/globnotes/runtime/deno ]]; then
+      printf '%s\n' "$pid" > /fixture/pid
+      return 0
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+    /usr/bin/sleep .025
+  done
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  return 77
+}
 systemctl() {
   printf '%s\n' "$*" >> /fixture/services
   local fault state status
   fault=$(cat /fixture/fault)
   state=$(cat /fixture/state)
   case "$*" in
+    *FragmentPath*) printf '/etc/systemd/system/globnotes.service\n' ;;
+    *DropInPaths*) if [[ "$fault" == drop-in ]]; then printf '/etc/systemd/system/globnotes.service.d/local.conf\n'; fi ;;
+    *NeedDaemonReload*) if [[ "$fault" == reload-required ]]; then printf 'yes\n'; else printf 'no\n'; fi ;;
     *MainPID*)
       if [[ "$fault" == stopped-pid && "$state" != active ]]; then printf '42\n'
       elif [[ "$state" == active && -f /fixture/pid ]]; then cat /fixture/pid; else printf '0\n'; fi ;;
@@ -242,6 +486,7 @@ systemctl() {
       touch /fixture/stopped ;;
     start*|*--now*)
       [[ "$fault" != start || -e /fixture/start-failed ]] || { touch /fixture/start-failed; return 73; }
+      if [[ -e /fixture/v3-update ]]; then fixture_start_v3 || return $?; fi
       printf 'active\n' > /fixture/state
       {
         for path in /opt/globnotes/runtime/dependency-lock /opt/globnotes/runtime/dependency-lock/deno.lock /opt/globnotes /opt/globnotes/runtime /opt/globnotes/runtime/deno /opt/globnotes/runtime/release.env /opt/globnotes/deno.lock; do
@@ -291,6 +536,7 @@ source /fixture/hooks
 APP=Globnotes NSAPP=globnotes REPO_BASE=offline SESSION_ID=globnotes-proof
 var_lxc_tmpdir=/work/tmp
 var_lxc_globnotes_index_path=$(cat /fixture/index-input)
+[[ ! -e /fixture/metadata-input ]] || var_lxc_globnotes_metadata_path=$(cat /fixture/metadata-input)
 mkdir -p /fixture/libs
 cp /source/misc/{core,error_handler,install,tools,github,ssh-access}.func /fixture/libs/
 # Only hook execution, never the node's full container setup pipeline.
@@ -326,6 +572,45 @@ run_case() {
   timeout --signal=TERM --kill-after=5 35 unshare --mount --pid --fork bash "$0" --namespace "$c" > "$c/output" 2>&1 || rc=$?
 }
 
+fixture_v3_runtime() {
+  local fixture="$c/root/fixture" binary="$work/deno-process"
+  # The service model must keep the real exec'ed MainPID and its NUL env.
+  # Other Deno operations still use the common shell model.
+  if [[ ! -x "$binary" ]]; then
+    cc -std=c17 -Wall -Wextra -Werror -x c -o "$binary" - << 'C'
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[argc - 1], "server/main.ts") == 0) {
+        FILE *ready = fopen("/fixture/ready", "w");
+        if (!ready || fclose(ready) != 0) return 77;
+        for (;;) pause();
+    }
+    argv[0] = "/fixture/deno";
+    execv(argv[0], argv);
+    perror(argv[0]);
+    return 77;
+}
+C
+  fi
+  install -m 755 "$binary" "$c/root/opt/globnotes/runtime/deno"
+  # Put the same executable into both installed and candidate generations.
+  cp "$binary" "$fixture/deno-process"
+  python3 - "$fixture" << 'PY'
+import pathlib, sys, zipfile
+p = pathlib.Path(sys.argv[1])
+with zipfile.ZipFile(p / 'deno.zip', 'w') as z:
+    z.write(p / 'deno-process', 'deno')
+PY
+}
+
+fixture_installed_v233() {
+  printf '2.3.3\n' | tee "$c/root/opt/globnotes/VERSION" > "$c/root/root/.globnotes"
+  printf 'GLOBNOTES_REVISION="dddddddddddddddddddddddddddddddddddddddd"\n' > "$c/root/opt/globnotes/runtime/release.env"
+}
+
 runtime_lock_contract() {
   local label=$1 app="$c/root/opt/globnotes"
   check "$(test -f "$app/runtime/dependency-lock/deno.lock" && cmp -s "$app/deno.lock" "$app/runtime/dependency-lock/deno.lock" && printf same || printf missing-or-changed)" same "$label runtime lock is exact released seed"
@@ -349,7 +634,7 @@ if [[ "${1:-}" == --runtime-lock-only ]]; then
   cp -a "$seed/root/etc/globnotes/env" "$c/root/etc/globnotes/"
   cp -a "$seed/root/etc/systemd/system/globnotes.service" "$c/root/etc/systemd/system/"
   mkdir -p "$c/root/opt/globnotes-builds"
-  printf '2.3.3\n' > "$c/root/root/.globnotes"
+  fixture_installed_v233
   printf 'update\n' > "$c/root/fixture/role"
   run_case
   check "$rc" 0 'runtime lock cold update status'
@@ -363,7 +648,7 @@ if [[ "${1:-}" == --runtime-lock-only ]]; then
       cp -a "$seed/root/etc/globnotes/env" "$c/root/etc/globnotes/"
       cp -a "$seed/root/etc/systemd/system/globnotes.service" "$c/root/etc/systemd/system/"
       mkdir -p "$c/root/opt/globnotes-builds"
-      printf '2.3.3\n' > "$c/root/root/.globnotes"
+      fixture_installed_v233
       printf 'update\n' > "$c/root/fixture/role"
     fi
     printf 'lock-mutate\n' > "$c/root/fixture/fault"
@@ -410,6 +695,63 @@ for flavor in default separate literals root-level; do
     [[ "$flavor" != default ]] || seed=$c
   fi
 done
+
+fixture_v3_archive() {
+  local archive="$c/root/fixture/archive/source"
+  printf '%s\n' "$1" > "$archive/VERSION"
+  mkdir -p "$archive/server/"{config,auth}
+  touch "$archive/server/"{config,auth}/cli.ts
+}
+
+fresh_v3_contract() {
+  local flavor expected state actual decoded
+  for flavor in default override overlap v3-health wrong-version identity; do
+    make_case "install-v3-$flavor"
+    rm "$c/root/fixture/invocation-pin"
+    fixture_v3_archive 3.0.0
+    printf 'FROM --platform=$BUILDPLATFORM denoland/deno:2.9.7 AS build\nFROM denoland/deno:alpine-2.9.7\n' > "$c/root/fixture/archive/source/Dockerfile"
+    printf '2.9.7\n' > "$c/root/fixture/pin"
+    printf '/old-v2-path\n' > "$c/root/fixture/index-input"
+    state=/var/lib/globnotes/state expected=0
+    case "$flavor" in
+      override) state="/var/lib/globnotes/a 'quote' \"double\" \\ \$dollar # %" ;;
+      overlap) state=/var/lib/globnotes/notes/.globnotes expected=65 ;;
+      v3-health | wrong-version | identity)
+        expected=22
+        printf '%s\n' "$flavor" > "$c/root/fixture/fault"
+        ;;
+    esac
+    case "$flavor" in override | overlap) printf '%s\n' "$state" > "$c/root/fixture/metadata-input" ;; esac
+    run_case
+    check "$rc" "$expected" "fresh default v3/$flavor status"
+    case "$expected" in
+      0)
+        check "$(cat "$c/root/root/.globnotes" 2> /dev/null || true)" 3.0.0 "v3/$flavor marker follows health and identity"
+        check "$(stat -c %u "$c/root$state" 2> /dev/null || true)" 60123 "v3/$flavor distinct persistent metadata root reaches filesystem"
+        check "$(test -e "$c/root/old-v2-path" && printf reached || printf ignored)" ignored "v3/$flavor never consumes v2 state input"
+        actual=$(cut -d '|' -f2 "$c/root/fixture/builds" 2> /dev/null | grep '^cache ' || true)
+        check "$actual" 'cache server/main.ts server/config/cli.ts server/auth/cli.ts' "v3/$flavor caches all three tagged entrypoints"
+        check "$(grep -c 'v2.9.7/deno-' "$c/root/fixture/downloads" 2> /dev/null || true)" 1 "v3/$flavor downloads Deno pinned by the selected release"
+        check "$(cat "$c/root/fixture/health-urls" 2> /dev/null || true)" $'http://127.0.0.1:80/_/api/health\nhttp://127.0.0.1:80/_/api/config' "v3/$flavor checks health and exact identity at port 80"
+        if [[ -f "$c/root/etc/globnotes/env" ]]; then
+          systemd-run --quiet --wait --pipe --collect --property=User=nobody \
+            --property="EnvironmentFile=$c/root/etc/globnotes/env" /usr/bin/env -0 > "$c/decoded.env0"
+          decoded=$(tr '\0' '\n' < "$c/decoded.env0" | grep '^GLOBNOTES_' | LC_ALL=C sort)
+        else
+          decoded=''
+        fi
+        check "$decoded" "$(printf '%s\n' 'GLOBNOTES_GLOBNOTES_PATH=/var/lib/globnotes/notes' "GLOBNOTES__METADATA_PATH=$state" 'GLOBNOTES__SERVER_HOST=0.0.0.0' 'GLOBNOTES__SERVER_PORT=80')" "v3/$flavor native parser sees only v3 configuration names"
+        ;;
+      65) check "$(test -e "$c/root/fixture/apt" && printf reached || printf untouched)" untouched 'v3 rejects the v2 nested layout before effects' ;;
+      22)
+        check "$(test -e "$c/root/root/.globnotes" && printf published || printf absent)" absent "v3/$flavor never publishes an unhealthy marker"
+        check "$(cat "$c/root/fixture/state")" inactive "v3/$flavor stops the failed service"
+        ;;
+    esac
+  done
+}
+
+if [[ "${1:-}" == --native ]]; then fresh_v3_contract; fi
 
 make_case canonical-code-alias
 ln -s /opt/globnotes "$c/root/alias"
@@ -462,9 +804,7 @@ if [[ -n "${seed:-}" ]]; then
     printf 'old mutable metadata\n' > "$c/root/var/cache/globnotes/meta"
     printf 'old hidden source\n' > "$c/root/opt/globnotes/.obsolete-hidden"
     printf 'old endpoint\n' > "$c/root/opt/globnotes/server/deleted-endpoint.ts"
-    printf '2.3.3\n' > "$c/root/opt/globnotes/VERSION"
-    printf '2.3.3\n' > "$c/root/root/.globnotes"
-    printf 'GLOBNOTES_REVISION="dddddddddddddddddddddddddddddddddddddddd"\n' > "$c/root/opt/globnotes/runtime/release.env"
+    fixture_installed_v233
     printf '{"priorPluginIntegrity":"retained"}\n' > "$c/root/opt/globnotes/runtime/dependency-lock/deno.lock"
     printf 'update\n' > "$c/root/fixture/role"
     mkdir -p "$c/source-before" "$c/cache-before"
@@ -480,6 +820,217 @@ if [[ -n "${seed:-}" ]]; then
     check "$(cmp -s "$c/env-before" "$c/root/etc/globnotes/env" && printf same || printf changed)" same "$1 operator env byte preservation"
     check "$(cat "$c/root/opt/globnotes/runtime/dependency-lock/deno.lock")" '{"priorPluginIntegrity":"retained"}' "$1 rollback includes prior runtime lock"
   }
+
+  v3_update_case() {
+    current_case "update-v3-$1"
+    fixture_v3_archive 3.0.1
+    printf 'v3.0.1\n' > "$c/root/fixture/invocation-pin"
+    printf '3.0.0\n' | tee "$c/root/opt/globnotes/VERSION" > "$c/root/root/.globnotes"
+    mkdir -p "$c/root/opt/globnotes/server/config"
+    touch "$c/root/opt/globnotes/server/config/cli.ts"
+    touch "$c/root/fixture/v3-update"
+    gn_unit 3 > "$c/root/etc/systemd/system/globnotes.service"
+    gn_write_v3_launcher "$c/root/opt/globnotes/runtime/launch"
+    fixture_v3_runtime
+    install -d -o 60123 -g 60123 -m 700 "$c/root/var/lib/globnotes/tmp"
+    local notes="/vault/notes 'local' \$literal"
+    mkdir -p "$c/root$notes" "$c/root/state/globnotes" "$c/root/state/_"
+    printf 'notes\n' > "$c/root$notes/note"
+    printf 'private\n' > "$c/root/state/_/proof"
+    printf 'vault\n' > "$c/root/state/globnotes/proof"
+    printf '%s\n' '[server]' 'port = 8181' 'host = "::"' 'pathprefix = "/notes"' 'allowedhosts = ["globnotes.home:8181"]' > "$c/root/etc/globnotes/operator.toml"
+    cat > "$c/root/etc/globnotes/env" << 'V3_ENV'
+GLOBNOTES_CONFIG=/etc/globnotes/operator.toml
+GLOBNOTES_PATH=/old-v2-name-must-not-be-read
+DENO_DIR=/var/cache/globnotes
+GLOBNOTES_REVISION=operator-value-must-not-win
+SU_GLOBNOTES_ROOTS_SHA256=operator-value-must-not-win
+V3_ENV
+    # Let systemd itself resolve EnvironmentFile syntax and override order for the
+    # model; the CLI stand-in has the post-merge (TOML + env) projection only.
+    systemd-run --quiet --wait --pipe --collect --property=User=nobody \
+      --property="EnvironmentFile=$c/root/etc/globnotes/env" \
+      --property="EnvironmentFile=$c/root/opt/globnotes/runtime/release.env" /usr/bin/env -0 > "$c/root/fixture/configured.env0"
+    cat > "$c/root/fixture/launch-projection" << 'V3_PROJECTION'
+LAUNCH_NOTES='/vault/notes '\''local'\'' $literal'
+LAUNCH_VAULT_METADATA='/state/globnotes'
+LAUNCH_INSTANCE_METADATA='/state/_'
+LAUNCH_HOST='::'
+LAUNCH_PORT='8181'
+LAUNCH_PREFIX='/notes'
+LAUNCH_HEALTH_HOST='globnotes.home:8181'
+V3_PROJECTION
+    printf '%s\n' 'Host: globnotes.home:8181' > "$c/root/fixture/expected-health-header"
+    printf '%s\n' 'http://[::1]:8181/notes/_/api/config' > "$c/root/fixture/expected-health-url"
+    cp -a "$c/root/opt/globnotes/." "$c/source-before/"
+    cp -a "$c/root/etc/globnotes/env" "$c/env-before"
+    cp -a "$c/root/root/.globnotes" "$c/marker-before"
+  }
+
+  v3_update_contract() {
+    local outcome expected health_trace
+    health_trace=$'http://[::1]:8181/notes/_/api/health|Host: globnotes.home:8181|3.0.0\nhttp://[::1]:8181/notes/_/api/config|Host: globnotes.home:8181|3.0.0'
+    for outcome in success health still-active candidate-roots; do
+      v3_update_case "$outcome"
+      expected=0
+      case "$outcome" in health) expected=22 ;; still-active) expected=75 ;; candidate-roots) expected=65 ;; esac
+      printf '%s\n' "$outcome" > "$c/root/fixture/fault"
+      run_case
+      check "$rc" "$expected" "v3 update/$outcome gives the actual transaction status"
+      check "$(test -s "$c/root/fixture/projected" && printf invoked || printf absent)" invoked "v3 update/$outcome uses installed tagged CLI as service user"
+      case "$outcome" in
+        success)
+          check "$(cat "$c/root/root/.globnotes")" 3.0.1 'v3 successful update publishes the candidate marker'
+          check "$(cat "$c/root/opt/globnotes/VERSION")" 3.0.1 'v3 successful update publishes the candidate source'
+          check "$(cat "$c/root/fixture/health-context" 2> /dev/null || true)" "$health_trace" 'v3 health uses projected IPv6/prefix/Host and observes the old marker on both requests'
+          check "$(cut -d '|' -f1,3-5 "$c/root/fixture/projected" 2> /dev/null | head -n 1 || true)" '/opt/globnotes|60123|/etc/globnotes/operator.toml|dddddddddddddddddddddddddddddddddddddddd' 'v3 CLI sees working directory, service uid, TOML and the generated revision last'
+          check "$(cut -d '|' -f2 "$c/root/fixture/builds" 2> /dev/null | grep '^cache ' || true)" 'cache server/main.ts server/config/cli.ts server/auth/cli.ts' 'v3 candidate caches all tagged entrypoints'
+          ;;
+        health)
+          check "$(head -n 2 "$c/root/fixture/health-context" 2> /dev/null || true)" "$health_trace" 'v3 rollback follows actual health/identity checks, not an earlier refusal'
+          preserved v3-health-rollback
+          ;;
+        candidate-roots)
+          check "$(head -n 2 "$c/root/fixture/health-context" 2> /dev/null || true)" "$health_trace" 'v3 candidate roots mismatch is checked after both HTTP checks'
+          preserved v3-candidate-roots-rollback
+          ;;
+        still-active)
+          check "$(test -e "$c/root/fixture/stopped" && printf attempted || printf absent)" attempted 'v3 quiescence checks the actual stop attempt'
+          check "$(test -e "$c/root/fixture/builds" && printf built || printf untouched)" untouched 'v3 failed quiescence does not build or publish'
+          preserved v3-quiescence
+          ;;
+      esac
+      check "$(cat "$c/root/state/_/proof" "$c/root/state/globnotes/proof" "$c/root/vault/notes 'local' \$literal/note")" $'private\nvault\nnotes' "v3 update/$outcome leaves the persistent roots alone"
+      if [[ "$outcome" != still-active ]]; then check "$(cat "$c/root/fixture/state")" inactive "v3 update/$outcome restores initially stopped service"; fi
+    done
+
+    for outcome in unknown duplicate incomplete unquoted nul oversized overlap projection-error; do
+      v3_update_case "$outcome"
+      case "$outcome" in
+        unknown) printf "UNEXPECTED='fixture value'\n" >> "$c/root/fixture/launch-projection" ;;
+        duplicate) printf "LAUNCH_PORT='8181'\n" >> "$c/root/fixture/launch-projection" ;;
+        incomplete) sed -i '$d' "$c/root/fixture/launch-projection" ;;
+        unquoted) sed -i "s/^LAUNCH_PORT=.*/LAUNCH_PORT=8181/" "$c/root/fixture/launch-projection" ;;
+        nul) printf '\0\n' >> "$c/root/fixture/launch-projection" ;;
+        oversized) printf '%65536s\n' '' >> "$c/root/fixture/launch-projection" ;;
+        overlap) sed -i "s@^LAUNCH_INSTANCE_METADATA=.*@LAUNCH_INSTANCE_METADATA='/opt/globnotes/state'@" "$c/root/fixture/launch-projection" ;;
+        projection-error) printf 'projection-error\n' > "$c/root/fixture/fault" ;;
+      esac
+      run_case
+      check "$(test -s "$c/root/fixture/projected" && printf invoked || printf absent)" invoked "v3 invalid projection/$outcome exercises the CLI boundary"
+      check "$(test "$rc" -ne 0 && test ! -e "$c/root/fixture/stopped" && test ! -e "$c/root/fixture/downloads" && printf refused || printf affected)" refused "v3 invalid projection/$outcome is refused before release download or stop"
+    done
+  }
+
+  if [[ "${1:-}" == --native ]]; then v3_update_contract; fi
+
+  v3_active_contract() {
+    local outcome
+    for outcome in unchanged edited; do
+      v3_update_case "active-$outcome"
+      touch "$c/root/fixture/was-active"
+      if [[ "$outcome" == edited ]]; then
+        mkdir -p "$c/root/vault/edited"
+        cp "$c/root/etc/globnotes/operator.toml" "$c/root/fixture/unapplied.toml"
+        printf '%s\n' '[globnotes]' 'path = "/vault/edited"' >> "$c/root/fixture/unapplied.toml"
+      fi
+      run_case
+      if [[ "$outcome" == edited ]]; then
+        check "$rc" 65 'v3 running with an unapplied TOML root edit refuses the update'
+        check "$(grep -cF 'systemctl restart globnotes' "$c/output" || true)" 1 'v3 root drift tells the operator how to apply the edit'
+        check "$(test ! -e "$c/root/fixture/stopped" && test ! -e "$c/root/fixture/downloads" && printf untouched)" untouched 'v3 root drift refuses before stop or download'
+        check "$(cat "$c/root/root/.globnotes")" 3.0.0 'v3 root drift leaves the old marker'
+        # A new namespace launches a new MainPID from the now-edited config.
+        run_case
+      fi
+      check "$rc" 0 "v3 running with $outcome config applied updates"
+      check "$(cat "$c/root/root/.globnotes")" 3.0.1 "v3 running/$outcome publishes the healthy marker"
+      check "$(cat "$c/root/fixture/state")" active "v3 running/$outcome remains active"
+    done
+
+    local key edited
+    for outcome in missing-proof vault-drift instance-drift cache-drift drop-in reload-required modified-fragment; do
+      v3_update_case "active-$outcome"
+      touch "$c/root/fixture/was-active"
+      printf '%s\n' "$outcome" > "$c/root/fixture/fault"
+      case "$outcome" in
+        vault-drift | instance-drift)
+          key=LAUNCH_VAULT_METADATA
+          if [[ "$outcome" == instance-drift ]]; then key=LAUNCH_INSTANCE_METADATA; fi
+          edited="/state/$outcome"
+          mkdir -p "$c/root$edited"
+          sed "s@^$key=.*@$key='$edited'@" "$c/root/fixture/launch-projection" > "$c/root/fixture/unapplied-projection"
+          ;;
+        cache-drift)
+          mkdir -p "$c/root/var/cache/edited"
+          sed -z 's@^DENO_DIR=.*@DENO_DIR=/var/cache/edited@' "$c/root/fixture/configured.env0" > "$c/root/fixture/unapplied.env0"
+          ;;
+        modified-fragment) printf '\n# Operator edit\n' >> "$c/root/etc/systemd/system/globnotes.service" ;;
+      esac
+      run_case
+      check "$rc" 65 "v3 running/$outcome refuses the update"
+      check "$(test -s "$c/root/fixture/pid" && printf running)" running "v3 running/$outcome reached a real MainPID"
+      check "$(test ! -e "$c/root/fixture/stopped" && test ! -e "$c/root/fixture/selections" && test ! -e "$c/root/fixture/downloads" && printf untouched)" untouched "v3 running/$outcome refuses before any release lookup or stop"
+      check "$(cat "$c/root/root/.globnotes")" 3.0.0 "v3 running/$outcome leaves the old marker"
+    done
+  }
+
+  if [[ "${1:-}" == --native ]]; then v3_active_contract; fi
+
+  release_line_contract() {
+    current_case cross-major-pin
+    printf 'v3.0.0\n' > "$c/root/fixture/invocation-pin"
+    printf '3.0.0\n' > "$c/root/fixture/archive/source/VERSION"
+    run_case
+    check "$rc" 65 'explicit cross-major pin refused even with --clean'
+    preserved cross-major-pin
+    check "$(test -e "$c/root/fixture/stopped" || test -e "$c/root/fixture/downloads" || printf untouched)" untouched 'cross-major pin never stops or downloads'
+    check "$(test -e "$c/root/fixture/services" || test -e "$c/root/fixture/selections" || printf untouched)" untouched 'cross-major pin never reaches systemd or GitHub'
+
+    current_case installed-identity-mismatch
+    printf '3.0.0\n' > "$c/root/opt/globnotes/VERSION"
+    run_case
+    check "$rc" 65 'installed VERSION and healthy marker must agree'
+    check "$(test -e "$c/root/fixture/stopped" || test -e "$c/root/fixture/selections" || printf untouched)" untouched 'bad installed identity never stops or selects a release'
+
+    current_case installed-revision-malformed
+    printf 'GLOBNOTES_REVISION="bad"\n' > "$c/root/opt/globnotes/runtime/release.env"
+    run_case
+    check "$rc" 65 'installed identity requires a generated full commit revision'
+    check "$(test -e "$c/root/fixture/services" || test -e "$c/root/fixture/selections" || printf untouched)" untouched 'malformed revision rejected before systemd or GitHub'
+
+    for mismatch in deployed-release-major archive-version-major; do
+      current_case "$mismatch"
+      if [[ "$mismatch" == deployed-release-major ]]; then
+        printf '%s\n' "$mismatch" > "$c/root/fixture/fault"
+      else
+        printf '3.0.0\n' > "$c/root/fixture/archive/source/VERSION"
+      fi
+      run_case
+      check "$rc" 250 "$mismatch rejected at download admission"
+      check "$(test -e "$c/root/fixture/stopped" || printf untouched)" untouched "$mismatch never stops the service"
+      preserved "$mismatch"
+    done
+
+    current_case no-implicit-downgrade
+    rm "$c/root/fixture/invocation-pin"
+    jq -nc '[{id:1,tag_name:"v2.2",draft:false,prerelease:false,published_at:"2026-10-01T00:00:00Z",url:"https://api.github.com/repos/alexindigo/globnotes/releases/1"}]' > "$c/root/fixture/release-list"
+    printf '2.2\n' > "$c/root/fixture/archive/source/VERSION"
+    run_case
+    check "$rc" 65 'default update refuses an older release list even with --clean'
+    preserved no-implicit-downgrade
+
+    current_case v2-current
+    rm "$c/root/fixture/invocation-pin"
+    touch "$c/root/fixture/no-force"
+    jq -nc '["v3.0.0","v2.3.3"] | to_entries | map({id:(.key+1),tag_name:.value,draft:false,prerelease:false,published_at:"2026-10-01T00:00:00Z",url:("https://api.github.com/repos/alexindigo/globnotes/releases/"+((.key+1)|tostring))})' > "$c/root/fixture/release-list"
+    run_case
+    check "$rc" 0 'current v2 is a successful no-op with v3 available'
+    check "$(grep -cF 'v3.0.0 requires migration' "$c/root/fixture/messages" || true)" 1 'current v2 explains why v3 is held back'
+    check "$(test -e "$c/root/fixture/stopped" || test -e "$c/root/fixture/downloads" || printf untouched)" untouched 'v2 no-op neither stops nor downloads'
+    preserved v2-current
+  }
+  release_line_contract
   make_case initial-choice-lifetime
   printf 'v2.3.3\n' > "$c/root/fixture/host-install-pin"
   rm "$c/root/fixture/invocation-pin"
@@ -492,6 +1043,10 @@ if [[ -n "${seed:-}" ]]; then
   update_bundle_before=$(sha256sum "$c/root/fixture/persistent-update")
   touch "$c/root/fixture/execute-persistent-update"
   printf '2.4.0\n' > "$c/root/fixture/archive/source/VERSION"
+  # Page 1 is full and contains misleading higher entries; newest v2 is on page 2.
+  jq -nc 'def release($id;$tag): {id:$id,tag_name:$tag,draft:false,prerelease:false,published_at:"2026-10-01T00:00:00Z",url:("https://api.github.com/repos/alexindigo/globnotes/releases/"+($id|tostring))};
+    [release(300;"v3.0.0"), release(233;"v2.3.3"), (release(1;"v2.50.0")|.draft=true), (release(2;"v2.51.0")|.prerelease=true), release(3;"v2.99.0-rc.1"), (release(4;"v2.52.0")|del(.url)), (range(5;99)|release(.;"v2"))]' > "$c/root/fixture/release-list"
+  printf '%s\n' '[{"id":240,"tag_name":"v2.4.0","draft":false,"prerelease":false,"published_at":"2026-10-01T00:00:00Z","url":"https://api.github.com/repos/alexindigo/globnotes/releases/240"}]' > "$c/root/fixture/release-list-page2"
   # This lifetime control uses a stopped service between invocations; running
   # process validation has its own real-exec-environment controls below.
   printf 'inactive\n' > "$c/root/fixture/state"
@@ -499,6 +1054,9 @@ if [[ -n "${seed:-}" ]]; then
   check "$rc" 0 'plain cold update succeeds without a current invocation pin'
   check "$(cat "$c/root/root/.globnotes")" 2.4.0 'initial v2.3.3 choice does not pin later latest v2.4.0 update'
   check "$(cat "$c/root/opt/globnotes/VERSION")" 2.4.0 'plain update publishes actual latest source bytes'
+  check "$(grep -cF 'releases?per_page=100&page=1' "$c/root/fixture/selections" || true)" 1 'plain update resolves the complete mixed-major list'
+  check "$(grep -cF 'releases?per_page=100&page=2' "$c/root/fixture/selections" || true)" 1 'plain update reaches the page with the highest stable v2'
+  check "$(grep -cF 'v3.0.0 requires migration' "$c/root/fixture/messages" || true)" 1 'v2 update also reports v3 hold-back'
   mapfile -t invocation_values < "$c/root/fixture/invocations"
   check "${invocation_values[-1]}" unset 'plain update env-i contains no var_appversion override'
   printf 'v2.3.3\n' > "$c/root/fixture/invocation-pin"
