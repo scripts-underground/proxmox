@@ -82,6 +82,8 @@ make_case() {
   ln -s usr/lib "$c/root/lib"
   ln -s usr/lib64 "$c/root/lib64"
   cp /etc/{passwd,group,nsswitch.conf} "$c/root/etc/"
+  # The framework reads os-release (architecture and distro checks).
+  cp -L /etc/os-release "$c/root/etc/os-release"
   cp -a /etc/alternatives "$c/root/etc/"
   cp -a /etc/pam.d "$c/root/etc/"
   cp /etc/login.defs "$c/root/etc/"
