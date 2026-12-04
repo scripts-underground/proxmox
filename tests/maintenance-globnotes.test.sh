@@ -14,6 +14,9 @@ if [[ "${1:-}" == --namespace ]]; then
   mount --bind /usr "$c/root/usr"
   mount -o remount,bind,ro "$c/root/usr"
   mount --bind "$c/local" "$c/root/usr/local"
+  if [[ -e "$c/root/fixture/source-refresh" ]]; then
+    mount -t overlay overlay -o "lowerdir=/usr/bin,upperdir=$c/bin-upper,workdir=$c/bin-work" "$c/root/usr/bin"
+  fi
   mount --bind /dev "$c/root/dev"
   mount -t proc proc "$c/root/proc"
   mount --bind "$ROOT" "$c/root/source"
@@ -77,6 +80,23 @@ check_recipe_status() {
   "$@" || actual=$?
   check "$actual" "$expected" "$label"
 }
+
+refresh_source_contract() (
+  local dir="$work/refresh-source" fd
+  mkdir "$dir"
+  # Load the source definitions without invoking the normal bootstrap.
+  # shellcheck source=/dev/null
+  source <(sed '/^source <(curl/,$d' "$subject")
+  check_recipe_status 65 'source refresh refuses extra options before the bootstrap' gn_refresh_updater --refresh-updater --clean
+  touch "$dir/update" "$dir/other"
+  ln -s "$dir/update" "$dir/alias"
+  exec {fd}< "$dir/alias"
+  check_recipe_status 75 'drain guard detects an open updater through its alias' gn_require_drained_updater "$dir/update"
+  check_recipe_status 0 'drain guard ignores a different inode' gn_require_drained_updater "$dir/other"
+  exec {fd}<&-
+  check_recipe_status 0 'drain guard admits an updater after descriptor closes' gn_require_drained_updater "$dir/update"
+  return "$failures"
+)
 
 recipe_contract() {
   local dir="$work/recipe" actual
@@ -321,6 +341,16 @@ curl() {
   local fault body tag revision release_id
   fault=$(cat /fixture/fault)
   [[ "$fault" != transport ]] || return 18
+  if [[ "$url" == https://fixture.invalid/misc/* ]]; then
+    case "${url##*/}" in
+      *.func)
+        if [[ -n "$out" ]]; then cp "/source/misc/${url##*/}" "$out"; else cat "/source/misc/${url##*/}"; fi
+        ;;
+      lxc) printf '%s\n' 'return 65' ;; # Refresh must not enter normal bootstrap.
+      *) return 86 ;;
+    esac
+    return
+  fi
   if [[ ( "$url" == */_/api/health || "$url" == */_/api/config ) && -e /fixture/expected-health-header ]]; then
     printf '%s|%s|%s\n' "$url" "$header" "$(cat /root/.globnotes)" >> /fixture/health-context
     [[ "$header" == "$(cat /fixture/expected-health-header)" ]] || return 7
@@ -331,7 +361,7 @@ curl() {
       printf 'ref\n' >> /fixture/refs
       tag=${url##*/}
       x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      [[ "$tag" != v2.3.3 ]] || x=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      case "$tag" in v2.3.3 | v3.0.0) x=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ;; esac
       body="{\"ref\":\"refs/tags/$tag\",\"object\":{\"type\":\"tag\",\"sha\":\"$x\"}}"
       ;;
     */git/tags/*)
@@ -518,11 +548,40 @@ MODELS
 #!/usr/bin/env bash
 set -euo pipefail
 run_cold_bundle() {
-  local invocation_env=()
+  local invocation_env=() bundle=$1
+  shift
   [[ ! -e /fixture/invocation-pin ]] || invocation_env+=("var_appversion=$(cat /fixture/invocation-pin)")
   env -i PATH="$PATH" HOME=/root TMPDIR=/work/tmp LOCAL_IP=192.0.2.1 BUILD_LOG=/fixture/framework.log \
-    DEBUG_LOGFILE=/fixture/error.log "${invocation_env[@]}" bash "$1"
+    DEBUG_LOGFILE=/fixture/error.log "${invocation_env[@]}" bash "$bundle" "$@"
 }
+fixture_source_refresh() {
+  local old_pid status=0
+  if [[ -e /fixture/cold-refresh ]]; then
+    # Instrument only the final pipeline entry, after the actual baked core
+    # has loaded. The published bytes (and its real update lock) stay intact.
+    local -a options=() invocation_env=()
+    [[ ! -e /fixture/cold-clean ]] || options+=(--clean)
+    [[ ! -e /fixture/invocation-pin ]] || invocation_env+=("var_appversion=$(cat /fixture/invocation-pin)")
+    env -i BASH_ENV=/fixture/cold-models PATH="$PATH" HOME=/root TMPDIR=/work/tmp \
+      BUILD_LOG=/fixture/framework.log DEBUG_LOGFILE=/fixture/error.log "${invocation_env[@]}" /usr/bin/update "${options[@]}"
+    return $?
+  fi
+  [[ -L /usr/bin/update ]] || ln -s /usr/local/sbin/update /usr/bin/update
+  if [[ -e /fixture/hold-old ]]; then
+    /usr/bin/update hold &
+    old_pid=$!
+    until [[ -e /fixture/old-ready ]]; do /usr/bin/sleep .02; done
+  fi
+  source /fixture/models
+  export -f curl
+  REPO_BASE=https://fixture.invalid var_lxc_tmpdir=/work/tmp bash /fixture/subject --refresh-updater || status=$?
+  if [[ -v old_pid ]]; then
+    touch /fixture/old-release
+    wait "$old_pid"
+  fi
+  return "$status"
+}
+if [[ -e /fixture/source-refresh ]]; then fixture_source_refresh; exit $?; fi
 if [[ -e /fixture/execute-persistent-update ]]; then
   # Execute the actual bundle baked in the initial host context, not a newly
   # generated hook which could accidentally lose the initial install input.
@@ -866,6 +925,86 @@ V3_PROJECTION
     cp -a "$c/root/etc/globnotes/env" "$c/env-before"
     cp -a "$c/root/root/.globnotes" "$c/marker-before"
   }
+
+  frozen_refresh_contract() {
+    local major installed expected
+    for major in 2 3; do
+      if [[ "$major" == 2 ]]; then
+        current_case refresh-v2
+        installed=2.3.3
+      else
+        v3_update_case refresh-v3
+        installed=3.0.0
+      fi
+      rm "$c/root/fixture/invocation-pin"
+      jq -nc --arg installed "v$installed" '[$installed,"v3.9.9","v2.2.0"] | unique | to_entries | map({id:(.key+1),tag_name:.value,draft:false,prerelease:false,published_at:"2026-10-01T00:00:00Z",url:("https://api.github.com/repos/alexindigo/globnotes/releases/"+((.key+1)|tostring))})' > "$c/root/fixture/release-list"
+      if [[ "$major" == 3 ]]; then
+        jq '[.[] | select(.tag_name != "v3.9.9")]' "$c/root/fixture/release-list" > "$c/list"
+        mv "$c/list" "$c/root/fixture/release-list"
+      fi
+      mkdir -p "$c/local/sbin" "$c/bin-upper" "$c/bin-work"
+      printf 'operator notes\n' > "$c/root/var/lib/globnotes/refresh-proof"
+      cp -a "$c/root/var/lib/globnotes" "$c/data-before"
+      cp -a "$c/root/etc/systemd/system/globnotes.service" "$c/unit-before"
+      cat > "$c/old-update" << 'OLD_UPDATE'
+#!/usr/bin/env bash
+[[ ${1:-} == hold ]] || exit 66
+touch /fixture/old-ready
+until [[ -e /fixture/old-release ]]; do /usr/bin/sleep .02; done
+OLD_UPDATE
+      install -m 700 "$c/old-update" "$c/local/sbin/update"
+      cat > "$c/root/fixture/cold-models" << 'COLD_MODELS'
+trap 'if [[ $BASH_COMMAND == '\''run_update_script "$@"'\'' ]]; then trap - DEBUG; source /fixture/models; fi' DEBUG
+COLD_MODELS
+      touch "$c/root/fixture/source-refresh" "$c/root/fixture/hold-old"
+      run_case
+      check "$rc" 75 "v$major source refresh refuses a running legacy updater"
+      check "$(cmp -s "$c/old-update" "$c/local/sbin/update" && printf same || printf replaced)" same "v$major busy refresh leaves old bundle intact"
+      rm "$c/root/fixture/hold-old"
+      run_case
+      check "$rc" 0 "v$major source refresh succeeds after draining old updater"
+      check "$(cmp -s "$c/old-update" "$c/local/sbin/update" && printf same || printf replaced)" replaced "v$major source refresh publishes new bytes"
+      check "$(stat -c '%u:%a' "$c/local/sbin/update")" '0:700' "v$major published updater is root-only"
+      check "$(readlink "$c/bin-upper/update" || true)" /usr/local/sbin/update "v$major alias resolves to published bundle"
+      check "$(test -e "$c/root/fixture/started" || test -e "$c/root/fixture/stopped" || test -e "$c/root/fixture/downloads" || printf untouched)" untouched "v$major source refresh does not run the deployment hook"
+      preserved "v$major source refresh"
+      check "$(diff -qr "$c/data-before" "$c/root/var/lib/globnotes" > /dev/null && printf same || printf changed)" same "v$major source refresh preserves data"
+      check "$(cmp -s "$c/unit-before" "$c/root/etc/systemd/system/globnotes.service" && printf same || printf changed)" same "v$major source refresh preserves unit"
+
+      # The no-op and cross-major clean refusal exercise both actual cold role
+      # invocations, without restoring the old shell functions or initial pin.
+      touch "$c/root/fixture/cold-refresh"
+      run_case
+      check "$rc" 0 "refreshed cold v$major update stays on its installed line"
+      if [[ "$major" == 2 ]]; then
+        check "$(grep -cF 'v3.9.9 requires migration' "$c/root/fixture/messages" || true)" 1 'refreshed cold update reports v3 held back'
+      fi
+      expected=v3.9.9
+      [[ "$major" != 3 ]] || expected=v2.2.0
+      printf '%s\n' "$expected" > "$c/root/fixture/invocation-pin"
+      touch "$c/root/fixture/cold-clean"
+      run_case
+      check "$rc" 65 "refreshed cold v$major update --clean refuses a cross-major pin"
+      check "$(grep -cF 'changing major versions requires migration' "$c/output" || true)" 1 "refreshed v$major refusal comes from major policy"
+      check "$(cat "$c/root/root/.globnotes")" "$installed" "refreshed v$major cold updates preserve installed major"
+      if [[ "$major" == 2 ]]; then
+        rm "$c/root/fixture/invocation-pin"
+        printf '%s\n' "$installed" > "$c/root/fixture/archive/source/VERSION"
+        run_case
+        check "$rc" 0 'refreshed cold v2 update --clean rebuilds in-line with v3 visible'
+        check "$(cat "$c/root/root/.globnotes")" "$installed" 'refreshed cold v2 clean rebuild publishes v2 marker'
+        check "$(tail -n 2 "$c/root/fixture/selections")" $'https://api.github.com/repos/alexindigo/globnotes/releases?per_page=100&page=1\nhttps://api.github.com/repos/alexindigo/globnotes/releases/tags/v2.3.3' 'refreshed cold v2 clean rebuild selects from the list then validates the exact Release'
+      fi
+    done
+  }
+
+  if [[ "${1:-}" == --native ]]; then
+    frozen_refresh_contract
+    (
+      failures=0
+      refresh_source_contract
+    ) || failures=$((failures + $?))
+  fi
 
   v3_update_contract() {
     local outcome expected health_trace

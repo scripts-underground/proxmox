@@ -490,6 +490,59 @@ UNIT
 GN_RECIPE
 )
 
+# Source-only: frozen bundles carry the hook and recipe, not these functions.
+gn_require_drained_updater() {
+  local updater=$1 fd
+  [[ -d /proc/self/fd ]] || {
+    printf 'Cannot inspect running update commands without procfs.\n' >&2
+    return 69
+  }
+  [[ -e "$updater" ]] || return 0
+  # Match the inode, including when Bash opened the command via /usr/bin/update.
+  # Legacy bundles may not take our lock. Suspend new legacy starts until cutover.
+  for fd in /proc/[0-9]*/fd/[0-9]*; do
+    if [[ "$fd" -ef "$updater" ]]; then
+      printf 'Globnotes update is still running; let it finish before refreshing the updater.\n' >&2
+      return 75
+    fi
+  done
+}
+
+gn_refresh_updater() (
+  local NSAPP=globnotes core bundle
+  if [[ $# != 1 ]]; then
+    printf 'Use --refresh-updater without other options.\n' >&2
+    return 65
+  fi
+  if [[ $EUID != 0 ]] || command -v pveversion > /dev/null; then
+    printf 'Run --refresh-updater as root inside the installed Globnotes container.\n' >&2
+    return 69
+  fi
+  # shellcheck source=/dev/null
+  source /dev/stdin <<< "$var_lxc_globnotes_recipe" || return "$?"
+  [[ -x /opt/globnotes/runtime/deno && -f /etc/globnotes/env && -f /etc/systemd/system/globnotes.service ]] &&
+    gn_installed_version /opt/globnotes/VERSION "$HOME/.globnotes" /opt/globnotes/runtime/release.env > /dev/null || {
+    printf 'Updater refresh requires an installed native Globnotes with a matching healthy version marker.\n' >&2
+    return 65
+  }
+  # Load only the framework owners required to publish, not the LXC bootstrap.
+  core=$(curl -fsSL --connect-timeout 10 "$REPO_BASE/misc/core.func") || return "$?"
+  bundle=$(curl -fsSL --connect-timeout 10 "$REPO_BASE/misc/bundle.func") || return "$?"
+  # shellcheck source=/dev/null
+  source /dev/stdin <<< "$core" || return "$?"
+  # shellcheck source=/dev/null
+  source /dev/stdin <<< "$bundle" || return "$?"
+  if ! declare -F app_maintenance_begin publish_lxc_update_bundle > /dev/null; then
+    printf 'Updater refresh requires matching current LXC framework source.\n' >&2
+    return 65
+  fi
+  app_maintenance_begin "$NSAPP" || return "$?"
+  gn_require_drained_updater /usr/local/sbin/update || return "$?"
+  publish_lxc_update_bundle update_script --script-id globnotes -- \
+    --requirements "$var_cpu" "$var_ram" -- || return "$?"
+  printf 'Refreshed the Globnotes update command without changing the deployment.\n'
+)
+
 function install_script() {
   # shellcheck source=/dev/null
   source /dev/stdin <<< "$var_lxc_globnotes_recipe" || return $?
@@ -803,6 +856,11 @@ function update_script() {
   [[ "$status" != 0 ]] || status=$cleanup_status
   return "$status"
 }
+
+if [[ "${1:-}" == --refresh-updater ]]; then
+  gn_refresh_updater "$@"
+  exit "$?"
+fi
 
 # shellcheck disable=SC1090
 source <(curl -fsSL "$REPO_BASE/misc/bootstrap/lxc") --script-id "globnotes" -- "$@"
