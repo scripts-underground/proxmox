@@ -227,6 +227,15 @@ LAUNCH_RECORDS
   check_recipe_status 65 'health refuses URL authority injection' gn_health_authority example@localhost 80 '' ''
   check_recipe_status 65 'health refuses query delimiters in prefix' gn_health_authority localhost 80 '/notes?x' ''
   check_recipe_status 65 'health refuses newline in allowed Host' gn_health_authority localhost 80 '' $'globnotes.home\nX-Other: value'
+  check "$(gn_offline_input account create --password-stdin --login 'recovery account')" password 'offline parser permits reordered password-stdin flags'
+  check "$(gn_offline_input account disable-totp --login recovery)" none 'offline parser admits authenticator recovery without stdin'
+  check "$(gn_offline_input vault grant-admin --login recovery --vault globnotes)" vault 'offline parser admits grant-admin for the supported vault'
+  check_recipe_status 65 'offline parser rejects duplicate login' gn_offline_input account disable-totp --login recovery --login other
+  check_recipe_status 65 'offline parser requires stdin for reset' gn_offline_input account reset-password --login recovery
+  check_recipe_status 65 'offline parser rejects a value after password-stdin' gn_offline_input account reset-password --login recovery --password-stdin fixture-secret
+  check_recipe_status 65 'offline parser rejects missing login value' gn_offline_input account disable-totp --login
+  check_recipe_status 65 'offline parser rejects password input for a grant' gn_offline_input vault grant-admin --login recovery --vault globnotes --password-stdin
+  check_recipe_status 65 'offline parser rejects other vaults' gn_offline_input vault grant-admin --login recovery --vault other
 }
 
 if [[ "${1:-}" == --native ]]; then recipe_contract; fi
@@ -438,7 +447,9 @@ timeout() {
   if [[ "$1 $2 $3" == '--kill-after=2 45 systemd-run' ]]; then shift 2; "$@"; else command timeout "$@"; fi
 }
 systemd-run() {
-  if [[ "$*" == *server/config/cli.ts* ]]; then
+  if [[ "$*" == *server/auth/cli.ts* ]]; then
+    fixture_offline_auth "$@"
+  elif [[ "$*" == *server/config/cli.ts* ]]; then
     printf '%s\n' "$@" > /fixture/projection-unit
     [[ "$*" == *User=globnotes*Group=globnotes* && "$*" == *WorkingDirectory=/opt/globnotes* && "$*" == *EnvironmentFile=/etc/globnotes/env*EnvironmentFile=/opt/globnotes/runtime/release.env* && "$*" == *'server/config/cli.ts --shell'* ]] || return 77
     local -a effective
@@ -455,6 +466,23 @@ systemd-run() {
     [[ "$(cat /fixture/fault)" != env-probe ]] || return 79
     cat /fixture/configured.env0
   fi
+}
+fixture_offline_auth() {
+  printf '%s\n' "$@" > /fixture/offline-unit
+  while [[ $# != 0 && "$1" != server/auth/cli.ts ]]; do shift; done
+  [[ $# != 0 ]] || return 77
+  shift
+  case "$*" in
+    'account reset-password --login recovery --password-stdin')
+      cmp -s - /fixture/standin-password || return 77
+      printf 'stdin matched\n' > /fixture/offline-stdin
+      ;;
+    'vault grant-admin --vault globnotes --login recovery')
+      cmp -s - /dev/null || return 77
+      ;;
+    *) return 77 ;;
+  esac
+  printf '{"result":"committed"}\n'
 }
 stat() { [[ "$(cat /fixture/fault)" != stat-producer ]] || return 81; command stat "$@"; }
 fixture_start_v3() {
@@ -582,6 +610,28 @@ fixture_source_refresh() {
   return "$status"
 }
 if [[ -e /fixture/source-refresh ]]; then fixture_source_refresh; exit $?; fi
+fixture_offline_invoke() {
+  local lane tool args=()
+  lane=$(cat /fixture/offline-command)
+  # The emitted helper ignores environment-imported shell functions. Supply
+  # executable service boundaries without changing the wrapper under test.
+  for tool in systemctl systemd-run; do
+    printf '#!/bin/bash\nsource /fixture/models\n%s "$@"\n' "$tool" > "/usr/local/bin/$tool"
+    chmod 755 "/usr/local/bin/$tool"
+  done
+  case "$lane" in
+    active | drop-in | grant | busy | remaining-writer) args=(vault grant-admin --vault globnotes --login recovery) ;;
+    reset) args=(account reset-password --login recovery --password-stdin) ;;
+    argv) args=(account reset-password --login recovery --password argv-not-permitted) ;;
+    *) return 77 ;;
+  esac
+  if [[ "$lane" == busy ]]; then
+    source /source/misc/core.func
+    app_maintenance_begin globnotes || return $?
+  fi
+  /usr/local/sbin/globnotes-offline "${args[@]}" < /fixture/standin-password
+}
+if [[ -e /fixture/offline-command ]]; then fixture_offline_invoke; exit $?; fi
 if [[ -e /fixture/execute-persistent-update ]]; then
   # Execute the actual bundle baked in the initial host context, not a newly
   # generated hook which could accidentally lose the initial install input.
@@ -751,6 +801,9 @@ for flavor in default separate literals root-level; do
     check "$(grep -c '^declare -- var_lxc_globnotes_index_path=' "$c/root/fixture/baked-bundle")" 1 "$flavor override declaration is baked into real bundle"
     check "$(grep -c 'v2.9.6/deno-' "$c/root/fixture/downloads")" 1 "$flavor app override does not override dependency pin"
     check "$(test -e "$c/root/root/.deno" && printf leaked || printf isolated)" isolated "$flavor Deno helper marker stays in private HOME"
+    if [[ "${1:-}" == --native ]]; then
+      check "$(test ! -e "$c/local/sbin/globnotes-offline" && printf absent)" absent "fresh v2/$flavor does not install recovery"
+    fi
     [[ "$flavor" != default ]] || seed=$c
   fi
 done
@@ -760,6 +813,42 @@ fixture_v3_archive() {
   printf '%s\n' "$1" > "$archive/VERSION"
   mkdir -p "$archive/server/"{config,auth}
   touch "$archive/server/"{config,auth}/cli.ts
+}
+
+offline_fresh_contract() {
+  local lane expected=0 unit="$c/root/fixture/offline-unit"
+  check "$(stat -c '%u:%g:%a' "$c/local/sbin/globnotes-offline" 2> /dev/null || printf missing)" 0:0:700 'fresh v3 installs a root-only offline recovery command'
+  printf 'fixture-stdin-not-argv\n' > "$c/root/fixture/standin-password"
+  chmod 600 "$c/root/fixture/standin-password"
+  for lane in active drop-in argv reset grant busy remaining-writer; do
+    rm -f "$unit" "$c/root/fixture/offline-stdin"
+    printf '%s\n' "$lane" > "$c/root/fixture/offline-command"
+    case "$lane" in
+      active | busy | remaining-writer) expected=75 ;;
+      drop-in | argv) expected=65 ;;
+      reset | grant) expected=0 ;;
+    esac
+    [[ "$lane" == active ]] || printf 'inactive\n' > "$c/root/fixture/state"
+    case "$lane" in drop-in | remaining-writer) printf '%s\n' "$lane" ;; *) printf 'none\n' ;; esac > "$c/root/fixture/fault"
+    run_case
+    check "$rc" "$expected" "offline recovery $lane status"
+    if [[ "$expected" != 0 ]]; then
+      check "$(test -e "$unit" && printf reached || printf untouched)" untouched "offline recovery $lane refuses before launching auth"
+      if [[ "$lane" == argv ]]; then
+        check "$(grep -F 'argv-not-permitted' "$c/output" || true)" '' 'offline usage does not echo the rejected argument'
+      fi
+    else
+      check "$(grep -Fxc '{"result":"committed"}' "$c/output" || true)" 1 "offline recovery $lane returns the CLI result"
+    fi
+    if [[ "$lane" == reset ]]; then
+      check "$(grep -E '^--property=(User=|Group=|WorkingDirectory=|EnvironmentFile=)' "$unit" 2> /dev/null || true)" \
+        $'--property=User=globnotes\n--property=Group=globnotes\n--property=WorkingDirectory=/opt/globnotes\n--property=EnvironmentFile=/etc/globnotes/env\n--property=EnvironmentFile=/opt/globnotes/runtime/release.env' 'offline CLI uses the service identity, cwd, and ordered environment files'
+      check "$(grep -E '^(/opt/globnotes/runtime/deno|--cached-only|--lock=|server/auth/cli\.ts)' "$unit" 2> /dev/null || true)" \
+        $'/opt/globnotes/runtime/deno\n--cached-only\n--lock=/opt/globnotes/runtime/dependency-lock/deno.lock\nserver/auth/cli.ts' 'offline CLI uses the installed Deno, runtime lock and cached tagged entry point'
+      check "$(cat "$c/root/fixture/offline-stdin" 2> /dev/null || true)" 'stdin matched' 'offline CLI receives password through stdin'
+      check "$(grep -Fh 'fixture-stdin-not-argv' "$unit" "$c/output" 2> /dev/null || true)" '' 'offline stdin does not appear in transient argv or output'
+    fi
+  done
 }
 
 fresh_v3_contract() {
@@ -800,6 +889,7 @@ fresh_v3_contract() {
           decoded=''
         fi
         check "$decoded" "$(printf '%s\n' 'GLOBNOTES_GLOBNOTES_PATH=/var/lib/globnotes/notes' "GLOBNOTES__METADATA_PATH=$state" 'GLOBNOTES__SERVER_HOST=0.0.0.0' 'GLOBNOTES__SERVER_PORT=80')" "v3/$flavor native parser sees only v3 configuration names"
+        if [[ "$flavor" == default ]]; then offline_fresh_contract; fi
         ;;
       65) check "$(test -e "$c/root/fixture/apt" && printf reached || printf untouched)" untouched 'v3 rejects the v2 nested layout before effects' ;;
       22)
@@ -885,8 +975,8 @@ if [[ -n "${seed:-}" ]]; then
     fixture_v3_archive 3.0.1
     printf 'v3.0.1\n' > "$c/root/fixture/invocation-pin"
     printf '3.0.0\n' | tee "$c/root/opt/globnotes/VERSION" > "$c/root/root/.globnotes"
-    mkdir -p "$c/root/opt/globnotes/server/config"
-    touch "$c/root/opt/globnotes/server/config/cli.ts"
+    mkdir -p "$c/root/opt/globnotes/server/"{config,auth}
+    touch "$c/root/opt/globnotes/server/"{config,auth}/cli.ts
     touch "$c/root/fixture/v3-update"
     gn_unit 3 > "$c/root/etc/systemd/system/globnotes.service"
     gn_write_v3_launcher "$c/root/opt/globnotes/runtime/launch"
@@ -970,6 +1060,7 @@ COLD_MODELS
       preserved "v$major source refresh"
       check "$(diff -qr "$c/data-before" "$c/root/var/lib/globnotes" > /dev/null && printf same || printf changed)" same "v$major source refresh preserves data"
       check "$(cmp -s "$c/unit-before" "$c/root/etc/systemd/system/globnotes.service" && printf same || printf changed)" same "v$major source refresh preserves unit"
+      check "$(test ! -e "$c/local/sbin/globnotes-offline" && printf absent)" absent "v$major source refresh does not install recovery"
 
       # The no-op and cross-major clean refusal exercise both actual cold role
       # invocations, without restoring the old shell functions or initial pin.
@@ -978,6 +1069,9 @@ COLD_MODELS
       check "$rc" 0 "refreshed cold v$major update stays on its installed line"
       if [[ "$major" == 2 ]]; then
         check "$(grep -cF 'v3.9.9 requires migration' "$c/root/fixture/messages" || true)" 1 'refreshed cold update reports v3 held back'
+        check "$(test ! -e "$c/local/sbin/globnotes-offline" && printf absent)" absent 'v2 no-op does not install recovery'
+      else
+        check "$(stat -c '%u:%g:%a' "$c/local/sbin/globnotes-offline" 2> /dev/null || printf missing)" 0:0:700 'v3 cold no-op installs missing root-only recovery command'
       fi
       expected=v3.9.9
       [[ "$major" != 3 ]] || expected=v2.2.0
@@ -1024,10 +1118,12 @@ COLD_MODELS
           check "$(cat "$c/root/fixture/health-context" 2> /dev/null || true)" "$health_trace" 'v3 health uses projected IPv6/prefix/Host and observes the old marker on both requests'
           check "$(cut -d '|' -f1,3-5 "$c/root/fixture/projected" 2> /dev/null | head -n 1 || true)" '/opt/globnotes|60123|/etc/globnotes/operator.toml|dddddddddddddddddddddddddddddddddddddddd' 'v3 CLI sees working directory, service uid, TOML and the generated revision last'
           check "$(cut -d '|' -f2 "$c/root/fixture/builds" 2> /dev/null | grep '^cache ' || true)" 'cache server/main.ts server/config/cli.ts server/auth/cli.ts' 'v3 candidate caches all tagged entrypoints'
+          check "$(stat -c '%u:%g:%a' "$c/local/sbin/globnotes-offline" 2> /dev/null || printf missing)" 0:0:700 'v3 upgrade installs missing root-only recovery command'
           ;;
         health)
           check "$(head -n 2 "$c/root/fixture/health-context" 2> /dev/null || true)" "$health_trace" 'v3 rollback follows actual health/identity checks, not an earlier refusal'
           preserved v3-health-rollback
+          check "$(test ! -e "$c/local/sbin/globnotes-offline" && printf absent)" absent 'failed v3 update does not install recovery'
           ;;
         candidate-roots)
           check "$(head -n 2 "$c/root/fixture/health-context" 2> /dev/null || true)" "$health_trace" 'v3 candidate roots mismatch is checked after both HTTP checks'

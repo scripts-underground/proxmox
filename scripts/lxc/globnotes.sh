@@ -217,14 +217,14 @@ var_lxc_globnotes_recipe=$(
   gn_v3_probe() (
     umask 077
     set -o pipefail
-    local dest=$1 limit=$2
+    local dest=$1 limit=$2 properties
+    local -a context
     shift 2
+    properties=$(gn_service_context) || return $?
+    mapfile -t context <<< "$properties"
     timeout --kill-after=2 45 systemd-run --quiet --wait --pipe --collect \
       --property=Type=exec --property=RuntimeMaxSec=30 --property=TimeoutStartSec=5 --property=TimeoutStopSec=2 \
-      --property=User=globnotes --property=Group=globnotes --property=WorkingDirectory=/opt/globnotes \
-      --property=NoNewPrivileges=true \
-      --property=EnvironmentFile=/etc/globnotes/env \
-      --property=EnvironmentFile=/opt/globnotes/runtime/release.env -- "$@" 2> /dev/null < /dev/null |
+      --property=NoNewPrivileges=true "${context[@]/#/--property=}" -- "$@" 2> /dev/null < /dev/null |
       head -c "$limit" > "$dest"
   )
   gn_v3_config() {
@@ -234,6 +234,11 @@ var_lxc_globnotes_recipe=$(
     gn_v3_probe "$stage/cache.env0" 4097 /usr/bin/printenv --null DENO_DIR || return 65
     cache=$(gn_read_cache "$stage/cache.env0") || return $?
     gn_v3_paths "$stage/launch"
+  }
+  gn_service_context() {
+    # The stock unit is the source of truth, including env file order. Read
+    # only its literal context properties, never the env files or a live unit.
+    gn_unit 3 | grep -E '^(User|Group|WorkingDirectory|EnvironmentFile)='
   }
   gn_unit() {
     local launcher=''
@@ -271,6 +276,109 @@ UNIT
     [[ "$fragment" == /etc/systemd/system/globnotes.service && -z "$dropins" && "$reload" == no ]] &&
       cmp -s -- "$fragment" <(gn_unit 3)
   }
+  gn_stopped() {
+    local active pid group tasks
+    active=$(systemctl show globnotes.service --property=ActiveState --value) || return $?
+    pid=$(systemctl show globnotes.service --property=MainPID --value) || return $?
+    group=$(systemctl show globnotes.service --property=ControlGroup --value) || return $?
+    [[ "$active" == inactive || "$active" == failed ]] && [[ "$pid" == 0 ]] || return 75
+    # A nonempty group can retain writers even when the unit has no MainPID.
+    [[ -n "$group" ]] || return 0
+    [[ "$group" == /* && "$group" != *..* ]] || return 65
+    if [[ -e "/sys/fs/cgroup$group/cgroup.procs" ]]; then
+      tasks=$(< "/sys/fs/cgroup$group/cgroup.procs") || return $?
+      [[ -z "$tasks" ]] || return 75
+    fi
+  }
+  gn_offline_input() {
+    # Admit only the tagged argv shapes. The CLI owns validation of account
+    # names and password contents. Never print a rejected argument.
+    local input login=0 vault=0 password=0
+    case "${1:-}:${2:-}" in
+      account:create | account:reset-password) input=password ;;
+      account:disable-totp) input=none ;;
+      vault:grant-admin) input=vault ;;
+      *) return 65 ;;
+    esac
+    shift 2
+    while (($#)); do
+      case "$1" in
+        --login)
+          [[ "$login" == 0 && -n "${2:-}" ]] || return 65
+          login=1
+          shift 2 ;;
+        --vault)
+          [[ "$input" == vault && "$vault" == 0 && "${2:-}" == globnotes ]] || return 65
+          vault=1
+          shift 2 ;;
+        --password-stdin)
+          [[ "$input" == password && "$password" == 0 ]] || return 65
+          password=1
+          shift ;;
+        *) return 65 ;;
+      esac
+    done
+    [[ "$login" == 1 ]] || return 65
+    case "$input" in
+      password) [[ "$password" == 1 ]] || return 65 ;;
+      vault) [[ "$vault" == 1 ]] || return 65 ;;
+    esac
+    printf '%s\n' "$input"
+  }
+  gn_offline_main() {
+    local input properties
+    local -a context command_line
+    if ((EUID != 0)); then
+      printf '%s\n' 'Run globnotes-offline as root inside the container.' >&2
+      return 77
+    fi
+    input=$(gn_offline_input "$@") || {
+      printf '%s\n' 'Use account create/reset-password with --login NAME and --password-stdin, account disable-totp with --login NAME, or vault grant-admin with --vault globnotes and --login NAME.' >&2
+      return 65
+    }
+    if [[ "$input" == password ]]; then
+      if [[ -t 0 ]]; then
+        printf '%s\n' 'Redirect a private password file or pipe the password to stdin; do not type it into the terminal.' >&2
+        return 65
+      fi
+    else
+      exec < /dev/null
+    fi
+    app_maintenance_acquire globnotes || return $?
+    if ! gn_v3_stock_unit || [[ ! -x /opt/globnotes/runtime/deno || ! -f /opt/globnotes/server/auth/cli.ts || ! -f /opt/globnotes/runtime/dependency-lock/deno.lock ]]; then
+      printf '%s\n' 'Recovery requires the installer-managed Globnotes v3 service and runtime. Check the unit, drop-ins and systemctl daemon-reload.' >&2
+      return 65
+    fi
+    gn_stopped || {
+      local status=$?
+      printf '%s\n' 'Stop globnotes.service and wait for its processes to exit before recovery.' >&2
+      return "$status"
+    }
+    properties=$(gn_service_context) || return $?
+    mapfile -t context <<< "$properties"
+    command_line=(/opt/globnotes/runtime/deno run --cached-only
+      --lock=/opt/globnotes/runtime/dependency-lock/deno.lock --allow-read --allow-write --allow-env --allow-net
+      server/auth/cli.ts "$@")
+    # systemd opens the env files and passes the already open stdin descriptor.
+    # Do not allocate a PTY, interpolate argv, or capture the password in Bash.
+    systemd-run --quiet --wait --pipe --collect --expand-environment=no \
+      --property=Type=exec --property=NoNewPrivileges=true "${context[@]/#/--property=}" -- "${command_line[@]}"
+  }
+  gn_publish_offline() (
+    [[ "$1" == 3 ]] || return 0
+    local helper=/usr/local/sbin/globnotes-offline temporary
+    [[ -f /opt/globnotes/server/auth/cli.ts ]] || return 65
+    install -d -- "${helper%/*}" || return $?
+    temporary=$(mktemp "${helper}.XXXXXX") || return $?
+    trap 'rm -f -- "$temporary"' EXIT
+    {
+      printf '#!/bin/bash -p\nset +x +v\nset -euo pipefail\n' &&
+        app_maintenance_contents &&
+        declare -f gn_service_context gn_unit gn_v3_stock_unit gn_stopped gn_offline_input gn_offline_main &&
+        printf 'gn_offline_main "$@"\n'
+    } > "$temporary" || return $?
+    chmod 700 -- "$temporary" && mv -fT -- "$temporary" "$helper"
+  )
   gn_running_pid() {
     local pid group process_group
     pid=$(systemctl show globnotes.service --property=MainPID --value) || return $?
@@ -598,6 +706,7 @@ function install_script() {
   if [[ -n "$marker_stage" && -e "$marker_stage" ]]; then rm -f -- "$marker_stage" || cleanup_status=$?; fi
   _deploy_remove_owned_trees "$stage" || cleanup_status=$?
   [[ "$status" != 0 ]] || status=$cleanup_status
+  if [[ "$status" == 0 ]]; then gn_publish_offline "$major" || status=$?; fi
   return "$status"
 }
 
@@ -652,21 +761,6 @@ function update_script() {
     gn_cache=$(gn_path "$gn_cache") || return $?
     gn_roots 2 "$gn_notes" "$gn_state" "$gn_cache" || return 65
     gn_health_authority "$gn_host" "$gn_port" "$gn_prefix" "$gn_health_host"
-  }
-  gn_stopped() {
-    local active pid group tasks
-    active=$(systemctl show globnotes.service --property=ActiveState --value) || return $?
-    pid=$(systemctl show globnotes.service --property=MainPID --value) || return $?
-    group=$(systemctl show globnotes.service --property=ControlGroup --value) || return $?
-    [[ "$active" == inactive || "$active" == failed ]] && [[ "$pid" == 0 ]] || return 75
-    # systemd releases the unit's group after its last process exits. An empty
-    # group is quiescent only after both lifecycle and MainPID checks above.
-    [[ -n "$group" ]] || return 0
-    [[ "$group" == /* && "$group" != *..* ]] || return 65
-    if [[ -e "/sys/fs/cgroup$group/cgroup.procs" ]]; then
-      tasks=$(< "/sys/fs/cgroup$group/cgroup.procs")
-      [[ -z "$tasks" ]] || return 75
-    fi
   }
   gn_remove() {
     # Fresh mount containment guard from the existing deployment helper. No
@@ -780,6 +874,7 @@ function update_script() {
       [[ $(< /opt/globnotes/VERSION) == "${selected_tag#v}" ]] &&
         grep -Fxq "GLOBNOTES_REVISION=\"$release_revision\"" /opt/globnotes/runtime/release.env || status=250
     fi
+    if [[ "$status" == 0 ]]; then gn_publish_offline "$major" || status=$?; fi
     if [[ "$status" == 0 ]]; then
       msg_ok "Globnotes $installed_version is current on v$major"
       gn_report_hold_back "$held_back_tag"
@@ -854,6 +949,7 @@ function update_script() {
   if [[ "$cleanup_status" == 0 ]]; then gn_remove "$stage" || cleanup_status=$?; fi
   if [[ "$cleanup_status" != 0 ]]; then msg_error "Owned update artifacts retained at $stage / $retired_cache / $candidate_cache / $marker_stage (cleanup=$cleanup_status)"; fi
   [[ "$status" != 0 ]] || status=$cleanup_status
+  if [[ "$status" == 0 ]]; then gn_publish_offline "$major" || status=$?; fi
   return "$status"
 }
 
