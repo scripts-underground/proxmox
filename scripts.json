@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generated_at": "2026-11-29T05:57:25Z",
+    "generated_at": "2026-12-04T09:55:27Z",
     "total": 649
   },
   "commands": [
@@ -48266,12 +48266,12 @@
       "has_docker": false,
       "has_podman": false,
       "has_external": false,
-      "has_download": false,
+      "has_download": true,
       "has_piped_download": false,
       "has_sudo": false,
       "has_eval": false,
       "has_git": false,
-      "has_npm": false,
+      "has_npm": true,
       "has_yarn": false,
       "has_pnpm": false,
       "has_pip": false,
@@ -48282,16 +48282,42 @@
 
       ],
       "systemd_services": [
-
+        {
+          "name": "ta-bgutil.service",
+          "path": "/etc/systemd/system/ta-bgutil.service",
+          "user": "root",
+          "required": true
+        },
+        {
+          "name": "tubearchivist.service",
+          "path": "/etc/systemd/system/tubearchivist.service",
+          "user": "root",
+          "required": true
+        },
+        {
+          "name": "tubearchivist-celery.service",
+          "path": "/etc/systemd/system/tubearchivist-celery.service",
+          "user": "root",
+          "required": true
+        },
+        {
+          "name": "tubearchivist-beat.service",
+          "path": "/etc/systemd/system/tubearchivist-beat.service",
+          "user": "root",
+          "required": true
+        }
       ],
       "openrc_services": [
 
       ],
       "service_managers": [
-
+        "systemd"
       ],
       "users": [
-
+        {
+          "name": "root",
+          "source": "implicit"
+        }
       ],
       "interactive_prompts": [
 

@@ -211,6 +211,7 @@ type Heredoc struct {
 	Body        LineRange `json:"body"`
 	Expand      bool      `json:"expand"`
 	StripTabs   bool      `json:"strip_tabs"`
+	Code        bool      `json:"code,omitempty"`
 }
 
 type Flags struct {
@@ -366,6 +367,12 @@ type walker struct {
 	hasDownload        bool
 	downloadSpans      []Span
 	pipedDownloadSpans []Span
+	recipes            map[*syntax.Redirect]*bakedRecipe
+	recipeLoads        recipeLoads
+	recipeOrder        []*bakedRecipe
+	recipe             *bakedRecipe
+	userCreations      map[string]ScriptUser
+	userCols           map[string]int
 
 	// Function-call detection state
 	mainList     map[string]bool
@@ -377,8 +384,21 @@ type walker struct {
 	heredocOutputs    map[int]string
 }
 
-func (w *walker) posLine(p syntax.Pos) int { return int(p.Line()) }
-func (w *walker) posCol(p syntax.Pos) int  { return int(p.Col()) }
+func (w *walker) posLine(p syntax.Pos) int {
+	if w.recipe != nil && p.IsValid() {
+		return w.recipe.line(p)
+	}
+	return int(p.Line())
+}
+
+func (w *walker) posCol(p syntax.Pos) int {
+	if w.recipe != nil && p.IsValid() {
+		col := w.recipe.byteCol(p)
+		line := w.scriptLines[w.posLine(p)-1]
+		return utf16LenOfLine(line[:min(col-1, len(line))]) + 1
+	}
+	return int(p.Col())
+}
 
 func (w *walker) insideFunc() bool {
 	return len(w.scopeStack) > 0
@@ -888,6 +908,23 @@ func (w *walker) visitNode(n syntax.Node) {
 			EndCol:   1 + len(delimText),
 			Text:     delimText,
 		}
+		hd.Code = w.recipes[x] != nil
+		if hd.Code || w.recipe != nil {
+			closing := w.scriptLines[hd.MarkerEnd.Line-1]
+			if hd.StripTabs || w.recipe != nil {
+				delimText = strings.TrimLeft(closing, "\t")
+			} else {
+				delimText = closing
+			}
+			hd.MarkerStart.Text, hd.MarkerEnd.Text = delimText, delimText
+			hd.MarkerEnd.StartCol = len(closing) - len(delimText) + 1
+			hd.MarkerEnd.EndCol = hd.MarkerEnd.StartCol + utf16LenOfLine(delimText)
+			if hd.Code {
+				hd.Expand = false
+				hd.MarkerStart.StartCol = utf16LenOfLine(w.scriptLines[hd.MarkerStart.Line-1][:hd.MarkerStart.StartCol-1]) + 1
+				hd.MarkerStart.EndCol = utf16LenOfLine(w.scriptLines[hd.MarkerStart.Line-1][:hd.MarkerStart.EndCol-1]) + 1
+			}
+		}
 		w.heredocs = append(w.heredocs, hd)
 		// Emit heredoc-delim tokens at both markers
 		w.emitToken(Token{Kind: "heredoc-delim", Expand: hd.Expand,
@@ -1024,46 +1061,40 @@ func extractSystemdServices(heredocs []Heredoc, lines []string) []SystemdService
 	seen := map[string]bool{}
 	services := []SystemdService{}
 	for _, hd := range heredocs {
+		if hd.Code {
+			continue
+		}
 		body := strings.Join(lines[hd.Body.StartLine-1:hd.Body.EndLine], "\n")
-		if !isSystemdBody(body) {
-			continue
+		if service, ok := systemdService(pathFromSourceLine(lines[hd.Op.Line-1]), body); ok && !seen[service.Name] {
+			seen[service.Name] = true
+			services = append(services, service)
 		}
-		sourceLine := lines[hd.Op.Line-1]
-		path := pathFromSourceLine(sourceLine)
-		if path == "" {
-			continue
-		}
-		name := basename(path)
-		if !strings.HasSuffix(name, ".service") && !strings.HasSuffix(name, ".timer") && !strings.HasSuffix(name, ".socket") {
-			continue
-		}
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		user := "root"
-		for _, bline := range strings.Split(body, "\n") {
-			trimmed := strings.TrimSpace(bline)
-			if strings.HasPrefix(trimmed, "User=") {
-				user = strings.TrimPrefix(trimmed, "User=")
-				user = strings.TrimSpace(user)
-				break
-			}
-		}
-		services = append(services, SystemdService{
-			Name:     name,
-			Path:     path,
-			User:     user,
-			Required: true,
-		})
 	}
 	return services
+}
+
+func systemdService(path, body string) (SystemdService, bool) {
+	name := basename(path)
+	if !isSystemdBody(body) || (!strings.HasSuffix(name, ".service") && !strings.HasSuffix(name, ".timer") && !strings.HasSuffix(name, ".socket")) {
+		return SystemdService{}, false
+	}
+	user := "root"
+	for _, line := range strings.Split(body, "\n") {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "User="); ok {
+			user = strings.TrimSpace(value)
+			break
+		}
+	}
+	return SystemdService{Name: name, Path: path, User: user, Required: true}, true
 }
 
 func extractOpenRCServices(heredocs []Heredoc, lines []string) []OpenRCService {
 	seen := map[string]bool{}
 	services := []OpenRCService{}
 	for _, hd := range heredocs {
+		if hd.Code {
+			continue
+		}
 		body := strings.Join(lines[hd.Body.StartLine-1:hd.Body.EndLine], "\n")
 		if !isOpenRCBody(body) {
 			continue
@@ -1195,37 +1226,30 @@ func accountCreationName(command string, args []*syntax.Word) string {
 	return name
 }
 
-func extractUserCreations(file *syntax.File) map[string]ScriptUser {
-	users := map[string]ScriptUser{}
-	first := map[string]uint{}
-	syntax.Walk(file, func(node syntax.Node) bool {
-		call, ok := node.(*syntax.CallExpr)
-		if !ok || len(call.Args) == 0 {
-			return true
+func (w *walker) recordUserCreation(call *syntax.CallExpr) {
+	args := call.Args
+	if len(args) == 0 {
+		return
+	}
+	command, literal := sourceIdentityLiteral(args[0])
+	if parameter, ok := args[0].Parts[0].(*syntax.ParamExp); (literal && command == "silent") ||
+		(ok && len(args[0].Parts) == 1 && parameter.Short && parameter.Param.Value == "STD") {
+		args = args[1:]
+		if len(args) == 0 {
+			return
 		}
-		args := call.Args
-		command, literal := sourceIdentityLiteral(args[0])
-		if parameter, ok := args[0].Parts[0].(*syntax.ParamExp); (literal && command == "silent") ||
-			(ok && len(args[0].Parts) == 1 && parameter.Short && parameter.Param.Value == "STD") {
-			args = args[1:]
-			if len(args) == 0 {
-				return true
-			}
-			command, literal = sourceIdentityLiteral(args[0])
+		command, literal = sourceIdentityLiteral(args[0])
+	}
+	if !literal || (command != "useradd" && command != "adduser") {
+		return
+	}
+	if name := accountCreationName(command, args[1:]); name != "" {
+		line, col := w.posLine(args[0].Pos()), w.posCol(args[0].Pos())
+		if first, exists := w.userCreations[name]; !exists || line < first.Line || (line == first.Line && col < w.userCols[name]) {
+			w.userCols[name] = col
+			w.userCreations[name] = ScriptUser{Name: name, Source: command, Line: line}
 		}
-		if !literal || (command != "useradd" && command != "adduser") {
-			return true
-		}
-		if name := accountCreationName(command, args[1:]); name != "" {
-			pos := args[0].Pos()
-			if offset, exists := first[name]; !exists || pos.Offset() < offset {
-				first[name] = pos.Offset()
-				users[name] = ScriptUser{Name: name, Source: command, Line: int(pos.Line())}
-			}
-		}
-		return true
-	})
-	return users
+	}
 }
 
 func resolveUsers(userCreations map[string]ScriptUser, systemdSvcs []SystemdService, openrcSvcs []OpenRCService) []ScriptUser {
@@ -1294,11 +1318,22 @@ func resolveUsers(userCreations map[string]ScriptUser, systemdSvcs []SystemdServ
 	return result
 }
 
-func extractInteractivePrompts(lines []string) []InteractivePrompt {
+func extractInteractivePrompts(lines []string, heredocs []Heredoc) []InteractivePrompt {
 	prompts := []InteractivePrompt{}
 	whiptailCmds := map[string]bool{"whiptail": true, "dialog": true}
+	textLines := make([]bool, len(lines))
+	for _, hd := range heredocs {
+		if !hd.Code {
+			for line := hd.Body.StartLine; line <= hd.Body.EndLine; line++ {
+				textLines[line-1] = true
+			}
+		}
+	}
 
 	for li, line := range lines {
+		if textLines[li] {
+			continue
+		}
 		trimmed := strings.TrimSpace(line)
 		fields := strings.Fields(trimmed)
 		for fi, f := range fields {
@@ -1345,15 +1380,19 @@ func extractInteractivePrompts(lines []string) []InteractivePrompt {
 
 // --- Analyze script ----------------------------------------------------------
 
+func parseBash(src, name string) (*syntax.File, error) {
+	return syntax.NewParser(syntax.KeepComments(true), syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), name)
+}
+
 func analyzeScript(src string, scriptType ScriptType, slug string, violations *[]string) ASTOutput {
 	lines := strings.Split(src, "\n")
 	totalLines := len(lines)
 
-	parser := syntax.NewParser(syntax.KeepComments(true), syntax.Variant(syntax.LangBash))
-	astFile, err := parser.Parse(strings.NewReader(src), slug+".sh")
+	empty := ASTOutput{Slug: slug, Type: string(scriptType), TotalLines: totalLines, Source: src, SourceLines: lines, SchemaVersion: 2}
+	astFile, err := parseBash(src, slug+".sh")
 	if err != nil {
 		*violations = append(*violations, fmt.Sprintf("PARSE ERROR: scripts/%s/%s.sh: %v", scriptType, slug, err))
-		return ASTOutput{Slug: slug, Type: string(scriptType), TotalLines: totalLines, Source: src, SourceLines: lines, SchemaVersion: 2}
+		return empty
 	}
 
 	w := &walker{
@@ -1373,27 +1412,47 @@ func analyzeScript(src string, scriptType ScriptType, slug string, violations *[
 		scopeStack:         []funcScope{},
 		dependentsOf:       map[string]map[string]bool{},
 		heredocOutputs:     map[int]string{},
+		userCreations:      map[string]ScriptUser{},
+		userCols:           map[string]int{},
 	}
 
 	if scriptType == TypeLXC {
 		validateLXCSourceIdentity(astFile, slug, violations)
+		w.recipes, w.recipeLoads, err = findBakedRecipes(astFile, src, lines)
+		if err != nil {
+			*violations = append(*violations, fmt.Sprintf("PARSE ERROR: scripts/%s/%s.sh:%v", scriptType, slug, err))
+			return empty
+		}
 	}
 	if scriptType == TypeAddon {
 		validateAddonReleaseChecks(astFile, slug, violations)
 	}
-	// Bootstrap detection via source text scan
-	for li, l := range lines {
-		if strings.Contains(l, "source") && strings.Contains(l, "bootstrap/") && strings.Contains(l, "curl") {
-			w.bootLine = li + 1
-			break
+	if scriptType == TypeLXC {
+		for _, s := range astFile.Stmts {
+			if call := getCallExpr(s); call != nil && lxcBootstrapCall(call) {
+				w.bootLine = w.posLine(s.Pos())
+				break
+			}
+		}
+	} else {
+		for li, l := range lines {
+			if strings.Contains(l, "source") && strings.Contains(l, "bootstrap/") && strings.Contains(l, "curl") {
+				w.bootLine = li + 1
+				break
+			}
 		}
 	}
 
+	w.walk(astFile)
+	return finishAnalysis(w, astFile, scriptType, slug, violations)
+}
+
+func (w *walker) walk(file *syntax.File) {
 	// Walk the AST, emitting tokens.  We maintain a frame stack to match
 	// node entry with exit (pop).  Since syntax.Walk calls the callback
 	// with nil exactly once per entered node, the pops are 1:1 with
 	// pushes.
-	syntax.Walk(astFile, func(n syntax.Node) bool {
+	syntax.Walk(file, func(n syntax.Node) bool {
 		if n == nil {
 			if len(w.frames) > 0 {
 				f := w.frames[len(w.frames)-1]
@@ -1419,7 +1478,18 @@ func analyzeScript(src string, scriptType ScriptType, slug string, violations *[
 			return true
 		}
 
+		if call, ok := n.(*syntax.CallExpr); ok {
+			w.recordUserCreation(call)
+			if recipe := w.recipeLoads[call]; recipe != nil {
+				for _, name := range recipe.functions {
+					w.addFuncName(name)
+				}
+			}
+		}
 		w.visitNode(n)
+		if redirect, ok := n.(*syntax.Redirect); ok && w.recipes[redirect] != nil {
+			w.walkRecipe(w.recipes[redirect])
+		}
 
 		if w.pushedEval {
 			w.frames = append(w.frames, frameShellEval)
@@ -1436,7 +1506,31 @@ func analyzeScript(src string, scriptType ScriptType, slug string, violations *[
 		}
 		return true
 	})
+}
 
+func (w *walker) walkRecipe(recipe *bakedRecipe) {
+	// Record its source once, without making its definitions visible on the
+	// host. The loader adds these names to the consuming hook's scope.
+	mainList, dependents := w.mainList, w.dependentsOf
+	w.mainList, w.dependentsOf = map[string]bool{}, map[string]map[string]bool{}
+	w.recipeOrder = append(w.recipeOrder, recipe)
+	w.recipe = recipe
+	w.walk(recipe.file)
+	w.recipe = nil
+	w.mainList, w.dependentsOf = mainList, dependents
+}
+
+func (w *walker) isRecipeLine(line int) bool {
+	for _, r := range w.recipeOrder {
+		if line >= r.firstLine && line < r.firstLine+len(r.stripped) {
+			return true
+		}
+	}
+	return false
+}
+
+func finishAnalysis(w *walker, astFile *syntax.File, scriptType ScriptType, slug string, violations *[]string) ASTOutput {
+	lines := w.scriptLines
 	// Sort tokens deterministically
 	sort.Slice(w.tokens, func(i, j int) bool {
 		a, b := w.tokens[i], w.tokens[j]
@@ -1543,6 +1637,9 @@ func analyzeScript(src string, scriptType ScriptType, slug string, violations *[
 	} else if repoBaseFound {
 		firstFnLine := 0
 		for _, f := range w.funcs {
+			if w.isRecipeLine(f.StartLine) {
+				continue
+			}
 			if firstFnLine == 0 || f.StartLine < firstFnLine {
 				firstFnLine = f.StartLine
 			}
@@ -1560,6 +1657,9 @@ func analyzeScript(src string, scriptType ScriptType, slug string, violations *[
 	}
 	hookOrder := []string{}
 	for _, f := range w.funcs {
+		if w.isRecipeLine(f.StartLine) {
+			continue
+		}
 		for _, name := range hookNames {
 			if f.Name == name {
 				hooks[name] = true
@@ -1589,9 +1689,9 @@ func analyzeScript(src string, scriptType ScriptType, slug string, violations *[
 
 	systemdSvcs := extractSystemdServices(w.heredocs, lines)
 	openrcSvcs := extractOpenRCServices(w.heredocs, lines)
-	userCreations := extractUserCreations(astFile)
-	users := resolveUsers(userCreations, systemdSvcs, openrcSvcs)
-	prompts := extractInteractivePrompts(lines)
+	systemdSvcs = w.addRenderedServices(astFile, systemdSvcs)
+	users := resolveUsers(w.userCreations, systemdSvcs, openrcSvcs)
+	prompts := extractInteractivePrompts(lines, w.heredocs)
 
 	serviceManagers := []string{}
 	if len(systemdSvcs) > 0 {
@@ -1605,40 +1705,8 @@ func analyzeScript(src string, scriptType ScriptType, slug string, violations *[
 		SchemaVersion:      2,
 		Slug:               slug,
 		Type:               string(scriptType),
-		TotalLines:         totalLines,
-		Source:             src,
-		SourceLines:        lines,
-		Functions:          w.funcs,
-		Assigns:            w.assigns,
-		GlobalRanges:       w.globalRanges,
-		Heredocs:           w.heredocs,
-		DownloadSpans:      w.downloadSpans,
-		PipedDownloadSpans: w.pipedDownloadSpans,
-		ExternalSpans:      w.extSpans,
-		Tokens:             w.tokens,
-		BootstrapLine:      w.bootLine,
-		Hooks:              hooks,
-		HookOrder:          hookOrder,
-		Flags:              w.flags,
-		HasDownload:        w.hasDownload,
-		HasPipedDownload:   len(w.pipedDownloadSpans) > 0,
-		HasExternal:        len(w.extSpans) > 0,
-		HasEval:            w.flags.Eval,
-		HasGlobal:          hasGlobal,
-		HasBootstrap:       w.bootLine > 0,
-		SystemdServices:    systemdSvcs,
-		OpenRCServices:     openrcSvcs,
-		ServiceManagers:    serviceManagers,
-		Users:              users,
-		InteractivePrompts: prompts,
-	}
-
-	return ASTOutput{
-		SchemaVersion:      2,
-		Slug:               slug,
-		Type:               string(scriptType),
-		TotalLines:         totalLines,
-		Source:             src,
+		TotalLines:         len(lines),
+		Source:             w.src,
 		SourceLines:        lines,
 		Functions:          w.funcs,
 		Assigns:            w.assigns,
