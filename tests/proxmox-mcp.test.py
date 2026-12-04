@@ -1,0 +1,239 @@
+"""Run with CT 811's env.sh, built _site, and services/mcp/node_modules.
+
+Uses the real installer, celld and systemd. pveversion is a fixture only.
+"""
+
+import functools
+import hashlib
+import http.server
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from urllib.request import urlopen
+
+
+REPO = Path(__file__).resolve().parents[1]
+APP = Path('/opt/proxmox-mcp')
+STATE = Path('/var/lib/proxmox-mcp')
+CONF = Path('/etc/proxmox-mcp')
+UNIT = Path('/etc/systemd/system/proxmox-mcp.service')
+ENABLE = UNIT.parent / 'multi-user.target.wants' / UNIT.name
+DIST = '/services/mcp/dist/'
+PAYLOAD = [APP / name for name in ('celld/celld', 'app/worker.js', 'app/wrangler.json', 'celld/version')]
+IDENTITY = b'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).'
+
+
+class Source(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        name = self.path.removeprefix(DIST)
+        if self.path.startswith(DIST):
+            self.server.reads.append(name)
+            if name == 'SHA256SUMS':
+                self.reply(b''.join(
+                    f'{hashlib.sha256(data).hexdigest()}  {file}\n'.encode()
+                    for file, data in self.server.files.items()
+                ))
+                return
+            if name == 'wrangler.json' and self.server.mode == 'switch':
+                self.reply(b'{"name":"fixture-B","main":"worker-b.js","no_bundle":true}\n')
+                return
+            if name == 'worker.js' and self.server.mode == 'missing':
+                self.send_error(404)
+                return
+            if name in self.server.files:
+                self.reply(self.server.files[name])
+                return
+        super().do_GET()
+
+    def reply(self, data):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_args):
+        pass
+
+
+class InstallerTest(unittest.TestCase):
+    def server(self, handler, port=0):
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', port), handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.assertNotIn(server.server_port, (8000, 9876))
+        return server
+
+    def setUp(self):
+        self.assertEqual(socket.gethostname(), 'scripts-underground-mcp')
+        self.assertTrue(os.environ['TMPDIR'].startswith('/root/scripts-underground/'))
+        for path in (APP, STATE, CONF, UNIT, ENABLE):
+            self.assertFalse(os.path.lexists(path), f'fixture would collide with {path}')
+        for database in ('passwd', 'group'):
+            self.assertEqual(subprocess.run(['getent', database, 'proxmox-mcp']).returncode, 2)
+        self.assertTrue((REPO / '_site/agent/v1/manifest.json').is_file())
+        work = self.enterContext(tempfile.TemporaryDirectory(prefix='mcp-installer-'))
+        self.work = Path(work)
+        self.addCleanup(self.clean_install)
+        self.shim('pveversion', 'echo "fixture only, not Proxmox"\n')
+        self.shim('systemctl', '''
+printf '%s\n' "$*" >> "$FIXTURE/systemctl.log"
+if [[ "${FAULT:-}" == start && "$1" == restart && "$2" == proxmox-mcp && ! -e "$FIXTURE/faulted" ]]; then
+  touch "$FIXTURE/faulted"
+  exit 76
+fi
+exec /usr/bin/systemctl "$@"
+''')
+        self.shim('mv', '''
+if [[ "${FAULT:-}" == promote && "${*: -1}" == /opt/proxmox-mcp/app/wrangler.json && ! -e "$FIXTURE/faulted" ]]; then
+  touch "$FIXTURE/faulted"
+  exit 77
+fi
+exec /usr/bin/mv "$@"
+''')
+        self.source = self.server(functools.partial(Source, directory=str(REPO)))
+        self.source.mode = 'normal'
+        self.source.reads = []
+        self.source.files = {name: (REPO / DIST.strip('/') / name).read_bytes()
+                             for name in ('worker.js', 'wrangler.json')}
+        artifacts = self.server(functools.partial(Source, directory=str(REPO / '_site')))
+        self.artifacts = f'http://127.0.0.1:{artifacts.server_port}'
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            self.port = listener.getsockname()[1]
+        self.assertNotIn(self.port, (8000, 9876))
+        self.url = f'http://127.0.0.1:{self.port}'
+
+    def shim(self, name, commands):
+        file = self.work / name
+        file.write_text('#!/usr/bin/env bash\n' + commands)
+        file.chmod(0o755)
+
+    def clean_install(self):
+        # Only armed after proving every resource absent, and only in CT 811.
+        if UNIT.exists() or ENABLE.is_symlink():
+            subprocess.run(['systemctl', 'disable', '--now', 'proxmox-mcp'], check=True, capture_output=True)
+            UNIT.unlink(missing_ok=True)
+            subprocess.run(['systemctl', 'daemon-reload'], check=True)
+        subprocess.run(['systemctl', 'reset-failed', 'proxmox-mcp'], capture_output=True)
+        if subprocess.run(['getent', 'passwd', 'proxmox-mcp'], capture_output=True).returncode == 0:
+            subprocess.run(['userdel', 'proxmox-mcp'], check=True)
+        if subprocess.run(['getent', 'group', 'proxmox-mcp'], capture_output=True).returncode == 0:
+            subprocess.run(['groupdel', 'proxmox-mcp'], check=True)
+        for path in (APP, STATE, CONF):
+            if path.exists():
+                shutil.rmtree(path)
+
+    def run_installer(self, action='', fault='', **settings):
+        return subprocess.run(
+            ['bash', str(REPO / 'scripts/pve/proxmox-mcp.sh')], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180,
+            env=dict(os.environ, PATH=f'{self.work}:{os.environ["PATH"]}', FIXTURE=str(self.work),
+                     FAULT=fault, PROXMOX_MCP_ACTION=action, TERM='dumb', VERBOSE='yes',
+                     REPO_BASE=f'http://127.0.0.1:{self.source.server_port}',
+                     **({'var_mcp_bind': '127.0.0.1', 'var_mcp_port': str(self.port),
+                         'var_mcp_artifacts': self.artifacts} | settings)),
+        )
+
+    def ready(self):
+        for _ in range(60):
+            try:
+                with urlopen(self.url, timeout=1) as response:
+                    if response.read() == IDENTITY:
+                        return
+            except OSError:
+                pass
+            time.sleep(0.5)
+        self.fail('installed endpoint did not serve the catalogue greeting')
+
+    def install(self):
+        run = self.run_installer()
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn('MCP URL:', run.stdout)
+        self.ready()
+
+    def assert_failed(self, run):
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        for success in ('Installed proxmox-mcp', 'Updated proxmox-mcp', 'MCP URL:', 'Claude Code:', 'OpenCode V2'):
+            self.assertNotIn(success, run.stdout)
+
+    def test_switch_between_bundle_reads_does_not_stop_service(self):
+        self.install()
+        self.source.mode = 'switch'
+        self.source.reads.clear()
+        log = self.work / 'systemctl.log'
+        log.write_text('')
+        run = self.run_installer('update')
+        self.assertNotIn('stop proxmox-mcp', log.read_text(), run.stdout)
+        self.assert_failed(run)
+        self.assertEqual(self.source.reads.count('SHA256SUMS'), 1)
+        self.assertEqual((APP / 'app/wrangler.json').read_bytes(), self.source.files['wrangler.json'])
+        self.ready()
+
+    def test_unrelated_listener_does_not_complete_install(self):
+        self.server(functools.partial(Source, directory=str(self.work)), self.port)
+        self.assert_failed(self.run_installer())
+        for path in (APP, STATE, CONF, UNIT, ENABLE):
+            self.assertFalse(os.path.lexists(path), path)
+
+    def test_failed_download_can_be_retried_without_update_menu(self):
+        CONF.mkdir(mode=0o700)
+        config = CONF / 'service.env'
+        saved = f'MCP_BIND=127.0.0.1\nMCP_PORT={self.port}\n# saved configuration\n'
+        config.write_text(saved)
+        self.source.mode = 'missing'
+        self.assert_failed(self.run_installer())
+        self.assertEqual(config.read_text(), saved)
+        self.source.mode = 'normal'
+        self.install()
+        self.assertEqual(config.read_text(), saved)
+        rerun = self.run_installer()
+        self.assertEqual(rerun.returncode, 0, rerun.stdout)
+        self.assertIn('Installed celld version:', rerun.stdout)
+        self.assertIn('Aborted.', rerun.stdout)
+
+    def assert_restored_after(self, fault):
+        self.install()
+        with UNIT.open('a') as unit:
+            unit.write('\n# old unit fixture\n')
+        with (APP / 'celld/version').open('a') as version:
+            version.write('old version fixture\n')
+        paths = PAYLOAD + [UNIT, CONF / 'service.env', CONF / '.dev.vars']
+        snapshot = lambda: {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+        old = snapshot()
+        self.source.files['worker.js'] += b'\n// candidate\n'
+        self.assert_failed(self.run_installer('update', fault=fault, var_mcp_port='1'))
+        self.assertTrue((self.work / 'faulted').exists())
+        self.assertEqual(snapshot(), old)
+        self.ready()
+
+    def test_promotion_failure_restores_previous_service(self):
+        self.assert_restored_after('promote')
+
+    def test_start_failure_restores_previous_service(self):
+        self.assert_restored_after('start')
+
+    def test_lifecycle(self):
+        self.install()
+        for action in ('', 'update', 'uninstall', ''):
+            with self.subTest(action=action):
+                run = self.run_installer(action)
+                self.assertEqual(run.returncode, 0, run.stdout)
+                if action == 'uninstall':
+                    self.assertFalse(APP.exists())
+                    self.assertFalse(UNIT.exists())
+                    self.assertTrue((CONF / 'service.env').exists())
+                else:
+                    self.ready()
+                    subprocess.run(['node', 'services/mcp/test/integration.mjs', self.url + '/mcp'],
+                                   cwd=REPO, env=dict(os.environ, ARTIFACTS_BASE_URL=self.artifacts),
+                                   check=True, capture_output=True, timeout=120)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
