@@ -16,7 +16,7 @@ const work = await mkdtemp(join(process.env.TMPDIR, 'mcp-cold-burst-'));
 const revision = '1234567890abcdef';
 const indexPath = `/agent/v1/${revision}/index.json`;
 const index = JSON.stringify({ schema_version: 1, tag_aliases: {}, scripts: [{ id: 'lxc/jellyfin', type: 'lxc', slug: 'jellyfin', title: 'Jellyfin Media Server', description: 'A media server', tags: ['media-streaming'], cpu: 2, ram: 2048, disk: 8, port: 80, flags: {}, url: 'https://public.example/lxc/jellyfin' }] });
-const manifest = JSON.stringify({ schema_version: 1, revision, counts: { scripts: 1, lxc: 1, tags: 1 }, site_url: 'https://public.example', mirrors: {}, artifacts: [{ path: indexPath.slice(1), sha256: createHash('sha256').update(index).digest('hex') }] });
+const manifest = JSON.stringify({ schema_version: 1, revision, generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 1, lxc: 1, tags: 1 }, site_url: 'https://public.example', mirrors: {}, artifacts: [{ path: indexPath.slice(1), sha256: createHash('sha256').update(index).digest('hex') }] });
 const counts = { manifest: 0, index: 0 };
 let firstResult = false, startedCalls = 0;
 const held = new Set();

@@ -19,14 +19,15 @@ async function fixture(change: (detail: Detail) => void = () => {}) {
     source: { path: 'scripts/lxc/fixture.sh', artifact_path: 'source/lxc/fixture.sh', sha256: await sha256(sourceBytes) } } as Detail;
   change(detail);
   const files = new Map([[`${prefix}scripts/lxc/fixture.json`, JSON.stringify(detail)], [`${prefix}source/lxc/fixture.sh`, source],
-    [`${prefix}index.json`, JSON.stringify({ scripts: [detail] })], [`${prefix}tags.json`, JSON.stringify({ media: 1 })]]);
+    [`${prefix}index.json`, JSON.stringify({ schema_version: 1, scripts: [detail] })], [`${prefix}tags.json`, JSON.stringify({ media: 1 })]]);
   const artifacts = await Promise.all([...files].map(async ([path, body]) => ({ path, sha256: await sha256(new TextEncoder().encode(body)) })));
   let dynamicCalls = 0;
   const fetcher: typeof fetch = async input => {
     const url = String(input);
     if (url.startsWith('https://api.github.com')) { dynamicCalls++; return Response.json([{ name: 'v1' }]); }
     const path = new URL(url).pathname.slice(1);
-    if (path.endsWith('manifest.json')) return Response.json({ schema_version: 1, revision, artifacts, mirrors: { github: { url: 'https://public.example/main' } } });
+    if (path.endsWith('manifest.json')) return Response.json({ schema_version: 1, revision, artifacts, mirrors: { github: { url: 'https://public.example/main' } },
+      generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 1, lxc: 1, tags: 1 } });
     const bytes = files.get(path);
     return bytes === undefined ? new Response('', { status: 404 }) : new Response(bytes);
   };
@@ -150,4 +151,46 @@ test('all routing checks apply before MCP, and SDK validation cannot exceed budg
   assert.equal(body.result.structuredContent.error.code, 'result_too_large');
   const malformed = new Request('http://fixture/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: '{' });
   assert.equal((await app.fetch(malformed, env)).status, 400);
+});
+
+test('digest-matching invalid descriptors cannot produce an install command', async t => {
+  for (const [name, change] of Object.entries({
+    nonArray: (detail: Detail) => { Object.assign(detail, { variables: {} }); },
+    unknownDomain: (detail: Detail) => { Object.assign(detail.variables[0].domain, { kind: 'unknown' }); },
+  })) await t.test(name, async () => {
+    const { app } = await fixture(change);
+    const response = await app.fetch(rpc('tools/call', { name: 'build_install_command', arguments: {
+      type: 'lxc', slug: 'fixture', mirror: 'github', values: { var_lxc_git_repo: 'other/project' },
+    } }), env);
+    const { result } = await response.json();
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.error.code, 'upstream_unavailable');
+    assert.equal(result.structuredContent.command, undefined);
+  });
+});
+
+test('request admission rejects an over-limit stream before remaining reads or tool dispatch', async () => {
+  let reads = 0, cancelled = false, dispatched = false;
+  const app = createApp(async () => { dispatched = true; return new Response('', { status: 503 }); }, 128);
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' };
+  const encode = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (++reads === 1) controller.enqueue(encode.encode(' '.repeat(64)));
+      else if (reads === 2) controller.enqueue(encode.encode('é'.repeat(33)));
+      else {
+        controller.enqueue(encode.encode(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+          params: { name: 'list_tags', arguments: {} } })));
+        controller.close();
+      }
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const request = new Request('http://fixture/mcp', { method: 'POST', headers, body: stream, duplex: 'half' } as RequestInit);
+  assert.equal((await app.fetch(request, env)).status, 413);
+  assert.equal(reads, 2);
+  assert.equal(cancelled, true);
+  assert.equal(dispatched, false);
+  assert.equal((await app.fetch(rpc('subscriptions/listen', {}), env)).status, 404);
+  assert.equal((await app.fetch(rpc('tools/list'), env)).status, 200);
 });

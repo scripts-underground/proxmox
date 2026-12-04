@@ -37,7 +37,7 @@ export class Queries {
     const prefix = args.prefix?.trim().toLowerCase() ?? '';
     const scope = JSON.stringify(['tags', prefix]);
     const { manifest, offset } = await this.window(args, scope);
-    const tags = await this.data.json<Record<string, number>>(manifest, 'tags.json');
+    const tags = await this.data.tags(manifest);
     return page(Object.entries(tags).filter(([tag]) => tag.startsWith(prefix)).sort(([a], [b]) => compare(a, b)).map(([tag, count]) => ({ tag, count })), offset, args.limit, manifest.revision, scope);
   }
   async script(args: Identity & { field?: string; offset?: number; length?: number }) {

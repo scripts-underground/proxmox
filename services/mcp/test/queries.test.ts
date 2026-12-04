@@ -10,17 +10,18 @@ async function fixture(site_url?: string, change: (detail: Detail) => void = () 
   const entry = { id: 'lxc/fixture', slug: 'fixture', type: 'lxc', title: 'Fixture', description: 'DNS', tags: ['ebook'], cpu: 1, ram: 512, disk: 4, port: 80, flags: {}, url: 'https://public.example/lxc/fixture' };
   const rule = { kind: 'git_precedence', message: 'commit > tag > branch' };
   const source = '#!/bin/bash\ntrue\n';
-  const detail = { ...entry, schema_version: 1, notes_markdown: '', links: { repo: null, site: null }, execution_context: 'run as root on the Proxmox host', variables: ['first', 'second'].map(name => ({ name, label: name, help: null, origin: 'script', sensitive: false,
+  const detail = { ...entry, schema_version: 1, notes_markdown: '', links: { repo: null, site: null }, execution_context: 'run as root on the Proxmox host', variables: ['var_first', 'var_second'].map(name => ({ name, label: name, help: null, origin: 'script', sensitive: false,
     default: { kind: 'literal', value: '', operator: ':-' }, domain: { kind: 'string' }, empty_semantics: 'uses_default', rules: [rule], evidence: [{ file: 'fixture.sh', line: 1 }] })),
     source: { path: 'scripts/lxc/fixture.sh', artifact_path: 'source/lxc/fixture.sh', sha256: await sha256(new TextEncoder().encode(source)) } } as Detail;
   change(detail);
-  const index = JSON.stringify({ scripts: [{ ...entry, title: detail.title, description: detail.description }, { ...entry, slug: 'second', id: 'lxc/second' }], tag_aliases: { ebooks: 'ebook', eBook: 'ebook' } });
+  const index = JSON.stringify({ schema_version: 1, scripts: [{ ...entry, title: detail.title, description: detail.description }, { ...entry, slug: 'second', id: 'lxc/second' }], tag_aliases: { ebooks: 'ebook', eBook: 'ebook' } });
   const files = new Map([['index.json', index], ['scripts/lxc/fixture.json', JSON.stringify(detail)], ['source/lxc/fixture.sh', source]]);
   const artifacts = await Promise.all([...files].map(async ([path, text]) => ({ path: `agent/v1/${revision}/${path}`, sha256: await sha256(new TextEncoder().encode(text)) })));
   let indexCalls = 0;
   const data = new Artifacts('http://private.example', async input => {
     const path = new URL(String(input)).pathname;
-    if (path.endsWith('/manifest.json')) return Response.json({ schema_version: 1, revision, site_url, artifacts });
+    if (path.endsWith('/manifest.json')) return Response.json({ schema_version: 1, revision, site_url, artifacts, mirrors: {},
+      generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 2, lxc: 2, tags: 1 } });
     const relative = path.slice(`/agent/v1/${revision}/`.length);
     if (relative === 'index.json') indexCalls++;
     return new Response(files.get(relative), { status: files.has(relative) ? 200 : 404 });
@@ -68,33 +69,33 @@ test('scope and names select exact descriptors; rules are the returned page clos
   const { queries } = await fixture(undefined, detail => {
     detail.variables[0].rules = [{ kind: 'first', message: 'First rule' }];
     detail.variables[1].rules = [{ kind: 'second', message: 'Second rule' }];
-    detail.variables.push({ ...detail.variables[0], name: 'framework', origin: 'framework', rules: [{ kind: 'third', message: 'Third rule' }] });
+    detail.variables.push({ ...detail.variables[0], name: 'var_framework', origin: 'framework', rules: [{ kind: 'third', message: 'Third rule' }] });
   });
   const args = { slug: 'fixture', limit: 100, include_dynamic: false };
   const normal = await queries.variables(args);
-  assert.deepEqual(normal.items.map(v => v.name), ['first', 'second']);
-  assert.deepEqual(normal.framework_names, ['framework']); assert.equal(normal.framework_total, 1);
+  assert.deepEqual(normal.items.map(v => v.name), ['var_first', 'var_second']);
+  assert.deepEqual(normal.framework_names, ['var_framework']); assert.equal(normal.framework_total, 1);
   assert.deepEqual(normal.rules.map(r => r.kind), ['first', 'second']);
   const all = await queries.variables({ ...args, scope: 'all' });
-  assert.deepEqual(all.items.map(v => v.name), ['first', 'second', 'framework']); assert.equal(all.framework_names, undefined);
+  assert.deepEqual(all.items.map(v => v.name), ['var_first', 'var_second', 'var_framework']); assert.equal(all.framework_names, undefined);
   const framework = await queries.variables({ ...args, scope: 'framework' });
-  assert.deepEqual(framework.items.map(v => v.name), ['framework']); assert.equal(framework.rules[0].kind, 'third');
-  const named = await queries.variables({ ...args, names: ['framework', 'first'] });
-  assert.deepEqual(named.items.map(v => v.name), ['framework', 'first']);
+  assert.deepEqual(framework.items.map(v => v.name), ['var_framework']); assert.equal(framework.rules[0].kind, 'third');
+  const named = await queries.variables({ ...args, names: ['var_framework', 'var_first'] });
+  assert.deepEqual(named.items.map(v => v.name), ['var_framework', 'var_first']);
   assert.deepEqual(named.rules.map(r => r.kind), ['third', 'first']);
   assert.equal((await queries.variables({ ...args, names: [] })).items.length, 0);
-  await assert.rejects(queries.variables({ ...args, names: ['first', 'NEVER_ECHO_THIS'] }), error => {
+  await assert.rejects(queries.variables({ ...args, names: ['var_first', 'NEVER_ECHO_THIS'] }), error => {
     assert.equal((error as Error).message.includes('NEVER_ECHO_THIS'), false); return (error as { code: string }).code === 'unknown_variable';
   });
   const first = await queries.variables({ ...args, limit: 1 });
   assert.deepEqual(first.rules.map(r => r.kind), ['first']); assert.deepEqual(first.items[0].rules, ['rule-1']);
-  for (const selectors of [{ scope: 'all' as const }, { names: ['first'] }, { include_evidence: true }, { include_dynamic: true }]) {
+  for (const selectors of [{ scope: 'all' as const }, { names: ['var_first'] }, { include_evidence: true }, { include_dynamic: true }]) {
     await assert.rejects(queries.variables({ ...args, cursor: first.next_cursor!, ...selectors }), { code: 'invalid_value' });
   }
 });
 test('framework name discovery is bounded, complete and cursor-paged', async () => {
   const { queries } = await fixture(undefined, detail => {
-    detail.variables.push(...Array.from({ length: 120 }, (_, i) => ({ ...detail.variables[0], name: `framework_${i}_${'x'.repeat(300)}`, origin: 'framework' as const })));
+    detail.variables.push(...Array.from({ length: 120 }, (_, i) => ({ ...detail.variables[0], name: `var_framework_${i}_${'x'.repeat(300)}`, origin: 'framework' as const })));
   });
   const names: string[] = [], items: string[] = []; let cursor: string | null = null, pages = 0;
   do {
@@ -103,7 +104,7 @@ test('framework name discovery is bounded, complete and cursor-paged', async () 
     names.push(...(page.framework_names ?? [])); items.push(...page.items.map(v => v.name)); cursor = page.next_cursor;
   } while (cursor);
   assert.equal(names.length, 120); assert.equal(new Set(names).size, 120); assert.ok(pages > 1);
-  assert.deepEqual(items, ['first', 'second']);
+  assert.deepEqual(items, ['var_first', 'var_second']);
 });
 test('snippets are marked and recoverable without changing full-description search', async () => {
   const description = 'DNS ' + 'long '.repeat(100) + 'needle';
@@ -129,7 +130,7 @@ test('single oversized prose entries recover losslessly; constraints and default
   assert.ok('variable_names' in metadata);
   assert.ok(resultSize(metadata) <= RESULT_BUDGET);
   assert.ok(metadata.truncated?.some(t => t.field === 'notes_markdown'));
-  const variable = await queries.variables({ slug: 'fixture', names: ['first'], include_dynamic: false, limit: 100 });
+  const variable = await queries.variables({ slug: 'fixture', names: ['var_first'], include_dynamic: false, limit: 100 });
   assert.ok(resultSize(variable) <= RESULT_BUDGET); assert.match(variable.items[0].help!, / \[truncated\]$/);
   assert.equal(variable.items[0].default.value, fallback); assert.equal(variable.items[0].domain.pattern, '^critical-default$');
   for (const output of [metadata, variable]) {
