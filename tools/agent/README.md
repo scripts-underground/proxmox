@@ -2,7 +2,7 @@
 
 `ruby tools/agent-artifacts.rb OUT [--site-url URL]` publishes the read-only
 contract under `OUT/agent/v1/`. The Jekyll post_write hook uses the same entry
-point, with `site.dest` and `site.config['url']`. No shell defaults are evaluated.
+point, with `site.dest` and Jekyll's public URL (including `baseurl`). No shell defaults are evaluated.
 
 ## Wire format
 
@@ -13,7 +13,7 @@ point, with `site.dest` and `site.config['url']`. No shell defaults are evaluate
 | 3 | `<revision>/tags.json` | Object mapping tag names to script counts |
 | 4 | `<revision>/scripts/lxc/<slug>.json` | Index fields plus notes, links, context, variables, compatibility facts and source descriptor |
 | 5 | `<revision>/source/lxc/<slug>.sh` | Exact original script bytes |
-| 6 | `schema/{manifest,index,tags,script}.json` | Self-contained JSON Schema draft-07 contracts for the JSON documents |
+| 6 | `<revision>/schema/{manifest,index,tags,script}.json` | Hashed JSON Schema draft-07 contracts; also available at stable `schema/` URLs |
 
 Manifest artifact paths are relative to the site root, with SHA256 of the
 exact bytes. The manifest does not hash itself. A detail's `source.path` is the
@@ -26,6 +26,8 @@ JSON containing sorted logical artifact paths and their hashes, including
 schemas. Logical paths do not include the revision. No generated timestamp
 enters that calculation. Identical inputs produce identical artifacts except
 the manifest's protocol timestamp, `generated_at`.
+The writer skips byte-identical files and atomically replaces changed files,
+publishing the manifest after its revisioned files and the public schema aliases.
 
 ## Variable contract
 

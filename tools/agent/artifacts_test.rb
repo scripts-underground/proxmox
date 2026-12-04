@@ -1,4 +1,6 @@
 require 'minitest/autorun'
+require 'minitest/mock'
+require 'open3'
 require 'tmpdir'
 require_relative '../agent-artifacts'
 
@@ -308,7 +310,9 @@ class AgentArtifactsTest < Minitest::Test
       assert_equal first.reject { |k, _| k == 'generated_at' }, second.reject { |k, _| k == 'generated_at' }
       before.each { |path, bytes| assert_equal bytes, File.binread(path), path unless path.end_with?('/manifest.json') }
       assert_equal first['counts']['lxc'] * 2 + 6, first['artifacts'].size
-      assert_equal first['artifacts'].size + 1, before.size
+      schema_aliases = Dir.glob("#{out}/agent/v1/schema/*.json")
+      assert_equal 4, schema_aliases.size
+      assert_equal first['artifacts'].size + 1 + schema_aliases.size, before.size
       first['artifacts'].each { |a| assert_equal a['sha256'], Digest::SHA256.file(File.join(out, a['path'])).hexdigest }
       first['counts']['lxc'].times do |i|
         slug = @loader.scripts[i]['slug']
@@ -326,6 +330,63 @@ class AgentArtifactsTest < Minitest::Test
         end
       end
       assert_equal @loader.tag_aliases, index['tag_aliases']
+    end
+  end
+
+  def test_jekyll_baseurl_applies_once_to_artifact_links_and_provenance
+    ['', '/proxmox'].each do |baseurl|
+      Dir.mktmpdir('agent-pages-', ENV.fetch('TMPDIR')) do |out|
+        stdout, stderr, status = Open3.capture3('bundle', 'exec', 'jekyll', 'build', '-q', '--baseurl', baseurl,
+                                               '--destination', out, chdir: ROOT)
+        assert status.success?, stdout + stderr
+        manifest = JSON.parse(File.read("#{out}/agent/v1/manifest.json"))
+        site_url = "https://scripts-underground.org#{baseurl}"
+        assert_equal site_url, manifest['site_url']
+        index = JSON.parse(File.read("#{out}/agent/v1/#{manifest['revision']}/index.json"))
+        assert_equal site_url + @script.fetch('page'), index['scripts'].find { |item| item['slug'] == 'cops' }['url']
+      end
+    end
+  end
+
+  def assert_manifest_intact(out, old_manifest)
+    assert_equal old_manifest, JSON.parse(File.read("#{out}/agent/v1/manifest.json"))
+    old_manifest['artifacts'].each do |a|
+      assert_equal a['sha256'], Digest::SHA256.file(File.join(out, a['path'])).hexdigest, a['path']
+    end
+  end
+
+  def test_same_revision_partial_write_leaves_published_snapshot_intact
+    Dir.mktmpdir('agent-partial-', ENV.fetch('TMPDIR')) do |out|
+      writer = AgentArtifacts::Writer.new(@loader, out, 'https://public.example')
+      old = writer.run
+      skewed_time = Time.iso8601(old['generated_at']) + 1
+      write = File.method(:binwrite)
+      partial = ->(path, bytes) { write.call(path, bytes.byteslice(0, 7)); raise IOError, 'partial write' }
+      Time.stub(:now, skewed_time) do
+        File.stub(:binwrite, partial) do
+          assert_raises(IOError) { writer.run }
+        end
+      end
+      assert_manifest_intact(out, old)
+    end
+  end
+
+  def test_changed_schema_before_manifest_promotion_leaves_old_hashes_valid
+    Dir.mktmpdir('agent-schemas-', ENV.fetch('TMPDIR')) do |out|
+      writer = AgentArtifacts::Writer.new(@loader, out, 'https://public.example')
+      old = writer.run
+      schemas = AgentArtifacts::Schemas.all
+      schemas.fetch('index')['description'] = 'Changed schema bytes'
+      manifest = "#{out}/agent/v1/manifest.json"
+      write, rename = File.method(:binwrite), File.method(:rename)
+      cut_write = ->(path, bytes) { raise IOError, 'before manifest publication' if path == manifest; write.call(path, bytes) }
+      cut_rename = ->(from, to) { raise IOError, 'before manifest publication' if to == manifest; rename.call(from, to) }
+      AgentArtifacts::Schemas.stub(:all, schemas) do
+        File.stub(:binwrite, cut_write) do
+          File.stub(:rename, cut_rename) { assert_raises(IOError) { writer.run } }
+        end
+      end
+      assert_manifest_intact(out, old)
     end
   end
 end

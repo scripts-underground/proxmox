@@ -4,6 +4,7 @@ require 'json'
 require 'yaml'
 require 'digest'
 require 'fileutils'
+require 'tempfile'
 require 'time'
 require 'optparse'
 
@@ -390,6 +391,19 @@ module AgentArtifacts
       JSON.pretty_generate(value) + "\n"
     end
 
+    def publish_bytes(path, bytes)
+      dest = File.join(@out_dir, 'agent/v1', path)
+      return if File.file?(dest) && File.binread(dest) == bytes.b
+
+      parent = File.dirname(dest)
+      FileUtils.mkdir_p(parent)
+      Tempfile.create('.agent-artifact-', parent) do |stage|
+        raise IOError, "Incomplete artifact write: #{path}" unless File.binwrite(stage.path, bytes) == bytes.bytesize
+        stage.chmod(0o644)
+        File.rename(stage.path, dest)
+      end
+    end
+
     def run
       descriptors = DescriptorBuilder.new(@loader)
       payload, tags, index = {}, Hash.new(0), []
@@ -428,18 +442,17 @@ module AgentArtifacts
       # so there is no content-hash/URL circular dependency.
       hashes = payload.merge(schemas).sort.to_h.transform_values { |bytes| Digest::SHA256.hexdigest(bytes) }
       revision = Digest::SHA256.hexdigest(JSON.generate(hashes))[0, 16]
-      files = payload.to_h { |path, bytes| ["#{revision}/#{path}", bytes] }.merge(schemas)
+      files = payload.merge(schemas).to_h { |path, bytes| ["#{revision}/#{path}", bytes] }
       manifest = {'schema_version' => 1, 'revision' => revision, 'generated_at' => Time.now.utc.iso8601,
                   'counts' => {'scripts' => index.size, 'lxc' => index.size, 'tags' => tags.size},
                   'artifacts' => files.sort.map { |path, bytes| {'path' => "agent/v1/#{path}", 'sha256' => Digest::SHA256.hexdigest(bytes)} },
                   'mirrors' => @loader.mirrors.sort.to_h, 'site_url' => @site_url}
       # Complete validation and serialization before writing any published file.
-      files['manifest.json'] = json(manifest)
-      files.sort_by { |path, _| [path == 'manifest.json' ? 1 : 0, path] }.each do |path, bytes|
-        dest = File.join(@out_dir, 'agent/v1', path)
-        FileUtils.mkdir_p(File.dirname(dest))
-        File.binwrite(dest, bytes)
-      end
+      manifest_json = json(manifest)
+      # Public schema aliases stay discoverable. Manifests only name the
+      # immutable revisioned copies, so alias changes cannot invalidate them.
+      files.merge(schemas).sort.each { |path, bytes| publish_bytes(path, bytes) }
+      publish_bytes('manifest.json', manifest_json)
       manifest
     end
   end
