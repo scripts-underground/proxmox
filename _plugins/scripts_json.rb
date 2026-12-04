@@ -1,9 +1,9 @@
 require 'json'
 require 'fileutils'
+require_relative '../tools/agent-artifacts'
 
-# Thin loader — reads the pre-committed scripts.json produced by
-# tools/regen-scripts-json.rb. No git, no frontmatter scanning,
-# no generation. Sorted alphabetically by the tool.
+# Load the pre-committed catalogue produced by tools/regen-scripts-json.rb.
+# The post_write hook also publishes the derived agent contract.
 
 Jekyll::Hooks.register :site, :post_read do |site|
   scripts_path = File.join(site.source, 'scripts.json')
@@ -51,4 +51,6 @@ Jekyll::Hooks.register :site, :post_write do |site|
     FileUtils.rm_rf(ast_dst) if File.exist?(ast_dst)
     FileUtils.cp_r(ast_src, ast_dst)
   end
+
+  AgentArtifacts.generate(root: site.source, out_dir: site.dest, site_url: site.config.fetch('url'))
 end
