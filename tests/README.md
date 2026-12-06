@@ -773,6 +773,11 @@ in private root/mount fixtures. Release responses, compiler output and app/servi
 HTTP boundaries are models in that focused suite. Its baseline mode is an
 expected-failure control against the obsolete installer, not a migration test.
 
+The `--native` lane requires a working C17 toolchain in the test guest (`cc`,
+C library headers and a linker; e.g. `build-essential` on Debian). It builds
+the v3 service process shim once before running hook cases. `--baseline`,
+`--runtime-lock-only` and `--python-syntax-only` do not need a C toolchain.
+
 The focused suite first compiles every literal Python heredoc in itself and the
 native harness without executing those programs. `maintenance-globnotes.test.sh
 --python-syntax-only` runs just this guard; optional file arguments support negative

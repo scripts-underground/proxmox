@@ -134,7 +134,54 @@ CURL
   return "$failures"
 )
 
-if [[ "${1:-}" == --native ]]; then release_observer_contract || failures=$((failures + $?)); fi
+prepare_v3_fixture_runtime() {
+  local binary=$1
+  # A real exec'ed process supplies MainPID identity and a real NUL environment.
+  if ! cc -std=c17 -Wall -Wextra -Werror -x c -o "$binary" - << 'C' || [[ ! -x "$binary" ]]; then
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[argc - 1], "server/main.ts") == 0) {
+        FILE *ready = fopen("/fixture/ready", "w");
+        if (!ready || fclose(ready) != 0) return 77;
+        for (;;) pause();
+    }
+    argv[0] = "/fixture/deno";
+    execv(argv[0], argv);
+    perror(argv[0]);
+    return 77;
+}
+C
+    printf '%s\n' 'The Globnotes --native fixture requires a usable C17 toolchain (cc, C library headers and linker) to build its v3 process shim.' >&2
+    return 69
+  fi
+}
+
+compiler_preflight_contract() {
+  local scenario actual status binary="$work/compiler-negative"
+  for scenario in missing broken; do
+    status=0
+    actual=$(
+      case "$scenario" in
+        missing) PATH="$work/no-compiler-path" prepare_v3_fixture_runtime "$binary" ;;
+        broken)
+          cc() { return 86; }
+          prepare_v3_fixture_runtime "$binary"
+          ;;
+      esac 2>&1
+    ) || status=$?
+    check "$status" 69 "native fixture explicitly refuses a $scenario cc"
+    check "$(if [[ "$actual" == *'requires a usable C17 toolchain'* ]]; then printf explained; fi)" explained "native fixture explains the $scenario toolchain prerequisite"
+  done
+}
+
+if [[ "${1:-}" == --native ]]; then
+  prepare_v3_fixture_runtime "$work/deno-process"
+  compiler_preflight_contract
+  release_observer_contract || failures=$((failures + $?))
+fi
 
 documented_refresh_contract() (
   local snippet output actual failures=0
@@ -772,27 +819,7 @@ run_case() {
 
 fixture_v3_runtime() {
   local fixture="$c/root/fixture" binary="$work/deno-process"
-  # The service model must keep the real exec'ed MainPID and its NUL env.
   # Other Deno operations still use the common shell model.
-  if [[ ! -x "$binary" ]]; then
-    cc -std=c17 -Wall -Wextra -Werror -x c -o "$binary" - << 'C'
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
-
-int main(int argc, char **argv) {
-    if (argc > 1 && strcmp(argv[argc - 1], "server/main.ts") == 0) {
-        FILE *ready = fopen("/fixture/ready", "w");
-        if (!ready || fclose(ready) != 0) return 77;
-        for (;;) pause();
-    }
-    argv[0] = "/fixture/deno";
-    execv(argv[0], argv);
-    perror(argv[0]);
-    return 77;
-}
-C
-  fi
   install -m 755 "$binary" "$c/root/opt/globnotes/runtime/deno"
   # Put the same executable into both installed and candidate generations.
   cp "$binary" "$fixture/deno-process"
