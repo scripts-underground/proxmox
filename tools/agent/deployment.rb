@@ -81,6 +81,26 @@ module AgentArtifacts
       end
       result
     end
+
+    # Bind only the contiguous same-line assignment spans before this command.
+    # A non-whitespace gap (another command, control operator, etc.) ends the prefix.
+    def self.assignment_words(ast, command)
+      line_number, column = command.values_at('start_line', 'start_col')
+      line = ast.fetch('source_lines').fetch(line_number - 1)
+      spans = ast.fetch('tokens').select do |token|
+        token['kind'] == 'var-assign' && token['start_line'] == line_number &&
+          token['end_line'] == line_number && token['end_col'] <= column
+      end
+      words = []
+      spans.sort_by { |span| span['end_col'] }.reverse_each do |span|
+        first, last = span.values_at('start_col', 'end_col')
+        next if last > column # Nested within an assignment already consumed.
+        break unless /\A[ \t]+\z/.match?(line.byteslice(last - 1, column - last))
+        words.concat(arguments(line.byteslice(first - 1, last - first)))
+        column = first
+      end
+      words.reverse
+    end
   end
 
   class DeploymentBuilder
@@ -154,6 +174,11 @@ module AgentArtifacts
       identities
     end
 
+    def upstream_citation_url(upstream, ref)
+      path = ref.fetch('file').split('/').map { |segment| URI::RFC2396_PARSER.escape(segment, /[^A-Za-z0-9._~-]/) }.join('/')
+      "#{upstream['repo']}/blob/#{upstream['commit']}/#{path}#L#{ref['start_line']}-L#{ref['end_line']}"
+    end
+
     def evidence_map(authored)
       upstreams = upstream_identities(authored.fetch('reviewed_against'))
       authored.fetch('evidence').to_h do |id, value|
@@ -165,7 +190,7 @@ module AgentArtifacts
               raise Error, 'deployment: invalid upstream evidence path/range'
             end
             ref.merge('repo' => upstream['repo'], 'commit' => upstream['commit'],
-                      'url' => "#{upstream['repo']}/blob/#{upstream['commit']}/#{ref['file']}#L#{ref['start_line']}-L#{ref['end_line']}",
+                      'url' => upstream_citation_url(upstream, ref),
                       'review_status' => 'pinned_source_review_only')
           else
             raise Error, 'deployment: local evidence requires reviewed sha256' unless ref['sha256']
@@ -315,8 +340,7 @@ module AgentArtifacts
           fact['helper_ref'] = "framework/lxc.json#/helpers/#{command}"
           # Only same-line literal/symbolic prefix assignments are bound. Shell
           # variables set earlier, branches and ambient env stay unresolved.
-          prefix = HookCommands.arguments(line.byteslice(0, token['start_col'] - 1).strip)
-          fact['inputs'] = prefix.filter_map do |word|
+          fact['inputs'] = HookCommands.assignment_words(ast, token).filter_map do |word|
             match = /\A([A-Za-z_][A-Za-z0-9_]*)=(.*)\z/m.match(word['value'])
             next unless match && @helpers[command].fetch('inputs', []).include?(match[1])
             [match[1], word.merge('value' => match[2])]
@@ -359,6 +383,10 @@ module AgentArtifacts
       source
     end
 
+    def publish_section?(section, items, authored)
+      section == 'effects' || !items.empty? || (section == 'verification' && authored&.key?('first_run'))
+    end
+
     # Small summary in the normal detail; arrays are in independently hashed
     # section artifacts. Consumers page items losslessly, not serialized JSON.
     def build(script, variables)
@@ -386,7 +414,7 @@ module AgentArtifacts
       %w[effects verification persistence].each do |section|
         items = (authored || {}).fetch(section, []).map { |item| item.merge('origin' => 'authored') }
         items += observed_items if section == 'effects'
-        next if items.empty? && section != 'effects'
+        next unless publish_section?(section, items, authored)
         document = {'schema_version' => 1, 'section' => section, 'items' => items, 'evidence' => evidence, 'authored_status' => status}
         document['coverage'] = coverage if section == 'effects'
         extras = {'effects' => %w[listeners unknowns notes_ref reviewed_against], 'verification' => %w[first_run unknowns notes_ref],

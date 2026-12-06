@@ -476,6 +476,27 @@ class AgentArtifactsTest < Minitest::Test
     refute sections.values[0].key?('verification')
   end
 
+  def test_first_run_without_probes_publishes_verification
+    value = @loader.documents.fetch('globnotes')[0].fetch('deployment')
+    value['verification'] = []
+    summary, sections = deployment_builder.build(globnotes, deployment_variables)
+    path = 'deployment/lxc/globnotes/verification.json'
+    assert_equal({'artifact_path' => path, 'total' => 0}, summary['sections']['verification'])
+    document = sections.fetch(path)
+    assert_empty document['items']
+    assert_equal value['first_run'], document['first_run']
+    document['first_run'].fetch('evidence').each { |id| refute_empty document['evidence'].fetch(id) }
+    assert AgentArtifacts::DeploymentSchema.validate!(document, AgentArtifacts::DeploymentSchema.published['deployment-section'])
+    assert deployment_builder.publish_section?('verification', [], value)
+    refute deployment_builder.publish_section?('persistence', [], value)
+
+    value.delete('first_run')
+    summary, sections = deployment_builder.build(globnotes, deployment_variables)
+    refute summary['sections'].key?('verification')
+    refute sections.key?(path)
+    refute deployment_builder.publish_section?('verification', [], value)
+  end
+
   def test_live_globnotes_deployment_when_authored
     value = INPUTS.documents.fetch('globnotes')[0]['deployment']
     skip '_lxc/globnotes.md has no deployment object at this commit; validator coverage uses fixtures' unless value
@@ -496,6 +517,17 @@ class AgentArtifactsTest < Minitest::Test
     # The display tag is never used as the immutable citation selector.
     value['reviewed_against']['upstreams'][0]['tag'] = 'another-display-label'
     assert_equal refs, validate_deployment(value).fetch('shared-path')
+  end
+
+  def test_upstream_citations_encode_file_path_segments
+    value = multi_authored
+    file = "docs/a#b +100%/caf\u00e9.md"
+    value['evidence']['shared-path'][0]['file'] = file
+    ref = validate_deployment(value).fetch('shared-path').first
+    assert_equal file, ref['file']
+    url = "#{ref['repo']}/blob/#{ref['commit']}/docs/a%23b%20%2B100%25/caf%C3%A9.md#L1-L10"
+    assert_equal url, ref['url']
+    assert_equal url, deployment_builder.upstream_citation_url(value['reviewed_against']['upstreams'].first, ref)
   end
 
   def test_legacy_application_and_named_upstreams_share_one_namespace
@@ -672,6 +704,34 @@ class AgentArtifactsTest < Minitest::Test
     uptime, = deployment_builder.observed('uptimekuma')
     node = uptime.find { |i| i['command'] == 'setup_nodejs' }
     assert_equal({'kind' => 'literal', 'value' => '22'}, node['inputs']['NODE_VERSION'])
+  end
+
+  def test_ollama_observed_inputs_belong_to_helper_command
+    items, = deployment_builder.observed('ollama')
+    helper = items.find do |fact|
+      fact['hook'] == 'update_script' && fact['command'] == 'fetch_and_deploy_gh_release' &&
+        fact['args'].first['value'] == 'ollama-rocm'
+    end
+    refute_nil helper
+    assert_equal({'HOME' => {'kind' => 'symbolic', 'value' => '"$stage"'},
+                  'FORCE_DEPLOY' => {'kind' => 'literal', 'value' => '1'}}, helper['inputs'])
+  end
+
+  def test_observed_helper_inputs_do_not_cross_command_boundaries
+    ast = Marshal.load(Marshal.dump(@loader.asts.fetch('cops')))
+    line = ast['functions'].find { |f| f['name'] == 'install_script' }['start_line'] + 1
+    source = 'NODE_VERSION="20;||" other; NODE_MODULE="mod;|" setup_nodejs'
+    ast['source_lines'][line - 1] = source
+    ast['tokens'] = [%q{NODE_VERSION="20;||"}, %q{NODE_MODULE="mod;|"}, 'setup_nodejs'].map do |text|
+      col = source.index(text) + 1
+      {'kind' => text.include?('=') ? 'var-assign' : 'command', 'start_line' => line, 'end_line' => line,
+       'start_col' => col, 'end_col' => col + text.size}
+    end
+    @loader.instance_variable_set(:@asts, @loader.asts.merge('cops' => ast))
+    items, = deployment_builder.observed('cops')
+    assert_equal({'NODE_MODULE' => {'kind' => 'literal', 'value' => 'mod;|'}}, items.first['inputs'])
+    assert_equal [{'kind' => 'literal', 'value' => 'NODE_MODULE=mod;|'}],
+                 AgentArtifacts::HookCommands.assignment_words(ast, ast['tokens'].last)
   end
 
   def test_observed_ignores_prose_and_retains_host_and_update_ownership
