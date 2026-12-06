@@ -109,16 +109,27 @@ v2 install at v3 or rename its settings to try to migrate it. This script does
 not migrate older Python-based installs either.
 
 If your container still has an older bundled updater, refresh it before running
-`update`. Let any current update finish and do not start another during the
-refresh. Run this as root **inside the installed container**, not on Proxmox:
+`update`. Pause scheduled updates and do not start manual updates. Let any
+running update finish before refreshing. Run this as root **inside the installed
+container**, not on Proxmox:
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/scripts-underground/proxmox/main/scripts/lxc/globnotes.sh)" -- --refresh-updater
+refresh_globnotes_updater() {
+  local script
+  script=$(curl -fsSL https://raw.githubusercontent.com/scripts-underground/proxmox/main/scripts/lxc/globnotes.sh) || return "$?"
+  if [[ -z "$script" ]]; then
+    printf 'Globnotes updater download was empty.\n' >&2
+    return 1
+  fi
+  bash -c "$script" -- --refresh-updater
+}
+refresh_globnotes_updater
 ```
 
 This replaces the `update` command without changing the service, configuration
-or data. Then run `update` inside the container. It installs newer stable
-releases on your current major line. On v2 it reports when v3 is held back for
+or data. Resume scheduled updates and run `update` only after refresh succeeds.
+The `update` command installs newer stable releases on your current major line.
+On v2 it reports when v3 is held back for
 migration. On v3 it installs `globnotes-offline` if missing, even if you are
 already on the current release.
 

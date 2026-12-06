@@ -644,6 +644,7 @@ gn_refresh_updater() (
     printf 'Updater refresh requires matching current LXC framework source.\n' >&2
     return 65
   fi
+  printf 'Pause manual and scheduled updates until updater refresh succeeds.\n' >&2
   app_maintenance_begin "$NSAPP" || return "$?"
   gn_require_drained_updater /usr/local/sbin/update || return "$?"
   publish_lxc_update_bundle update_script --script-id globnotes -- \

@@ -81,6 +81,40 @@ check_recipe_status() {
   check "$actual" "$expected" "$label"
 }
 
+documented_refresh_contract() (
+  local snippet output actual failures=0
+  snippet=$(awk '/^### Updates and existing v2 installs$/ { section=1 }
+    section && /^```bash$/ { block=1; next }
+    block && /^```$/ { exit }
+    block { print }' "$ROOT/_lxc/globnotes.md")
+  check "$(test -n "$snippet" && printf present)" present 'documented refresh command is present'
+  curl() {
+    case "$download" in
+      failed) return 22 ;;
+      partial | complete)
+        printf '%s\n' 'printf "invoked: %s\n" "$*"'
+        [[ "$download" == complete ]] || return 18
+        ;;
+      empty) return 0 ;;
+    esac
+  }
+  local download
+  for download in failed partial empty complete; do
+    actual=0
+    output=$(eval "$snippet") || actual=$?
+    case "$download" in
+      failed | partial | empty)
+        check "$(test "$actual" -ne 0 && printf refused)" refused "documented refresh rejects $download download"
+        check "$(if [[ "$output" == *invoked:* ]]; then printf invoked; else printf skipped; fi)" skipped "documented refresh does not execute $download download"
+        ;;
+      complete)
+        check "$actual:$output" '0:invoked: --refresh-updater' 'documented refresh executes a complete download with the refresh flag'
+        ;;
+    esac
+  done
+  return "$failures"
+)
+
 refresh_source_contract() (
   local dir="$work/refresh-source" fd
   mkdir "$dir"
@@ -601,7 +635,7 @@ fixture_source_refresh() {
     until [[ -e /fixture/old-ready ]]; do /usr/bin/sleep .02; done
   fi
   source /fixture/models
-  export -f curl
+  export -f curl systemctl
   REPO_BASE=https://fixture.invalid var_lxc_tmpdir=/work/tmp bash /fixture/subject --refresh-updater || status=$?
   if [[ -v old_pid ]]; then
     touch /fixture/old-release
@@ -1049,6 +1083,7 @@ COLD_MODELS
       touch "$c/root/fixture/source-refresh" "$c/root/fixture/hold-old"
       run_case
       check "$rc" 75 "v$major source refresh refuses a running legacy updater"
+      check "$(grep -cF 'Pause manual and scheduled updates until updater refresh succeeds.' "$c/output" || true)" 1 "v$major source refresh explains how to drain legacy starts"
       check "$(cmp -s "$c/old-update" "$c/local/sbin/update" && printf same || printf replaced)" same "v$major busy refresh leaves old bundle intact"
       rm "$c/root/fixture/hold-old"
       run_case
@@ -1056,7 +1091,8 @@ COLD_MODELS
       check "$(cmp -s "$c/old-update" "$c/local/sbin/update" && printf same || printf replaced)" replaced "v$major source refresh publishes new bytes"
       check "$(stat -c '%u:%a' "$c/local/sbin/update")" '0:700' "v$major published updater is root-only"
       check "$(readlink "$c/bin-upper/update" || true)" /usr/local/sbin/update "v$major alias resolves to published bundle"
-      check "$(test -e "$c/root/fixture/started" || test -e "$c/root/fixture/stopped" || test -e "$c/root/fixture/downloads" || printf untouched)" untouched "v$major source refresh does not run the deployment hook"
+      check "$(test ! -e "$c/root/fixture/services" && printf untouched)" untouched "v$major source refresh makes no service calls"
+      check "$(test ! -e "$c/root/fixture/downloads" && printf untouched)" untouched "v$major source refresh does not download a release"
       preserved "v$major source refresh"
       check "$(diff -qr "$c/data-before" "$c/root/var/lib/globnotes" > /dev/null && printf same || printf changed)" same "v$major source refresh preserves data"
       check "$(cmp -s "$c/unit-before" "$c/root/etc/systemd/system/globnotes.service" && printf same || printf changed)" same "v$major source refresh preserves unit"
@@ -1094,6 +1130,7 @@ COLD_MODELS
 
   if [[ "${1:-}" == --native ]]; then
     frozen_refresh_contract
+    documented_refresh_contract || failures=$((failures + $?))
     (
       failures=0
       refresh_source_contract
