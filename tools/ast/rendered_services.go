@@ -18,13 +18,13 @@ func (w *walker) addRenderedServices(file *syntax.File, services []SystemdServic
 	for _, service := range services {
 		seen[service.Name] = true
 	}
-	add := func(path, body string) {
+	add := func(path, user string) {
 		if !systemdUnitPath.MatchString(path) {
 			return
 		}
-		if service, ok := systemdService(path, body); ok && !seen[service.Name] {
-			seen[service.Name] = true
-			services = append(services, service)
+		if name := basename(path); !seen[name] {
+			seen[name] = true
+			services = append(services, SystemdService{Name: name, Path: path, User: user, Required: true})
 		}
 	}
 	for _, recipe := range w.recipeOrder {
@@ -32,10 +32,10 @@ func (w *walker) addRenderedServices(file *syntax.File, services []SystemdServic
 		inspect := func(node syntax.Node) bool {
 			stmt, ok := node.(*syntax.Stmt)
 			if ok {
-				body, dest := renderedOutput(stmt, renderers)
+				user, dest := renderedOutput(stmt, renderers)
 				if dest != nil {
 					path, _ := sourceIdentityLiteral(dest)
-					add(path, body)
+					add(path, user)
 				}
 			}
 			return true
@@ -62,6 +62,7 @@ func (w *walker) addRenderedServices(file *syntax.File, services []SystemdServic
 	return services
 }
 
+// unitRenderers maps each renderer to its agreed user, or to "" on disagreement.
 func unitRenderers(recipe *bakedRecipe, lines []string) map[string]string {
 	renderers := map[string]string{}
 	for _, stmt := range recipe.file.Stmts {
@@ -87,17 +88,12 @@ func unitRenderers(recipe *bakedRecipe, lines []string) map[string]string {
 			}
 			body := strings.Join(lines[recipe.line(redir.Hdoc.Pos())-1:recipe.line(redir.Hdoc.End())-1], "\n")
 			if isSystemdBody(body) {
-				// A renderer can have multiple template branches. Keep a user
-				// only when every template agrees; do not invent a branch.
 				name := fn.Name.Value
-				if previous, exists := renderers[name]; exists {
-					a, _ := systemdService("unit.service", previous)
-					b, _ := systemdService("unit.service", body)
-					if a.User != b.User {
-						body = "[Service]\nUser="
-					}
+				user := systemdUser(body)
+				if previous, exists := renderers[name]; exists && previous != user {
+					user = ""
 				}
-				renderers[name] = body
+				renderers[name] = user
 			}
 			return true
 		})
@@ -108,8 +104,8 @@ func unitRenderers(recipe *bakedRecipe, lines []string) map[string]string {
 func renderedOutput(stmt *syntax.Stmt, renderers map[string]string) (string, *syntax.Word) {
 	if call := getCallExpr(stmt); call != nil && len(stmt.Redirs) == 1 {
 		redir := stmt.Redirs[0]
-		if body, ok := renderers[callExprCommandName(call)]; ok && redir.Op == syntax.RdrOut && (redir.N == nil || redir.N.Value == "1") {
-			return body, redir.Word
+		if user, ok := renderers[callExprCommandName(call)]; ok && redir.Op == syntax.RdrOut && (redir.N == nil || redir.N.Value == "1") {
+			return user, redir.Word
 		}
 	}
 	return "", nil
@@ -118,11 +114,11 @@ func renderedOutput(stmt *syntax.Stmt, renderers map[string]string) (string, *sy
 type stagedUnit struct {
 	loop   string
 	path   string
-	body   string
+	user   string
 	values []string
 }
 
-func findStagedUnits(file *syntax.File, renderers map[string]string, add func(path, body string)) {
+func findStagedUnits(file *syntax.File, renderers map[string]string, add func(path, user string)) {
 	// Bash locals are visible to called helpers. Only admit uniquely named
 	// literal arrays; other word forms do not provide a finite unit list.
 	arrays := map[string][]string{}
@@ -167,9 +163,9 @@ func findStagedUnits(file *syntax.File, renderers map[string]string, add func(pa
 						s = bin.X
 						continue
 					}
-					body, output := renderedOutput(s, renderers)
+					user, output := renderedOutput(s, renderers)
 					if output != nil {
-						staged = append(staged, stagedUnit{iter.Name.Value, pathTemplate(output, "", ""), body, values})
+						staged = append(staged, stagedUnit{iter.Name.Value, pathTemplate(output, "", ""), user, values})
 					}
 					call := getCallExpr(s)
 					if call != nil && len(call.Args) >= 3 && callExprCommandName(call) == "mv" {
@@ -180,7 +176,7 @@ func findStagedUnits(file *syntax.File, renderers map[string]string, add func(pa
 								continue
 							}
 							for _, value := range values {
-								add(pathTemplate(dest, iter.Name.Value, value), unit.body)
+								add(pathTemplate(dest, iter.Name.Value, value), unit.user)
 							}
 						}
 					}

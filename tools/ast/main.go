@@ -1078,14 +1078,20 @@ func systemdService(path, body string) (SystemdService, bool) {
 	if !isSystemdBody(body) || (!strings.HasSuffix(name, ".service") && !strings.HasSuffix(name, ".timer") && !strings.HasSuffix(name, ".socket")) {
 		return SystemdService{}, false
 	}
-	user := "root"
+	return SystemdService{Name: name, Path: path, User: systemdUser(body), Required: true}, true
+}
+
+// Reserve the empty metadata user for cases where the runtime user is unknown.
+func systemdUser(body string) string {
 	for _, line := range strings.Split(body, "\n") {
 		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "User="); ok {
-			user = strings.TrimSpace(value)
+			if user := strings.TrimSpace(value); user != "" {
+				return user
+			}
 			break
 		}
 	}
-	return SystemdService{Name: name, Path: path, User: user, Required: true}, true
+	return "root"
 }
 
 func extractOpenRCServices(heredocs []Heredoc, lines []string) []OpenRCService {
@@ -1297,7 +1303,7 @@ func resolveUsers(userCreations map[string]ScriptUser, systemdSvcs []SystemdServ
 	// Ensure root is always in the list if any service references it or runs as root by default
 	hasRoot := false
 	for _, svc := range systemdSvcs {
-		if svc.User == "" || svc.User == "root" {
+		if svc.User == "root" {
 			hasRoot = true
 			break
 		}

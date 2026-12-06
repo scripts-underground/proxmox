@@ -34,3 +34,25 @@ func TestRenderedServiceRequiresStdoutTemplate(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderedServiceUserAgreement(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second, third string
+		wantUser                   string
+		wantUsers                  []ScriptUser
+	}{
+		{"disagreement", "User=alpha", "User=beta", "User=alpha", "", nil},
+		{"agreement", "User=alpha", "User=alpha", "User=alpha", "alpha", []ScriptUser{{Name: "alpha", Source: "unknown"}}},
+		{"default root", "", "", "", "root", []ScriptUser{{Name: "root", Source: "implicit"}}},
+		{"root agreement", "", "User=", "User=root", "root", []ScriptUser{{Name: "root", Source: "implicit"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			unit := func(user string) string { return "cat <<'UNIT'\n[Service]\n" + user + "\nUNIT\n" }
+			recipe := "render() {\nif first; then\n" + unit(tc.first) + "elif second; then\n" + unit(tc.second) + "else\n" + unit(tc.third) + "fi\n}"
+			ast := analyzeRenderedRecipe(t, recipe, "  render > /etc/systemd/system/worker.service")
+			if len(ast.SystemdServices) != 1 || ast.SystemdServices[0].User != tc.wantUser || !slices.Equal(ast.Users, tc.wantUsers) {
+				t.Fatalf("services = %+v; users = %+v; want service user %q and users %+v", ast.SystemdServices, ast.Users, tc.wantUser, tc.wantUsers)
+			}
+		})
+	}
+}
