@@ -119,6 +119,39 @@ install_script() { source /dev/stdin <<< "$var_lxc_test_recipe"; }
 	}
 }
 
+func TestBakedRecipeUsesEffectiveStdin(t *testing.T) {
+	for _, tc := range []struct {
+		name, redirects string
+		wantRecipe      bool
+	}{
+		{"single here-string", `<<< "$var_lxc_data"`, true},
+		{"unrelated descriptor", `<<< "$var_lxc_data" 3</dev/null`, true},
+		{"later here-string", `</dev/null 0<<< "$var_lxc_data"`, true},
+		{"later file", `<<< "$var_lxc_data" </dev/null`, false},
+		{"later here-string with different data", `<<< "$var_lxc_data" <<< ':'`, false},
+		{"later read-write file", `<<< "$var_lxc_data" <>/dev/null`, false},
+		{"later stdin close", `<<< "$var_lxc_data" 0<&-`, false},
+		{"later explicit descriptor zero", `<<< "$var_lxc_data" 00>/dev/null`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "REPO_BASE=https://example.invalid\n" + `var_lxc_data=$(cat <<'DATA'
+if
+DATA
+)
+install_script() { source /dev/stdin ` + tc.redirects + "; }\n" + recipeTestFooter
+			var violations []string
+			analyzeScript(src, TypeLXC, "test", &violations)
+			if !tc.wantRecipe && len(violations) == 0 {
+				return
+			}
+			if tc.wantRecipe && len(violations) == 1 && strings.Contains(violations[0], "baked recipe var_lxc_data") {
+				return
+			}
+			t.Fatalf("want recipe parse error = %v, violations = %v", tc.wantRecipe, violations)
+		})
+	}
+}
+
 func TestTubeArchivistRecipe(t *testing.T) {
 	src, err := os.ReadFile("../../scripts/lxc/tubearchivist.sh")
 	if err != nil {
