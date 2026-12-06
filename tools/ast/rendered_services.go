@@ -70,6 +70,9 @@ func unitRenderers(recipe *bakedRecipe, lines []string) map[string]string {
 			continue
 		}
 		syntax.Walk(fn.Body, func(node syntax.Node) bool {
+			if _, captured := node.(*syntax.CmdSubst); captured {
+				return false
+			}
 			stmt, ok := node.(*syntax.Stmt)
 			if !ok {
 				return true
