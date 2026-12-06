@@ -2600,7 +2600,12 @@ advanced_settings() {
             ((STEP++))
           fi
         else
-          ((STEP--))
+          # The empty bridge step is a forward-only notice, not a choice.
+          if [[ ${#BRIDGE_MENU_OPTIONS[@]} -eq 0 ]]; then
+            ((STEP -= 2))
+          else
+            ((STEP--))
+          fi
         fi
         ;;
 

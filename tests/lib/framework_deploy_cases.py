@@ -52,6 +52,7 @@ class FrameworkDeploy(unittest.TestCase):
         (self.path / 'app.vars').write_text('var_onboot=0\nvar_brg=backbone\n')
 
     def run_case(self, body, expected=0):
+        (self.path / 'confirm').unlink(missing_ok=True)
         prelude = r'''
 set -eo pipefail
 cd "$CASE_ROOT"
@@ -118,7 +119,11 @@ whiptail() {
   case "$title" in
     'CONTAINER TYPE') printf '1' >&2 ;;
     'NETWORK BRIDGE') printf '%s' "${WIZARD_BRIDGE:-backbone}" >&2 ;;
-    'IPv4 CONFIGURATION') printf dhcp >&2 ;;
+    'IPv4 CONFIGURATION')
+      if [[ "${IPV4_BACK:-0}" == 1 && ! -f "$CASE_ROOT/ipv4-back" ]]; then
+        touch "$CASE_ROOT/ipv4-back"; return 1
+      fi
+      printf dhcp >&2 ;;
     'IPv6 CONFIGURATION') printf none >&2 ;;
     'CONTAINER AUTOSTART')
       printf '%s\n' "$*" >> "$CASE_ROOT/autostart-dialogs"
@@ -128,7 +133,7 @@ whiptail() {
       if [[ "${WIZARD_VALUE:-default}" == default ]]; then return "$defaultno"; fi
       [[ "$WIZARD_VALUE" == 1 ]] ;;
     'CONFIRM SETTINGS')
-      printf '%s\n' "$*" >> "$CASE_ROOT/confirm"
+      printf '%s\n' "$*" > "$CASE_ROOT/confirm"
       if [[ "${CONFIRM_BACK:-0}" == 1 && ! -f "$CASE_ROOT/confirm-back" ]]; then
         touch "$CASE_ROOT/confirm-back"; return 1
       fi ;;
@@ -157,6 +162,16 @@ whiptail() {
                 self.assertEqual(through_create_call(source), source.split('\n  pct start')[0] + '\n}\n')
         with self.assertRaises(AssertionError):
             through_create_call('build_container() {\n  # create_lxc_container\n}')
+
+    def test_framework_guard_only_does_not_run_cases(self):
+        result = subprocess.run(['bash', '-c', r'''
+python3() { return 77; }
+export -f python3
+export SU_TEST_GUARD_ONLY=1
+bash "$1"
+''', 'guard-only', str(ROOT / 'tests/framework-deploy.test.sh')],
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_explicit_storage_admission_preserves_effective_options(self):
         self.run_case('var_brg=backbone; var_onboot=0; var_container_storage=rootdir; '
@@ -203,6 +218,14 @@ whiptail() {
                 description = 'Enabled' if expected == '1' else 'Disabled'
                 self.assertIn('Autostart: ' + description, (self.path / 'confirm').read_text())
                 self.assertIn('Autostart: ' + description, (self.path / 'settings.log').read_text())
+
+    def test_run_case_records_only_latest_confirmation(self):
+        self.run_case("whiptail --title 'CONFIRM SETTINGS' 'Autostart: Disabled'; "
+                      "whiptail --title 'CONFIRM SETTINGS' 'Autostart: Enabled'")
+        confirm = self.path / 'confirm'
+        self.assertEqual(confirm.read_text(), '--title CONFIRM SETTINGS Autostart: Enabled\n')
+        self.run_case(':')
+        self.assertFalse(confirm.exists())
 
     def test_saved_zero_roundtrip_diff_and_summary(self):
         output = self.run_case(r'''
@@ -262,6 +285,15 @@ base_settings; build_container
         self.assertIn('Selected network bridge \'backbone\'', output)
         self.assertFalse((self.path / 'options').exists())
         self.run_case(settings + 'pre_build_script() { LINUX_BRIDGES=backbone; }; build_container')
+        self.assert_options('1')
+
+    def test_advanced_empty_inventory_back_reaches_ram(self):
+        self.run_case('LINUX_BRIDGES=""; var_brg=backbone; IPV4_BACK=1; '
+                      'mode=advanced; setup_script; '
+                      'pre_build_script() { LINUX_BRIDGES=backbone; }; build_container')
+        dialogs = (self.path / 'dialogs').read_text().splitlines()
+        network = [title for title in dialogs if title in ('RAM SIZE', 'NETWORK BRIDGE', 'IPv4 CONFIGURATION')]
+        self.assertEqual(network, ['RAM SIZE', 'IPv4 CONFIGURATION', 'RAM SIZE', 'IPv4 CONFIGURATION'])
         self.assert_options('1')
 
     def test_file_bridge_selection_and_environment_precedence(self):
