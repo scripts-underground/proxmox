@@ -38,17 +38,29 @@ export class Artifacts {
   constructor(public base: string, private fetcher: typeof fetch = fetch, private now = Date.now) {
     this.base = base.replace(/\/+$/, '');
   }
-  async manifest(): Promise<Manifest> {
+  async manifest(timeoutMs?: number): Promise<Manifest> {
     if (this.cached && this.cached.expires > this.now()) return this.cached.manifest;
     // Pending I/O stays in this request. Only fully consumed plain values are
     // published across requests; a shared pending Promise loses celld ownership.
+    const controller = timeoutMs === undefined ? undefined : new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const response = await this.fetcher(`${this.base}/agent/v1/manifest.json`);
-      if (!response.ok) throw new Error();
-      const manifest = manifestSchema.parse(await response.json());
+      const read = this.readManifest(controller?.signal);
+      const manifest = controller ? await Promise.race([read, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('Manifest discovery deadline exceeded'));
+          controller.abort();
+        }, timeoutMs);
+      })]) : await read;
       this.cached = { manifest, expires: this.now() + 300_000 };
       return manifest;
     } catch { throw new ToolError('upstream_unavailable', 'Cannot load the artifact manifest. Retry later.'); }
+    finally { if (timer !== undefined) clearTimeout(timer); }
+  }
+  private async readManifest(signal?: AbortSignal): Promise<Manifest> {
+    const response = await this.fetcher(`${this.base}/agent/v1/manifest.json`, signal ? { signal } : undefined);
+    if (!response.ok) throw new Error();
+    return manifestSchema.parse(await response.json());
   }
   async revision(requested?: string): Promise<Manifest> {
     const manifest = await this.manifest();

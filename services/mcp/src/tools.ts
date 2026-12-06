@@ -15,9 +15,10 @@ const warningOutput = z.union([
 const errorOutput = { error: z.strictObject({ code: z.string(), message: z.string() }).optional() };
 const truncationOutput = { truncated: z.array(jsonObject).optional() };
 const pageOutput = { items: z.array(jsonObject).optional(), total: z.number().optional(), next_cursor: z.string().nullable().optional(), revision: z.string().optional(), ...errorOutput };
+const MIRROR_DISCOVERY_TIMEOUT_MS = 1000;
 async function mirrorInput(data: Artifacts) {
   try {
-    const mirrors = Object.keys((await data.manifest()).mirrors).sort();
+    const mirrors = Object.keys((await data.manifest(MIRROR_DISCOVERY_TIMEOUT_MS)).mirrors).sort();
     if (mirrors.length) return z.enum(mirrors as [string, ...string[]]);
   } catch (error) {
     if (!(error instanceof ToolError) || error.code !== 'upstream_unavailable') throw error;

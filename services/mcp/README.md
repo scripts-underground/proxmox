@@ -258,7 +258,8 @@ The integration uses the official SDK client plus raw legacy exchanges. It
 explicitly validates every structured result against the advertised output
 schema (including handler errors, which SDK clients otherwise skip), checks scopes,
 defaults, planning parity, section reconstruction and recovery, and prints logical payload sizes for context
-samples. `test/context-sizes.mjs <mcp-url>` captures the same sizes separately;
+samples. `test/context-sizes.mjs <mcp-url>` captures the same sizes separately,
+using the target worker's advertised mirror with no separate artifact URL;
 `--baseline` measures the old full-variable default for both variable samples.
 Sizes are UTF-8 JSON bytes, not token counts; result envelopes include both
 channels, whereas logical payload sizes count one copy. `tools/list` is measured

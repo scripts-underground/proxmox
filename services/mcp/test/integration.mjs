@@ -428,6 +428,6 @@ try {
   assert.deepEqual([...warningKinds].sort(), ['empty_uses_default', 'selection_shadowed', 'string']);
   assert.equal(schemaChecks.size, 7);
   console.log(JSON.stringify({ output_schema_checks: Object.fromEntries(schemaChecks), warning_shapes: [...warningKinds].sort(), result: 'PASS' }));
-  console.log(JSON.stringify({ context_sizes: await contextSizes(client, false, measured, manifest) }, null, 2));
+  console.log(JSON.stringify({ context_sizes: await contextSizes(client, false, measured) }, null, 2));
   console.log(JSON.stringify({ tool_responses: sizes, maximum_bytes: Math.max(...sizes.map(v => v.bytes)), maximum_wire_bytes: Math.max(...wireSizes), result: 'PASS' }, null, 2));
 } finally { await client.close(); }

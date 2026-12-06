@@ -213,3 +213,39 @@ test('manifest outages leave legacy tool discovery available without admitting c
   const plan = await app.fetch(rpc('tools/call', { name: 'plan_deployment', arguments: { type: 'lxc', slug: 'fixture', mirror: 'github', values: {} } }), env);
   assert.equal((await plan.json()).result.structuredContent.error.code, 'upstream_unavailable');
 });
+
+test('tool discovery aborts a stalled manifest fetch or response body and uses the string schema', async t => {
+  for (const stall of ['fetch', 'body']) await t.test(stall, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let signal: AbortSignal | null | undefined;
+    let finish!: () => void;
+    let start!: () => void;
+    const started = new Promise<void>(resolve => { start = resolve; });
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    const app = createApp(async (_input, init) => {
+      signal = init?.signal;
+      if (stall === 'fetch') {
+        start();
+        await held;
+        return new Response('', { status: 503 });
+      }
+      return new Response(new ReadableStream({ async pull(controller) {
+        start();
+        await held;
+        controller.close();
+      } }));
+    });
+    const discovery = app.fetch(rpc('tools/list'), env);
+    try {
+      await started;
+      assert.ok(signal, 'discovery must pass a cancellation signal to the manifest fetch');
+      assert.equal(signal.aborted, false);
+      t.mock.timers.runAll();
+      const tools = (await (await discovery).json()).result.tools;
+      assert.equal(signal.aborted, true);
+      const mirror = tools.find((tool: { name: string }) => tool.name === 'plan_deployment').inputSchema.properties.mirror;
+      assert.equal(mirror.type, 'string');
+      assert.equal(mirror.enum, undefined);
+    } finally { finish(); await discovery; }
+  });
+});
