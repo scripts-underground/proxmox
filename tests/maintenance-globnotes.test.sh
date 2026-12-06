@@ -81,6 +81,61 @@ check_recipe_status() {
   check "$actual" "$expected" "$label"
 }
 
+release_observer_contract() (
+  local evidence="$work/release-observer" selected_target='' failures=0 actual
+  mkdir -p "$evidence/bin"
+  # Load only the observer definition, never the live harness entrypoint.
+  # shellcheck source=/dev/null
+  source <(sed -n '/^select_release() {$/,/^}$/p' "$ROOT/tests/maintenance-globnotes-lxc.test.sh")
+  cat > "$evidence/bin/curl" << 'CURL'
+#!/usr/bin/env bash
+set -eu
+case "${@: -1}" in
+  https://api.github.com/repos/alexindigo/globnotes/releases/latest) cat "$observer_data/latest" ;;
+  https://api.github.com/repos/alexindigo/globnotes/releases/tags/v2.3.3) cat "$observer_data/pinned" ;;
+  'https://api.github.com/repos/alexindigo/globnotes/releases?per_page=100&page=1') cat "$observer_data/page1" ;;
+  'https://api.github.com/repos/alexindigo/globnotes/releases?per_page=100&page=2') cat "$observer_data/page2" ;;
+  https://api.github.com/repos/alexindigo/globnotes/git/ref/tags/*)
+    tag=${!#}; tag=${tag##*/}
+    case "$tag" in v2.3.3 | v3.0.0 | 2.10.0) ;; *) exit 22 ;; esac
+    printf '{"ref":"refs/tags/%s","object":{"type":"tag","sha":"%040d"}}\n' "$tag" 1
+    ;;
+  https://api.github.com/repos/alexindigo/globnotes/git/tags/0000000000000000000000000000000000000001)
+    printf '{"sha":"%040d","object":{"type":"commit","sha":"%040d"}}\n' 1 2
+    ;;
+  *) exit 22 ;;
+esac
+CURL
+  chmod +x "$evidence/bin/curl"
+  export PATH="$evidence/bin:$PATH" observer_data="$evidence"
+  jq -nc 'def release($id;$tag): {id:$id,tag_name:$tag,draft:false,prerelease:false,published_at:"2026-10-01T00:00:00Z",url:("https://api.github.com/repos/alexindigo/globnotes/releases/"+($id|tostring))};
+    [release(1;"v3.0.0"), release(2;"v2.3.3"), (release(3;"v2.90.0")|.prerelease=true),
+     (release(4;"v2.91.0")|.draft=true), (release(5;"v2.92.0")|.published_at=null),
+     release(6;"2.10.0"), release(7;"v2.9.9")]' > "$evidence/releases"
+  jq '.[0]' "$evidence/releases" > "$evidence/latest"
+  jq '.[1]' "$evidence/releases" > "$evidence/pinned"
+  jq '.[0:5] + [range(95) | {draft:true}]' "$evidence/releases" > "$evidence/page1"
+  jq '.[5:]' "$evidence/releases" > "$evidence/page2"
+
+  check_recipe_status 0 'observer can select from the installed v2 line' select_release latest v2 2.3.3
+  actual=$(jq -c '[.tag,.version,.release.id,.commit,(.gitObjects|length)]' "$selected_target" 2> /dev/null || true)
+  check "$actual" '["2.10.0","2.10.0",6,"0000000000000000000000000000000000000002",2]' 'observer records the highest stable v2 across pages and peels its tag'
+  check_recipe_status 0 'observer can select from the installed v3 line' select_release latest v3 3.0.0
+  check "$(jq -r .tag "$selected_target" 2> /dev/null || true)" v3.0.0 'observer selects stable v3 for v3 installs'
+  check_recipe_status 0 'cold install keeps the global latest selector' select_release latest install-latest
+  check "$(jq -r .tag "$selected_target" 2> /dev/null || true)" v3.0.0 'global latest still observes v3'
+  check_recipe_status 0 'cold install keeps the exact selector' select_release tags/v2.3.3 install-pinned
+  check "$(jq -r .tag "$selected_target" 2> /dev/null || true)" v2.3.3 'pinned install still observes v2.3.3'
+  check_recipe_status 1 'observer refuses an invalid installed marker' select_release latest bad-marker ''
+  printf '[]\n' > "$evidence/page2"
+  jq 'map(select(.tag_name != "v2.3.3"))' "$evidence/page1" > "$evidence/no-v2"
+  mv "$evidence/no-v2" "$evidence/page1"
+  check_recipe_status 1 'observer refuses when no stable release matches the installed major' select_release latest missing-v2 2.3.3
+  return "$failures"
+)
+
+if [[ "${1:-}" == --native ]]; then release_observer_contract || failures=$((failures + $?)); fi
+
 documented_refresh_contract() (
   local snippet output actual failures=0
   snippet=$(awk '/^### Updates and existing v2 installs$/ { section=1 }
