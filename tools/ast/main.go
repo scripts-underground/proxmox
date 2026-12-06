@@ -373,6 +373,7 @@ type walker struct {
 	recipe             *bakedRecipe
 	userCreations      map[string]ScriptUser
 	userCols           map[string]int
+	promptCalls        []InteractivePrompt
 
 	// Function-call detection state
 	mainList     map[string]bool
@@ -1324,9 +1325,47 @@ func resolveUsers(userCreations map[string]ScriptUser, systemdSvcs []SystemdServ
 	return result
 }
 
-func extractInteractivePrompts(lines []string, heredocs []Heredoc) []InteractivePrompt {
+func isInteractivePromptCommand(name string) bool {
+	return name == "whiptail" || name == "dialog"
+}
+
+func interactivePrompt(args []string, line int) (InteractivePrompt, bool) {
+	prompt := InteractivePrompt{Line: line}
+	for _, arg := range args {
+		flag, _, _ := strings.Cut(arg, "=")
+		switch flag {
+		case "--yesno", "--menu", "--inputbox", "--passwordbox":
+			prompt.Kind = flag[2:]
+		default:
+			if prompt.Kind != "" && !strings.HasPrefix(strings.Trim(arg, `"'`), "-") {
+				prompt.Text = arg
+				return prompt, true
+			}
+		}
+	}
+	return prompt, prompt.Kind != ""
+}
+
+func (w *walker) recordPromptCall(call *syntax.CallExpr) {
+	if len(call.Args) == 0 {
+		return
+	}
+	name, _ := sourceIdentityLiteral(call.Args[0])
+	if !isInteractivePromptCommand(name) {
+		return
+	}
+	args := make([]string, 0, len(call.Args)-1)
+	for _, arg := range call.Args[1:] {
+		value, _ := sourceIdentityLiteral(arg)
+		args = append(args, value)
+	}
+	if prompt, ok := interactivePrompt(args, w.posLine(call.Args[0].Pos())); ok {
+		w.promptCalls = append(w.promptCalls, prompt)
+	}
+}
+
+func extractInteractivePrompts(lines []string, heredocs []Heredoc, promptCalls []InteractivePrompt) []InteractivePrompt {
 	prompts := []InteractivePrompt{}
-	whiptailCmds := map[string]bool{"whiptail": true, "dialog": true}
 	textLines := make([]bool, len(lines))
 	for _, hd := range heredocs {
 		if !hd.Code {
@@ -1336,51 +1375,27 @@ func extractInteractivePrompts(lines []string, heredocs []Heredoc) []Interactive
 		}
 	}
 
+	// Only parsed calls count inside text heredocs. Literal body text never
+	// produces a call node, but commands inside an expansion do.
+	for _, prompt := range promptCalls {
+		if textLines[prompt.Line-1] {
+			prompts = append(prompts, prompt)
+		}
+	}
 	for li, line := range lines {
 		if textLines[li] {
 			continue
 		}
-		trimmed := strings.TrimSpace(line)
-		fields := strings.Fields(trimmed)
-		for fi, f := range fields {
-			if fi == 0 && whiptailCmds[f] {
-				kind := ""
-				var text string
-				for ai := fi + 1; ai < len(fields); ai++ {
-					arg := strings.Trim(fields[ai], `"'`)
-					before, _, _ := strings.Cut(fields[ai], "=")
-					if before == "--yesno" {
-						kind = "yesno"
-						continue
-					}
-					if before == "--menu" {
-						kind = "menu"
-						continue
-					}
-					if before == "--inputbox" {
-						kind = "inputbox"
-						continue
-					}
-					if before == "--passwordbox" {
-						kind = "passwordbox"
-						continue
-					}
-					if kind != "" && text == "" && !strings.HasPrefix(arg, "-") {
-						text = arg
-						break
-					}
-				}
-				if kind != "" {
-					prompts = append(prompts, InteractivePrompt{
-						Kind: kind,
-						Text: text,
-						Line: li + 1,
-					})
-				}
-				break
-			}
+		fields := strings.Fields(line)
+		if len(fields) == 0 || !isInteractivePromptCommand(fields[0]) {
+			continue
+		}
+		if prompt, ok := interactivePrompt(fields[1:], li+1); ok {
+			prompt.Text = strings.Trim(prompt.Text, `"'`)
+			prompts = append(prompts, prompt)
 		}
 	}
+	sort.SliceStable(prompts, func(i, j int) bool { return prompts[i].Line < prompts[j].Line })
 	return prompts
 }
 
@@ -1486,6 +1501,7 @@ func (w *walker) walk(file *syntax.File) {
 
 		if call, ok := n.(*syntax.CallExpr); ok {
 			w.recordUserCreation(call)
+			w.recordPromptCall(call)
 			if recipe := w.recipeLoads[call]; recipe != nil {
 				for _, name := range recipe.functions {
 					w.addFuncName(name)
@@ -1697,7 +1713,7 @@ func finishAnalysis(w *walker, astFile *syntax.File, scriptType ScriptType, slug
 	openrcSvcs := extractOpenRCServices(w.heredocs, lines)
 	systemdSvcs = w.addRenderedServices(astFile, systemdSvcs)
 	users := resolveUsers(w.userCreations, systemdSvcs, openrcSvcs)
-	prompts := extractInteractivePrompts(lines, w.heredocs)
+	prompts := extractInteractivePrompts(lines, w.heredocs, w.promptCalls)
 
 	serviceManagers := []string{}
 	if len(systemdSvcs) > 0 {

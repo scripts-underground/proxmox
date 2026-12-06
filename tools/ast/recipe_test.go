@@ -94,6 +94,39 @@ func TestRecipeTextIsNotCode(t *testing.T) {
 	}
 }
 
+func TestInteractivePromptsInHeredocSubstitutions(t *testing.T) {
+	src := "REPO_BASE=https://example.invalid\n" + `var_lxc_test_recipe=$(cat <<'RECIPE'
+render() {
+cat <<DATA
+whiptail --yesno "Literal data" 10 40
+$(
+  whiptail --yesno "Continue?" 10 40
+  cat <<'INNER'
+dialog --menu "Nested literal" 10 40 0
+INNER
+)
+inline: $(dialog --inputbox "Enter a name" 10 40)
+DATA
+cat <<'QUOTED'
+$(whiptail --yesno "Quoted data" 10 40)
+QUOTED
+}
+RECIPE
+)
+install_script() {
+  source /dev/stdin <<< "$var_lxc_test_recipe"
+  render
+  whiptail --passwordbox "Password?" 10 40
+}
+` + recipeTestFooter
+	var violations []string
+	ast := analyzeScript(src, TypeLXC, "test", &violations)
+	want := []InteractivePrompt{{"yesno", "Continue?", 7}, {"inputbox", "Enter a name", 12}, {"passwordbox", "Password?", 23}}
+	if len(violations) != 0 || !slices.Equal(ast.InteractivePrompts, want) {
+		t.Fatalf("violations=%v prompts=%+v, want %+v", violations, ast.InteractivePrompts, want)
+	}
+}
+
 func TestTabStrippedRecipe(t *testing.T) {
 	src := "REPO_BASE=https://example.invalid\n" +
 		"var_lxc_helpers=\"$(cat <<-\\RECIPE\n\t\tcurl example.invalid\n\tRECIPE\n)\"\n" +
