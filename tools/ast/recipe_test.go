@@ -94,6 +94,39 @@ func TestRecipeTextIsNotCode(t *testing.T) {
 	}
 }
 
+func TestInteractivePromptsInHeredocSubstitutions(t *testing.T) {
+	src := "REPO_BASE=https://example.invalid\n" + `var_lxc_test_recipe=$(cat <<'RECIPE'
+render() {
+cat <<DATA
+whiptail --yesno "Literal data" 10 40
+$(
+  whiptail --yesno "Continue?" 10 40
+  cat <<'INNER'
+dialog --menu "Nested literal" 10 40 0
+INNER
+)
+inline: $(dialog --inputbox "Enter a name" 10 40)
+DATA
+cat <<'QUOTED'
+$(whiptail --yesno "Quoted data" 10 40)
+QUOTED
+}
+RECIPE
+)
+install_script() {
+  source /dev/stdin <<< "$var_lxc_test_recipe"
+  render
+  whiptail --passwordbox "Password?" 10 40
+}
+` + recipeTestFooter
+	var violations []string
+	ast := analyzeScript(src, TypeLXC, "test", &violations)
+	want := []InteractivePrompt{{"yesno", "Continue?", 7}, {"inputbox", "Enter a name", 12}, {"passwordbox", "Password?", 23}}
+	if len(violations) != 0 || !slices.Equal(ast.InteractivePrompts, want) {
+		t.Fatalf("violations=%v prompts=%+v, want %+v", violations, ast.InteractivePrompts, want)
+	}
+}
+
 func TestTabStrippedRecipe(t *testing.T) {
 	src := "REPO_BASE=https://example.invalid\n" +
 		"var_lxc_helpers=\"$(cat <<-\\RECIPE\n\t\tcurl example.invalid\n\tRECIPE\n)\"\n" +
@@ -116,6 +149,39 @@ install_script() { source /dev/stdin <<< "$var_lxc_test_recipe"; }
 	analyzeScript(src, TypeLXC, "test", &violations)
 	if len(violations) != 1 || !strings.Contains(violations[0], "scripts/lxc/test.sh:3:12:") || !strings.Contains(violations[0], "var_lxc_test_recipe") {
 		t.Fatalf("expected mapped recipe parse error, got %v", violations)
+	}
+}
+
+func TestBakedRecipeUsesEffectiveStdin(t *testing.T) {
+	for _, tc := range []struct {
+		name, redirects string
+		wantRecipe      bool
+	}{
+		{"single here-string", `<<< "$var_lxc_data"`, true},
+		{"unrelated descriptor", `<<< "$var_lxc_data" 3</dev/null`, true},
+		{"later here-string", `</dev/null 0<<< "$var_lxc_data"`, true},
+		{"later file", `<<< "$var_lxc_data" </dev/null`, false},
+		{"later here-string with different data", `<<< "$var_lxc_data" <<< ':'`, false},
+		{"later read-write file", `<<< "$var_lxc_data" <>/dev/null`, false},
+		{"later stdin close", `<<< "$var_lxc_data" 0<&-`, false},
+		{"later explicit descriptor zero", `<<< "$var_lxc_data" 00>/dev/null`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "REPO_BASE=https://example.invalid\n" + `var_lxc_data=$(cat <<'DATA'
+if
+DATA
+)
+install_script() { source /dev/stdin ` + tc.redirects + "; }\n" + recipeTestFooter
+			var violations []string
+			analyzeScript(src, TypeLXC, "test", &violations)
+			if !tc.wantRecipe && len(violations) == 0 {
+				return
+			}
+			if tc.wantRecipe && len(violations) == 1 && strings.Contains(violations[0], "baked recipe var_lxc_data") {
+				return
+			}
+			t.Fatalf("want recipe parse error = %v, violations = %v", tc.wantRecipe, violations)
+		})
 	}
 }
 

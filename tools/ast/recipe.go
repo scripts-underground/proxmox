@@ -110,14 +110,32 @@ func recipeLoadVariable(stmt *syntax.Stmt) string {
 	if (command == "source" || command == ".") && len(call.Args) >= 2 {
 		path, _ := sourceIdentityLiteral(call.Args[1])
 		if path == "/dev/stdin" || path == "/dev/fd/0" {
-			for _, redir := range stmt.Redirs {
-				if redir.Op == syntax.WordHdoc && (redir.N == nil || redir.N.Value == "0") {
+			// Bash applies redirects in order; only the last change to fd 0
+			// can supply the data that source reads.
+			for i := len(stmt.Redirs) - 1; i >= 0; i-- {
+				redir := stmt.Redirs[i]
+				if !redirectChangesStdin(redir) {
+					continue
+				}
+				if redir.Op == syntax.WordHdoc {
 					return quotedVariable(redir.Word)
 				}
+				break
 			}
 		}
 	}
 	return ""
+}
+
+func redirectChangesStdin(redir *syntax.Redirect) bool {
+	if redir.N != nil {
+		return strings.TrimLeft(redir.N.Value, "0") == ""
+	}
+	switch redir.Op {
+	case syntax.RdrIn, syntax.RdrInOut, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+		return true
+	}
+	return false
 }
 
 func wordParts(word *syntax.Word) []syntax.WordPart {
