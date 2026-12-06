@@ -56,3 +56,39 @@ func TestRenderedServiceUserAgreement(t *testing.T) {
 		})
 	}
 }
+
+func TestStagedUnitRequiresUnchangedLiteralArray(t *testing.T) {
+	const recipeStart = `render() {
+cat <<'UNIT'
+[Service]
+UNIT
+}
+stage_and_install() {
+local -a units=(old)
+`
+	const loops = `
+for unit in "${units[@]}"; do
+  render > "/tmp/${unit}.service"
+done
+for unit in "${units[@]}"; do
+  mv "/tmp/${unit}.service" "/etc/systemd/system/${unit}.service"
+done
+}`
+	for _, tc := range []struct {
+		name, mutation string
+		want           []SystemdService
+	}{
+		{"unchanged", "", []SystemdService{{"old.service", "/etc/systemd/system/old.service", "root", true}}},
+		{"indexed write", "units[0]=new", nil},
+		{"scalar write", "units=new", nil},
+		{"scalar append", "units+=new", nil},
+		{"array write", "units=(new)", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ast := analyzeRenderedRecipe(t, recipeStart+tc.mutation+loops, "  stage_and_install")
+			if !slices.Equal(ast.SystemdServices, tc.want) {
+				t.Fatalf("services = %+v, want %+v", ast.SystemdServices, tc.want)
+			}
+		})
+	}
+}

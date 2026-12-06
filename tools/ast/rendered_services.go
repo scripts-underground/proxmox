@@ -118,17 +118,17 @@ type stagedUnit struct {
 	values []string
 }
 
-func findStagedUnits(file *syntax.File, renderers map[string]string, add func(path, user string)) {
+func literalArrays(file *syntax.File) map[string][]string {
 	// Bash locals are visible to called helpers. Only admit uniquely named
-	// literal arrays; other word forms do not provide a finite unit list.
+	// literal arrays with no other assignments to the same name.
 	arrays := map[string][]string{}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		a, ok := node.(*syntax.Assign)
-		if !ok || a.Name == nil || a.Array == nil {
+		if !ok || a.Name == nil || a.Naked {
 			return true
 		}
 		var values []string
-		if _, duplicate := arrays[a.Name.Value]; !duplicate && !a.Append {
+		if _, duplicate := arrays[a.Name.Value]; !duplicate && a.Array != nil && a.Index == nil && !a.Append {
 			for _, e := range a.Array.Elems {
 				value, literal := sourceIdentityLiteral(e.Value)
 				if !literal || e.Index != nil {
@@ -141,6 +141,11 @@ func findStagedUnits(file *syntax.File, renderers map[string]string, add func(pa
 		arrays[a.Name.Value] = values
 		return true
 	})
+	return arrays
+}
+
+func findStagedUnits(file *syntax.File, renderers map[string]string, add func(path, user string)) {
+	arrays := literalArrays(file)
 	for _, stmt := range file.Stmts {
 		fn, ok := stmt.Cmd.(*syntax.FuncDecl)
 		if !ok {
