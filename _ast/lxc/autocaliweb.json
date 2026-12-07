@@ -5394,25 +5394,25 @@
     {
       "name": "autocaliweb.service",
       "path": "/etc/systemd/system/autocaliweb.service",
-      "user": "$SERVICE_USER",
+      "user": "",
       "required": true
     },
     {
       "name": "acw-ingest-service.service",
       "path": "/etc/systemd/system/acw-ingest-service.service",
-      "user": "${SERVICE_USER}",
+      "user": "",
       "required": true
     },
     {
       "name": "acw-auto-zipper.service",
       "path": "/etc/systemd/system/acw-auto-zipper.service",
-      "user": "${SERVICE_USER}",
+      "user": "",
       "required": true
     },
     {
       "name": "metadata-change-detector.service",
       "path": "/etc/systemd/system/metadata-change-detector.service",
-      "user": "${SERVICE_USER}",
+      "user": "",
       "required": true
     }
   ],
@@ -5420,15 +5420,6 @@
   "service_managers": [
     "systemd"
   ],
-  "users": [
-    {
-      "name": "$SERVICE_USER",
-      "source": "unknown"
-    },
-    {
-      "name": "${SERVICE_USER}",
-      "source": "unknown"
-    }
-  ],
+  "users": [],
   "interactive_prompts": []
 }

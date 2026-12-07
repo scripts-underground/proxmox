@@ -30,31 +30,12 @@ var hookNames = []string{
 
 var lxcScriptIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
-// Literal identity data is never expanded using an interpreter or environment.
+// The bootstrap identity tuple requires single-part literals.
 func sourceIdentityLiteral(word *syntax.Word) (string, bool) {
 	if word == nil || len(word.Parts) != 1 {
 		return "", false
 	}
-	switch part := word.Parts[0].(type) {
-	case *syntax.Lit:
-		return part.Value, true
-	case *syntax.SglQuoted:
-		return part.Value, !part.Dollar
-	case *syntax.DblQuoted:
-		if part.Dollar {
-			return "", false
-		}
-		var value strings.Builder
-		for _, item := range part.Parts {
-			lit, ok := item.(*syntax.Lit)
-			if !ok {
-				return "", false
-			}
-			value.WriteString(lit.Value)
-		}
-		return value.String(), true
-	}
-	return "", false
+	return shellLiteralWord(word)
 }
 
 func sourceIdentityParameter(word *syntax.Word, name string) bool {
@@ -374,6 +355,7 @@ type walker struct {
 	userCreations      map[string]ScriptUser
 	userCols           map[string]int
 	promptCalls        []InteractivePrompt
+	systemdServices    []SystemdService
 
 	// Function-call detection state
 	mainList     map[string]bool
@@ -486,18 +468,11 @@ func assignOp(a *syntax.Assign) string {
 	return "="
 }
 
-// callExprCommandName returns the first-word literal of a CallExpr, or "".
+// callExprCommandName returns the basename of a complete literal command word.
 // For path-qualified commands ("/opt/venv/bin/pip" → "pip") it extracts
 // the basename.
 func callExprCommandName(c *syntax.CallExpr) string {
-	parts := c.Args
-	if len(parts) == 0 || len(parts[0].Parts) == 0 {
-		return ""
-	}
-	if lit, ok := parts[0].Parts[0].(*syntax.Lit); ok {
-		return basename(lit.Value)
-	}
-	return ""
+	return basename(literalCommandWord(c))
 }
 
 // basename returns the last component of a file path.
@@ -646,21 +621,21 @@ func (w *walker) visitNode(n syntax.Node) {
 		// Detect unset -f
 		if cmdName == "unset" {
 			seenF := false
-			for _, arg := range x.Args {
-				if lit, ok := arg.Parts[0].(*syntax.Lit); ok {
-					if !seenF && lit.Value == "-f" {
+			for _, arg := range x.Args[1:] {
+				if value, ok := shellLiteralWord(arg); ok {
+					if !seenF && value == "-f" {
 						seenF = true
 						continue
 					}
 					if seenF {
-						w.removeFuncName(lit.Value)
+						w.removeFuncName(value)
 					}
 				}
 			}
 		}
 
 		// Handle $STD-like prefix (variable as command prefix)
-		if cmdName == "" && len(x.Args) > 1 {
+		if cmdName == "" && len(x.Args) > 1 && len(x.Args[0].Parts) == 1 {
 			if _, ok := x.Args[0].Parts[0].(*syntax.ParamExp); ok {
 				inner := &syntax.CallExpr{Args: x.Args[1:]}
 				w.visitNode(inner)
@@ -691,24 +666,21 @@ func (w *walker) visitNode(n syntax.Node) {
 			w.flags.Pnpm = true
 		case "pip", "pip3":
 			if len(x.Args) > 1 {
-				if lit, ok := x.Args[1].Parts[0].(*syntax.Lit); ok && lit.Value == "install" {
+				if subcommand, _ := shellLiteralWord(x.Args[1]); subcommand == "install" {
 					w.flags.Pip = true
 				}
 			}
 		case "cargo":
 			if len(x.Args) > 1 {
-				if lit, ok := x.Args[1].Parts[0].(*syntax.Lit); ok {
-					if lit.Value == "install" || lit.Value == "build" {
-						w.flags.Cargo = true
-					}
+				if subcommand, _ := shellLiteralWord(x.Args[1]); subcommand == "install" || subcommand == "build" {
+					w.flags.Cargo = true
 				}
 			}
 		case "go":
 			if len(x.Args) > 1 {
-				if lit, ok := x.Args[1].Parts[0].(*syntax.Lit); ok {
-					if lit.Value == "install" || lit.Value == "build" || lit.Value == "run" || lit.Value == "get" {
-						w.flags.Go = true
-					}
+				switch subcommand, _ := shellLiteralWord(x.Args[1]); subcommand {
+				case "install", "build", "run", "get":
+					w.flags.Go = true
 				}
 			}
 		case "git":
@@ -716,7 +688,7 @@ func (w *walker) visitNode(n syntax.Node) {
 				"init": true, "remote": true, "add": true, "commit": true, "push": true, "branch": true,
 				"log": true, "diff": true, "submodule": true, "config": true, "stash": true, "merge": true}
 			if len(x.Args) > 1 {
-				if lit, ok := x.Args[1].Parts[0].(*syntax.Lit); ok && gitCmds[lit.Value] {
+				if subcommand, _ := shellLiteralWord(x.Args[1]); gitCmds[subcommand] {
 					w.flags.Git = true
 				}
 			}
@@ -756,7 +728,7 @@ func (w *walker) visitNode(n syntax.Node) {
 		// Keep CmdSubst detection inside bash/sh -c for eval flag
 		if cmdName == "bash" || cmdName == "sh" {
 			for i := 1; i < len(x.Args)-1; i++ {
-				if lit, ok := x.Args[i].Parts[0].(*syntax.Lit); ok && lit.Value == "-c" {
+				if flag, _ := shellLiteralWord(x.Args[i]); flag == "-c" {
 					if i+1 < len(x.Args) {
 						syntax.Walk(x.Args[i+1], func(n syntax.Node) bool {
 							if _, ok := n.(*syntax.CmdSubst); ok {
@@ -927,6 +899,9 @@ func (w *walker) visitNode(n syntax.Node) {
 			}
 		}
 		w.heredocs = append(w.heredocs, hd)
+		if !hd.Code {
+			w.recordSystemdService(x, hd)
+		}
 		// Emit heredoc-delim tokens at both markers
 		w.emitToken(Token{Kind: "heredoc-delim", Expand: hd.Expand,
 			StartLine: hd.MarkerStart.Line, StartCol: hd.MarkerStart.StartCol,
@@ -1047,10 +1022,6 @@ func pathFromSourceLine(line string) string {
 	return ""
 }
 
-func isSystemdBody(body string) bool {
-	return strings.Contains(body, "[Service]") || strings.Contains(body, "[Unit]")
-}
-
 func isOpenRCBody(body string) bool {
 	return strings.Contains(body, "#/sbin/openrc-run") ||
 		strings.Contains(body, "command_args") ||
@@ -1058,41 +1029,20 @@ func isOpenRCBody(body string) bool {
 		strings.Contains(body, "command_background")
 }
 
-func extractSystemdServices(heredocs []Heredoc, lines []string) []SystemdService {
-	seen := map[string]bool{}
-	services := []SystemdService{}
-	for _, hd := range heredocs {
-		if hd.Code {
-			continue
-		}
-		body := strings.Join(lines[hd.Body.StartLine-1:hd.Body.EndLine], "\n")
-		if service, ok := systemdService(pathFromSourceLine(lines[hd.Op.Line-1]), body); ok && !seen[service.Name] {
-			seen[service.Name] = true
-			services = append(services, service)
-		}
-	}
-	return services
-}
-
-func systemdService(path, body string) (SystemdService, bool) {
+func (w *walker) recordSystemdService(doc *syntax.Redirect, hd Heredoc) {
+	path := pathFromSourceLine(w.scriptLines[hd.Op.Line-1])
 	name := basename(path)
-	if !isSystemdBody(body) || (!strings.HasSuffix(name, ".service") && !strings.HasSuffix(name, ".timer") && !strings.HasSuffix(name, ".socket")) {
-		return SystemdService{}, false
+	if !strings.HasSuffix(name, ".service") && !strings.HasSuffix(name, ".timer") && !strings.HasSuffix(name, ".socket") {
+		return
 	}
-	return SystemdService{Name: name, Path: path, User: systemdUser(body), Required: true}, true
-}
-
-// Reserve the empty metadata user for cases where the runtime user is unknown.
-func systemdUser(body string) string {
-	for _, line := range strings.Split(body, "\n") {
-		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "User="); ok {
-			if user := strings.TrimSpace(value); user != "" {
-				return user
-			}
-			break
+	for _, service := range w.systemdServices {
+		if service.Name == name {
+			return
 		}
 	}
-	return "root"
+	if user, ok := systemdHeredocUser(doc, w.scriptLines[hd.Body.StartLine-1:hd.Body.EndLine]); ok {
+		w.systemdServices = append(w.systemdServices, SystemdService{Name: name, Path: path, User: user, Required: true})
+	}
 }
 
 func extractOpenRCServices(heredocs []Heredoc, lines []string) []OpenRCService {
@@ -1160,29 +1110,11 @@ func accountOptionTakesValue(command, option string) bool {
 	return false
 }
 
-// A short option and its quoted operand can be parts of the same word.
-// Join only literal parts here, without extending bootstrap identity syntax.
-func accountShortOptionLiteral(word *syntax.Word) (string, bool) {
-	var value strings.Builder
-	for i := range word.Parts {
-		part, literal := sourceIdentityLiteral(&syntax.Word{Parts: word.Parts[i : i+1]})
-		if !literal {
-			return "", false
-		}
-		value.WriteString(part)
-	}
-	arg := value.String()
-	return arg, len(arg) > 1 && arg[0] == '-' && arg[1] != '-'
-}
-
 func accountCreationName(command string, args []*syntax.Word) string {
 	var name string
 	options, createsUser := true, false
 	for i := 0; i < len(args); i++ {
-		arg, literal := sourceIdentityLiteral(args[i])
-		if !literal && options {
-			arg, literal = accountShortOptionLiteral(args[i])
-		}
+		arg, literal := shellLiteralWord(args[i])
 		if !literal && options {
 			// A long option can own an expansion in the same word: --shell="$SHELL".
 			if prefix, ok := args[i].Parts[0].(*syntax.Lit); ok && strings.HasPrefix(prefix.Value, "--") && strings.Contains(prefix.Value, "=") {
@@ -1238,14 +1170,14 @@ func (w *walker) recordUserCreation(call *syntax.CallExpr) {
 	if len(args) == 0 {
 		return
 	}
-	command, literal := sourceIdentityLiteral(args[0])
+	command, literal := shellLiteralWord(args[0])
 	if parameter, ok := args[0].Parts[0].(*syntax.ParamExp); (literal && command == "silent") ||
 		(ok && len(args[0].Parts) == 1 && parameter.Short && parameter.Param.Value == "STD") {
 		args = args[1:]
 		if len(args) == 0 {
 			return
 		}
-		command, literal = sourceIdentityLiteral(args[0])
+		command, literal = shellLiteralWord(args[0])
 	}
 	if !literal || (command != "useradd" && command != "adduser") {
 		return
@@ -1350,13 +1282,13 @@ func (w *walker) recordPromptCall(call *syntax.CallExpr) {
 	if len(call.Args) == 0 {
 		return
 	}
-	name, _ := sourceIdentityLiteral(call.Args[0])
+	name := literalCommandWord(call)
 	if !isInteractivePromptCommand(name) {
 		return
 	}
 	args := make([]string, 0, len(call.Args)-1)
 	for _, arg := range call.Args[1:] {
-		value, _ := sourceIdentityLiteral(arg)
+		value, _ := shellLiteralWord(arg)
 		args = append(args, value)
 	}
 	if prompt, ok := interactivePrompt(args, w.posLine(call.Args[0].Pos())); ok {
@@ -1422,6 +1354,7 @@ func analyzeScript(src string, scriptType ScriptType, slug string, violations *[
 		assigns:            []Assign{},
 		globalRanges:       []LineRange{},
 		heredocs:           []Heredoc{},
+		systemdServices:    []SystemdService{},
 		extSpans:           []Span{},
 		tokens:             []Token{},
 		scriptLines:        lines,
@@ -1709,9 +1642,8 @@ func finishAnalysis(w *walker, astFile *syntax.File, scriptType ScriptType, slug
 	w.globalRanges = merged
 	hasGlobal := len(w.globalRanges) > 0
 
-	systemdSvcs := extractSystemdServices(w.heredocs, lines)
 	openrcSvcs := extractOpenRCServices(w.heredocs, lines)
-	systemdSvcs = w.addRenderedServices(astFile, systemdSvcs)
+	systemdSvcs := w.addRenderedServices(astFile, w.systemdServices)
 	users := resolveUsers(w.userCreations, systemdSvcs, openrcSvcs)
 	prompts := extractInteractivePrompts(lines, w.heredocs, w.promptCalls)
 
