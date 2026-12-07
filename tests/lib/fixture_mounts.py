@@ -35,14 +35,15 @@ def preserve(metadata, receipt, paths, whole=False):
         raise ValueError('unsafe fixture projection')
     # Snapshot before cloning: staging mounts are outputs, never required input.
     graph = mount_graph(paths)
-    # Pin each originally mounted subtree as well as the requested endpoints.
-    # A foreign overmount must not pass merely because the old row is still
-    # present underneath it in mountinfo.
-    objects = {str(p): identity(p) for p in [*paths, *(Path(row['target']) for row in graph)]}
-    snapshot = dict(objects=objects, mounts=graph, paths=[str(p) for p in paths])
+    # Pin the requested endpoints and original mounts other than the managed
+    # root, whose expected identity depends on the projection mode. A foreign
+    # overmount must not pass merely because the old row is still in mountinfo.
+    mount_targets = [Path(row['target']) for row in graph]
+    objects = {str(p): identity(p) for p in [*paths, *mount_targets] if p != MANAGED}
     if whole:
         if any(metadata.iterdir()):
             raise ValueError('fixture projection target not empty')
+        objects[str(MANAGED)] = identity(MANAGED)
         subprocess.run(['/bin/mount', '--rbind', str(MANAGED), str(metadata)], check=True, timeout=20)
     else:
         children = sorted({p.relative_to(MANAGED).parts[0] for p in paths if p.is_relative_to(MANAGED)})
@@ -50,6 +51,9 @@ def preserve(metadata, receipt, paths, whole=False):
             target = metadata/child
             target.mkdir()  # exclusive staging, never adopt a preexisting mount
             subprocess.run(['/bin/mount', '--rbind', str(MANAGED/child), str(target)], check=True, timeout=20)
+        # The final bind hides the original managed root, not its preserved children.
+        objects[str(MANAGED)] = identity(metadata)
+    snapshot = dict(objects=objects, mounts=graph, paths=[str(p) for p in paths])
     # Only the mounts actually created for this projection may be added to the
     # original input graph. Translate their staging paths to consumer paths.
     staging = [row for row in mount_graph([metadata]) if Path(row['target']).is_relative_to(metadata)]

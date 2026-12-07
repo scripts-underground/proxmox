@@ -463,7 +463,7 @@ class AgentArtifactsTest < Minitest::Test
   def test_fixture_authored_globnotes_schema_crosschecks_and_missing_metadata
     refs = validate_deployment(authored)
     assert refs.values.flatten.all? { |r| r['review_status'] != 'needs_review' }
-    assert refs['gn260-endpoint'][0]['url'].include?('/blob/4ae61de1c5c6cb58a2297ecf2a0677e3a45fd3af/')
+    assert_includes refs['gn3-endpoint'][0]['url'], '/blob/c71ced306779af0734625c05a6a2fc71ef74ef9f/'
     summary, sections = deployment_builder.build(globnotes, deployment_variables)
     assert_equal 'current', summary['authored']['status']
     assert_equal 'deno', summary['authored']['runtimes'][0]['name']
@@ -624,7 +624,7 @@ class AgentArtifactsTest < Minitest::Test
     cases = {
       'missing file' => [->(v) { v['evidence']['gn-build']['file'] = 'missing/source.sh' }, /file must exist/],
       'bad range' => [->(v) { v['evidence']['gn-build']['end_line'] = 999999 }, /range does not exist/],
-      'reversed range' => [->(v) { v['evidence']['gn-build']['start_line'] = 200 }, /range does not exist/],
+      'reversed range' => [->(v) { ref = v['evidence']['gn-build']; ref['start_line'] = ref['end_line'] + 1 }, /range does not exist/],
       'unreviewed source' => [->(v) { v['evidence']['gn-build'].delete('sha256') }, /requires reviewed sha256/],
       'unknown evidence' => [->(v) { v['effects'][0]['evidence'] = ['missing'] }, /unknown evidence/],
       'unknown hook' => [->(v) { v['effects'][0]['hook'] = 'missing_script' }, /unknown hook/],
@@ -632,8 +632,6 @@ class AgentArtifactsTest < Minitest::Test
       'phase conflict' => [->(v) { v['effects'][0]['phase'] = 'update' }, /context\/phase conflict/],
       'primary mismatch' => [->(v) { v['listeners'][0]['port_default'] = 8080 }, /primary port/],
       'unknown listener' => [->(v) { v['verification'][1]['listener'] = 'missing' }, /unknown listener/],
-      'wrong service' => [->(v) { v['verification'][0]['unit'] = 'wrong.service' }, /service differs/],
-      'wrong service manager' => [->(v) { v['verification'][0]['manager'] = 'openrc' }, /service differs/],
       'unknown input' => [->(v) { v['persistence'][1]['path']['install_input'] = 'var_lxc_typo' }, /unknown install input/],
       'unknown root' => [->(v) { v['backup']['include'] = ['missing'] }, /unknown persistence/],
       'unknown preserve' => [->(v) { v['cleanup']['preserve'] = ['missing'] }, /unknown persistence/],
@@ -682,23 +680,54 @@ class AgentArtifactsTest < Minitest::Test
     assert_failure(/primary port differs from frontmatter/) { validate_deployment(authored) }
   end
 
+  def test_authored_validator_rejects_cited_service_disagreement
+    # A direct unit heredoc has a source span. The Globnotes recipe publishes
+    # via gn_unit instead; its AST inventory is not exact-span evidence.
+    script = @loader.scripts.find { |row| row['slug'] == 'ollama' }
+    file = 'scripts/lxc/ollama.sh'
+    lines = @loader.lines(file)
+    first = lines.index { |line| line.include?("<< 'EOF' > /etc/systemd/system/ollama.service") } + 1
+    last = first + lines.drop(first).index { |line| line.chomp == 'EOF' } + 1
+    value = authored.slice('schema_version', 'reviewed_against')
+    probe = authored['verification'][0].merge('unit' => 'ollama.service', 'evidence' => ['unit'])
+    value['verification'] = [probe]
+    value['evidence'] = {'unit' => {'file' => file, 'start_line' => first, 'end_line' => last,
+                                   'sha256' => Digest::SHA256.hexdigest(lines[(first - 1)...last].join)}}
+    deployment_builder.validate_authored!(value, script, [])
+    {'unit' => 'wrong.service', 'manager' => 'openrc'}.each do |key, invalid|
+      assert_failure(/service differs/) do
+        deployment_builder.validate_authored!(value.merge('verification' => [probe.merge(key => invalid)]), script, [])
+      end
+    end
+  end
+
   def test_observed_facts_preserve_hook_context_arguments_and_coverage
     items, coverage = deployment_builder.observed('globnotes')
     assert_equal 'partial', coverage['status']
     refute coverage.key?('complete')
-    assert_equal %w[package_command runtime_helper_call service_definition user_command], items.map { |i| i['kind'] }.uniq.sort
-    helper = items.find { |i| i['command'] == 'fetch_and_deploy_gh_release' }
-    assert_equal 'install_script', helper['hook']
-    assert_equal 'gn_download', helper['enclosing_function']
-    assert_equal 'unknown', helper['condition']
-    assert_equal 'globnotes', helper['args'][0]['value']
-    assert_equal 'symbolic', helper['args'][3]['kind']
-    assert_equal 'symbolic', helper['inputs']['HOME']['kind']
+    assert_equal %w[package_command service_definition user_command], items.map { |i| i['kind'] }.uniq.sort
+    # Main's AST observes the baked recipe body, but the MCP projection does
+    # not infer hook reachability for functions outside the literal hook span.
+    ast = @loader.asts.fetch('globnotes')
+    release_line = ast['source_lines'].index { |line| line.include?('fetch_and_deploy_gh_release globnotes') } + 1
+    assert_equal 'gn_download', AgentArtifacts::HookCommands.owner(ast, release_line)['name']
+    assert_nil AgentArtifacts::HookCommands.owner(ast, release_line, hooks_only: true)
+    assert ast['tokens'].any? { |token| token['kind'] == 'command' && token['start_line'] == release_line }
     service = items.find { |i| i['kind'] == 'service_definition' }
     assert_equal 'globnotes.service', service['name']
-    assert_equal 'guest', service['context']
-    assert_equal 213, service['evidence'][0]['start_line']
+    assert_equal 'unknown', service['context']
+    assert_equal 'script_inventory', service['evidence_precision']
     refute service.key?('required')
+    ollama, = deployment_builder.observed('ollama')
+    direct = ollama.find { |i| i['kind'] == 'service_definition' && i['name'] == 'ollama.service' }
+    assert_equal 'guest', direct['context']
+    assert_equal 'heredoc', direct['evidence_precision']
+    assert_includes @loader.lines('scripts/lxc/ollama.sh')[direct['evidence'][0]['start_line'] - 1], '/etc/systemd/system/ollama.service'
+    helper = ollama.find { |i| i['command'] == 'fetch_and_deploy_gh_release' && i['hook'] == 'install_script' }
+    assert_equal 'install_script', helper['enclosing_function']
+    assert_equal 'unknown', helper['condition']
+    assert_equal 'ollama-com', helper['args'][0]['value']
+    assert_equal 'symbolic', helper['args'][3]['kind']
     jellyfin, = deployment_builder.observed('jellyfin')
     assert_empty jellyfin.select { |i| i['kind'] == 'service_definition' }, 'empty AST is not service-free installation proof'
     uptime, = deployment_builder.observed('uptimekuma')

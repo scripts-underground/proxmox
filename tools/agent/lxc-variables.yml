@@ -322,15 +322,20 @@ scripts:
       evidence: [{file: misc/build.func, match: '_prepare_receiving_context || _rc_status=$?'}, {file: misc/build.func, match: 'local install_tmpdir="${var_lxc_tmpdir:-/tmp}"'}, {file: misc/bundle.func, match: '_validate_lxc_tmpdir() ('}, {file: misc/bundle.func, match: 'if [ -L "$path" ]; then'}]
   globnotes:
     - name: var_lxc_globnotes_index_path
-      label: Index state directory
-      help: Index directory inside the container, separate from cache and code. The installer normalizes paths and verifies account access.
+      label: v2 state directory
+      help: Legacy v2 state directory inside the container. This is not the v3 state setting.
       domain: {kind: string, format: absolute_path, allow_empty: true}
-      evidence: [{file: scripts/lxc/globnotes.sh, match: 'gn_roots() {', context: "  }\n  gn_roots() {\n    local notes=$1 state=$2 cache=$3 fixed"}, {file: scripts/lxc/globnotes.sh, match: 'state=$(gn_path "${var_lxc_globnotes_index_path:-$notes/.globnotes}") || return $?'}]
+      evidence: [{file: scripts/lxc/globnotes.sh, match: '2) gn_path "${index_path:-$2/.globnotes}"'}, {file: scripts/lxc/globnotes.sh, match: 'state=$(gn_install_state "$major" "$notes" "${var_lxc_globnotes_index_path:-}" "${var_lxc_globnotes_metadata_path:-}") || return $?'}]
+    - name: var_lxc_globnotes_metadata_path
+      label: v3 state directory
+      help: Absolute directory inside the container for v3 account and vault state. Empty selects /var/lib/globnotes/state. Keep it separate from notes, code, configuration and cache.
+      domain: {kind: string, format: absolute_path, allow_empty: true}
+      evidence: [{file: scripts/lxc/globnotes.sh, match: '3) gn_path "${metadata_path:-/var/lib/globnotes/state}"'}, {file: scripts/lxc/globnotes.sh, match: 'state=$(gn_install_state "$major" "$notes" "${var_lxc_globnotes_index_path:-}" "${var_lxc_globnotes_metadata_path:-}") || return $?'}]
     - name: var_lxc_globnotes_initial_release
       label: Initial release
       help: Initial release tag or latest; the installer verifies its release manifest.
       domain: {kind: git_ref}
-      evidence: [{file: scripts/lxc/globnotes.sh, match: 'gn_download "${var_appversion:-$var_lxc_globnotes_initial_release}" || status=$?'}]
+      evidence: [{file: scripts/lxc/globnotes.sh, match: 'local request=${var_appversion:-$var_lxc_globnotes_initial_release} major=3 selected_tag held_back_tag'}]
   kosmozoo:
     - name: var_lxc_kosmozoo_state
       label: State directory

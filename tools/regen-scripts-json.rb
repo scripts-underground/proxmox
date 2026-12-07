@@ -78,6 +78,8 @@ rescue
   nil
 end
 
+return unless $PROGRAM_NAME == __FILE__
+
 root = File.expand_path('..', __dir__)
 Dir.chdir(root)
 

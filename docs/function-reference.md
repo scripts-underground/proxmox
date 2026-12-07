@@ -26,9 +26,14 @@ what a function needs and what it produces.
 Each is called by `build.func` during `setup_script`:
 - **`shell_check()`** — Abort if not running under Bash.
 - **`root_check()`** — Abort if not root or running via sudo.
-- **`pve_check()`** — Abort if PVE version outside supported range (8.0-8.9 or 9.0-9.2).
+- **`pve_check()`** — Abort if `pve_supported_major()` rejects the host version.
 - **`arch_check()`** — Abort if not amd64.
 - **`ssh_check()`** — Warn (not abort) if running over SSH.
+
+**`pve_supported_major()`** reads `pveversion` and prints the major to stdout for
+any Proxmox VE 8.x or 9.x release, with no minor cap. Unknown majors and unreadable
+or malformed versions report an error on stderr and return 1. Used by `pve_check()`
+and by the PVE post-install script to select its major-specific routine.
 
 ### Logging & execution
 

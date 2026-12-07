@@ -381,16 +381,43 @@ PY
 
 select_release() {
   local selector=$1 label=$2
+  shift 2
   selected_target="$evidence/selected-$label.json"
-  python3 - "$selector" "$selected_target" << 'PY'
+  python3 - "$selector" "$selected_target" "$@" << 'PY'
 import json,pathlib,re,subprocess,sys,urllib.parse
-selector,path=sys.argv[1:];api='https://api.github.com/repos/alexindigo/globnotes/'
+selector,path,*installed=sys.argv[1:];api='https://api.github.com/repos/alexindigo/globnotes/'
 def get(url):
     return json.loads(subprocess.check_output(['curl','-fsS','--max-time','30',url],timeout=40))
-release=get(api+'releases/'+selector)
-assert type(release.get('id')) is int and release['id']>0 and release.get('published_at')
-assert release.get('url')==api+'releases/'+str(release['id'])
-assert release.get('draft') is False and release.get('prerelease') is False
+def published(release):
+    return (isinstance(release,dict) and type(release.get('id')) is int and release['id']>0
+            and isinstance(release.get('published_at'),str) and bool(release['published_at'])
+            and release.get('url')==api+'releases/'+str(release['id'])
+            and release.get('draft') is False and release.get('prerelease') is False)
+def stable_version(tag):
+    if isinstance(tag,str) and re.fullmatch(r'v?[23]\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?',tag):
+        return tuple(map(int,tag.removeprefix('v').split('.')))
+def newest_on_installed_major(marker):
+    version=stable_version(marker)
+    if version is None:
+        raise SystemExit(f'Invalid installed Globnotes version: {marker!r}')
+    newest=None; best=(); previous=None; page=1
+    while True:
+        releases=get(api+f'releases?per_page=100&page={page}')
+        if not isinstance(releases,list) or releases==previous:
+            raise SystemExit(f'Invalid GitHub release list at page {page}')
+        for release in releases:
+            if not published(release): continue
+            candidate=stable_version(release.get('tag_name'))
+            if candidate and candidate[0]==version[0] and candidate>best:
+                newest,best=release,candidate
+        if len(releases)<100: break
+        previous=releases; page+=1
+    if newest is None:
+        raise SystemExit(f'No published stable Globnotes release on v{version[0]}')
+    return newest
+assert not installed or (selector=='latest' and len(installed)==1)
+release=newest_on_installed_major(installed[0]) if installed else get(api+'releases/'+selector)
+assert published(release)
 tag=release['tag_name'];assert isinstance(tag,str) and re.fullmatch(r'^v?\d+\.\d+(\.\d+)?$',tag)
 ref=get(api+'git/ref/tags/'+urllib.parse.quote(tag,safe=''));assert ref['ref']=='refs/tags/'+tag
 obj=ref['object'];seen=set();objects=[ref]
@@ -518,8 +545,9 @@ restart_native() {
 noop_native() {
   owned
   [[ "$fixture_role" == default && ! -e "$evidence/noop.status" ]]
-  local before after status=0
-  select_release latest "noop-before-$run_id"
+  local before after installed_version status=0
+  installed_version=$(pct exec "$ctid" -- cat /root/.globnotes)
+  select_release latest "noop-before-$run_id" "$installed_version"
   local target=$selected_target
   curl -fsS --max-time 10 "http://$ip/_/api/config" > "$evidence/noop-before-http.json"
   check_target "$target" "$evidence/noop-before-http.json"
@@ -537,7 +565,7 @@ noop_native() {
     TMPDIR=/var/lib/globnotes-bootstrap-tmp bash /usr/local/sbin/update > "$evidence/noop.log" 2>&1 || status=$?
   printf '%s\n' "$status" > "$evidence/noop.status"
   [[ "$status" == 0 ]]
-  select_release latest "noop-after-$run_id"
+  select_release latest "noop-after-$run_id" "$installed_version"
   selection_unchanged "$target" "$selected_target"
   after=$(pct exec "$ctid" -- systemctl show globnotes -p MainPID --value)
   [[ "$before" == "$after" && "$before" != 0 ]]
@@ -761,8 +789,10 @@ update_native() {
   fi
   owned
   [[ "$fixture_role" == custom && ! -e "$evidence/$operation-attempted" ]]
+  local before_version
+  before_version=$(pct exec "$ctid" -- cat /root/.globnotes)
   if [[ "$force" == 0 ]]; then
-    [[ $(pct exec "$ctid" -- cat /root/.globnotes) == 2.3.3 ]]
+    [[ "$before_version" == 2.3.3 ]]
     [[ -s "$evidence/http-before-consumers.json" ]]
     jq -e '.completed and .httpDependency.result.checks==1 and .httpDependency.result.value=="cache-value-42"' "$evidence/http-before-consumers.json" > /dev/null
     pct exec "$ctid" -- jq -e '.values.checks==1 and .values.value=="cache-value-42"' "$state/plugin-data/native-http-cache/data.json" > /dev/null
@@ -770,9 +800,8 @@ update_native() {
     [[ "$completed" == true ]]
     pct exec "$ctid" -- jq -e '.values.checks==2 and .values.value=="cache-value-42"' "$state/plugin-data/native-http-cache/data.json" > /dev/null
   fi
-  select_release latest "$operation-$run_id"
-  local target=$selected_target before_version
-  before_version=$(pct exec "$ctid" -- cat /root/.globnotes)
+  select_release latest "$operation-$run_id" "$before_version"
+  local target=$selected_target
   if [[ "$force" == 1 ]]; then [[ "$before_version" == "$(jq -r .version "$target")" ]]; fi
   provider_stopped
   [[ -z $(ss -H -lnt 'sport = :9335') ]]
@@ -845,7 +874,7 @@ def maximum(key):
 summary.update({'memoryMax':rows[-1]['memory.max'],'memoryEventsDelta':delta,'swapMax':rows[-1]['memory.swap.max'],'swapCurrentFirstBytes':number(rows[0]['memory.swap.current']),'swapCurrentLastBytes':number(rows[-1]['memory.swap.current']),'swapSampledCurrentPeakBytes':maximum('memory.swap.current'),'swapCgroupPeakBytes':maximum('memory.swap.peak'),'swapPeakScope':'cgroup lifetime since CT start, not necessarily this operation; sampled current is only a lower bound when peak unsupported','adequacyLimit':'Successful finite native build plus observed pressure/events; hard cap does not independently establish adequate headroom'})
 (p/(label+'-measurements.json')).write_text(json.dumps(summary,indent=2))
 PY
-  select_release latest "$operation-after-$run_id"
+  select_release latest "$operation-after-$run_id" "$before_version"
   selection_unchanged "$target" "$selected_target"
   curl -fsS --max-time 10 "http://$ip/_/api/config" > "$evidence/$operation-$run_id-http.json"
   check_target "$target" "$evidence/$operation-$run_id-http.json"
@@ -894,8 +923,7 @@ all_native() {
       provider_stopped
     fi
   elif [[ "$fixture_role" == default ]]; then
-    check_target "$selected_target" "$evidence/resume-$run_id.json"
-    # Re-observe the real no-op without replacing any earlier proof files.
+    # The real no-op checks its exact same-major target, not the global observation.
     local saved_evidence=$evidence
     mkdir -m 700 "$evidence/noop-$run_id"
     cp "$evidence/identity.json" "$evidence/noop-$run_id/identity.json"
