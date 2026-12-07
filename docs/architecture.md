@@ -656,6 +656,16 @@ of the values differs.
 When `setup_script` returns, the host shell holds a fully-populated set
 of container settings the next stage will consume.
 
+`var_onboot` is a host-only string setting: `0` or `1`, default `1` for unset
+or empty input. Invalid environment values stop settings resolution; invalid
+defaults-file values retain the loader's warn/ignore behavior. User defaults
+only fill absent variables; forced app defaults still replace existing inputs.
+The 29-step advanced wizard retains autostart through back navigation and saves
+an explicit `0` without dropping it. `ONBOOT` supplies the single `-onboot`
+option reused by every creation retry. This controls startup at Proxmox host
+boot, not the immediate start needed for installation. Existing LXC updates,
+guest bundle context and VM creation are unchanged.
+
 #### 4.1.4 `build_container` orchestration
 
 This is the install path's main work. `build_container` takes the
@@ -664,7 +674,12 @@ LXC with the app installed inside.
 
 Stages, in order:
 
-1. Optionally invoke the user's `pre_build_script` on the host.
+1. Optionally invoke the user's `pre_build_script` on the host. Then admit the
+   resolved `BRG` as an existing Linux or Open vSwitch bridge and `ONBOOT` as
+   exactly `0` or `1`, before composing net0 or performing creation effects.
+   Failure names the selected value and stops; there is no downstream bridge
+   substitution. Early preflight reports bridge inventory only, since settings
+   and the hook have not run yet. The advanced chooser uses the same inventory.
 2. Compose the full `pct create` argument string from settings
    (network, cores, memory, storage, features, and so on).
 3. Run `pct create` to instantiate the container. If the template
