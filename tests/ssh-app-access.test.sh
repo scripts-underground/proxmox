@@ -516,12 +516,11 @@ saved_defaults() (
   local APP=Fixture NSAPP=fixture SSH=yes SSH_AUTHORIZED_KEY="$public_key" CONTAINER_STORAGE=fixture
   local _lbs_access_account=rea _lbs_access_key_file='' _lbs_access_password_fd
   local _lbs_access_mode='' _lbs_access_keys='' _lbs_access_password='' output
-  # Substitute only the legacy serializer's hardcoded scratch root. Its actual
-  # settings selection and writes are unchanged; the fixture does not use /tmp.
+  # Exercise the current serializer unchanged with its supported scratch root.
   {
     extract_build _collect_lxc_ssh_access
     extract_build _sanitize_value
-    extract_build _build_current_app_vars_tmp | sed 's|mktemp /tmp/|mktemp "$work"/|'
+    extract_build _build_current_app_vars_tmp
   } > "$work/defaults.func" || return $?
   source "$work/defaults.func" || return $?
   exec {_lbs_access_password_fd}< "$work/password" || return $?
@@ -531,7 +530,7 @@ saved_defaults() (
     set +ax
     [[ $_lbs_access_mode == password && $_lbs_access_password == "$(cat "$work/password")" ]] || exit 1
     env > "$work/child-env" || exit $?
-    output=$(_build_current_app_vars_tmp) || exit $?
+    output=$(TMPDIR="$work" _build_current_app_vars_tmp) || exit $?
     [[ $output == "$work/"* && -s $output ]] || exit 1
     grep -Fqx 'var_ssh=yes' "$output" && grep -Fqx "var_ssh_authorized_key=$public_key" "$output" || exit 1
     # grep status 1 is absence; read/scan errors do not count as a pass.

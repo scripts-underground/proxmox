@@ -188,12 +188,11 @@ while a task bind is active. Existing pinned SSH/read-only status remain usable.
 | 5 | Installed probe/browser | Trusted creation/transition lineage and actual current namespace/root/source; stronger application protection remains required. |
 | 6 | Contribution | Registered Go/catalogue/logo/contribution surfaces; generated changes need output projections and re-admission. |
 
-The catalogue covers all69 original shell suites, two Kosmozoo consumers, the
-current-hardening, cron-update and package-force fixtures, Dragonfly fixture/native
-consumers, the LazyLibrarian native bundle consumer, two workflow regressions, browser and contribution
-surfaces. Listing a row is not runtime proof. Unknown
-suite/mode/options refuse. There are 101 public suite/mode combinations. The
-template-lock `--model` and `--worker` helpers are fixture-internal, invoked only
+`tests/run --list` shows the current public suites and modes. The
+`workflow-entrypoints` fixture checks that the shell suite paths match the
+registry and that each registered suite/mode selects fixed source argv exactly
+once. Listing a row is not runtime proof. Unknown suite/mode/options refuse.
+The template-lock `--model` and `--worker` helpers are fixture-internal, invoked only
 by their original owning suite; neither is a public mode or named command input.
 Effecting direct entrypoints require SU_TEST_CONTEXT
 before scratch or framework imports. SU_TEST_GUARD_ONLY=1 checks only admission,
@@ -772,6 +771,11 @@ release helpers, native filesystem operations and systemd EnvironmentFile parser
 in private root/mount fixtures. Release responses, compiler output and app/service
 HTTP boundaries are models in that focused suite. Its baseline mode is an
 expected-failure control against the obsolete installer, not a migration test.
+
+The `--native` lane requires a working C17 toolchain in the test guest (`cc`,
+C library headers and a linker; e.g. `build-essential` on Debian). It builds
+the v3 service process shim once before running hook cases. `--baseline`,
+`--runtime-lock-only` and `--python-syntax-only` do not need a C toolchain.
 
 The focused suite first compiles every literal Python heredoc in itself and the
 native harness without executing those programs. `maintenance-globnotes.test.sh

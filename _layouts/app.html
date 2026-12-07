@@ -465,7 +465,7 @@ layout: default
                         }
                         var bodyLines = {};
                         (ast.heredocs || []).forEach(function (hd) {
-                            if (hd.body) {
+                            if (hd.body && !hd.code) {
                                 for (var l = hd.body.start_line; l <= hd.body.end_line; l++) bodyLines[l] = true;
                             }
                         });

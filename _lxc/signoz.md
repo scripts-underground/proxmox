@@ -1,7 +1,7 @@
 ---
 slug: signoz
 title: SigNoz
-tags: [notes]
+tags: [monitoring, observability]
 logo: /assets/logos/signoz.webp
 by: tremor021
 repo: https://github.com/SigNoz/signoz

@@ -1,7 +1,7 @@
 ---
 slug: monica
 title: Monica
-tags: [network]
+tags: [contacts, crm]
 logo: /assets/logos/monica.webp
 by: bvdberg01
 repo: https://github.com/monicahq/monica

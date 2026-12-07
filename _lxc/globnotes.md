@@ -21,18 +21,46 @@ application state.
 
 ### Getting started
 
-The script installs the released application natively with its source-pinned
+Fresh installs default to the latest stable Globnotes v3 with its source-pinned
 Deno runtime on Debian 13. Open `http://<LXC-IP>/` on port **80** and complete the
-first-run setup wizard to choose authentication. No default application password
-is provisioned. Plain HTTP works directly; a reverse proxy or TLS certificate is
-not an installation prerequisite.
+setup screen immediately, before letting anyone else reach it. The first person
+to finish setup becomes the vault Admin. Choose a login and password, set what
+**Everybody else** can do (View, Edit or No access), and optionally add an
+authenticator. No default password is installed. Plain HTTP works directly on
+your LAN; no reverse proxy or TLS certificate is required.
 
-The service runs as the dedicated `globnotes` account. Its source and runtime are
-in `/opt/globnotes`, while the notes vault is `/var/lib/globnotes/notes`.
-Configure the service through `/etc/globnotes/env`, then restart it with
-`systemctl restart globnotes`. This is a systemd **EnvironmentFile**, not a shell
-script. The installer-owned revision file in `/opt/globnotes/runtime/release.env`
-is separate from operator settings.
+### Configuration and backups
+
+The `globnotes` system account runs the service. Edit `/etc/globnotes/env`
+inside the container, then run `systemctl restart globnotes`. This file uses
+systemd EnvironmentFile syntax, not shell syntax. Leave the separate installer
+file `/opt/globnotes/runtime/release.env` alone.
+
+| # | v3 variable | Installer default |
+|---|---|---|
+| 1 | `GLOBNOTES_GLOBNOTES_PATH` | `/var/lib/globnotes/notes` |
+| 2 | `GLOBNOTES__METADATA_PATH` | `/var/lib/globnotes/state` |
+| 3 | `GLOBNOTES__SERVER_HOST` | `0.0.0.0` |
+| 4 | `GLOBNOTES__SERVER_PORT` | `80` |
+
+v3 rejects old v2 setting names such as `GLOBNOTES_PATH`, `GLOBNOTES_INDEX_PATH`,
+`GLOBNOTES_HOST` and `GLOBNOTES_PORT`. See the upstream
+[configuration guide](https://github.com/alexindigo/globnotes/blob/v3.0.0/docs/configuration.md).
+
+Back up the notes and attachments, the **entire state directory**, and
+`/etc/globnotes`. Under the state directory, `_/` holds accounts, the sign-in
+signing key and the vault binding. `globnotes/` holds vault access, settings,
+the search index, branding and plugins. Keep backups private; they contain
+password hashes, signing keys and possibly other secrets. Stop the service or
+take a consistent snapshot. Include any vault-side plugin history and any
+configuration files you keep outside `/etc/globnotes`.
+
+To choose a different v3 state directory during installation, prefix the
+complete install command with `var_lxc_globnotes_metadata_path='/srv/app state'`.
+This is a path inside the container; the installer does not create a host bind
+mount. Prepare any mounts separately and give `globnotes` access. Keep state
+separate from notes, code, configuration and Deno cache. If you move data later,
+move it yourself and restart with the new settings before running `update`.
 
 The released `deno.lock` stays root-owned and unchanged through the frozen build.
 The service uses a separate generated lock in
@@ -43,62 +71,87 @@ from its released dependency metadata; plugin integrity entries are not merged
 between release generations. Code rollback restores that generation's runtime
 lock along with its executable and source.
 
-### Choosing a persistent application-state directory
+### Offline account recovery (v3)
 
-By default, state is stored in `/var/lib/globnotes/notes/.globnotes`, the
-application's hidden directory inside the notes vault. To select a separate
-directory at installation, prefix the complete install command with
-`GLOBNOTES_INDEX_PATH`:
+As root inside the container, run `systemctl stop globnotes.service` and wait
+for it to stop. `globnotes-offline` uses the stock service's account, settings
+and runtime. It refuses while the service is running or if the unit has been
+customized. Do not delete the identity lock to force recovery.
 
-```bash
-GLOBNOTES_INDEX_PATH=/var/lib/globnotes/state bash -c "$(curl -fsSL https://raw.githubusercontent.com/scripts-underground/proxmox/main/scripts/lxc/globnotes.sh)"
-```
-
-Paths with spaces can be quoted normally:
+Choose only the operation you need:
 
 ```bash
-GLOBNOTES_INDEX_PATH='/var/lib/globnotes/app state' bash -c "$(curl -fsSL https://raw.githubusercontent.com/scripts-underground/proxmox/main/scripts/lxc/globnotes.sh)"
+# Set a temporary password for an existing account; keep its authenticator.
+globnotes-offline account reset-password --login recovery --password-stdin \
+  < /root/private/globnotes-password
+
+# Or create an account with a temporary password and no vault access.
+globnotes-offline account create --login recovery --password-stdin \
+  < /root/private/globnotes-password
+
+# Or remove a lost authenticator; keep the current password.
+globnotes-offline account disable-totp --login recovery
+
+# Grant an existing account Admin access if needed.
+globnotes-offline vault grant-admin --vault globnotes --login recovery
 ```
 
-This is a path **inside the LXC**. It does not create a Proxmox host bind mount or
-map a NAS directory. Prepare any mounts separately and give the `globnotes`
-account read/write/traverse access inside the container. Missing directories are
-created for that account; existing notes, mounts and their ownership are
-preserved. Use an absolute state path disjoint from the notes vault (apart from
-the default `.globnotes`), code, configuration and Deno cache. The installer
-rejects overlapping locations before installation effects.
+For create or reset, put one password on one line in a root-only file (mode
+`0600`) in a private directory inside the container. Never give a password as
+an argument. Remove the file after use. Check the command result, then run
+`systemctl start globnotes.service`. Change the temporary password at next
+sign-in.
 
-An explicit state location is saved in `/etc/globnotes/env` and retained through
-updates. Changing it later is an operator-managed relocation: the updater does
-not copy or relocate state. Apply persistent-root configuration changes to the
-service before running an update.
+### Updates and existing v2 installs
 
-### Persistence, backups and updates
+Existing v2 installs stay on 2.x until a migration tool ships. Do not point a
+v2 install at v3 or rename its settings to try to migrate it. This script does
+not migrate older Python-based installs either.
 
-Back up both the **notes vault** and the **entire application-state directory**.
-Despite its name, `GLOBNOTES_INDEX_PATH` contains persistent authentication and
-settings, SQLite database/WAL/SHM files, branding, custom plugins and their core
-state. It is not a disposable search cache. Preserve `/etc/globnotes/env` with
-your deployment configuration. Take consistent backups with the service stopped
-or an appropriate filesystem/database snapshot.
+If your container still has an older bundled updater, refresh it before running
+`update`. Pause scheduled updates and do not start manual updates. Let any
+running update finish before refreshing. Run this as root **inside the installed
+container**, not on Proxmox:
 
-The built-in backup plugin also keeps vault-side history and ledger files.
-Moving core state does not move all plugin-related material out of the vault;
-include those vault-side files in backups as well.
+```bash
+refresh_globnotes_updater() {
+  local script
+  script=$(curl -fsSL https://raw.githubusercontent.com/scripts-underground/proxmox/main/scripts/lxc/globnotes.sh) || return "$?"
+  if [[ -z "$script" ]]; then
+    printf 'Globnotes updater download was empty.\n' >&2
+    return 1
+  fi
+  bash -c "$script" -- --refresh-updater
+}
+refresh_globnotes_updater
+```
 
-Run `update` inside the LXC to install a newer published stable release. Updates
-preserve notes, state and operator environment, and replace the complete built
-code/runtime tree. Source and runtime downloads are validated first. The service
-then stops while an independent copy of the effective `DENO_DIR` cache is prepared
-and the new release is built. Cached plugin imports are retained; cache size can
-grow with plugin use. The default cache is `/var/cache/globnotes`.
+This replaces the `update` command without changing the service, configuration
+or data. Resume scheduled updates and run `update` only after refresh succeeds.
+The `update` command installs newer stable releases on your current major line.
+On v2 it reports when v3 is held back for
+migration. On v3 it installs `globnotes-offline` if missing, even if you are
+already on the current release.
 
 A no-update check does not stop the service. A failed build or publication restores
 the prior code/cache and prior running state; persistent user data is never rolled
 back over new writes. The installed-version marker advances only after the new
 service reports the selected version and revision. Successful updates immediately
-remove their own retired code/cache trees. An incomplete recovery reports retained
-recovery paths for inspection.
+remove their own retired code/cache trees. The default Deno cache is
+`/var/cache/globnotes`; it can grow with plugin use.
 
-This script creates fresh native-Deno installations and updates that layout. It
-does not migrate older Python-based installations or their data.
+### AI agents (MCP)
+
+Connect a client over Streamable HTTP at `http://<LXC-IP>/_/mcp`. If you set
+`GLOBNOTES__SERVER_PATHPREFIX`, include that prefix before `/_/mcp`. MCP uses
+the same vault permissions as the web app: use a bearer token for named-account
+access or omit it to use Everybody else access. View access offers read tools
+only. See upstream [docs/mcp.md](https://github.com/alexindigo/globnotes/blob/v3.0.0/docs/mcp.md)
+for tokens and per-client setup.
+
+MCP is on by default. Set `GLOBNOTES__MCP_ENABLED=false` to turn it off.
+`GLOBNOTES__MCP_RATELIMIT` sets tool calls per minute per client (default `600`;
+`0` disables the limit). On a LAN, set `GLOBNOTES__SERVER_ALLOWEDHOSTS` to the
+names or IP addresses you use, separated by commas, to guard against DNS
+rebinding. For example: `GLOBNOTES__SERVER_ALLOWEDHOSTS=globnotes.home,192.168.1.20`.
+Put these settings in `/etc/globnotes/env` and restart the service.
