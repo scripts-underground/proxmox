@@ -128,6 +128,12 @@ func recipeLoadVariable(stmt *syntax.Stmt) string {
 }
 
 func redirectChangesStdin(redir *syntax.Redirect) bool {
+	if redir.Op == syntax.DplIn {
+		// Duplicating fd 0 onto itself leaves its current input in place.
+		if fd, ok := sourceIdentityLiteral(redir.Word); ok && fd != "" && strings.TrimLeft(fd, "0") == "" {
+			return false
+		}
+	}
 	if redir.N != nil {
 		return strings.TrimLeft(redir.N.Value, "0") == ""
 	}

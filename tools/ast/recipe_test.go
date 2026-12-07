@@ -163,7 +163,13 @@ func TestBakedRecipeUsesEffectiveStdin(t *testing.T) {
 		{"later file", `<<< "$var_lxc_data" </dev/null`, false},
 		{"later here-string with different data", `<<< "$var_lxc_data" <<< ':'`, false},
 		{"later read-write file", `<<< "$var_lxc_data" <>/dev/null`, false},
+		{"implicit stdin self-duplication", `<<< "$var_lxc_data" <&0`, true},
+		{"explicit stdin self-duplication", `<<< "$var_lxc_data" 0<&0`, true},
+		{"quoted zero-padded fd", `<<< "$var_lxc_data" 00<&"00"`, true},
 		{"later stdin close", `<<< "$var_lxc_data" 0<&-`, false},
+		{"later stdin duplication from another fd", `<<< "$var_lxc_data" 3</dev/null <&3`, false},
+		{"later stdin duplication from an unknown fd", `<<< "$var_lxc_data" 0<&"$fd"`, false},
+		{"later stdin move", `<<< "$var_lxc_data" <&0-`, false},
 		{"later explicit descriptor zero", `<<< "$var_lxc_data" 00>/dev/null`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
