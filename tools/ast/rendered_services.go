@@ -75,9 +75,8 @@ func unitRenderers(recipe *bakedRecipe, lines []string) map[string]string {
 				return
 			}
 			body := strings.Join(lines[recipe.line(redir.Hdoc.Pos())-1:recipe.line(redir.Hdoc.End())-1], "\n")
-			if isSystemdBody(body) {
+			if user, ok := systemdUnitUser(body); ok {
 				name := fn.Name.Value
-				user := systemdUser(body)
 				if previous, exists := renderers[name]; exists && previous != user {
 					user = ""
 				}

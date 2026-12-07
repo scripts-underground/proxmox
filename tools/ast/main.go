@@ -1047,10 +1047,6 @@ func pathFromSourceLine(line string) string {
 	return ""
 }
 
-func isSystemdBody(body string) bool {
-	return strings.Contains(body, "[Service]") || strings.Contains(body, "[Unit]")
-}
-
 func isOpenRCBody(body string) bool {
 	return strings.Contains(body, "#/sbin/openrc-run") ||
 		strings.Contains(body, "command_args") ||
@@ -1076,47 +1072,14 @@ func extractSystemdServices(heredocs []Heredoc, lines []string) []SystemdService
 
 func systemdService(path, body string) (SystemdService, bool) {
 	name := basename(path)
-	if !isSystemdBody(body) || (!strings.HasSuffix(name, ".service") && !strings.HasSuffix(name, ".timer") && !strings.HasSuffix(name, ".socket")) {
+	if !strings.HasSuffix(name, ".service") && !strings.HasSuffix(name, ".timer") && !strings.HasSuffix(name, ".socket") {
 		return SystemdService{}, false
 	}
-	return SystemdService{Name: name, Path: path, User: systemdUser(body), Required: true}, true
-}
-
-// Reserve the empty metadata user for cases where the runtime user is unknown.
-func systemdUser(body string) string {
-	for _, line := range strings.Split(body, "\n") {
-		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "User="); ok {
-			if user := strings.TrimSpace(value); user != "" {
-				return user
-			}
-			break
-		}
+	user, ok := systemdUnitUser(body)
+	if !ok {
+		return SystemdService{}, false
 	}
-	if systemdDynamicUser(body) {
-		return ""
-	}
-	return "root"
-}
-
-func systemdDynamicUser(body string) bool {
-	inService, dynamic := false, false
-	for _, line := range strings.Split(body, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") {
-			inService = line == "[Service]"
-		}
-		key, value, ok := strings.Cut(line, "=")
-		if !inService || !ok || strings.TrimSpace(key) != "DynamicUser" {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "1", "yes", "y", "true", "t", "on":
-			dynamic = true
-		case "0", "no", "n", "false", "f", "off":
-			dynamic = false
-		}
-	}
-	return dynamic
+	return SystemdService{Name: name, Path: path, User: user, Required: true}, true
 }
 
 func extractOpenRCServices(heredocs []Heredoc, lines []string) []OpenRCService {
