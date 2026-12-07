@@ -171,12 +171,28 @@ class AgentArtifactsTest < Minitest::Test
   end
 
   def test_bad_evidence_fails
-    @registry['framework'][0]['evidence'] << 'misc/build.func:999999'
-    assert_failure(/unknown registry evidence/) { builder }
+    @registry['framework'][0]['evidence'] << {'file' => 'misc/build.func', 'match' => 'missing-source-anchor-fixture'}
+    assert_failure(/misc\/build.func: missing anchor.*missing-source-anchor-fixture/) { builder }
+  end
+
+  def test_ambiguous_evidence_anchor_fails_without_disambiguation
+    @registry['framework'][0]['evidence'] << {'file' => 'misc/build.func', 'match' => 'local '}
+    assert_failure(/misc\/build.func: ambiguous anchor.*add exact context or occurrence/) { builder }
+  end
+
+  def test_resolved_anchor_must_actually_read_its_framework_variable
+    @registry['framework'][0]['evidence'] = [{'file' => 'misc/build.func', 'match' => '-cores $CORE_COUNT'}]
+    assert_failure(/unknown variable var_cpu \(no cited build.func read\)/) { builder }
+  end
+
+  def test_enabled_mirrors_omit_disabled_entries
+    mirrors = {'github' => {'url' => 'https://example.test/{owner}/{repo}'},
+               'codeberg' => {'url' => 'https://other.example/{owner}/{repo}', 'enabled' => false}}
+    assert_equal({'github' => {'url' => 'https://example.test/scripts-underground/proxmox'}}, AgentArtifacts.enabled_mirrors(mirrors))
   end
 
   def test_ambiguous_registry_sections_fail
-    @registry['metadata_only'] << {'name' => 'var_cpu', 'reason' => 'test conflict', 'evidence' => ['misc/build.func:1348']}
+    @registry['metadata_only'] << {'name' => 'var_cpu', 'reason' => 'test conflict', 'evidence' => [@registry['framework'][0]['evidence'][0]]}
     assert_failure(/metadata_only conflicts/) { builder }
   end
 

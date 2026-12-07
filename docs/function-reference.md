@@ -26,9 +26,14 @@ what a function needs and what it produces.
 Each is called by `build.func` during `setup_script`:
 - **`shell_check()`** — Abort if not running under Bash.
 - **`root_check()`** — Abort if not root or running via sudo.
-- **`pve_check()`** — Abort if PVE version outside supported range (8.0-8.9 or 9.0-9.2).
+- **`pve_check()`** — Abort if `pve_supported_major()` rejects the host version.
 - **`arch_check()`** — Abort if not amd64.
 - **`ssh_check()`** — Warn (not abort) if running over SSH.
+
+**`pve_supported_major()`** reads `pveversion` and prints the major to stdout for
+any Proxmox VE 8.x or 9.x release, with no minor cap. Unknown majors and unreadable
+or malformed versions report an error on stderr and return 1. Used by `pve_check()`
+and by the PVE post-install script to select its major-specific routine.
 
 ### Logging & execution
 
@@ -163,7 +168,7 @@ The cold command still runs `run_update_script "$@"` with normal pending and
 Called by `setup_script`:
 - **`setup_script()`** — Host-side menu entry. Runs preflight checks, shows whiptail (Default / Advanced / User Defaults / App Defaults / Settings). Dispatches to matching settings function. Reads `env mode`, `NSAPP`, `PVEHOST_NAME`.
 - **`base_settings()`** — Populates container-config globals from `var_*` defaults. Applies "higher wins" rule for CPU/RAM/disk. Validates ID, hostname, network, APT cacher. Sets `CT_TYPE`, `DISK_SIZE`, `CORE_COUNT`, `RAM_SIZE`, `CT_ID`, `HN`, `BRG`, `GATE`, `SD`, `NS`, `VLAN`, `MTU`, `TAGS`, all `ENABLE_*`, `CT_TIMEZONE`, etc. Input: `var_*` globals + `$1` (verbose override).
-- **`advanced_settings()`** — 28-step whiptail wizard. Same globals as `base_settings` but user-filled. Each step validates input.
+- **`advanced_settings()`** - 29-step whiptail wizard, including host-boot autostart with back navigation. Same globals as `base_settings` but user-filled. Each step validates input.
 - **`default_var_settings()`** — Loads user defaults from `/usr/local/scripts-underground/default.vars`, runs `base_settings` + `echo_default`.
 - **`echo_default()`** — Prints pre-creation summary. Reads all container-config globals.
 - **`settings_menu()`** — Sub-menu: user defaults, app defaults, dev mode.
@@ -182,6 +187,17 @@ Pure functions returning 0/1, no side effects:
 - `validate_container_id`, `get_valid_container_id`, `validate_hostname`, `validate_mac_address`, `validate_vlan_tag`, `validate_mtu`, `validate_ipv6_address`, `validate_bridge`, `validate_gateway_in_subnet`, `validate_ip_address`, `validate_gateway_ip`, `validate_timezone`, `validate_tags`, `is_ip_range`.
 - Each reads `$1` (value to validate); returns 0 if valid.
 - Called from `base_settings`, `advanced_settings`, `load_vars_file`.
+
+`var_onboot` resolves to host-only `ONBOOT`, string `0` or `1` (unset/empty
+defaults to `1`). Invalid environment input stops before creation; invalid
+defaults-file input warns and is ignored. Save/load and diff retain explicit `0`.
+`validate_onboot` checks the canonical strings again in `build_container` after
+`pre_build_script`. That same boundary admits the exact selected `BRG` through
+`validate_bridge`, requiring an existing Linux/OVS bridge before net0. The single
+option builder uses `ONBOOT` for every creation retry; immediate installation
+start, existing-container updates and VM creation are unchanged.
+`network_bridge_inventory` supplies early preflight and the advanced chooser;
+preflight reports inventory, not a selected-bridge verdict.
 
 ### Defaults file management
 
