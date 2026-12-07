@@ -26,7 +26,7 @@ if [[ "${1:-}" == --namespace ]]; then
   exit $?
 fi
 
-[[ "${1:-}" == --native || "${1:-}" == --baseline || "${1:-}" == --runtime-lock-only || "${1:-}" == --python-syntax-only || "${1:-}" == --release-observer-only ]] || exit 65
+[[ "${1:-}" == --native || "${1:-}" == --baseline || "${1:-}" == --runtime-lock-only || "${1:-}" == --python-syntax-only ]] || exit 65
 # Bash lint does not parse embedded programs, including unexecuted native stages.
 # Admit only the feature's direct stdin/quoted-literal Python heredoc form.
 globnotes_python_sources=("$ROOT/tests/maintenance-globnotes.test.sh" "$ROOT/tests/maintenance-globnotes-lxc.test.sh")
@@ -154,11 +154,6 @@ CURL
   done
   return "$failures"
 )
-
-if [[ "${1:-}" == --release-observer-only ]]; then
-  release_observer_contract
-  exit 0
-fi
 
 prepare_v3_fixture_runtime() {
   local binary=$1
