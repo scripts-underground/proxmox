@@ -24,7 +24,7 @@ maintenance-release-boundaries maintenance-release-metadata maintenance-replacem
 maintenance-retry-callers maintenance-retry-preservation maintenance-runtime-hooks
 maintenance-service-edges maintenance-service-uninstall maintenance-silent
 maintenance-uninstall maintenance-uv-range maintenance-webtrees maintenance-zigbee2mqtt
-migration-dragonfly nvidia-userspace ollama-keep-install release-check-errors requested-release
+migration-dragonfly nvidia-userspace ollama-keep-install pve-versions release-check-errors requested-release
 restore-backup ssh-default-keys framework-deploy strata template-discovery tools-retry-timer update-pending
 wanderer-plugin-dirs'''.split()
 REGISTRY = {name: Suite(f'tests/{name}.test.sh', ('fixture',)) for name in FIXTURES}

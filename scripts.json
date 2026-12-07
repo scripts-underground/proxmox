@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generated_at": "2026-12-07T00:24:31Z",
+    "generated_at": "2026-12-07T01:59:42Z",
     "total": 649
   },
   "commands": [
@@ -17267,7 +17267,7 @@
       "has_pip": false,
       "has_cargo": false,
       "has_go": false,
-      "has_global": false,
+      "has_global": true,
       "overrides": [
 
       ],
@@ -17289,7 +17289,7 @@
         {
           "name": "globnotes",
           "source": "useradd",
-          "line": 187
+          "line": 674
         }
       ],
       "interactive_prompts": [
@@ -28973,7 +28973,7 @@
         "github": "REPO_BASE=https://raw.githubusercontent.com/scripts-underground/proxmox/main bash -c \"$(curl -fsSL https://raw.githubusercontent.com/scripts-underground/proxmox/main/scripts/lxc/monica.sh)\""
       },
       "created_at": "2026-07-20T08:27:23-04:00",
-      "updated_at": "2026-11-07T12:33:29-08:00",
+      "updated_at": "2026-12-06T16:26:13-08:00",
       "hooks": {
         "header_info": false,
         "install_script": true,
@@ -42217,7 +42217,7 @@
         "github": "REPO_BASE=https://raw.githubusercontent.com/scripts-underground/proxmox/main bash -c \"$(curl -fsSL https://raw.githubusercontent.com/scripts-underground/proxmox/main/scripts/lxc/signoz.sh)\""
       },
       "created_at": "2026-07-22T01:12:03-04:00",
-      "updated_at": "2026-11-07T12:33:29-08:00",
+      "updated_at": "2026-12-06T16:26:13-08:00",
       "hooks": {
         "header_info": false,
         "install_script": true,
@@ -47725,12 +47725,12 @@
       "has_docker": false,
       "has_podman": false,
       "has_external": false,
-      "has_download": false,
+      "has_download": true,
       "has_piped_download": false,
       "has_sudo": false,
       "has_eval": false,
       "has_git": false,
-      "has_npm": false,
+      "has_npm": true,
       "has_yarn": false,
       "has_pnpm": false,
       "has_pip": false,
@@ -47741,16 +47741,42 @@
 
       ],
       "systemd_services": [
-
+        {
+          "name": "ta-bgutil.service",
+          "path": "/etc/systemd/system/ta-bgutil.service",
+          "user": "root",
+          "required": true
+        },
+        {
+          "name": "tubearchivist.service",
+          "path": "/etc/systemd/system/tubearchivist.service",
+          "user": "root",
+          "required": true
+        },
+        {
+          "name": "tubearchivist-celery.service",
+          "path": "/etc/systemd/system/tubearchivist-celery.service",
+          "user": "root",
+          "required": true
+        },
+        {
+          "name": "tubearchivist-beat.service",
+          "path": "/etc/systemd/system/tubearchivist-beat.service",
+          "user": "root",
+          "required": true
+        }
       ],
       "openrc_services": [
 
       ],
       "service_managers": [
-
+        "systemd"
       ],
       "users": [
-
+        {
+          "name": "root",
+          "source": "implicit"
+        }
       ],
       "interactive_prompts": [
 
