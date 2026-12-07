@@ -19,12 +19,18 @@ func analyzeRenderedRecipe(t *testing.T, recipe, install string) ASTOutput {
 
 func TestRenderedServiceRequiresStdoutTemplate(t *testing.T) {
 	const unit = "cat <<'UNIT'\n[Service]\nUser=worker\nUNIT\n"
+	wantWorker := []SystemdService{{"worker.service", "/etc/systemd/system/worker.service", "worker", true}}
 	for _, tc := range []struct {
 		name, body string
 		want       []SystemdService
 	}{
-		{"direct", unit, []SystemdService{{"worker.service", "/etc/systemd/system/worker.service", "worker", true}}},
+		{"direct", unit, wantWorker},
 		{"captured", "local text=$(\n" + unit + ")\nprintf '%s\\n' unrelated\n", nil},
+		{"captured and printed", "text=$(\n" + unit + ")\nprintf '%s\\n' \"$text\"\n", wantWorker},
+		{"local capture printed", "local text=$(\n" + unit + ")\nprintf '%s' \"${text}\"\n", wantWorker},
+		{"capture printed to a file", "local text=$(\n" + unit + ")\nprintf '%s\\n' \"$text\" > /dev/null\n", nil},
+		{"capture overwritten before print", "local text=$(\n" + unit + ")\ntext=unrelated\nprintf '%s\\n' \"$text\"\n", nil},
+		{"capture unused by format", "local text=$(\n" + unit + ")\nprintf unrelated \"$text\"\n", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ast := analyzeRenderedRecipe(t, "render() {\n"+tc.body+"}", "  render > /etc/systemd/system/worker.service")

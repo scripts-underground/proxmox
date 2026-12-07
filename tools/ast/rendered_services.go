@@ -70,21 +70,9 @@ func unitRenderers(recipe *bakedRecipe, lines []string) map[string]string {
 		if !ok {
 			continue
 		}
-		syntax.Walk(fn.Body, func(node syntax.Node) bool {
-			if _, captured := node.(*syntax.CmdSubst); captured {
-				return false
-			}
-			stmt, ok := node.(*syntax.Stmt)
-			if !ok {
-				return true
-			}
-			call := getCallExpr(stmt)
-			if call == nil || len(call.Args) != 1 || callExprCommandName(call) != "cat" || len(stmt.Redirs) != 1 {
-				return true
-			}
-			redir := stmt.Redirs[0]
-			if redir.Hdoc == nil {
-				return true
+		add := func(redir *syntax.Redirect) {
+			if redir == nil {
+				return
 			}
 			body := strings.Join(lines[recipe.line(redir.Hdoc.Pos())-1:recipe.line(redir.Hdoc.End())-1], "\n")
 			if isSystemdBody(body) {
@@ -95,10 +83,78 @@ func unitRenderers(recipe *bakedRecipe, lines []string) map[string]string {
 				}
 				renderers[name] = user
 			}
+		}
+		add(printedCaptureHeredoc(fn.Body))
+		syntax.Walk(fn.Body, func(node syntax.Node) bool {
+			if _, captured := node.(*syntax.CmdSubst); captured {
+				return false
+			}
+			if stmt, ok := node.(*syntax.Stmt); ok {
+				add(catHeredoc(stmt))
+			}
 			return true
 		})
 	}
 	return renderers
+}
+
+func catHeredoc(stmt *syntax.Stmt) *syntax.Redirect {
+	call := getCallExpr(stmt)
+	if call != nil && len(call.Args) == 1 && callExprCommandName(call) == "cat" && len(stmt.Redirs) == 1 && stmt.Redirs[0].Hdoc != nil {
+		return stmt.Redirs[0]
+	}
+	return nil
+}
+
+// Recognize a straight-line capture followed by printing that value unchanged.
+// Other substitutions stay opaque; merely finding a heredoc inside one does
+// not establish that it reaches the renderer's stdout.
+func printedCaptureHeredoc(body *syntax.Stmt) *syntax.Redirect {
+	block, ok := body.Cmd.(*syntax.Block)
+	if !ok || len(block.Stmts) != 2 || len(body.Redirs) != 0 {
+		return nil
+	}
+	capture, print := block.Stmts[0], block.Stmts[1]
+	if len(capture.Redirs) != 0 || capture.Background || capture.Negated ||
+		len(print.Redirs) != 0 || print.Background || print.Negated {
+		return nil
+	}
+	var assigns []*syntax.Assign
+	switch cmd := capture.Cmd.(type) {
+	case *syntax.CallExpr:
+		if len(cmd.Args) == 0 {
+			assigns = cmd.Assigns
+		}
+	case *syntax.DeclClause:
+		if cmd.Variant.Value == "local" {
+			assigns = cmd.Args
+		}
+	}
+	if len(assigns) != 1 {
+		return nil
+	}
+	a := assigns[0]
+	if a.Name == nil || a.Append || a.Index != nil || a.Value == nil || len(wordParts(a.Value)) != 1 {
+		return nil
+	}
+	subst, ok := wordParts(a.Value)[0].(*syntax.CmdSubst)
+	if !ok || len(subst.Stmts) != 1 || subst.Stmts[0].Background || subst.Stmts[0].Negated {
+		return nil
+	}
+	call := getCallExpr(print)
+	if call == nil || len(call.Assigns) != 0 || len(call.Args) != 3 || quotedVariable(call.Args[2]) != a.Name.Value {
+		return nil
+	}
+	command, _ := sourceIdentityLiteral(call.Args[0])
+	format, _ := sourceIdentityLiteral(call.Args[1])
+	if command != "printf" || (format != "%s" && format != `%s\n`) {
+		return nil
+	}
+	redir := catHeredoc(subst.Stmts[0])
+	if redir != nil && redirectChangesStdin(redir) {
+		return redir
+	}
+	return nil
 }
 
 func renderedOutput(stmt *syntax.Stmt, renderers map[string]string) (string, *syntax.Word) {
