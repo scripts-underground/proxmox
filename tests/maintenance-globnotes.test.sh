@@ -26,7 +26,7 @@ if [[ "${1:-}" == --namespace ]]; then
   exit $?
 fi
 
-[[ "${1:-}" == --native || "${1:-}" == --baseline || "${1:-}" == --runtime-lock-only || "${1:-}" == --python-syntax-only ]] || exit 65
+[[ "${1:-}" == --native || "${1:-}" == --baseline || "${1:-}" == --runtime-lock-only || "${1:-}" == --python-syntax-only || "${1:-}" == --release-observer-only ]] || exit 65
 # Bash lint does not parse embedded programs, including unexecuted native stages.
 # Admit only the feature's direct stdin/quoted-literal Python heredoc form.
 globnotes_python_sources=("$ROOT/tests/maintenance-globnotes.test.sh" "$ROOT/tests/maintenance-globnotes-lxc.test.sh")
@@ -82,11 +82,11 @@ check_recipe_status() {
 }
 
 release_observer_contract() (
-  local evidence="$work/release-observer" selected_target='' failures=0 actual
+  local evidence="$work/release-observer" selected_target='' failures=0 actual repo=$ROOT
   mkdir -p "$evidence/bin"
   # Load only the observer definition, never the live harness entrypoint.
   # shellcheck source=/dev/null
-  source <(sed -n '/^select_release() {$/,/^}$/p' "$ROOT/tests/maintenance-globnotes-lxc.test.sh")
+  source <(sed -n -e '/^select_release() {$/,/^}$/p' -e '/^write_release_target() ($/,/^)$/p' "$repo/tests/maintenance-globnotes-lxc.test.sh")
   cat > "$evidence/bin/curl" << 'CURL'
 #!/usr/bin/env bash
 set -eu
@@ -97,6 +97,10 @@ case "${@: -1}" in
   'https://api.github.com/repos/alexindigo/globnotes/releases?per_page=100&page=2') cat "$observer_data/page2" ;;
   https://api.github.com/repos/alexindigo/globnotes/git/ref/tags/*)
     tag=${!#}; tag=${tag##*/}
+    case "$tag" in
+      v2.4.0) printf '{"ref":"refs/tags/%s","object":{"type":"commit","sha":"%040d"}}\n' "$tag" 3; exit ;;
+      2.4.0) printf '{"ref":"refs/tags/%s","object":{"type":"commit","sha":"%040d"}}\n' "$tag" 4; exit ;;
+    esac
     case "$tag" in v2.3.3 | v3.0.0 | 2.10.0) ;; *) exit 22 ;; esac
     printf '{"ref":"refs/tags/%s","object":{"type":"tag","sha":"%040d"}}\n' "$tag" 1
     ;;
@@ -131,8 +135,30 @@ CURL
   jq 'map(select(.tag_name != "v2.3.3"))' "$evidence/page1" > "$evidence/no-v2"
   mv "$evidence/no-v2" "$evidence/page1"
   check_recipe_status 1 'observer refuses when no stable release matches the installed major' select_release latest missing-v2 2.3.3
+
+  jq -nc 'def release($id;$tag): {id:$id,tag_name:$tag,draft:false,prerelease:false,published_at:"2026-10-01T00:00:00Z",url:("https://api.github.com/repos/alexindigo/globnotes/releases/"+($id|tostring))};
+    [release(8;"v2.4.0"), release(9;"2.4.0")]' > "$evidence/tied"
+  local first second expected
+  for first in 0 1; do
+    second=$((1 - first))
+    jq --argjson first "$first" '[.[$first]] + [range(99) | {draft:true}]' "$evidence/tied" > "$evidence/page1"
+    jq --argjson second "$second" '[.[$second]]' "$evidence/tied" > "$evidence/page2"
+    check_recipe_status 0 "observer selects an equal-version release (order $first)" select_release latest "tie-$first" 2.4.0
+    actual=$(jq -c '[.tag,.version,.release.id,.commit]' "$selected_target" 2> /dev/null || true)
+    if [[ "$first" == 0 ]]; then
+      expected='["2.4.0","2.4.0",9,"0000000000000000000000000000000000000004"]'
+    else
+      expected='["v2.4.0","2.4.0",8,"0000000000000000000000000000000000000003"]'
+    fi
+    check "$actual" "$expected" "observer records the updater's later equal-version tag and commit (order $first)"
+  done
   return "$failures"
 )
+
+if [[ "${1:-}" == --release-observer-only ]]; then
+  release_observer_contract
+  exit 0
+fi
 
 prepare_v3_fixture_runtime() {
   local binary=$1
