@@ -245,10 +245,19 @@ class Entrypoints(unittest.TestCase):
         print('ATTACHED_NATIVE_RECHECK changed_attestation before_typed_dispatch native_effects=0',flush=True)
 
     def test_fixture_projection_preserves_nested_mount_graph(self):
-        body = '''import json,pathlib,subprocess,sys
+        body = '''import pathlib,subprocess,sys
+from unittest.mock import patch
 sys.path.insert(0,sys.argv[1]);import fixture_mounts as f
 root=pathlib.Path(sys.argv[2]);root.mkdir(mode=0o755)
-source=root/'source';tmp=root/'tmp';source.mkdir();tmp.mkdir()
+# A private managed tree keeps the old control independent of task mounts
+# between the real managed root and this run's workspace.
+f.MANAGED=root/'managed';f.MANAGED.mkdir()
+if sys.argv[3]!='whole':
+ subprocess.run(['/bin/mount','--bind',str(f.MANAGED),str(f.MANAGED)],check=True,timeout=10)
+ assert any(row['target']==str(f.MANAGED) for row in f.mount_graph([f.MANAGED]))
+original_root=f.identity(f.MANAGED)
+inputs=f.MANAGED/'inputs';inputs.mkdir()
+source=inputs/'source';tmp=inputs/'tmp';source.mkdir();tmp.mkdir()
 fresh=source/'previously-unmounted';fresh.mkdir();(fresh/'original').write_text('original-descendant')
 for parent,name in ((source,'source-payload'),(tmp,'tmp-payload')):
  backing=root/name;backing.mkdir();(backing/'sentinel').write_text(name)
@@ -256,15 +265,29 @@ for parent,name in ((source,'source-payload'),(tmp,'tmp-payload')):
  subprocess.run(['/bin/mount','--bind',str(backing),str(leaf)],check=True,timeout=10)
 metadata=tmp/'metadata';metadata.mkdir();receipt=root/'projection.json';paths=[source,tmp]
 if sys.argv[3]=='old':
- snapshot=dict(objects={str(p):f.identity(p) for p in paths},mounts=f.mount_graph(paths),paths=[str(p) for p in paths]);receipt.write_text(json.dumps(snapshot))
- child=source.relative_to(f.MANAGED).parts[0];(metadata/child).mkdir()
- subprocess.run(['/bin/mount','--bind',str(f.MANAGED/child),str(metadata/child)],check=True,timeout=10)
+ run=subprocess.run
+ def nonrecursive_clone(argv,**kwargs):
+  assert argv==['/bin/mount','--rbind',str(inputs),str(metadata/inputs.name)],argv
+  return run([argv[0],'--bind',*argv[2:]],**kwargs)
+ with patch.object(f.subprocess,'run',side_effect=nonrecursive_clone) as clone:
+  f.preserve(metadata,receipt,paths)
+  clone.assert_called_once()
 else:f.preserve(metadata,receipt,paths,whole=sys.argv[3]=='whole')
+staged_root=f.identity(metadata)
+assert (staged_root==original_root)==(sys.argv[3]=='whole')
+if sys.argv[3]=='new':
+ try:f.verify(receipt)
+ except ValueError as error:assert str(error)=='fixture source/TMPDIR object changed',error
+ else:raise AssertionError('missing managed root projection admitted')
 subprocess.run(['/bin/mount','--rbind',str(metadata),str(f.MANAGED)],check=True,timeout=10)
+assert f.identity(f.MANAGED)==staged_root
 try:f.verify(receipt)
-except (OSError,ValueError):
- if sys.argv[3]=='old':print('OLD_NONRECURSIVE_PROJECTION_REFUSED');sys.exit(65)
- raise
+except ValueError as error:
+ if sys.argv[3]!='old':raise
+ assert str(error) in ('fixture source/TMPDIR object changed','fixture source/TMPDIR nested mount graph changed'),error
+ assert (source/'deep/hidden').read_text()=='must-not-substitute'
+ print('OLD_NONRECURSIVE_PROJECTION_REFUSED',error);sys.exit(65)
+assert sys.argv[3]!='old','nonrecursive projection admitted'
 assert (source/'deep/sentinel').read_text()=='source-payload'
 assert (tmp/'deep/sentinel').read_text()=='tmp-payload'
 print('NESTED_SOURCE_TMP_CONSUMERS_EXACT')
