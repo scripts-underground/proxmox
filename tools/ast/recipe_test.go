@@ -199,8 +199,10 @@ func TestTubeArchivistRecipe(t *testing.T) {
 	var violations []string
 	ast := analyzeScript(string(src), TypeLXC, "tubearchivist", &violations)
 	want := []SystemdService{}
+	// The shared renderer has an expandable template. Its registered user
+	// is unknown even for the branch that emits a literal unit.
 	for _, unit := range []string{"ta-bgutil.service", "tubearchivist.service", "tubearchivist-celery.service", "tubearchivist-beat.service"} {
-		want = append(want, SystemdService{unit, "/etc/systemd/system/" + unit, "root", true})
+		want = append(want, SystemdService{unit, "/etc/systemd/system/" + unit, "", true})
 	}
 	if len(violations) != 0 || !ast.HasDownload || ast.HasExternal || !slices.Equal(ast.SystemdServices, want) {
 		t.Fatalf("violations=%v downloads=%v external=%v services=%+v", violations, ast.DownloadSpans, ast.ExternalSpans, ast.SystemdServices)

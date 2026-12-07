@@ -3,7 +3,36 @@ package main
 import (
 	"iter"
 	"strings"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
 )
+
+// systemdHeredocUser is shared by direct writes and recipe renderers. A
+// runtime expansion can introduce directives or sections anywhere in the
+// unit, so the source can identify a template but cannot prove its user.
+func systemdHeredocUser(doc *syntax.Redirect, sourceLines []string) (user string, unit bool) {
+	for _, part := range doc.Word.Parts {
+		if lit, ok := part.(*syntax.Lit); !ok || strings.Contains(lit.Value, `\`) {
+			// Quoting any part of the delimiter makes the body literal.
+			return systemdUnitUser(strings.Join(sourceLines, "\n"))
+		}
+	}
+	for _, part := range doc.Hdoc.Parts {
+		if _, ok := part.(*syntax.Lit); !ok {
+			_, unit = systemdUnitUser(strings.Join(sourceLines, "\n"))
+			return "", unit
+		}
+	}
+	// The parser has already joined escaped newlines and stripped <<- tabs.
+	// With only literal nodes, Document just removes heredoc escape quoting.
+	body, err := expand.Document(nil, doc.Hdoc)
+	if err != nil {
+		_, unit = systemdUnitUser(strings.Join(sourceLines, "\n"))
+		return "", unit
+	}
+	return systemdUnitUser(body)
+}
 
 // systemdLogicalLines follows systemd's config lexer: ignore comment lines
 // even within a continuation, and replace an unescaped trailing \ with a space.

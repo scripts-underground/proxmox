@@ -188,6 +188,10 @@ call redirects stdout to a concrete unit path. A staged variant matches
 template output to a later `mv` in the same function, using matching loop
 paths and literal unit lists (including a uniquely named literal array).
 This is a syntax heuristic, not a general shell data-flow or interpreter.
+Direct writes and renderers leave the service user unknown if the heredoc
+contains a shell expansion: even an expansion outside of `User=` can add
+unit directives. Literal bodies still support user detection; for an unquoted
+delimiter, Bash escape handling precedes systemd's continuation rules.
 
 ## 7. Host range detection
 

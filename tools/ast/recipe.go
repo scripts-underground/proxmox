@@ -175,7 +175,7 @@ func plainParam(part *syntax.ParamExp) bool {
 // recipe captures and service renderers.
 func catHeredoc(stmt *syntax.Stmt) *syntax.Redirect {
 	call := getCallExpr(stmt)
-	if call == nil || len(call.Assigns) != 0 || len(call.Args) != 1 || literalCommandWord(call) != "cat" ||
+	if call == nil || len(call.Assigns) != 0 || len(call.Args) != 1 || callExprCommandName(call) != "cat" ||
 		len(stmt.Redirs) != 1 || stmt.Background || stmt.Negated {
 		return nil
 	}

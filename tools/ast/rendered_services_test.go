@@ -17,6 +17,26 @@ func analyzeRenderedRecipe(t *testing.T, recipe, install string) ASTOutput {
 	return ast
 }
 
+func TestRenderedServiceCatCommandPaths(t *testing.T) {
+	const unit = " <<'UNIT'\n[Service]\nUser=worker\nUNIT\n"
+	for _, command := range []string{"cat", "/bin/cat", "/usr/bin/cat"} {
+		t.Run(command, func(t *testing.T) {
+			recipe := "render_direct() {\n" + command + unit + "}\n" +
+				"render_capture() {\ntext=$(\n" + command + unit + ")\nprintf '%s\\n' \"$text\"\n}"
+			install := "  render_direct > /etc/systemd/system/direct.service\n" +
+				"  render_capture > /etc/systemd/system/capture.service"
+			ast := analyzeRenderedRecipe(t, recipe, install)
+			want := []SystemdService{
+				{"direct.service", "/etc/systemd/system/direct.service", "worker", true},
+				{"capture.service", "/etc/systemd/system/capture.service", "worker", true},
+			}
+			if !slices.Equal(ast.SystemdServices, want) {
+				t.Fatalf("services = %+v, want %+v", ast.SystemdServices, want)
+			}
+		})
+	}
+}
+
 func TestRenderedServiceRequiresStdoutTemplate(t *testing.T) {
 	const unit = "cat <<'UNIT'\n[Service]\nUser=worker\nUNIT\n"
 	wantWorker := []SystemdService{{"worker.service", "/etc/systemd/system/worker.service", "worker", true}}

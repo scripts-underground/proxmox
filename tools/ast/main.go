@@ -355,6 +355,7 @@ type walker struct {
 	userCreations      map[string]ScriptUser
 	userCols           map[string]int
 	promptCalls        []InteractivePrompt
+	systemdServices    []SystemdService
 
 	// Function-call detection state
 	mainList     map[string]bool
@@ -898,6 +899,9 @@ func (w *walker) visitNode(n syntax.Node) {
 			}
 		}
 		w.heredocs = append(w.heredocs, hd)
+		if !hd.Code {
+			w.recordSystemdService(x, hd)
+		}
 		// Emit heredoc-delim tokens at both markers
 		w.emitToken(Token{Kind: "heredoc-delim", Expand: hd.Expand,
 			StartLine: hd.MarkerStart.Line, StartCol: hd.MarkerStart.StartCol,
@@ -1025,32 +1029,20 @@ func isOpenRCBody(body string) bool {
 		strings.Contains(body, "command_background")
 }
 
-func extractSystemdServices(heredocs []Heredoc, lines []string) []SystemdService {
-	seen := map[string]bool{}
-	services := []SystemdService{}
-	for _, hd := range heredocs {
-		if hd.Code {
-			continue
-		}
-		body := strings.Join(lines[hd.Body.StartLine-1:hd.Body.EndLine], "\n")
-		if service, ok := systemdService(pathFromSourceLine(lines[hd.Op.Line-1]), body); ok && !seen[service.Name] {
-			seen[service.Name] = true
-			services = append(services, service)
-		}
-	}
-	return services
-}
-
-func systemdService(path, body string) (SystemdService, bool) {
+func (w *walker) recordSystemdService(doc *syntax.Redirect, hd Heredoc) {
+	path := pathFromSourceLine(w.scriptLines[hd.Op.Line-1])
 	name := basename(path)
 	if !strings.HasSuffix(name, ".service") && !strings.HasSuffix(name, ".timer") && !strings.HasSuffix(name, ".socket") {
-		return SystemdService{}, false
+		return
 	}
-	user, ok := systemdUnitUser(body)
-	if !ok {
-		return SystemdService{}, false
+	for _, service := range w.systemdServices {
+		if service.Name == name {
+			return
+		}
 	}
-	return SystemdService{Name: name, Path: path, User: user, Required: true}, true
+	if user, ok := systemdHeredocUser(doc, w.scriptLines[hd.Body.StartLine-1:hd.Body.EndLine]); ok {
+		w.systemdServices = append(w.systemdServices, SystemdService{Name: name, Path: path, User: user, Required: true})
+	}
 }
 
 func extractOpenRCServices(heredocs []Heredoc, lines []string) []OpenRCService {
@@ -1362,6 +1354,7 @@ func analyzeScript(src string, scriptType ScriptType, slug string, violations *[
 		assigns:            []Assign{},
 		globalRanges:       []LineRange{},
 		heredocs:           []Heredoc{},
+		systemdServices:    []SystemdService{},
 		extSpans:           []Span{},
 		tokens:             []Token{},
 		scriptLines:        lines,
@@ -1649,9 +1642,8 @@ func finishAnalysis(w *walker, astFile *syntax.File, scriptType ScriptType, slug
 	w.globalRanges = merged
 	hasGlobal := len(w.globalRanges) > 0
 
-	systemdSvcs := extractSystemdServices(w.heredocs, lines)
 	openrcSvcs := extractOpenRCServices(w.heredocs, lines)
-	systemdSvcs = w.addRenderedServices(astFile, systemdSvcs)
+	systemdSvcs := w.addRenderedServices(astFile, w.systemdServices)
 	users := resolveUsers(w.userCreations, systemdSvcs, openrcSvcs)
 	prompts := extractInteractivePrompts(lines, w.heredocs, w.promptCalls)
 
