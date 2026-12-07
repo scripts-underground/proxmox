@@ -47,19 +47,6 @@ msg_error() {
   echo -e "${BFR} ${CROSS} ${RD}${msg}${CL}"
 }
 
-get_pve_version() {
-  local pve_ver
-  pve_ver="$(pveversion | awk -F'/' '{print $2}' | awk -F'-' '{print $1}')"
-  echo "$pve_ver"
-}
-
-get_pve_major_minor() {
-  local ver="$1"
-  local major minor
-  IFS='.' read -r major minor _ <<< "$ver"
-  echo "$major $minor"
-}
-
 component_exists_in_sources() {
   local component="$1"
   grep -h -E "^[^#]*Components:[^#]*\b${component}\b" /etc/apt/sources.list.d/*.sources 2> /dev/null | grep -q .
@@ -80,27 +67,16 @@ main() {
     esac
   done
 
-  local PVE_VERSION PVE_MAJOR PVE_MINOR
-  PVE_VERSION="$(get_pve_version)"
-  read -r PVE_MAJOR PVE_MINOR <<< "$(get_pve_major_minor "$PVE_VERSION")"
-
-  if [[ "$PVE_MAJOR" == "8" ]]; then
-    if ((PVE_MINOR < 0 || PVE_MINOR > 9)); then
-      msg_error "Unsupported Proxmox 8 version"
+  local pve_major
+  pve_major=$(pve_supported_major) || exit 1
+  case $pve_major in
+    8) start_routines_8 ;;
+    9) start_routines_9 ;;
+    *)
+      printf 'No post-install routine for Proxmox VE %s.\n' "$pve_major" >&2
       exit 1
-    fi
-    start_routines_8
-  elif [[ "$PVE_MAJOR" == "9" ]]; then
-    if ((PVE_MINOR != 0)); then
-      msg_error "Only Proxmox 9.0 is currently supported"
-      exit 1
-    fi
-    start_routines_9
-  else
-    msg_error "Unsupported Proxmox VE major version: $PVE_MAJOR"
-    echo -e "Supported: 8.0–8.9.x and 9.0"
-    exit 1
-  fi
+      ;;
+  esac
 }
 
 start_routines_8() {
@@ -669,5 +645,9 @@ After the upgrade or post-install routines, always clear your browser cache or p
 # shellcheck disable=SC1090
 # Dynamic URL resolved at runtime - shellcheck cannot follow
 source <(curl -fsSL "$REPO_BASE/misc/bootstrap/pve") 2> /dev/null
+if ! declare -F pve_supported_major > /dev/null; then
+  printf 'Failed to load the Proxmox VE version check from %s.\n' "$REPO_BASE" >&2
+  exit 1
+fi
 
 main

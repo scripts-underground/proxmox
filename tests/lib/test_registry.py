@@ -11,7 +11,7 @@ class Suite:
 
 
 # Closed audit (main 01ed3f4), not filesystem discovery or caller commands.
-FIXTURES = '''autocaliweb-update container-install-failure deploy-replace-contents
+FIXTURES = '''autocaliweb-update catalogue-mirrors container-install-failure deploy-replace-contents
 endurain-github filebrowser-retry-install gpu-passthrough gpu-userspace
 invidious-companion-update jellyfin-ffmpeg keycloak-keep-install legacy-version-marker
 llama-cpp maintenance-addon-writer maintenance-app-compat maintenance-app-preservation
@@ -19,13 +19,13 @@ maintenance-build-hooks maintenance-build-temp maintenance-bundle-bootstrap main
 maintenance-bundle-writer maintenance-consumers maintenance-cron-update maintenance-go-minimum
 maintenance-gpg-key maintenance-immich maintenance-keep maintenance-kosmozoo-current maintenance-merge-inplace
 maintenance-node24-vite maintenance-nodejs maintenance-package-force maintenance-paperless-format-source
-maintenance-prefix-arch maintenance-receiver-portability maintenance-receiving-context
+maintenance-prefix-arch maintenance-rea-access maintenance-receiver-portability maintenance-receiving-context
 maintenance-release-boundaries maintenance-release-metadata maintenance-replacement-review
 maintenance-retry-callers maintenance-retry-preservation maintenance-runtime-hooks
 maintenance-service-edges maintenance-service-uninstall maintenance-silent
 maintenance-uninstall maintenance-uv-range maintenance-webtrees maintenance-zigbee2mqtt
-migration-dragonfly nvidia-userspace ollama-keep-install release-check-errors requested-release
-restore-backup ssh-default-keys strata template-discovery tools-retry-timer update-pending
+migration-dragonfly nvidia-userspace ollama-keep-install pve-versions release-check-errors requested-release
+restore-backup ssh-app-access ssh-default-keys framework-deploy strata template-discovery tools-retry-timer update-pending
 wanderer-plugin-dirs'''.split()
 REGISTRY = {name: Suite(f'tests/{name}.test.sh', ('fixture',)) for name in FIXTURES}
 REGISTRY.update({
@@ -41,6 +41,8 @@ REGISTRY.update({
     'romm-live-verification': Suite('tests/romm-live-verification.test.sh', ('installed-probe',), 'installed-probe'),
     'maintenance-service-systemd': Suite('tests/maintenance-service-systemd.test.sh', ('native-unit',), 'native-unit'),
     'maintenance-service-edge-native': Suite('tests/maintenance-service-edge-native.test.sh', ('native-unit',), 'native-unit'),
+    'maintenance-tubearchivist': Suite('tests/maintenance-tubearchivist.test.sh', ('native-unit',), 'native-unit'),
+    'lxc-update-publication': Suite('tests/lxc-update-publication.test.sh', ('native-fixture',), 'native-root'),
     'maintenance-cleanup': Suite('tests/maintenance-cleanup.test.sh', ('fixture', 'native-fixture'), 'mode-specific', (('native-fixture', '--native'),)),
     'maintenance-temp-root': Suite('tests/maintenance-temp-root.test.sh', ('fixture', 'native-fixture'), 'mode-specific', (('native-fixture', '--native'),)),
     'maintenance-globnotes': Suite('tests/maintenance-globnotes.test.sh', ('native-fixture', 'baseline', 'runtime-lock-only', 'python-syntax'), 'native-root', (('native-fixture', '--native'), ('baseline', '--baseline'), ('runtime-lock-only', '--runtime-lock-only'), ('python-syntax', '--python-syntax-only'))),

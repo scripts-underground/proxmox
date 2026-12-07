@@ -188,13 +188,18 @@ try {
     assert.equal(invalid.installer_tracking_ref, 'main'); assert.equal(invalid.installer_pinned, false);
   }
   const literal = "ssh-ed25519 AAAA agent's $(printf INJECTION) `printf BACKTICK`";
-  const quoted = await ok('build_install_command', { ...identity, mirror: 'codeberg', values: { var_ssh_authorized_key: literal } });
+  const quoted = await ok('build_install_command', { ...identity, mirror: 'github', values: { var_ssh_authorized_key: literal } });
   assert.equal(quoted.valid, true); assert.ok(quoted.command.includes("agent'\\''s $(printf INJECTION)"));
   const prefix = quoted.command.slice(0, quoted.command.lastIndexOf(' bash -c '));
   const environment = execFileSync('bash', ['-c', `${prefix} env -0`]).toString().split('\0');
   assert.ok(environment.includes(`var_ssh_authorized_key=${literal}`));
   assert.ok(environment.includes('mode=default'));
-  assert.ok(environment.includes(`REPO_BASE=${manifest.mirrors.codeberg.url}`));
+  assert.ok(environment.includes(`REPO_BASE=${manifest.mirrors.github.url}`));
+  if (!Object.hasOwn(manifest.mirrors, 'codeberg')) {
+    const disabled = await call('build_install_command', { ...identity, mirror: 'codeberg', values: {} });
+    assert.ok(disabled.isError);
+    assert.equal(disabled.structuredContent.error.code, 'upstream_unavailable');
+  }
   console.log('shell environment prefix: exact byte-for-byte values; no curl or installer executed');
   let text = '', offset = 0, digest, sourceUrl;
   do {

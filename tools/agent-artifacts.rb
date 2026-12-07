@@ -7,9 +7,16 @@ require 'fileutils'
 require 'tempfile'
 require 'time'
 require 'optparse'
+require_relative 'agent/evidence'
 
 module AgentArtifacts
   class Error < StandardError; end
+
+  def self.enabled_mirrors(mirrors)
+    mirrors.reject { |_, m| m['enabled'] == false }.transform_values do |m|
+      {'url' => m.fetch('url').gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox')}
+    end
+  end
 
   # Load all inputs once. AST source identity prevents publishing stale defaults.
   class Loader
@@ -22,9 +29,7 @@ module AgentArtifacts
       raise Error, 'duplicate LXC slug in scripts.json' unless @scripts.map { |s| s['slug'] }.uniq.size == @scripts.size
       @registry = YAML.safe_load(read('tools/agent/lxc-variables.yml'))
       @tag_aliases = Tags.aliases(YAML.safe_load(read('tools/agent/tags.yml')))
-      @mirrors = YAML.safe_load(read('_data/mirrors.yml')).transform_values do |m|
-        m.merge('url' => m.fetch('url').gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox'))
-      end
+      @mirrors = AgentArtifacts.enabled_mirrors(YAML.safe_load(read('_data/mirrors.yml')))
       @documents, @asts, @sources = {}, {}, {}
       @scripts.each do |script|
         slug = script.fetch('slug')
@@ -159,6 +164,7 @@ module AgentArtifacts
   class DescriptorBuilder
     def initialize(loader)
       @loader = loader
+      @evidence = SourceEvidence.new(loader)
       registry = loader.registry
       raise Error, 'registry must contain framework/conventions/scripts/metadata_only/compatibility' unless registry.keys.sort == %w[compatibility conventions framework metadata_only scripts]
       @framework = entries(registry.fetch('framework'), 'framework')
@@ -212,18 +218,19 @@ module AgentArtifacts
     end
 
     def evidence(reference)
-      match = /\A(.+):(\d+)\z/.match(reference)
-      raise Error, "invalid registry evidence #{reference}" unless match
-      path, line = match[1], match[2].to_i
-      raise Error, "unknown registry evidence #{reference}" unless line.positive? && line <= @loader.lines(path).size
-      {'file' => path, 'line' => line}
+      @evidence.resolve(reference)
     end
 
     def validate_references!
-      build = @loader.read('misc/build.func')
       declared = @loader.scripts.flat_map { |s| @loader.overrides(s['slug']).map { |a| a['name'] } }.uniq
       @framework.each do |name, entry|
-        unless build.match?(/\b#{Regexp.escape(name)}\b/) && entry['evidence'].any? { |e| e.start_with?('misc/build.func:') && @loader.lines('misc/build.func')[e.split(':').last.to_i - 1].match?(/\b#{Regexp.escape(name)}\b/) }
+        # At least one citation must point to an actual parameter read, not just
+        # an allowlist, case label, comment or variable name in another record.
+        reads = /\$(?:\{#{Regexp.escape(name)}(?=[^a-zA-Z0-9_]|$)|#{Regexp.escape(name)}(?![a-zA-Z0-9_]))/
+        unless entry['evidence'].map { |e| evidence(e) }.any? { |e|
+          line = @loader.lines(e['file'])[e['line'] - 1]
+          e['file'] == 'misc/build.func' && !line.lstrip.start_with?('#') && reads.match?(line)
+        }
           raise Error, "framework registry names unknown variable #{name} (no cited build.func read)"
         end
         raise Error, "#{name}: missing framework default" unless entry['default'].is_a?(Hash)

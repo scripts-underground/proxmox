@@ -166,6 +166,29 @@ Why this matters: `expand` is relevant for classification — expanded
 heredocs may contain variable references that should be flagged when
 the variable source is untrusted or host-derived.
 
+### Baked LXC recipes
+
+The bundle publisher transports `var_lxc_*` values as quoted data. The AST
+extractor treats a top-level assignment from `$(cat <<'DELIMITER' ...)` as
+embedded Bash only when a lifecycle hook loads that same variable directly
+with `source /dev/stdin <<< "$var"` (also `.` or `/dev/fd/0`) or `eval "$var"`.
+The `_recipe` suffix alone does not turn data into code. `<<-` also works,
+with leading tabs removed for parsing and restored in the reported positions.
+
+The same walker analyzes the body once, at its original source coordinates.
+`heredocs[].code: true` tells the source viewer to highlight it as Bash;
+nested text heredocs still use text styling. Helpers become visible to their
+loading hooks, not to the host, and do not declare lifecycle hooks themselves.
+A malformed recipe fails generation with its variable and source location.
+Sourcing the local text does not itself turn its downloads into external shell
+execution; the external-span rules below apply inside the parsed body.
+
+Systemd templates emitted by recipe helpers can also be detected when the
+call redirects stdout to a concrete unit path. A staged variant matches
+template output to a later `mv` in the same function, using matching loop
+paths and literal unit lists (including a uniquely named literal array).
+This is a syntax heuristic, not a general shell data-flow or interpreter.
+
 ## 7. Host range detection
 
 "Host ranges" are line ranges of bash logic that executes on the Proxmox
