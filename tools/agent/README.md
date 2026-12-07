@@ -229,7 +229,12 @@ change the artifact revision.
 
 `selected_release.version`/`.commit` probe expectations must be supplied from an
 independent installation identity, never copied from the response being checked.
-Globnotes' reviewed 2.6.0 identity is not a promise about future `latest` installs.
+The Globnotes example reviews v3.0.0 source; it does not pin future `latest`
+installs. Fresh v3 deployments use port 80, `/var/lib/globnotes/notes` for notes
+and `/var/lib/globnotes/state` for account and vault state. Complete the setup
+screen before opening access to others. For offline account recovery, stop the
+stock service and follow the `globnotes-offline` instructions in the catalogue
+page. Existing v2 installations stay on 2.x until a migration tool ships.
 
 ### Mirrors and audit
 

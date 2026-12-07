@@ -502,6 +502,16 @@ class AgentArtifactsTest < Minitest::Test
     skip '_lxc/globnotes.md has no deployment object at this commit; validator coverage uses fixtures' unless value
     refs = AgentArtifacts::DeploymentBuilder.new(INPUTS).validate_authored!(value, globnotes, deployment_variables)
     assert_equal value.fetch('evidence').keys.sort, refs.keys.sort
+    assert refs.values.flatten.none? { |ref| ref['review_status'] == 'needs_review' }
+    assert_equal '_lxc/globnotes.md', refs.fetch('gn-notes').first.fetch('file')
+    assert_equal '3.0.0', value.dig('reviewed_against', 'application', 'version')
+    assert_equal 80, value['listeners'].find { |listener| listener['primary'] }['port_default']
+    roots = value['persistence'].to_h { |root| [root['id'], root.dig('path', 'default')] }
+    assert_equal '/var/lib/globnotes/notes', roots.fetch('notes')
+    assert_equal '/var/lib/globnotes/state', roots.fetch('app-state')
+    assert value['first_run']['setup_required']
+    assert_includes value['effects'].find { |effect| effect['id'] == 'offline-recovery-helper' }['summary'], 'globnotes-offline'
+    assert value['unknowns'].any? { |note| note.include?('v2 installations stay on 2.x') }
   end
 
   def test_named_upstreams_resolve_each_reference_to_its_own_commit
