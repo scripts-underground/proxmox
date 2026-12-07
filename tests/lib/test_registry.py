@@ -11,7 +11,7 @@ class Suite:
 
 
 # Closed audit (main 01ed3f4), not filesystem discovery or caller commands.
-FIXTURES = '''autocaliweb-update container-install-failure deploy-replace-contents
+FIXTURES = '''autocaliweb-update catalogue-mirrors container-install-failure deploy-replace-contents
 endurain-github filebrowser-retry-install gpu-passthrough gpu-userspace
 invidious-companion-update jellyfin-ffmpeg keycloak-keep-install legacy-version-marker
 llama-cpp maintenance-addon-writer maintenance-app-compat maintenance-app-preservation
@@ -24,8 +24,8 @@ maintenance-release-boundaries maintenance-release-metadata maintenance-replacem
 maintenance-retry-callers maintenance-retry-preservation maintenance-runtime-hooks
 maintenance-service-edges maintenance-service-uninstall maintenance-silent
 maintenance-uninstall maintenance-uv-range maintenance-webtrees maintenance-zigbee2mqtt
- migration-dragonfly nvidia-userspace ollama-keep-install pve-versions release-check-errors requested-release
-restore-backup ssh-default-keys strata template-discovery tools-retry-timer update-pending
+migration-dragonfly nvidia-userspace ollama-keep-install pve-versions release-check-errors requested-release
+restore-backup ssh-default-keys framework-deploy strata template-discovery tools-retry-timer update-pending
 wanderer-plugin-dirs'''.split()
 REGISTRY = {name: Suite(f'tests/{name}.test.sh', ('fixture',)) for name in FIXTURES}
 REGISTRY.update({
