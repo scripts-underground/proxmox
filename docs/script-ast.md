@@ -299,9 +299,9 @@ already retain the literal declaration.
 3. **Modifier prefixes**: `sudo bash -c "$(curl ...)"`,
    `command bash ...`, `env bash ...`, `exec bash ...`. First word
    is not in `shellEvalCommands`, so no depth push.
-4. **Parametric shells**: `$SHELL -c "..."`, `"bash" -c "..."`.
-   First arg is `ParamExp` or quoted string; `callExprCommandName`
-   returns `""`.
+4. **Parametric shells**: `$SHELL -c "..."` does not identify a shell.
+   Literal words, including `"bash"` and joined quoted fragments, are matched
+   after quote removal; words requiring expansion are not resolved.
 5. **Non-shell interpreters**: `python -c "$(curl ...)"`,
    `perl -e ...`, `ruby -e ...`, `node -e ...`. Not in
    `shellEvalCommands`. The map is extensible.

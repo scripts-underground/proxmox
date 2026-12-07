@@ -34,7 +34,7 @@ func (w *walker) addRenderedServices(file *syntax.File, services []SystemdServic
 			if ok {
 				user, dest := renderedOutput(stmt, renderers)
 				if dest != nil {
-					path, _ := sourceIdentityLiteral(dest)
+					path, _ := shellLiteralWord(dest)
 					add(path, user)
 				}
 			}
@@ -97,14 +97,6 @@ func unitRenderers(recipe *bakedRecipe, lines []string) map[string]string {
 	return renderers
 }
 
-func catHeredoc(stmt *syntax.Stmt) *syntax.Redirect {
-	call := getCallExpr(stmt)
-	if call != nil && len(call.Args) == 1 && callExprCommandName(call) == "cat" && len(stmt.Redirs) == 1 && stmt.Redirs[0].Hdoc != nil {
-		return stmt.Redirs[0]
-	}
-	return nil
-}
-
 // Recognize a straight-line capture followed by printing that value unchanged.
 // Other substitutions stay opaque; merely finding a heredoc inside one does
 // not establish that it reaches the renderer's stdout.
@@ -137,29 +129,24 @@ func printedCaptureHeredoc(body *syntax.Stmt) *syntax.Redirect {
 		return nil
 	}
 	subst, ok := wordParts(a.Value)[0].(*syntax.CmdSubst)
-	if !ok || len(subst.Stmts) != 1 || subst.Stmts[0].Background || subst.Stmts[0].Negated {
+	if !ok || len(subst.Stmts) != 1 {
 		return nil
 	}
 	call := getCallExpr(print)
 	if call == nil || len(call.Assigns) != 0 || len(call.Args) != 3 || quotedVariable(call.Args[2]) != a.Name.Value {
 		return nil
 	}
-	command, _ := sourceIdentityLiteral(call.Args[0])
-	format, _ := sourceIdentityLiteral(call.Args[1])
-	if command != "printf" || (format != "%s" && format != `%s\n`) {
+	format, _ := shellLiteralWord(call.Args[1])
+	if literalCommandWord(call) != "printf" || (format != "%s" && format != `%s\n`) {
 		return nil
 	}
-	redir := catHeredoc(subst.Stmts[0])
-	if redir != nil && redirectChangesStdin(redir) {
-		return redir
-	}
-	return nil
+	return catHeredoc(subst.Stmts[0])
 }
 
 func renderedOutput(stmt *syntax.Stmt, renderers map[string]string) (string, *syntax.Word) {
 	if call := getCallExpr(stmt); call != nil && len(stmt.Redirs) == 1 {
 		redir := stmt.Redirs[0]
-		if user, ok := renderers[callExprCommandName(call)]; ok && redir.Op == syntax.RdrOut && (redir.N == nil || redir.N.Value == "1") {
+		if user, ok := renderers[literalCommandWord(call)]; ok && redir.Op == syntax.RdrOut && (redir.N == nil || redir.N.Value == "1") {
 			return user, redir.Word
 		}
 	}
@@ -185,7 +172,7 @@ func literalArrays(file *syntax.File) map[string][]string {
 		var values []string
 		if _, duplicate := arrays[a.Name.Value]; !duplicate && a.Array != nil && a.Index == nil && !a.Append {
 			for _, e := range a.Array.Elems {
-				value, literal := sourceIdentityLiteral(e.Value)
+				value, literal := shellLiteralWord(e.Value)
 				if !literal || e.Index != nil {
 					values = nil
 					break
@@ -251,7 +238,7 @@ func findStagedUnits(file *syntax.File, renderers map[string]string, add func(pa
 func literalLoopValues(iter *syntax.WordIter, arrays map[string][]string) []string {
 	var values []string
 	for _, item := range iter.Items {
-		if value, ok := sourceIdentityLiteral(item); ok {
+		if value, ok := shellLiteralWord(item); ok {
 			values = append(values, value)
 			continue
 		}
@@ -276,14 +263,22 @@ func literalLoopValues(iter *syntax.WordIter, arrays map[string][]string) []stri
 }
 
 func pathTemplate(word *syntax.Word, variable, value string) string {
-	if literal, ok := sourceIdentityLiteral(word); ok {
+	if literal, ok := shellLiteralWord(word); ok {
 		return literal
 	}
+	// A path template allows a plain parameter only within double quotes.
+	if len(word.Parts) != 1 {
+		return ""
+	}
+	quoted, ok := word.Parts[0].(*syntax.DblQuoted)
+	if !ok || quoted.Dollar {
+		return ""
+	}
 	var result strings.Builder
-	for _, part := range wordParts(word) {
+	for _, part := range quoted.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
-			result.WriteString(p.Value)
+			appendShellLiteral(&result, p.Value, true)
 		case *syntax.ParamExp:
 			if !plainParam(p) || p.Index != nil {
 				return ""
