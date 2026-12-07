@@ -88,6 +88,18 @@ test('plan and command share all validation; no secret value can enter any plan 
   assert.deepEqual(deploymentPlan(detail, manifest, 'enabled_fixture', {}).deployment, { authored: { status: 'not_authored' } });
   assert.throws(() => deploymentPlan(detail, manifest, 'codeberg', {}), { code: 'upstream_unavailable' });
 });
+test('plan emits explicit default-equal values and marks unrequested defaults as not emitted', async () => {
+  const { detail, manifest } = await fixture();
+  const values = { var_cpu: '2' };
+  const plan = deploymentPlan(detail, manifest, 'enabled_fixture', values, true);
+  assert.ok(plan.command);
+  assert.equal(plan.command, buildCommand(detail, manifest, 'enabled_fixture', values).command);
+  assert.match(plan.command, / var_cpu='2' /);
+  assert.doesNotMatch(plan.command, / var_ram=/);
+  assert.deepEqual(plan.values.find(v => v.name === 'var_cpu'), { name: 'var_cpu', requested: '2', effective: '2', emitted: true });
+  assert.deepEqual(plan.values.find(v => v.name === 'var_ram'), { name: 'var_ram', effective: '2048', emitted: false });
+});
+
 test('plan descriptors have exact lossless continuation and page-local rules under the budget', async () => {
   const { detail, manifest, queries } = await fixture(detail => {
     for (let i = 0; i < 60; i++) detail.variables.push({ ...variable(`var_extra_${i}`, ''), domain: { kind: 'string', pattern: '^x$', suggestions: ['x'.repeat(500)] }, rules: [{ kind: `rule_${i}`, message: 'Keep intact' }] });

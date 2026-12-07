@@ -19,7 +19,7 @@ test('POSIX quoting preserves hostile bytes in the real shell without running an
     assert.equal(entry, `var_fixture=${value}`);
   }
 });
-test('command has exact default mode, mirror and non-default overrides', () => {
+test('command has exact default mode, mirror and quoted overrides', () => {
   const detail = { variables: [descriptor('var_fixture')], source: { path: 'scripts/lxc/fixture.sh' }, execution_context: 'run as root on the Proxmox host' } as Detail;
   const built = buildCommand(detail, manifest, 'codeberg', { var_fixture: "quote' $(false)\nnext" });
   assert.equal(built.valid, true);
@@ -29,7 +29,38 @@ test('command has exact default mode, mirror and non-default overrides', () => {
   assert.ok(entries.includes("var_fixture=quote' $(false)\nnext"));
   assert.ok(entries.includes('mode=default'));
   assert.ok(entries.includes(`REPO_BASE=${manifest.mirrors.codeberg.url}`));
-  assert.ok(!buildCommand(detail, manifest, 'github', {}).command!.includes('var_fixture='));
+});
+const copsCpuDetail = { variables: [descriptor('var_cpu', { domain: { kind: 'integer', min: 1 },
+  default: { kind: 'literal', value: '1', operator: ':-' } })],
+  source: { path: 'scripts/lxc/cops.sh' }, execution_context: 'run as root on the Proxmox host' } as Detail;
+
+function readCopsCpuInShell(command: string) {
+  const end = command.lastIndexOf(' bash -c ');
+  assert.ok(end > 0, 'replace the installer invocation, never execute it');
+  const stub = 'var_cpu="${var_cpu:-1}"; printf "%s" "$var_cpu"';
+  return execFileSync('bash', ['-c', `${command.slice(0, end)} bash -c ${quote(stub)}`],
+    { env: { ...process.env, var_cpu: '2' }, encoding: 'utf8' });
+}
+
+test('explicit COPS CPU equal to its default overrides the inherited shell value', () => {
+  const built = buildCommand(copsCpuDetail, manifest, 'github', { var_cpu: '1' });
+  assert.ok(built.command);
+  assert.equal(readCopsCpuInShell(built.command), '1');
+  assert.match(built.command, / var_cpu='1' /);
+});
+
+test('omitted COPS CPU stays out of the command and leaves the inherited value alone', () => {
+  const built = buildCommand(copsCpuDetail, manifest, 'github', {});
+  assert.ok(built.command);
+  assert.doesNotMatch(built.command, / var_cpu=/);
+  assert.equal(readCopsCpuInShell(built.command), '2');
+});
+
+test('explicit empty COPS CPU resets the inherited value to the script default', () => {
+  const built = buildCommand(copsCpuDetail, manifest, 'github', { var_cpu: '' });
+  assert.ok(built.command);
+  assert.equal(readCopsCpuInShell(built.command), '1');
+  assert.match(built.command, / var_cpu='' /);
 });
 test('domains match the Phase B facets, not advisory suggestions', () => {
   assert.equal(validDomain('0', { kind: 'integer', min: 1 }), false);
@@ -55,6 +86,7 @@ test('domains match the Phase B facets, not advisory suggestions', () => {
 test('unknown and sensitive values rejected without echoing secrets', () => {
   const r = resolveValues([descriptor('var_pw', { sensitive: true })], { var_pw: 'NEVER_ECHO_THIS', evil: 'NEVER_ECHO_THIS' });
   assert.deepEqual(r.errors.map(e => e.code), ['unknown_variable', 'sensitive_variable']);
+  assert.deepEqual(r.emitted, {});
   assert.ok(!JSON.stringify(r).includes('NEVER_ECHO_THIS'));
 });
 test(':- versus - semantics and commit > tag > branch', () => {
@@ -105,13 +137,15 @@ test('explicit empty inputs diagnose default restoration for every accepted vari
     descriptor('var_host', { default: { kind: 'host_derived', value: 'NEXTID', operator: ':-' } })
   ];
   const result = resolveValues(inputs, Object.fromEntries(inputs.map(d => [d.name, ''])));
-  assert.deepEqual(result.errors, []); assert.deepEqual(result.emitted, {});
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.emitted, Object.fromEntries(inputs.map(d => [d.name, ''])));
   const warnings = result.warnings.filter(w => typeof w !== 'string' && w.code === 'empty_uses_default');
   assert.deepEqual(warnings.map(w => typeof w !== 'string' && [w.variable, w.default_value]), [
     ['var_lxc_pinned_commit', '93107c5'], ['var_cpu', '2'], ['var_optional', ''], ['var_expression', null], ['var_host', null]
   ]);
   assert.deepEqual(result.effective_values, { var_lxc_pinned_commit: '93107c5', var_cpu: '2', var_optional: '', var_expression: null, var_host: null });
-  const emptyAllowed = descriptor('var_clearable', { default: { kind: 'literal', value: 'default', operator: '-' }, empty_semantics: 'empty_allowed' });
+  const emptyAllowed = descriptor('var_clearable', { default: { kind: 'literal', value: '', operator: '-' }, empty_semantics: 'empty_allowed' });
+  assert.deepEqual(resolveValues([emptyAllowed], { var_clearable: '' }).emitted, { var_clearable: '' });
   for (const [descriptors, values] of [[inputs, {}], [inputs, { var_cpu: '3' }], [[emptyAllowed], { var_clearable: '' }]] as [Descriptor[], Record<string, string>][]) {
     assert.ok(!resolveValues(descriptors, values).warnings.some(w => typeof w !== 'string' && w.code === 'empty_uses_default'));
   }

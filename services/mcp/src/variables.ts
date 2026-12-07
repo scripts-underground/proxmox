@@ -122,11 +122,11 @@ export function resolveValues(descriptors: Descriptor[], values: Record<string, 
     const fallback = d.default.kind === 'literal' ? d.default.value! : null;
     const usesDefault = !supplied || (value === '' && d.empty_semantics === 'uses_default');
     effective[d.name] = usesDefault ? fallback : value;
-    if (supplied && value === '' && d.empty_semantics === 'uses_default') {
+    if (!supplied) continue;
+    if (usesDefault) {
       warnings.push({ code: 'empty_uses_default', variable: d.name, default_value: fallback, default: d.default,
-        message: `Empty ${d.name} uses the default${d.default.operator ? ` (${d.default.operator})` : ''} instead of clearing it; the empty override is not emitted.` });
-    }
-    if (supplied && !usesDefault) {
+        message: `Empty ${d.name} uses the default${d.default.operator ? ` (${d.default.operator})` : ''} instead of clearing it.` });
+    } else {
       const reason = domainReason(value, d.domain);
       if (reason) {
         const formatted = formatDomain(d.domain, fallback ?? undefined);
@@ -134,7 +134,8 @@ export function resolveValues(descriptors: Descriptor[], values: Record<string, 
           message: `${d.name} must be ${formatted.text}. Example: ${JSON.stringify(formatted.example)}.` });
       }
     }
-    if (supplied && !usesDefault && value !== fallback) emitted[d.name] = value;
+    // The target shell can have its own value. Emit the request, not a diff against the script default.
+    emitted[d.name] = value;
   }
   const selection = resolveGitSelection(descriptors, values, effective);
   errors.push(...selection.errors); warnings.push(...selection.warnings);

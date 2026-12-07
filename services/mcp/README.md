@@ -112,7 +112,10 @@ facts appear once; evidence is opt-in. Dynamic tags/branches appear once in
 `dynamic`, not duplicated in each variable domain.
 
 Commands always include `mode='default'`, the selected mirror's `REPO_BASE`
-and only non-default overrides. Assignments use POSIX single quotes.
+and POSIX-quoted assignments for every accepted input the caller supplied,
+even when it matches the script default. Unrequested inputs stay omitted, so
+values already exported in the Proxmox shell can still take precedence for
+those inputs.
 Sensitive inputs such as `var_pw` must be configured locally on the Proxmox
 host; never send a real secret to an agent. `null` effective values mean
 unresolved expression/host-derived defaults, not empty strings. Domain
@@ -123,10 +126,12 @@ overrides return `cannot_clear_default`. Both report requested/effective
 selection, blocking variable, default and operator. Explicit higher-priority
 inputs produce structured `selection_shadowed` warnings for lower requested
 modes (a branch can still affect initial cloning).
+An explicit empty value is passed as `name=''`, overriding any inherited value.
 For any accepted variable with `uses_default` empty semantics, explicit empty
-input also produces an `empty_uses_default` warning with `variable`,
-`default_value` and the full `default` descriptor. Unresolved expression/host
-defaults have `default_value: null`; no shell expression is evaluated. Omitted
+input lets the script apply its default and produces an `empty_uses_default`
+warning with `variable`, `default_value` and the full `default` descriptor.
+Unresolved expression/host defaults have `default_value: null`; no shell
+expression is evaluated. Omitted
 inputs and `empty_allowed` inputs do not produce that warning. Sensitive inputs
 remain refused before default resolution. Warnings retain the string-or-object
 array contract, with a common extensible warning object in outputSchema.

@@ -240,9 +240,12 @@ try {
   assert.equal(command.effective_values, undefined); assert.equal(command.installer_pinned, undefined);
   assert.ok(command.warnings.some(w => typeof w === 'string' && /not downloads.*main/.test(w)));
   const detailedCommand = await ok('build_install_command', { ...identity, mirror, values: {}, include_details: true });
+  assert.doesNotMatch(detailedCommand.command, / var_cpu=/);
   assert.equal(detailedCommand.installer_pinned, false); assert.equal(detailedCommand.installer_tracking_ref, 'main');
   assert.ok(Object.hasOwn(detailedCommand.effective_values, 'var_brg'));
   assert.deepEqual(detailedCommand.effective_values, Object.fromEntries(published.variables.filter(v => !v.sensitive).map(v => [v.name, v.default.kind === 'literal' ? v.default.value : null])));
+  const explicitDefault = await ok('build_install_command', { ...identity, mirror, values: { var_cpu: cpu.default.value } });
+  assert.ok(explicitDefault.command.includes(` var_cpu='${cpu.default.value}' `));
   assert.equal((await ok('build_install_command', { ...identity, mirror, values: { var_brg: 'vmbr1' } })).valid, true);
   const sensitiveName = published.variables.find(v => v.sensitive).name;
   for (const [values, code] of [[{ not_a_variable: 'x' }, 'unknown_variable'], [{ [sensitiveName]: 'NEVER_ECHO_THIS' }, 'sensitive_variable'], [{ var_cpu: String(BigInt(cpu.domain.min) - 1n) }, 'invalid_value']]) {
@@ -261,7 +264,7 @@ try {
     const pin = published.variables.find(v => v.name === 'var_lxc_pinned_commit').default.value;
     const restored = await ok('build_install_command', { type: 'lxc', slug, mirror, values: { var_lxc_pinned_commit: '' }, include_details: true });
     assert.equal(restored.valid, true); assert.equal(restored.effective_values.var_lxc_pinned_commit, pin);
-    assert.ok(!restored.command.includes(' var_lxc_pinned_commit='));
+    assert.ok(restored.command.includes(" var_lxc_pinned_commit='' "));
     assert.ok(restored.warnings.some(w => typeof w === 'object' && w.code === 'empty_uses_default' && w.variable === 'var_lxc_pinned_commit' && w.default_value === pin));
     console.log(JSON.stringify({ empty_default: slug, warning: restored.warnings.find(w => typeof w === 'object' && w.code === 'empty_uses_default') }));
   }
