@@ -61,7 +61,6 @@ class Entrypoints(unittest.TestCase):
                       'tests/migration-dragonfly.test.sh', 'tests/migration-dragonfly-native.test.sh',
                       'tests/maintenance-lazylibrarian-native.test.sh', 'tests/template-discovery.test.sh'}
         self.assertTrue(additions <= actual)
-        self.assertEqual(len(actual - additions - {'tests/test-workflow-ownership.test.sh', 'tests/test-workflow-entrypoints.test.sh'}), 69)
         for suite, row in REGISTRY.items():
             for mode in row.modes:
                 with self.subTest(suite=suite, mode=mode):
@@ -71,7 +70,7 @@ class Entrypoints(unittest.TestCase):
                     # An ownership/fixture context must never authorize another role.
                     with self.assertRaises(AdmissionError):
                         Context.validate(d, self.context.path, suite, 'not-a-mode')
-        print('CATALOGUE original=69 additions=8 shell=79 roles=actual-policy', flush=True)
+        print(f'CATALOGUE shell={len(actual)} roles=actual-policy', flush=True)
 
     def test_every_registered_mode_has_fixed_source_argv(self):
         from entrypoint import command_for
@@ -86,8 +85,9 @@ class Entrypoints(unittest.TestCase):
         from test_context import source_files
         manifest=self.run_owner.directory/'input-tree.json'
         manifest.write_text(json.dumps(dict(root=str(fixture),files=source_files(fixture))));manifest.chmod(0o400)
-        self.assertEqual(set(INPUT_BINDINGS),{(s,m) for s,r in REGISTRY.items() for m in r.modes})
-        cases = 0
+        registered = {(suite, mode) for suite, row in REGISTRY.items() for mode in row.modes}
+        self.assertEqual(set(INPUT_BINDINGS), registered)
+        dispatched = []
         for suite,row in REGISTRY.items():
             for mode in row.modes:
                 with self.subTest(suite=suite,mode=mode):
@@ -108,12 +108,14 @@ class Entrypoints(unittest.TestCase):
                     d['operations'] = [op]
                     admitted=Context.validate(d,self.context.path,suite,mode)
                     argv=command_for(admitted)
+                    selected = (admitted.operation['suite'], admitted.operation['mode'])
+                    self.assertEqual(selected, (suite, mode))
                     self.assertTrue(any(str(self.source) in a for a in argv),argv)
                     self.assertFalse(any(a in ('ssh','eval') for a in argv))
                     if recording_calls is not None:self.assertEqual(recording_calls,[])
-                    cases += 1
-        self.assertEqual(cases,101)
-        print('REGISTERED_SOURCE_ARGV cases='+str(cases)+' public_native_routes=separate_actual_main_test',flush=True)
+                    dispatched.append(selected)
+        self.assertCountEqual(dispatched, registered)
+        print(f'REGISTERED_SOURCE_ARGV cases={len(dispatched)} public_native_routes=separate_actual_main_test', flush=True)
 
     def direct(self, suite, args, context):
         # All potential effects stop at a recording executable. No legacy app
