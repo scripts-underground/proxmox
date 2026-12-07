@@ -1092,7 +1092,31 @@ func systemdUser(body string) string {
 			break
 		}
 	}
+	if systemdDynamicUser(body) {
+		return ""
+	}
 	return "root"
+}
+
+func systemdDynamicUser(body string) bool {
+	inService, dynamic := false, false
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			inService = line == "[Service]"
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !inService || !ok || strings.TrimSpace(key) != "DynamicUser" {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "1", "yes", "y", "true", "t", "on":
+			dynamic = true
+		case "0", "no", "n", "false", "f", "off":
+			dynamic = false
+		}
+	}
+	return dynamic
 }
 
 func extractOpenRCServices(heredocs []Heredoc, lines []string) []OpenRCService {
