@@ -151,8 +151,9 @@ are not expanded. Unknown setup/deploy helpers are named in coverage.
 | 4 | `user_command` | Direct user/group command, not a claim that an account was created |
 
 Arguments are `{kind: literal|symbolic, value}`. The conservative single-line
-decoder never evaluates shell; complex substitution/continuation remains an
-opaque symbolic tail. Simple same-line helper input assignments preserve literal
+decoder never evaluates shell; complex substitutions, continuations and array or
+positional expansions that can change argument count remain an opaque symbolic
+tail. Simple same-line helper input assignments preserve literal
 versions (for example `NODE_VERSION="22"`), while ambient/previous assignment
 values stay unresolved. No `setup_deno` helper currently exists; Globnotes'
 native Deno meaning belongs to its authored guidance, not a Docker inference.

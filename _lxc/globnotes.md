@@ -44,7 +44,7 @@ deployment:
       - {file: scripts/lxc/globnotes.sh, start_line: 791, end_line: 832, sha256: 984ee3d7ee80cb68d53256a02fd0fe55c7d3cdb2512f85f4ec2594b39bf4155c}
       - {file: scripts/lxc/globnotes.sh, start_line: 849, end_line: 884, sha256: 0bfb3c23bb36957f302691a0efc90e95908832dfcb4d0f2fb7643998c669a2ae}
       - {file: scripts/lxc/globnotes.sh, start_line: 890, end_line: 955, sha256: 95d34ce962f9faf8adf02de1fc81d57d81106f458997406454f31589d65d3e2a}
-    gn-notes: {file: _lxc/globnotes.md, start_line: 215, end_line: 356, sha256: 2870e1f15187b101f7d783e727aef46a68f66766bb3902e73c8c6bdcdac7ac42}
+    gn-notes: {file: _lxc/globnotes.md, start_line: 215, end_line: 358, sha256: 84f096997c835f175b8e7bea95771387e908add6bef1942dcc9443b26637cb84}
     gn3-dockerfile: {repository: application, file: Dockerfile, start_line: 7, end_line: 27}
     gn3-config: {repository: application, file: docs/configuration.md, start_line: 1, end_line: 54}
     gn3-endpoint: {repository: application, file: server/api/endpoints/_/api/config/get.ts, start_line: 1, end_line: 10}
@@ -84,7 +84,7 @@ deployment:
       phase: update
       hook: update_script
       condition: newer_selected_stable_release
-      summary: Validate download, stop service, copy effective cache independently, rebuild/publish code/cache, check version/revision before marker; attempt restoration on failure without rolling persistent data back.
+      summary: Validate download, stop service, copy effective cache independently, rebuild/publish code/cache, check version/revision before marker. On failure, attempt to restore prior code, cache and running state without rolling back persistent data. If recovery is incomplete, check the result and retained paths in the updater output.
       evidence: [gn-update, gn-notes]
     - id: offline-recovery-helper
       kind: install
@@ -267,8 +267,8 @@ The service uses a separate generated lock in
 by `globnotes`. Deno can record approved cached plugin imports there without
 making the application root writable. Each release seeds its own runtime lock
 from its released dependency metadata; plugin integrity entries are not merged
-between release generations. Code rollback restores that generation's runtime
-lock along with its executable and source.
+between release generations. If code rollback succeeds, that generation's
+runtime lock returns with its executable and source.
 
 ### Offline account recovery (v3)
 
@@ -332,11 +332,13 @@ On v2 it reports when v3 is held back for
 migration. On v3 it installs `globnotes-offline` if missing, even if you are
 already on the current release.
 
-A no-update check does not stop the service. A failed build or publication restores
-the prior code/cache and prior running state; persistent user data is never rolled
-back over new writes. The installed-version marker advances only after the new
-service reports the selected version and revision. Successful updates immediately
-remove their own retired code/cache trees. The default Deno cache is
+A no-update check does not stop the service. If a build or publication fails, the
+updater attempts to restore the prior code, cache and running state without rolling
+back persistent user data. If the updater reports `recovery incomplete`, check
+which steps succeeded and inspect the retained paths listed in its output.
+The installed-version marker advances only after the new service reports the
+selected version and revision. Successful updates immediately remove their own
+retired code/cache trees. The default Deno cache is
 `/var/cache/globnotes`; it can grow with plugin use.
 
 ### AI agents (MCP)

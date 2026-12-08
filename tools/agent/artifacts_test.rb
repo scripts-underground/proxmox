@@ -804,6 +804,27 @@ class AgentArtifactsTest < Minitest::Test
     assert_equal [{'kind' => 'symbolic', 'value' => '"$(exit 99)" next', 'opaque' => true}], args
   end
 
+  def test_argument_decoder_keeps_variable_length_expansions_opaque
+    ['"${array[@]}"', '${array[*]}', '"${array[@]:1}"', '"${!array[@]}"', '"$@"', '"${@}"', '$*', '${*}'].each do |expansion|
+      tail = "#{expansion} package"
+      assert_equal [{'kind' => 'literal', 'value' => 'install'}, {'kind' => 'symbolic', 'value' => tail, 'opaque' => true}],
+                   AgentArtifacts::HookCommands.arguments(" install #{tail}")
+    end
+  end
+
+  def test_argument_decoder_preserves_fixed_and_literal_array_syntax
+    args = AgentArtifacts::HookCommands.arguments(%q{ "${array[0]}" "${#array[@]}" "${array[*]}" "$*" '${array[@]}' "\${array[@]}" tail})
+    assert_equal [
+      {'kind' => 'symbolic', 'value' => '"${array[0]}"'},
+      {'kind' => 'symbolic', 'value' => '"${#array[@]}"'},
+      {'kind' => 'symbolic', 'value' => '"${array[*]}"'},
+      {'kind' => 'symbolic', 'value' => '"$*"'},
+      {'kind' => 'literal', 'value' => '${array[@]}'},
+      {'kind' => 'literal', 'value' => '${array[@]}'},
+      {'kind' => 'literal', 'value' => 'tail'}
+    ], args
+  end
+
   def test_framework_artifact_cites_actual_option_sequence_ssh_and_hashes
     artifact = deployment_builder.framework
     assert_equal 'current', artifact['review_status']

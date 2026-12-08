@@ -53,8 +53,8 @@ The service uses a separate generated lock in
 by `globnotes`. Deno can record approved cached plugin imports there without
 making the application root writable. Each release seeds its own runtime lock
 from its released dependency metadata; plugin integrity entries are not merged
-between release generations. Code rollback restores that generation's runtime
-lock along with its executable and source.
+between release generations. If code rollback succeeds, that generation's
+runtime lock returns with its executable and source.
 
 ### Offline account recovery (v3)
 
@@ -118,11 +118,13 @@ On v2 it reports when v3 is held back for
 migration. On v3 it installs `globnotes-offline` if missing, even if you are
 already on the current release.
 
-A no-update check does not stop the service. A failed build or publication restores
-the prior code/cache and prior running state; persistent user data is never rolled
-back over new writes. The installed-version marker advances only after the new
-service reports the selected version and revision. Successful updates immediately
-remove their own retired code/cache trees. The default Deno cache is
+A no-update check does not stop the service. If a build or publication fails, the
+updater attempts to restore the prior code, cache and running state without rolling
+back persistent user data. If the updater reports `recovery incomplete`, check
+which steps succeeded and inspect the retained paths listed in its output.
+The installed-version marker advances only after the new service reports the
+selected version and revision. Successful updates immediately remove their own
+retired code/cache trees. The default Deno cache is
 `/var/cache/globnotes`; it can grow with plugin use.
 
 ### AI agents (MCP)

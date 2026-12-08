@@ -30,6 +30,13 @@ module AgentArtifacts
       end
     end
 
+    # @ can fan out even in double quotes; quoted * joins into one word.
+    # Match the expansion prefix so modifiers such as ${array[@]:1} stay opaque.
+    def self.multiword_expansion?(text, position, quote)
+      /\G\$(?:@|\{@|\{!?[A-Za-z_][A-Za-z0-9_]*\[@\])/.match?(text, position) ||
+        (!quote && /\G\$(?:\*|\{\*|\{!?[A-Za-z_][A-Za-z0-9_]*\[\*\])/.match?(text, position))
+    end
+
     # Conservative single-line word decoding. Never evaluates shell, expands a
     # variable, joins continuations or interprets an inner shell. Unsupported
     # substitutions/arrays remain ONE opaque symbolic tail instead of fake argv.
@@ -63,7 +70,8 @@ module AgentArtifacts
             value << escaped
           else
             symbolic = true if quote != "'" && (char.match?(/[$`]/) || (!quote && char.match?(/[~*?\[{}]/)))
-            if quote != "'" && (char == '`' || (char == '$' && ['(', "'"].include?(text[position + 1])) || (!quote && char == '('))
+            if quote != "'" && (char == '`' || (!quote && char == '(') ||
+                (char == '$' && (['(', "'"].include?(text[position + 1]) || multiword_expansion?(text, position, quote))))
               opaque = true
               break
             end

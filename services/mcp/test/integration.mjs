@@ -362,6 +362,15 @@ try {
       }
     }
   }
+  for (const [slug, option, tail] of [
+    ['apache-couchdb', '--only-upgrade', '"${reinstall[@]}" couchdb'],
+    ['bunkerweb', '--allow-downgrades', '"${reinstall[@]}" bunkerweb="${RELEASE}" nginx="${nginx_version}"']
+  ]) {
+    const results = await pages('get_script', { type: 'lxc', slug, section: 'effects', revision: manifest.revision });
+    const fact = results.flatMap(page => page.items).find(row => row.hook === 'update_script' && row.command === 'apt' && row.args[2]?.value === option && row.args[3]?.value.startsWith('"${reinstall[@]}"'));
+    assert.ok(fact, `Missing ${slug} update package fact`);
+    assert.deepEqual(fact.args, ['install', '-y', option].map(value => ({ kind: 'literal', value })).concat({ kind: 'symbolic', value: tail, opaque: true }));
+  }
   for (const invalid of [{ section: 'effects', field: '/title' }, { cursor: 'x' }, { section: 'effects', offset: 0 }, { include_evidence: true }]) assert.ok((await call('get_script', { ...identity, ...invalid })).isError);
   console.log('shell environment prefix: exact byte-for-byte values; no curl or installer executed');
   let text = '', offset = 0, digest, sourceUrl;
