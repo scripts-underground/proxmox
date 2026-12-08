@@ -1,7 +1,7 @@
 ---
 slug: alpine-traefik
 title: Alpine-Traefik
-tags: [alpine, networking]
+tags: [alpine, network]
 logo: /assets/logos/alpine-traefik.webp
 by: MickLesk
 repo: https://github.com/traefik/traefik

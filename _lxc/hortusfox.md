@@ -12,3 +12,5 @@ ram: 2048
 disk: 5
 maintainer: MickLesk
 ---
+
+HortusFox is a self-hosted collaborative plant management system. It organizes plants by location and tracks their attributes, photos, notes, care tasks, and inventory.
