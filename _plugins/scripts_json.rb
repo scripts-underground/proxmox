@@ -1,5 +1,6 @@
 require 'json'
 require 'fileutils'
+require_relative '../tools/catalogue-tags'
 
 # Thin loader — reads the pre-committed scripts.json produced by
 # tools/regen-scripts-json.rb. No git, no frontmatter scanning,
@@ -14,6 +15,16 @@ Jekyll::Hooks.register :site, :post_read do |site|
 
   data = JSON.parse(File.read(scripts_path))
   site.data['scripts_index'] = data
+
+  # Server-rendered cards and details use the same display tags as scripts.json.
+  registry = CatalogueTags.new(site.data.fetch('tags'))
+  site.collections.each_value do |collection|
+    next unless %w[lxc addon pve vm].include?(collection.label)
+
+    collection.docs.each do |doc|
+      doc.data['tags'] = registry.normalize(doc.data.fetch('tags', []), doc.relative_path)
+    end
+  end
 end
 
 # Expose pinned_commit as document-level data so templates use

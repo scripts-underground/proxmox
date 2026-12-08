@@ -3,6 +3,32 @@ const TC = ["#d95f14","#b85a12","#3f7a3f","#127a7a","#b83a3a","#7a3a8a","#8a6a12
 const DPAL = ["#2a1405","#221805","#0a1a0a","#0a1a18","#220a0a","#180a22","#221805","#0a1a12"];
 const DTC = ["#ff8a3a","#e0a030","#50b850","#30b0b0","#e05050","#a050c0","#c0a020","#30a090"];
 
+function resolveCatalogueTag(tag, aliases) {
+  if (!tag) return null;
+  const target = Object.prototype.hasOwnProperty.call(aliases, tag) ? aliases[tag] : tag;
+  // A historical compound tag denotes all of its constituent tags.
+  return Array.isArray(target) ? { key: tag, tags: target } : { key: target, tags: [target] };
+}
+
+function matchesCatalogueTag(script, selection) {
+  return !selection || selection.tags.every((tag) => (script.tags || []).includes(tag));
+}
+
+function renderActiveCatalogueTag(container, selection, clear, prefix = "") {
+  container.textContent = prefix;
+  if (!selection) return;
+  const chip = document.createElement("span");
+  chip.className = "active-filter";
+  chip.textContent = "#" + selection.key + " ";
+  const close = document.createElement("span");
+  close.className = "active-filter-close";
+  close.textContent = "×";
+  chip.append(close);
+  chip.addEventListener("click", clear);
+  if (prefix) container.append(" ");
+  container.append(chip);
+}
+
 function init(s) {
   let r = s.title.replace(/[-_.]/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2");
   let w = r.split(/ +/).filter(Boolean);

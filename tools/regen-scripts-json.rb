@@ -8,6 +8,7 @@ require 'json'
 require 'yaml'
 require 'open3'
 require 'time'
+require_relative 'catalogue-tags'
 
 COLLECTIONS = {
   'lxc'   => '_lxc',
@@ -87,6 +88,7 @@ first_touched, last_touched = build_git_index
 
 owner, repo = repo_info
 mirrors = load_mirrors(root)
+tag_registry = CatalogueTags.load(root)
 scripts = []
 started = Time.now
 
@@ -242,7 +244,7 @@ COLLECTIONS.each do |type, dir|
       slug: slug,
       title: frontmatter['title'] || slug,
       type: type,
-      tags: frontmatter['tags'] || [],
+      tags: tag_registry.normalize(frontmatter.fetch('tags', []), relative_md),
       by: frontmatter['by'],
       co_author: frontmatter['co_author'],
       repo: frontmatter['repo'],
@@ -300,6 +302,7 @@ end
 output = JSON.pretty_generate({
   meta:     { generated_at: Time.now.utc.iso8601, total: scripts.size },
   commands: mirrors.keys,
+  tag_aliases: tag_registry.aliases,
   scripts:  scripts
 })
 File.write(File.join(root, 'scripts.json'), output + "\n")
