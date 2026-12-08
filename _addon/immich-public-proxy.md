@@ -1,7 +1,7 @@
 ---
 slug: immich-public-proxy
 title: Immich Public Proxy
-tags: [photos, proxy]
+tags: [photo, proxy]
 logo: /assets/logos/immich-public-proxy.webp
 by: vhsdream
 repo: https://github.com/alangrainger/immich-public-proxy

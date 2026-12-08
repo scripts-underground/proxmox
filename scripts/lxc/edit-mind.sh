@@ -9,7 +9,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # shellcheck disable=SC2034
 # Read by the framework - shellcheck cannot see the caller
 APP="Edit-Mind"
-var_tags="${var_tags:-ai;media;photos}"
+var_tags="${var_tags:-ai;media;photo}"
 var_cpu="${var_cpu:-4}"
 var_ram="${var_ram:-8192}"
 var_disk="${var_disk:-32}"
