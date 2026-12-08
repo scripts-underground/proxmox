@@ -1,4 +1,6 @@
 require 'minitest/autorun'
+require 'minitest/mock'
+require 'open3'
 require 'tmpdir'
 require_relative '../agent-artifacts'
 
@@ -44,7 +46,7 @@ class AgentArtifactsTest < Minitest::Test
     cpu = variables.fetch('var_cpu')
     assert_equal 'script', cpu['origin']
     assert_equal({'kind' => 'literal', 'operator' => ':-', 'value' => '1'}, cpu['default'])
-    assert_equal({'kind' => 'integer', 'min' => 1, 'max' => 128}, cpu['domain'])
+    assert_equal @registry['framework'].find { |v| v['name'] == 'var_cpu' }['domain'], cpu['domain']
     assert_includes cpu['evidence'], {'file' => 'scripts/lxc/cops.sh', 'line' => 13}
     assert cpu['evidence'].any? { |e| e['file'] == 'misc/build.func' }
     assert_equal 'uses_default', cpu['empty_semantics']
@@ -217,6 +219,104 @@ class AgentArtifactsTest < Minitest::Test
     ['/', 'relative', '/a//b', '/a/../b', '/a/./b', "/a\nb"].each { |v| refute AgentArtifacts::Domain.valid?(v, paths) }
   end
 
+  def test_tag_registry_fixture_and_source_boundary
+    aliases = AgentArtifacts::Tags.aliases({'aliases' => {'eBook' => 'ebook', 'finance;expense-sharing' => %w[finance expense-sharing]}})
+    assert_failure(/alias tag "eBook"; replace with ebook/) { AgentArtifacts::Tags.validate!(['eBook'], aliases, '_lxc/fixture.md') }
+    assert_failure(/invalid tag "bad_tag"/) { AgentArtifacts::Tags.validate!(['bad_tag'], aliases, '_lxc/fixture.md') }
+    AgentArtifacts::Tags.validate!(%w[ebook dns 3d-printing], aliases, '_lxc/fixture.md')
+    assert_failure(/targets must be canonical/) { AgentArtifacts::Tags.aliases({'aliases' => {'old' => 'BAD'}}) }
+    assert_failure(/targets must be canonical/) { AgentArtifacts::Tags.aliases({'aliases' => {'old' => 'other', 'other' => 'canonical'}}) }
+  end
+
+  def test_resources_are_owned_by_script_ast
+    frontmatter = @loader.documents.fetch('cops')[0].dup
+    builder.validate_resources!(@script, frontmatter)
+    frontmatter['cpu'] = 99
+    assert_failure(/_lxc\/cops.md: cpu=99 .*differs from script default 1/) { builder.validate_resources!(@script, frontmatter) }
+    frontmatter['cpu'] = 1
+    @script['cpu'] = 99
+    assert_failure(/scripts.json 99.*differs from script default 1/) { builder.validate_resources!(@script, frontmatter) }
+  end
+
+  def test_ast_compatibility_facts_are_not_a_support_list
+    jellyfin = @loader.scripts.find { |s| s['slug'] == 'jellyfin' }
+    facts = builder.compatibility(jellyfin)
+    assert_equal({'os' => 'ubuntu', 'version' => '24.04'}, facts['declared_target'])
+    assert_includes facts['package_managers'].map { |p| p['manager'] }, 'apt'
+    assert facts['package_managers'].all? { |p| p['hook'] == 'install_script' && p['evidence'][0]['file'] == 'scripts/lxc/jellyfin.sh' }
+    refute facts.key?('supported_os')
+    %w[strata frigate kosmozoo].each do |slug|
+      entry = @loader.scripts.find { |s| s['slug'] == slug }
+      assert_equal 1, builder.compatibility(entry)['requirements'].size
+    end
+    # Comments/heredocs and update-only package commands cannot become facts.
+    ast = Marshal.load(Marshal.dump(@loader.asts.fetch('cops')))
+    hook = ast['functions'].find { |f| f['name'] == 'install_script' }
+    ast['source_lines'][hook['start_line']] = '# apk install is only prose'
+    ast['tokens'] = [{'kind' => 'string-dq', 'start_line' => hook['start_line'] + 1, 'end_line' => hook['start_line'] + 1, 'start_col' => 3, 'end_col' => 6},
+                     {'kind' => 'command', 'start_line' => hook['end_line'] + 10, 'end_line' => hook['end_line'] + 10, 'start_col' => 1, 'end_col' => 4}]
+    @loader.instance_variable_set(:@asts, @loader.asts.merge('cops' => ast))
+    assert_empty builder.compatibility(@script)['package_managers']
+  end
+
+  def test_exact_integer_limits_and_domain_facets
+    domains = @registry['framework'].to_h { |r| [r['name'], r['domain']] }
+    {'var_ram' => ['9223372036854775807', '9223372036854775808'], 'var_disk' => ['8796093022207', '8796093022208']}.each do |name, (valid, invalid)|
+      assert AgentArtifacts::Domain.valid?(valid, domains[name])
+      refute AgentArtifacts::Domain.valid?(invalid, domains[name])
+      refute AgentArtifacts::Domain.valid?('9' * 33, domains[name])
+    end
+    assert_failure(/exact JSON integer or decimal string/) { AgentArtifacts::Domain.check!({'kind' => 'integer', 'max' => 9_223_372_036_854_775_807}, 'fixture') }
+    AgentArtifacts::Domain.check!({'kind' => 'integer', 'max' => '9223372036854775807'}, 'fixture')
+  end
+
+  def test_all_direct_package_manager_spellings_come_from_command_spans
+    ast = Marshal.load(Marshal.dump(@loader.asts.fetch('cops')))
+    line = ast['functions'].find { |f| f['name'] == 'install_script' }['start_line'] + 1
+    commands = %w[apt apt-get apk dnf yum zypper pacman emerge]
+    ast['source_lines'][line - 1] = commands.join(' ')
+    column = 1
+    ast['tokens'] = commands.map do |command|
+      token = {'kind' => 'command', 'start_line' => line, 'end_line' => line, 'start_col' => column, 'end_col' => column + command.size}
+      column += command.size + 1
+      token
+    end
+    @loader.instance_variable_set(:@asts, @loader.asts.merge('cops' => ast))
+    facts = builder.compatibility(@script)
+    assert_equal commands, facts['package_managers'].map { |p| p['command'] }
+    assert_equal %w[apt apt apk dnf dnf zypper pacman emerge], facts['package_managers'].map { |p| p['manager'] }
+  end
+
+  def test_catalogue_is_the_only_description_owner
+    scripts = @loader.scripts.map { |s| s['slug'] == 'cops' ? s.merge('description' => 'Catalogue-owned purpose, not the Markdown paragraph.') : s }
+    @loader.instance_variable_set(:@scripts, scripts)
+    Dir.mktmpdir('agent-description-', ENV.fetch('TMPDIR')) do |out|
+      manifest = AgentArtifacts::Writer.new(@loader, out, 'https://public.example').run
+      detail = JSON.parse(File.read("#{out}/agent/v1/#{manifest['revision']}/scripts/lxc/cops.json"))
+      assert_equal 'Catalogue-owned purpose, not the Markdown paragraph.', detail['description']
+      assert_includes detail['notes_markdown'], @loader.documents['cops'][1]
+    end
+  end
+
+  def test_writer_rejects_injected_alias_and_resource_drift_before_publication
+    %w[tag cpu].each do |case_name|
+      loader = INPUTS.dup
+      documents = Marshal.load(Marshal.dump(INPUTS.documents))
+      if case_name == 'tag'
+        documents['cops'][0]['tags'] = ['eBook']
+        message = /_lxc\/cops.md: alias tag "eBook"; replace with ebook/
+      else
+        documents['cops'][0]['cpu'] = 99
+        message = /_lxc\/cops.md: cpu=99 .*differs from script default 1/
+      end
+      loader.instance_variable_set(:@documents, documents)
+      Dir.mktmpdir('agent-invalid-', ENV.fetch('TMPDIR')) do |out|
+        assert_failure(message) { AgentArtifacts::Writer.new(loader, out, 'https://public.example').run }
+        assert_empty Dir.children(out), 'failed generator must not publish partial artifacts'
+      end
+    end
+  end
+
   def test_writer_exact_inventory_hashes_source_bytes_and_determinism
     Dir.mktmpdir('agent-artifacts-', ENV.fetch('TMPDIR')) do |out|
       writer = AgentArtifacts::Writer.new(@loader, out, 'https://example.test')
@@ -226,7 +326,9 @@ class AgentArtifactsTest < Minitest::Test
       assert_equal first.reject { |k, _| k == 'generated_at' }, second.reject { |k, _| k == 'generated_at' }
       before.each { |path, bytes| assert_equal bytes, File.binread(path), path unless path.end_with?('/manifest.json') }
       assert_equal first['counts']['lxc'] * 2 + 6, first['artifacts'].size
-      assert_equal first['artifacts'].size + 1, before.size
+      schema_aliases = Dir.glob("#{out}/agent/v1/schema/*.json")
+      assert_equal 4, schema_aliases.size
+      assert_equal first['artifacts'].size + 1 + schema_aliases.size, before.size
       first['artifacts'].each { |a| assert_equal a['sha256'], Digest::SHA256.file(File.join(out, a['path'])).hexdigest }
       first['counts']['lxc'].times do |i|
         slug = @loader.scripts[i]['slug']
@@ -234,6 +336,73 @@ class AgentArtifactsTest < Minitest::Test
       end
       index = JSON.parse(File.read("#{out}/agent/v1/#{first['revision']}/index.json"))
       assert index['scripts'].all? { |s| s['url'].start_with?('https://example.test/') }
+      index['scripts'].each do |s|
+        assert_equal @loader.scripts.find { |original| original['slug'] == s['slug'] }['description'], s['description']
+        refute s.key?('search'), 'tokens are prepared only by the ESM search owner'
+        detail = JSON.parse(File.read("#{out}/agent/v1/#{first['revision']}/scripts/lxc/#{s['slug']}.json"))
+        %w[cpu ram disk].each do |resource|
+          variable = detail['variables'].find { |v| v['name'] == "var_#{resource}" }
+          assert_equal s[resource].to_s, variable['default']['value'], "#{s['slug']}/#{resource}"
+        end
+      end
+      assert_equal @loader.tag_aliases, index['tag_aliases']
+    end
+  end
+
+  def test_jekyll_baseurl_applies_once_to_artifact_links_and_provenance
+    ['', '/proxmox'].each do |baseurl|
+      Dir.mktmpdir('agent-pages-', ENV.fetch('TMPDIR')) do |out|
+        stdout, stderr, status = Open3.capture3('bundle', 'exec', 'jekyll', 'build', '-q', '--baseurl', baseurl,
+                                               '--destination', out, chdir: ROOT)
+        assert status.success?, stdout + stderr
+        manifest = JSON.parse(File.read("#{out}/agent/v1/manifest.json"))
+        site_url = "https://scripts-underground.org#{baseurl}"
+        assert_equal site_url, manifest['site_url']
+        index = JSON.parse(File.read("#{out}/agent/v1/#{manifest['revision']}/index.json"))
+        assert_equal site_url + @script.fetch('page'), index['scripts'].find { |item| item['slug'] == 'cops' }['url']
+      end
+    end
+  end
+
+  def assert_manifest_intact(out, old_manifest)
+    assert_equal old_manifest, JSON.parse(File.read("#{out}/agent/v1/manifest.json"))
+    old_manifest['artifacts'].each do |a|
+      assert_equal a['sha256'], Digest::SHA256.file(File.join(out, a['path'])).hexdigest, a['path']
+    end
+  end
+
+  def test_same_revision_partial_write_leaves_published_snapshot_intact
+    Dir.mktmpdir('agent-partial-', ENV.fetch('TMPDIR')) do |out|
+      writer = AgentArtifacts::Writer.new(@loader, out, 'https://public.example')
+      old = writer.run
+      skewed_time = Time.iso8601(old['generated_at']) + 1
+      write = File.method(:binwrite)
+      partial = ->(path, bytes) { write.call(path, bytes.byteslice(0, 7)); raise IOError, 'partial write' }
+      Time.stub(:now, skewed_time) do
+        File.stub(:binwrite, partial) do
+          assert_raises(IOError) { writer.run }
+        end
+      end
+      assert_manifest_intact(out, old)
+    end
+  end
+
+  def test_changed_schema_before_manifest_promotion_leaves_old_hashes_valid
+    Dir.mktmpdir('agent-schemas-', ENV.fetch('TMPDIR')) do |out|
+      writer = AgentArtifacts::Writer.new(@loader, out, 'https://public.example')
+      old = writer.run
+      schemas = AgentArtifacts::Schemas.all
+      schemas.fetch('index')['description'] = 'Changed schema bytes'
+      manifest = "#{out}/agent/v1/manifest.json"
+      write, rename = File.method(:binwrite), File.method(:rename)
+      cut_write = ->(path, bytes) { raise IOError, 'before manifest publication' if path == manifest; write.call(path, bytes) }
+      cut_rename = ->(from, to) { raise IOError, 'before manifest publication' if to == manifest; rename.call(from, to) }
+      AgentArtifacts::Schemas.stub(:all, schemas) do
+        File.stub(:binwrite, cut_write) do
+          File.stub(:rename, cut_rename) { assert_raises(IOError) { writer.run } }
+        end
+      end
+      assert_manifest_intact(out, old)
     end
   end
 end

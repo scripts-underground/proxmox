@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { Artifacts, Lru, sha256, type Manifest } from '../src/data';
 import { GitRefs } from '../src/git-refs';
 
+function manifestFixture(revision = '1234567890abcdef'): Manifest {
+  return { schema_version: 1, revision, generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 0, lxc: 0, tags: 0 }, artifacts: [],
+    mirrors: { github: { url: 'https://public.example/main' } } };
+}
+
 test('bounded LRU refreshes recency, replaces sizes and evicts by bytes', () => {
   const lru = new Lru<string>(2, 4);
   lru.set('a', 'aa', 2); lru.set('b', 'bb', 2); lru.get('a'); lru.set('c', 'cc', 2);
@@ -12,17 +17,18 @@ test('bounded LRU refreshes recency, replaces sizes and evicts by bytes', () => 
 });
 test('manifest TTL, revision pinning, exact-byte digest verification and cache', async () => {
   let time = 0, calls = 0;
-  const bytes = new TextEncoder().encode('{"value":"cafe \u00e9"}');
+  const bytes = new TextEncoder().encode('{"caf\u00e9":1}');
   const hash = await sha256(bytes);
-  const manifest = { schema_version: 1, revision: '1234567890abcdef', artifacts: [{ path: 'agent/v1/1234567890abcdef/test.json', sha256: hash }] } as Manifest;
+  const manifest = manifestFixture();
+  manifest.artifacts.push({ path: `agent/v1/${manifest.revision}/tags.json`, sha256: hash });
   const fetcher: typeof fetch = async input => {
     calls++;
     return new Response(String(input).endsWith('manifest.json') ? JSON.stringify(manifest) : bytes);
   };
   const data = new Artifacts('https://fixture', fetcher, () => time);
   const m = await data.manifest(); await data.manifest(); assert.equal(calls, 1);
-  assert.deepEqual(await data.json(m, 'test.json'), { value: 'cafe \u00e9' });
-  await data.json(m, 'test.json'); assert.equal(calls, 2);
+  assert.deepEqual(await data.tags(m), { 'caf\u00e9': 1 });
+  await data.tags(m); assert.equal(calls, 2);
   time = 300_001; await data.manifest(); assert.equal(calls, 3);
   await assert.rejects(data.revision('0000000000000000'), { code: 'revision_unavailable' });
   const corrupt = new Artifacts('https://fixture', async () => new Response('corrupt'));
@@ -38,4 +44,75 @@ test('GitHub failure is advisory and cached for fifteen minutes', async () => {
   assert.deepEqual(await refs.suggestions(variables), { status: 'unavailable' });
   await refs.suggestions(variables); assert.equal(calls, 2);
   now = 900_001; await refs.suggestions(variables); assert.equal(calls, 4);
+});
+test('overlapping cold loads own separate I/O; completed caches and refreshes remain shared', async () => {
+  let time = 0, calls = 0, release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  const manifest = manifestFixture();
+  const data = new Artifacts('https://fixture', async () => { calls++; await gate; return Response.json(manifest); }, () => time);
+  const pending = Array.from({ length: 12 }, () => data.manifest());
+  assert.equal(calls, 12); release(); await Promise.all(pending);
+  await Promise.all(Array.from({ length: 12 }, () => data.manifest())); assert.equal(calls, 12);
+  time = 300_001;
+  await Promise.all(Array.from({ length: 12 }, () => data.manifest())); assert.equal(calls, 24);
+});
+test('a failed manifest request does not poison a later request', async () => {
+  let calls = 0;
+  const data = new Artifacts('https://fixture', async () => ++calls === 1 ? new Response('', { status: 503 }) : Response.json(manifestFixture()));
+  await assert.rejects(data.manifest(), { code: 'upstream_unavailable' });
+  assert.equal((await data.manifest()).revision, '1234567890abcdef');
+});
+
+test('invalid manifest records never enter the TTL cache', async t => {
+  const valid = manifestFixture();
+  const path = `agent/v1/${valid.revision}/index.json`, sha = 'aa'.repeat(32);
+  for (const [name, change] of Object.entries({
+    nullRecord: { artifacts: [null] }, badDigest: { artifacts: [{ path, sha256: 'invalid' }] },
+    badPath: { artifacts: [{ path: 'agent/v1/../manifest.json', sha256: sha }] },
+    duplicatePath: { artifacts: [{ path, sha256: sha }, { path, sha256: sha }] },
+    badMirror: { mirrors: { github: { url: 'not-an-http-url' } } },
+  })) await t.test(name, async () => {
+    let calls = 0;
+    const data = new Artifacts('https://fixture', async () => Response.json(++calls === 1 ? { ...valid, ...change } : valid));
+    await assert.rejects(data.manifest(), { code: 'upstream_unavailable' });
+    assert.deepEqual(await data.manifest(), valid);
+    assert.equal(calls, 2);
+  });
+});
+
+test('listed 404 or 410 invalidates only the matching cached manifest', async t => {
+  for (const status of [404, 410]) await t.test(String(status), async () => {
+    const a = manifestFixture(), b = manifestFixture('fedcba0987654321');
+    const path = `agent/v1/${a.revision}/index.json`;
+    a.artifacts.push({ path, sha256: 'aa'.repeat(32) });
+    let manifest = a, manifestReads = 0, fileReads = 0, release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const data = new Artifacts('https://fixture', async input => {
+      if (String(input).endsWith('/manifest.json')) { manifestReads++; return Response.json(manifest); }
+      if (++fileReads === 1) await gate;
+      return new Response(null, { status });
+    }, () => 0);
+    const snapshot = await data.revision();
+    const late = data.text(snapshot, path);
+    const lateError = assert.rejects(late, { code: 'revision_unavailable' });
+    try {
+      manifest = b;
+      await assert.rejects(data.text(snapshot, path), { code: 'revision_unavailable' });
+      assert.equal((await data.revision()).revision, b.revision);
+      await assert.rejects(data.revision(a.revision), { code: 'revision_unavailable' });
+    } finally { release(); await lateError; }
+    assert.equal((await data.revision()).revision, b.revision);
+    assert.equal(manifestReads, 2);
+  });
+});
+
+test('digest-matching invalid index and tag bodies yield typed artifact errors', async () => {
+  const manifest = manifestFixture();
+  const encoder = new TextEncoder();
+  const files = new Map([['index.json', JSON.stringify({ schema_version: 1, scripts: [null], tag_aliases: {} })],
+    ['tags.json', JSON.stringify({ media: '2' })]]);
+  for (const [name, body] of files) manifest.artifacts.push({ path: `agent/v1/${manifest.revision}/${name}`, sha256: await sha256(encoder.encode(body)) });
+  const data = new Artifacts('https://fixture', async input => new Response(files.get(String(input).split('/').pop()!)));
+  await assert.rejects(data.searchIndex(manifest), { code: 'upstream_unavailable' });
+  await assert.rejects(data.tags(manifest), { code: 'upstream_unavailable' });
 });

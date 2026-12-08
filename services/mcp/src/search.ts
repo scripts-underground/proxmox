@@ -1,0 +1,91 @@
+// Pure browser-compatible search contract. No transport, storage or dependencies.
+export const SEARCH_VERSION = 1;
+export type TagAliases = Record<string, string | string[]>;
+export interface SearchEntry { id: string; slug: string; title: string; description: string; tags: string[] }
+const lexical: Record<string, string> = { ebooks: 'ebook', photos: 'photo', libraries: 'library' };
+export const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+export function words(value: string): string[] {
+  return value.replace(/\b(?:eBooks?|nosql)\b/gi, v => v.toLowerCase())
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(w => lexical[w] ?? w);
+}
+export const queryWords = (query = '') => [...new Set(words(query))];
+export function canonicalTags(tags: string[], aliases: TagAliases = {}): string[] {
+  const normalized = new Map(Object.entries(aliases).map(([key, value]) => [key.trim().toLowerCase(), value]));
+  return [...new Set(tags.flatMap(tag => {
+    const key = tag.trim().toLowerCase();
+    const value = normalized.get(key) ?? key;
+    return Array.isArray(value) ? value : [value];
+  }))].sort(compare);
+}
+interface Prepared<T> { entry: T; fields: { tokens: string[]; weight: number }[]; title: string }
+export interface SearchIndex<T extends SearchEntry> { entries: Prepared<T>[]; vocabulary: string[]; aliases: TagAliases; tags: Set<string> }
+export function prepareSearch<T extends SearchEntry>(entries: T[], aliases: TagAliases = {}): SearchIndex<T> {
+  const vocabulary = new Set<string>();
+  return { aliases, tags: new Set(entries.flatMap(e => e.tags)), entries: entries.map(entry => {
+    const title = words(entry.title), slug = words(entry.slug), tags = entry.tags.map(words);
+    [title, slug, ...tags].flat().forEach(w => vocabulary.add(w));
+    return { entry, title: title.join(' '), fields: [
+      { tokens: title, weight: 100 }, { tokens: slug, weight: 70 },
+      ...tags.map(tokens => ({ tokens, weight: 40 })), { tokens: words(entry.description), weight: 10 }
+    ] };
+  }), vocabulary: [...vocabulary].sort(compare) };
+}
+function phrase(tokens: string[], query: string[]): boolean {
+  return tokens.some((_, i) => query.every((word, j) => tokens[i + j] === word));
+}
+function ranked<T extends SearchEntry>(index: SearchIndex<T>, query: string[], tags: string[]): T[] {
+  return index.entries.flatMap(prepared => {
+    if (!tags.every(t => prepared.entry.tags.includes(t))) return [];
+    let score = 0;
+    for (const token of query) {
+      let best = 0;
+      for (const field of prepared.fields) {
+        const factor = field.tokens.includes(token) ? 1 : token.length >= 3 && field.tokens.some(w => w.startsWith(token)) ? 0.6 : 0;
+        best = Math.max(best, field.weight * factor);
+      }
+      if (!best) return [];
+      score += best;
+    }
+    if (query.length >= 2) score += Math.max(0, ...prepared.fields.filter(f => phrase(f.tokens, query)).map(f => f.weight));
+    return [{ ...prepared, score }];
+  }).sort((a, b) => b.score - a.score || compare(a.title, b.title) || compare(a.entry.slug, b.entry.slug) || compare(a.entry.id, b.entry.id))
+    .map(p => p.entry);
+}
+// Exactly one insertion, deletion or substitution. No fuzzy result substitution.
+function distanceOne(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (a.length >= b.length) i++;
+    if (b.length >= a.length) j++;
+  }
+  return edits + (a.length - i) + (b.length - j) === 1;
+}
+export function runSearch<T extends SearchEntry>(index: SearchIndex<T>, query = '', requestedTags: string[] = []) {
+  const tokens = queryWords(query), tags = canonicalTags(requestedTags, index.aliases);
+  const items = ranked(index, tokens, tags);
+  const suggestions: { query: string; total: number }[] = [];
+  if (!items.length) {
+    const seen = new Set<string>();
+    tokens.forEach((token, i) => {
+      if (token.length < 5) return;
+      index.vocabulary.filter(candidate => distanceOne(token, candidate)).forEach(candidate => {
+        const corrected = tokens.map((t, j) => i === j ? candidate : t);
+        const query = corrected.join(' ');
+        if (seen.has(query)) return;
+        seen.add(query);
+        const total = ranked(index, corrected, tags).length;
+        if (total) suggestions.push({ query, total });
+      });
+    });
+    suggestions.sort((a, b) => b.total - a.total || compare(a.query, b.query));
+  }
+  const unknown = tags.filter(t => !index.tags.has(t));
+  return { items, tokens, tags, suggestions,
+    ...(!items.length ? { guidance: unknown.length ? `Unknown tags: ${unknown.join(', ')}. Use list_tags for canonical IDs; all tags must match.`
+      : suggestions.length ? 'Did you mean one of the suggested queries? No correction was applied.'
+      : 'All query words and all tags must match. Try fewer keywords or use list_tags.' } : {}) };
+}

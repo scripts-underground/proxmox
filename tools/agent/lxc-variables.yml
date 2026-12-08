@@ -8,19 +8,19 @@ framework:
     label: CPU cores
     help: Number of container CPU cores.
     default: {kind: literal, value: '1', operator: ':-'}
-    domain: {kind: integer, min: 1, max: 128}
+    domain: {kind: integer, min: 1, max: 128, unit: cores, bounds_scope: {min: framework config-file policy, max: framework config-file policy}, example: '4'}
     evidence: [{file: misc/build.func, match: 'local final_cpu="${var_cpu:-1}"'}, {file: misc/build.func, match: 'if ! [[ "$var_val" =~ ^[0-9]+$ ]] || ((var_val < 1 || var_val > 128)); then'}, {file: misc/build.func, match: '-cores $CORE_COUNT'}]
   - name: var_ram
     label: Memory (MiB)
     help: Container memory in MiB.
     default: {kind: literal, value: '1024', operator: ':-'}
-    domain: {kind: integer, min: 256}
+    domain: {kind: integer, min: 256, max: '9223372036854775807', unit: MiB, bounds_scope: {min: framework config-file policy, max: signed 64-bit Bash resource comparison}, example: '4096'}
     evidence: [{file: misc/build.func, match: 'local final_ram="${var_ram:-1024}"'}, {file: misc/build.func, match: 'if ! [[ "$var_val" =~ ^[0-9]+$ ]] || ((var_val < 256)); then'}, {file: misc/build.func, match: '-memory $RAM_SIZE'}]
   - name: var_disk
-    label: Disk (GB)
-    help: Root filesystem size in GB; sufficient host storage must be available.
+    label: Disk (GiB)
+    help: Root filesystem size in GiB; sufficient host storage must be available.
     default: {kind: literal, value: '4', operator: ':-'}
-    domain: {kind: integer, min: 1}
+    domain: {kind: integer, min: 1, max: 8796093022207, unit: GiB, bounds_scope: {min: framework config-file policy, max: signed 64-bit Bash GiB-to-KiB conversion}, example: '32'}
     evidence: [{file: misc/build.func, match: 'local final_disk="${var_disk:-4}"'}, {file: misc/build.func, match: 'if ! [[ "$var_val" =~ ^[0-9]+$ ]] || ((var_val < 1)); then'}, {file: misc/build.func, match: 'export PCT_DISK_SIZE="$DISK_SIZE"'}, {file: misc/build.func, match: 'local required_kb=$((required_gb * 1024 * 1024))', occurrence: 2}, {file: misc/build.func, match: 'PCT_OPTIONS="$PCT_OPTIONS', occurrence: 2}]
   - name: var_os
     label: Operating system
@@ -64,7 +64,7 @@ framework:
     label: IPv4 configuration
     help: dhcp, an IPv4/CIDR address (prefix 1-32), or a same-prefix start/end range. Range scanning chooses a free address or falls back to DHCP.
     default: {kind: literal, value: dhcp, operator: ':-'}
-    domain: {kind: string, format: ipv4_network}
+    domain: {kind: string, format: ipv4_network, example: '192.168.1.50/24-192.168.1.60/24'}
     evidence: [{file: misc/build.func, match: 'validate_ip_address() {'}, {file: misc/build.func, match: 'NET=${var_net:-"dhcp"}'}, {file: misc/build.func, match: 'if is_ip_range "$NET"; then'}, {file: misc/build.func, match: 'NET_STRING+=",ip=${NET:-dhcp}"'}]
   - name: var_gateway
     label: IPv4 gateway
@@ -100,13 +100,13 @@ framework:
     label: Nameserver option
     help: 'Full pct option, not a bare IP: -nameserver=ADDRESS or -nameserver ADDRESS. Default mode passes this string verbatim.'
     default: {kind: literal, value: '', operator: ':-'}
-    domain: {kind: string, pattern: '^-nameserver[= ][0-9A-Fa-f:.]+$', allow_empty: true}
+    domain: {kind: string, pattern: '^-nameserver[= ][0-9A-Fa-f:.]+$', allow_empty: true, example: '-nameserver=1.1.1.1'}
     evidence: [{file: misc/build.func, match: 'NS=${var_ns:-""}'}, {file: misc/build.func, match: 'if [ -n "$NS" ]; then'}, {file: misc/build.func, match: '$NS"', context: "    PCT_OPTIONS_STRING=\"$PCT_OPTIONS_STRING\n  $NS\"\n  fi"}]
   - name: var_storage
     label: Search domain option
     help: 'Legacy name: full -searchdomain=DOMAIN or -searchdomain DOMAIN pct option. This is not a storage ID; use var_container_storage for that.'
     default: {kind: literal, value: '', operator: ':-'}
-    domain: {kind: string, pattern: '^-searchdomain[= ][A-Za-z0-9.-]+$', allow_empty: true}
+    domain: {kind: string, pattern: '^-searchdomain[= ][A-Za-z0-9.-]+$', allow_empty: true, example: '-searchdomain=home.arpa'}
     evidence: [{file: misc/build.func, match: 'SD=${var_storage:-""}'}, {file: misc/build.func, match: '-searchdomain=*) _searchdomain=$(echo "$SD" | sed ''s/^-searchdomain=//'') ;;'}, {file: misc/build.func, match: 'if [ -n "$SD" ]; then'}, {file: misc/build.func, match: '$SD"', context: "    PCT_OPTIONS_STRING=\"$PCT_OPTIONS_STRING\n  $SD\"\n  fi"}]
   - name: var_container_storage
     label: Container storage
@@ -346,6 +346,26 @@ scripts:
       help: Release tag or latest passed to the release verifier.
       domain: {kind: git_ref}
       evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'check_for_gh_release kosmozoo alexindigo/kosmozoo "$var_lxc_kosmozoo_initial_release" || rc=$?'}]
+
+compatibility:
+  strata:
+    - kind: target
+      os: ubuntu
+      version: '24.04'
+      architecture: amd64
+      message: Strata explicitly requires Ubuntu 24.04 amd64; architecture is determined on the target host.
+      evidence: [{file: scripts/lxc/strata.sh, match: '[[ "$OS_TYPE" == ubuntu && "$OS_VERSION" == 24.04 && "$(get_system_arch)" == amd64 ]] || exit 65'}]
+  frigate:
+    - kind: target
+      os: debian
+      version: '12'
+      message: Frigate requires Debian 12 (Bookworm) for Python 3.11 and its Debian repositories.
+      evidence: [{file: scripts/lxc/frigate.sh, match: 'if [[ "$VERSION_ID" != "12" ]]; then'}, {file: scripts/lxc/frigate.sh, match: 'msg_error "Frigate requires Debian 12 (Bookworm) due to Python 3.11 dependencies"'}, {file: scripts/lxc/frigate.sh, match: 'URIs: http://deb.debian.org/debian', occurrence: 1}]
+  kosmozoo:
+    - kind: libc
+      excluded_os: [alpine]
+      message: Native Kosmozoo requires glibc >=2.27, not musl/Alpine; the installer checks the actual libc.
+      evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'libc=$(getconf GNU_LIBC_VERSION) || return 65'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$libc" =~ ^glibc\ ([0-9]+\.[0-9]+)$ && "$(printf ''%s\n'' 2.27 "${BASH_REMATCH[1]}" | sort -V | tail -n 1)" == "${BASH_REMATCH[1]}" ]] || {'}, {file: scripts/lxc/kosmozoo.sh, match: 'msg_error ''Native Kosmozoo requires glibc >=2.27 (not musl/Alpine)'' >&2', occurrence: 1}]
 
 metadata_only:
   - name: var_arm64
