@@ -186,6 +186,83 @@ type Assign struct {
 	IsRepoBase          bool   `json:"is_repo_base"`
 	InBootstrapZone     bool   `json:"in_bootstrap_zone"`
 	ValueIsParamDefault bool   `json:"value_is_param_default"`
+	DefaultOperator     string `json:"default_operator"`
+	DefaultValue        string `json:"default_value"`
+	DefaultIsLiteral    bool   `json:"default_is_literal"`
+}
+
+// classifyAssignmentValue recognizes only a whole-value self-default. Quote
+// wrappers do not change its identity, and literal defaults are decoded without
+// interpreting parameters, commands, arithmetic, or locale-dependent quotes.
+func classifyAssignmentValue(name string, word *syntax.Word) (selfDefault bool, operator, value string, literal bool) {
+	if word == nil {
+		return
+	}
+	parts := word.Parts
+	quoted := false
+	for len(parts) == 1 {
+		quote, ok := parts[0].(*syntax.DblQuoted)
+		if !ok || quote.Dollar {
+			break
+		}
+		parts = quote.Parts
+		quoted = true
+	}
+	if len(parts) != 1 {
+		return
+	}
+	param, ok := parts[0].(*syntax.ParamExp)
+	if !ok || param.Param == nil || param.Param.Value != name || param.Excl ||
+		param.Length || param.Width || param.Index != nil || param.Slice != nil ||
+		param.Repl != nil || param.Names != 0 || param.Exp == nil ||
+		(param.Exp.Op != syntax.DefaultUnsetOrNull && param.Exp.Op != syntax.DefaultUnset) {
+		return
+	}
+	selfDefault, operator = true, param.Exp.Op.String()
+	var text strings.Builder
+	var appendLiteral func([]syntax.WordPart, bool) bool
+	appendLiteral = func(parts []syntax.WordPart, inDoubleQuotes bool) bool {
+		for i, part := range parts {
+			switch part := part.(type) {
+			case *syntax.Lit:
+				// An unquoted leading tilde may depend on the user's home.
+				if !inDoubleQuotes && i == 0 && strings.HasPrefix(part.Value, "~") {
+					return false
+				}
+				for j := 0; j < len(part.Value); j++ {
+					ch := part.Value[j]
+					if ch == '\\' && j+1 < len(part.Value) {
+						next := part.Value[j+1]
+						if !inDoubleQuotes || strings.ContainsRune("$`\"\\\n", rune(next)) {
+							j++
+							if next != '\n' {
+								text.WriteByte(next)
+							}
+							continue
+						}
+					}
+					text.WriteByte(ch)
+				}
+			case *syntax.SglQuoted:
+				if part.Dollar {
+					return false
+				}
+				text.WriteString(part.Value)
+			case *syntax.DblQuoted:
+				if part.Dollar || !appendLiteral(part.Parts, true) {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	literal = param.Exp.Word == nil || appendLiteral(param.Exp.Word.Parts, quoted)
+	if literal {
+		value = text.String()
+	}
+	return
 }
 
 type OpInfo struct {
@@ -1587,20 +1664,15 @@ func finishAnalysis(w *walker, astFile *syntax.File, scriptType ScriptType, slug
 					name = as.Name.Value
 				}
 				hasCmd := false
-				isParamDefault := false
 				if as.Value != nil {
 					for _, part := range as.Value.Parts {
 						switch part.(type) {
 						case *syntax.CmdSubst:
 							hasCmd = true
 						}
-						if pe, ok := part.(*syntax.ParamExp); ok {
-							if pe.Exp != nil && pe.Exp.Op == syntax.DefaultUnsetOrNull {
-								isParamDefault = true
-							}
-						}
 					}
 				}
+				isParamDefault, defaultOperator, defaultValue, defaultIsLiteral := classifyAssignmentValue(name, as.Value)
 				a := Assign{
 					Name:                name,
 					Line:                w.posLine(as.Pos()),
@@ -1610,6 +1682,9 @@ func finishAnalysis(w *walker, astFile *syntax.File, scriptType ScriptType, slug
 					InBootstrapZone:     false,
 					IsRepoBase:          name == "REPO_BASE",
 					ValueIsParamDefault: isParamDefault,
+					DefaultOperator:     defaultOperator,
+					DefaultValue:        defaultValue,
+					DefaultIsLiteral:    defaultIsLiteral,
 				}
 				if name == "REPO_BASE" && !repoBaseFound {
 					repoBaseFound = true
