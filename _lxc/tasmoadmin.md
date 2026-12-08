@@ -1,7 +1,7 @@
 ---
 slug: tasmoadmin
 title: TasmoAdmin
-tags: [tasmota, smarthome]
+tags: [tasmota, smart-home]
 logo: /assets/logos/tasmoadmin.webp
 by: tteck
 repo: https://github.com/TasmoAdmin/TasmoAdmin

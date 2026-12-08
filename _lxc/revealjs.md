@@ -1,7 +1,7 @@
 ---
 slug: revealjs
 title: RevealJS
-tags: [documents, presentation]
+tags: [document, presentation]
 logo: /assets/logos/revealjs.webp
 by: tremor021
 repo: https://github.com/hakimel/reveal.js

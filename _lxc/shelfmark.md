@@ -1,7 +1,7 @@
 ---
 slug: shelfmark
 title: Shelfmark
-tags: [ebooks]
+tags: [ebook]
 logo: /assets/logos/shelfmark.webp
 by: vhsdream
 repo: https://github.com/calibrain/shelfmark

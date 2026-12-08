@@ -1,7 +1,7 @@
 ---
 slug: libretranslate
 title: LibreTranslate
-tags: [arr-suite]
+tags: [translation]
 logo: /assets/logos/libretranslate.webp
 by: tremor021
 repo: https://github.com/LibreTranslate/LibreTranslate

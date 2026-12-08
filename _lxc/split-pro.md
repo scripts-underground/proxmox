@@ -1,7 +1,7 @@
 ---
 slug: split-pro
 title: Split Pro
-tags: [finance;expense-sharing]
+tags: [finance, expense-sharing]
 logo: /assets/logos/split-pro.webp
 by: johanngrobe
 repo: https://github.com/oss-apps/split-pro

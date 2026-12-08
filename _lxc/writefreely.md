@@ -12,3 +12,5 @@ ram: 1024
 disk: 4
 maintainer: StellaeAlis
 ---
+
+WriteFreely is a publishing platform for personal blogs, organizational knowledge sharing, and writing communities. It supports multiple blogs and connects with other communities through ActivityPub.
