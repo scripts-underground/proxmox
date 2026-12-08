@@ -1,7 +1,7 @@
 ---
 slug: zwave-js-ui
 title: Z-Wave JS UI
-tags: [smarthome, zwave]
+tags: [smart-home, zwave]
 logo: /assets/logos/zwave-js-ui.webp
 by: tteck
 repo: https://github.com/zwave-js/zwave-js-ui

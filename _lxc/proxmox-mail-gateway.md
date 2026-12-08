@@ -1,10 +1,10 @@
 ---
 slug: proxmox-mail-gateway
 title: Proxmox Mail Gateway
-tags: [mail]
+tags: [email]
 logo: /assets/logos/proxmox-mail-gateway.webp
 by: thost96
-repo: https://git.proxmox.com/?p=pmg.git;a=summary
+repo: https://git.proxmox.com/?p=pmg-api.git;a=summary
 site: https://www.proxmox.com/en/products/proxmox-mail-gateway
 port: 8006
 cpu: 2
@@ -25,4 +25,4 @@ Enterprise-grade mail gateway with spam filtering, virus scanning, and policy-ba
 ## Links
 
 - [Website](https://www.proxmox.com/en/products/proxmox-mail-gateway)
-- [Repository](https://git.proxmox.com/?p=pmg.git;a=summary)
+- [Repository](https://git.proxmox.com/?p=pmg-api.git;a=summary)

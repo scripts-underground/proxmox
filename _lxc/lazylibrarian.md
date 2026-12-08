@@ -1,7 +1,7 @@
 ---
 slug: lazylibrarian
 title: LazyLibrarian
-tags: [eBook]
+tags: [ebook]
 logo: /assets/logos/lazylibrarian.webp
 by: tteck
 co_author: [MountyMapleSyrup]
@@ -13,6 +13,8 @@ ram: 1024
 disk: 4
 maintainer: tteck
 ---
+
+LazyLibrarian follows authors and manages ebook and audiobook discovery, downloads, and metadata. It searches Usenet and torrent providers for wanted books, sends results to download clients, and can import an existing Calibre library.
 
 Initial installation clones the upstream default branch and installs into the
 app's Python3.12 `venv`, using its interpreter explicitly. Updates retain that

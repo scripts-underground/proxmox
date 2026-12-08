@@ -1,7 +1,7 @@
 ---
 slug: pihole
 title: Pi-hole
-tags: [adblock]
+tags: [adblock, dns]
 logo: /assets/logos/pihole.webp
 by: tteck
 repo: https://github.com/pi-hole/pi-hole

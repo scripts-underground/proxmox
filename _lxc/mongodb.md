@@ -12,3 +12,5 @@ ram: 512
 disk: 4
 maintainer: tteck
 ---
+
+MongoDB is a document database for storing and querying application data. It supports flexible document structures, replication, and sharding.

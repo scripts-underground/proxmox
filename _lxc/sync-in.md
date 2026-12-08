@@ -1,7 +1,7 @@
 ---
 slug: sync-in
 title: Sync-in
-tags: [files, sync, collaboration]
+tags: [file, sync, collaboration]
 logo: /assets/logos/sync-in.webp
 by: MickLesk
 repo: https://github.com/Sync-in/server

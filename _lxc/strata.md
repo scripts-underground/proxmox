@@ -13,6 +13,8 @@ disk: 40
 maintainer: alexindigo
 ---
 
+Strata is an open-source local AI inference engine for running large language models on your own hardware, with chat and coding tool integrations.
+
 Native Strata CUDA engine and the author's Chat/Monitor/Settings server, built from
 pinned source for CUDA 12.8 / SM89. Supports the project's Qwen3.8-Flash-Next native packs.
 Installation downloads no model weights and starts no mock server. The service is

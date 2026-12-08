@@ -14,6 +14,8 @@ image: debian-13
 maintainer: alexindigo
 ---
 
+Project N.O.M.A.D. is an offline-first knowledge and education server. It provides browser access to offline reference libraries, courses, maps, notes, and AI chat tools.
+
 Node for Offline Media, Archives, and Data.
 
 A self-contained offline-first knowledge server. It bundles several open-source tools into a single Docker Compose stack — offline Wikipedia (Kiwix), Khan Academy courses (Kolibri), AI chat (Ollama), offline maps (ProtoMaps), notes (Flatnotes), and more.
