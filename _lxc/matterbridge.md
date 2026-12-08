@@ -1,7 +1,7 @@
 ---
 slug: matterbridge
 title: Matterbridge
-tags: [matter, smarthome]
+tags: [matter, smart-home]
 logo: /assets/logos/matterbridge.webp
 by: MickLesk
 repo: https://github.com/Luligu/matterbridge

@@ -13,3 +13,5 @@ ram: 1024
 disk: 6
 maintainer: tteck
 ---
+
+Medusa is a self-hosted TV show library manager. It monitors shows, searches configured torrent and Usenet providers, sends releases to download clients, and organizes completed episodes.

@@ -1,7 +1,7 @@
 ---
 slug: tubearchivist
 title: Tube Archivist
-tags: [media, youtube, archiving]
+tags: [media, youtube, archive]
 logo: /assets/logos/tubearchivist.webp
 by: MickLesk
 repo: https://github.com/tubearchivist/tubearchivist

@@ -1,7 +1,7 @@
 ---
 slug: nextexplorer
 title: nextExplorer
-tags: [files, documents]
+tags: [file, document]
 logo: /assets/logos/nextexplorer.webp
 by: vhsdream
 repo: https://github.com/nxzai/nextExplorer
