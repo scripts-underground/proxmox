@@ -1,7 +1,7 @@
 ---
 slug: autocaliweb
 title: Autocaliweb
-tags: [ebooks]
+tags: [ebook]
 logo: /assets/logos/autocaliweb.webp
 by: vhsdream
 repo: https://codeberg.org/gelbphoenix/autocaliweb

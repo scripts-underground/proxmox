@@ -12,3 +12,5 @@ ram: 1024
 disk: 4
 maintainer: tteck (tteckster)
 ---
+
+deCONZ configures, controls, and visualizes Zigbee networks using ConBee or RaspBee gateways. It exposes a REST API and the browser-based Phoscon App to manage lights, sensors, and switches.

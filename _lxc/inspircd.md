@@ -1,7 +1,7 @@
 ---
 slug: inspircd
 title: InspIRCd
-tags: [IRC]
+tags: [irc]
 logo: /assets/logos/inspircd.webp
 by: kristocopani
 repo: https://github.com/inspircd/inspircd

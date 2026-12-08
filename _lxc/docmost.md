@@ -1,7 +1,7 @@
 ---
 slug: docmost
 title: Docmost
-tags: [documents]
+tags: [document]
 logo: /assets/logos/docmost.webp
 by: MickLesk
 repo: https://github.com/docmost/docmost

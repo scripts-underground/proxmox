@@ -5,7 +5,7 @@ tags: [os, alpine]
 port: ""
 logo: /assets/logos/alpine.webp
 by: tteck
-repo: https://alpinelinux.org/
+repo: https://gitlab.alpinelinux.org/alpine/aports
 site: https://alpinelinux.org/
 cpu: 1
 ram: 512
