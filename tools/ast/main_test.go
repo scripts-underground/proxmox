@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -264,5 +265,79 @@ func TestGeneratorRemovesOrphanASTs(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestAssignmentDefaults(t *testing.T) {
+	cases := []struct {
+		name, source, operator, value string
+		selfDefault, literal          bool
+	}{
+		{"unquoted", `X=${X:-plain}`, ":-", "plain", true, true},
+		{"quoted", `X="${X:-plain}"`, ":-", "plain", true, true},
+		{"unset-only", `X=${X-plain}`, "-", "plain", true, true},
+		{"quoted-unset-only", `X="${X-plain}"`, "-", "plain", true, true},
+		{"empty", `X=${X:-}`, ":-", "", true, true},
+		{"quoted-empty", `X="${X:-}"`, ":-", "", true, true},
+		{"unset-only-empty", `X="${X-}"`, "-", "", true, true},
+		{"single-quoted-default", `X=${X:-'two words'}`, ":-", "two words", true, true},
+		{"double-quoted-default", `X=${X:-"two words"}`, ":-", "two words", true, true},
+		{"nested-double-quotes", `X="${X:-"two words"}"`, ":-", "two words", true, true},
+		{"concatenated-literals", `X=${X:-one' two'" three"}`, ":-", "one two three", true, true},
+		{"single-quoted-expansion-text", `X=${X:-'$(not-run) $Y'}`, ":-", "$(not-run) $Y", true, true},
+		{"escaped-space", `X=${X:-two\ words}`, ":-", "two words", true, true},
+		{"escaped-double-quote", `X=${X:-"say \"yes\""}`, ":-", `say "yes"`, true, true},
+		{"escaped-dollar", `X="${X:-\$Y}"`, ":-", "$Y", true, true},
+		{"quoted-backslash", `X=${X:-"a\qb"}`, ":-", `a\qb`, true, true},
+		{"other-variable", `X="${Y:-a}"`, "", "", false, false},
+		{"unquoted-other-variable", `X=${Y:-a}`, "", "", false, false},
+		{"command-default", `X="${X:-$(printf nope)}"`, ":-", "", true, false},
+		{"backtick-default", "X=${X:-`printf nope`}", ":-", "", true, false},
+		{"parameter-default", `X="${X:-$Y}"`, ":-", "", true, false},
+		{"nested-default", `X=${X:-${Y:-a}}`, ":-", "", true, false},
+		{"arithmetic-default", `X=${X:-$((1+2))}`, ":-", "", true, false},
+		{"locale-quoted-default", `X=${X:-$"translated"}`, ":-", "", true, false},
+		{"ansi-quoted-default", `X=${X:-$'a\nb'}`, ":-", "", true, false},
+		{"tilde-default", `X=${X:-~}`, ":-", "", true, false},
+		{"quoted-tilde", `X=${X:-"~"}`, ":-", "~", true, true},
+		{"prefix", `X="prefix${X:-a}"`, "", "", false, false},
+		{"suffix", `X=${X:-a}suffix`, "", "", false, false},
+		{"two-expansions", `X="${X:-a}${X:-b}"`, "", "", false, false},
+		{"indirect", `X=${!X:-a}`, "", "", false, false},
+		{"array-element", `X=${X[0]:-a}`, "", "", false, false},
+		{"length", `X=${#X}`, "", "", false, false},
+		{"assign-default", `X=${X:=a}`, "", "", false, false},
+		{"alternate", `X=${X:+a}`, "", "", false, false},
+		{"single-quoted-value", `X='${X:-a}'`, "", "", false, false},
+		{"plain-value", `X=plain`, "", "", false, false},
+		{"empty-value", `X=`, "", "", false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var violations []string
+			ast := analyzeScript(c.source+"\n", TypePVE, "defaults", &violations)
+			if len(violations) != 0 || len(ast.Assigns) != 1 {
+				t.Fatalf("violations=%v assigns=%v", violations, ast.Assigns)
+			}
+			assignment := ast.Assigns[0]
+			if assignment.ValueIsParamDefault != c.selfDefault {
+				t.Fatalf("self-default=%v; want %v", assignment.ValueIsParamDefault, c.selfDefault)
+			}
+			data, err := json.Marshal(assignment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]interface{}
+			if err := json.Unmarshal(data, &fields); err != nil {
+				t.Fatal(err)
+			}
+			for key, want := range map[string]interface{}{
+				"default_operator": c.operator, "default_value": c.value, "default_is_literal": c.literal,
+			} {
+				if got, exists := fields[key]; !exists || got != want {
+					t.Errorf("%s=%v (present=%v); want %v", key, got, exists, want)
+				}
+			}
+		})
 	}
 }
