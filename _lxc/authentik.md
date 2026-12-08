@@ -8,8 +8,8 @@ repo: https://github.com/goauthentik/authentik
 site: https://goauthentik.io/
 port: 9000
 cpu: 4
-ram: 4096
-disk: 11
+ram: 8192
+disk: 16
 maintainer: Thieneret
 ---
 

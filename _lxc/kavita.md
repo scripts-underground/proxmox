@@ -9,7 +9,7 @@ site: https://www.kavitareader.com/
 port: 5000
 cpu: 2
 ram: 2048
-disk: 4
+disk: 8
 maintainer: tteck
 ---
 Ebook and manga reader with web UI. Organize and read your digital book collection.

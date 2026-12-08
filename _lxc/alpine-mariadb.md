@@ -7,9 +7,9 @@ by: MickLesk
 repo: https://github.com/MariaDB/server
 site: https://mariadb.org/
 port: 3306
-cpu: 1
-ram: 256
-disk: 1
+cpu: 2
+ram: 1024
+disk: 4
 maintainer: MickLesk
 ---
 MariaDB database on Alpine Linux. Open-source relational database.

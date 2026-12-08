@@ -1,7 +1,7 @@
 ---
 slug: freshrss
 title: FreshRSS
-tags: [RSS]
+tags: [rss]
 logo: /assets/logos/freshrss.webp
 by: bvdberg01
 repo: https://github.com/FreshRSS/FreshRSS

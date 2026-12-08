@@ -1,7 +1,7 @@
 ---
 slug: ente
 title: Ente
-tags: [photos]
+tags: [photo]
 logo: /assets/logos/ente.webp
 by: MickLesk
 repo: https://github.com/ente-io/ente
