@@ -10,7 +10,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # shellcheck disable=SC2034
 # Read by the framework - shellcheck cannot see the caller
 APP="FMD-Server"
-var_tags="${var_tags:-FMD}"
+var_tags="${var_tags:-fmd}"
 var_cpu="${var_cpu:-1}"
 var_ram="${var_ram:-512}"
 var_disk="${var_disk:-4}"

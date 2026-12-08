@@ -222,6 +222,8 @@ COLLECTIONS.each do |type, dir|
 
     relative_md = File.join(dir, File.basename(file))
     relative_sh = "scripts/#{type}/#{slug}.sh"
+    tags = tag_registry.validate_source(frontmatter.fetch('tags', []), relative_md,
+                                        script_path: type == 'lxc' ? relative_sh : nil)
 
     created = begin
       t1 = git_date(relative_md, :first, first_touched, last_touched) || (File.ctime(file) rescue Time.at(0))
@@ -244,7 +246,7 @@ COLLECTIONS.each do |type, dir|
       slug: slug,
       title: frontmatter['title'] || slug,
       type: type,
-      tags: tag_registry.normalize(frontmatter.fetch('tags', []), relative_md),
+      tags: tags,
       by: frontmatter['by'],
       co_author: frontmatter['co_author'],
       repo: frontmatter['repo'],

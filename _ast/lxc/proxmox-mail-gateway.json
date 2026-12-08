@@ -3,7 +3,7 @@
   "slug": "proxmox-mail-gateway",
   "type": "lxc",
   "total_lines": 61,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: thost96 (thost96)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://www.proxmox.com/en/products/proxmox-mail-gateway\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Proxmox-Mail-Gateway\"\nvar_tags=\"${var_tags:-mail}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-10}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-no}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Proxmox Mail Gateway\"\n  setup_deb822_repo \\\n    \"pmg\" \\\n    \"https://enterprise.proxmox.com/debian/proxmox-release-trixie.gpg\" \\\n    \"http://download.proxmox.com/debian/pmg\" \\\n    \"trixie\" \\\n    \"pmg-no-subscription\"\n  $STD apt install -y proxmox-mailgateway-container\n  msg_ok \"Installed Proxmox Mail Gateway\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}https://${IP}:8006${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -e /usr/bin/pmgproxy ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  msg_info \"Updating Proxmox-Mail-Gateway\"\n  $STD apt update\n  $STD apt upgrade -y\n  msg_ok \"Updated Proxmox-Mail-Gateway\"\n  msg_ok \"Updated successfully!\"\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"proxmox-mail-gateway\" -- \"$@\"\n",
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: thost96 (thost96)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://www.proxmox.com/en/products/proxmox-mail-gateway\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Proxmox-Mail-Gateway\"\nvar_tags=\"${var_tags:-email}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-10}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-no}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Proxmox Mail Gateway\"\n  setup_deb822_repo \\\n    \"pmg\" \\\n    \"https://enterprise.proxmox.com/debian/proxmox-release-trixie.gpg\" \\\n    \"http://download.proxmox.com/debian/pmg\" \\\n    \"trixie\" \\\n    \"pmg-no-subscription\"\n  $STD apt install -y proxmox-mailgateway-container\n  msg_ok \"Installed Proxmox Mail Gateway\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}https://${IP}:8006${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -e /usr/bin/pmgproxy ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  msg_info \"Updating Proxmox-Mail-Gateway\"\n  $STD apt update\n  $STD apt upgrade -y\n  msg_ok \"Updated Proxmox-Mail-Gateway\"\n  msg_ok \"Updated successfully!\"\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"proxmox-mail-gateway\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -17,7 +17,7 @@
     "# shellcheck disable=SC2034",
     "# Read by the framework - shellcheck cannot see the caller",
     "APP=\"Proxmox-Mail-Gateway\"",
-    "var_tags=\"${var_tags:-mail}\"",
+    "var_tags=\"${var_tags:-email}\"",
     "var_cpu=\"${var_cpu:-2}\"",
     "var_ram=\"${var_ram:-4096}\"",
     "var_disk=\"${var_disk:-10}\"",
@@ -130,7 +130,7 @@
       "name": "var_tags",
       "line": 13,
       "start_col": 1,
-      "end_col": 29,
+      "end_col": 30,
       "value_has_cmdsubst": false,
       "is_repo_base": false,
       "in_bootstrap_zone": false,
@@ -326,7 +326,7 @@
       "start_line": 13,
       "start_col": 1,
       "end_line": 13,
-      "end_col": 29
+      "end_col": 30
     },
     {
       "kind": "var-name",
@@ -340,14 +340,14 @@
       "start_line": 13,
       "start_col": 10,
       "end_line": 13,
-      "end_col": 29
+      "end_col": 30
     },
     {
       "kind": "param-exp",
       "start_line": 13,
       "start_col": 11,
       "end_line": 13,
-      "end_col": 28
+      "end_col": 29
     },
     {
       "kind": "var-assign",
