@@ -7,7 +7,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # Source: https://www.inspircd.org/
 
 APP="InspIRCd"
-var_tags="${var_tags:-IRC}"
+var_tags="${var_tags:-irc}"
 var_cpu="${var_cpu:-1}"
 var_ram="${var_ram:-512}"
 var_disk="${var_disk:-2}"

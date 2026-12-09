@@ -10,7 +10,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # shellcheck disable=SC2034
 # Read by the framework - shellcheck cannot see the caller
 APP="Zwave-JS-UI"
-var_tags="${var_tags:-smarthome;zwave}"
+var_tags="${var_tags:-smart-home;zwave}"
 var_cpu="${var_cpu:-2}"
 var_ram="${var_ram:-1024}"
 var_disk="${var_disk:-4}"

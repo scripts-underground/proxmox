@@ -1,7 +1,7 @@
 ---
 slug: filebrowser-quantum
 title: FileBrowser Quantum
-tags: [files, management, web]
+tags: [file, management, web]
 logo: /assets/logos/filebrowser-quantum.webp
 by: MickLesk
 repo: https://github.com/gtsteffaniak/filebrowser

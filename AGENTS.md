@@ -169,7 +169,7 @@ maintainer: GitHubUsername
 ---
 ```
 
-- **tags** — must match upstream `var_tags` values (semicolon-separated in script, converted to YAML array in metadata)
+- **tags** — use the canonical vocabulary in `_data/tags.yml`. LXC tags must match the script's `var_tags` defaults in order (semicolon-separated in Bash, YAML array in metadata). When renaming a tag, keep its previous spelling as an alias for saved filter links. Add genuinely new tags to the registry.
 - **by** — primary author (first `# Author:` in upstream)
 - **co_author** — optional array of co-authors
 - **repo** — upstream repo URL

@@ -1,7 +1,7 @@
 ---
 slug: homeassistant
 title: Home Assistant Container
-tags: [iot-smart-home]
+tags: [smart-home]
 logo: /assets/logos/homeassistant.webp
 by: tteck
 repo: https://github.com/home-assistant/core

@@ -1,7 +1,7 @@
 ---
 slug: filebrowser
 title: File Browser
-tags: [files, management, web]
+tags: [file, management, web]
 logo: /assets/logos/filebrowser.webp
 by: tteck
 repo: https://github.com/filebrowser/filebrowser
