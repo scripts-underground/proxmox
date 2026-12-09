@@ -921,6 +921,12 @@ function update_script() {
     if [[ "$status" == 0 ]]; then marker_stage=$(mktemp "$HOME/.globnotes.XXXXXX") || status=$?; fi
     if [[ "$status" == 0 ]]; then printf '%s\n' "$release_version" > "$marker_stage" || status=$?; fi
     if [[ "$status" == 0 ]]; then mv -T -- "$marker_stage" "$HOME/.globnotes" && marker_published=1 || status=$?; fi
+    if [[ "$status" == 0 ]]; then
+      gn_publish_offline "$major" || {
+        status=$?
+        msg_error 'Cannot publish globnotes-offline; restoring the previous deployment.'
+      }
+    fi
     if [[ "$status" != 0 ]]; then
       local restore_status=0
       systemctl stop globnotes || restore_status=$?
@@ -941,8 +947,8 @@ function update_script() {
       if [[ "$status" == 0 ]]; then gn_stopped || status=$?; fi
     fi
   fi
-  # Cleanup is checked and limited to this operation. Once health+marker succeed,
-  # retire old code/cache immediately; a cleanup fault remains a pending update.
+  # Cleanup is checked and limited to this operation. Retire old code/cache
+  # after the publication sequence; a cleanup fault remains a pending update.
   if [[ -n "$marker_stage" && -e "$marker_stage" ]]; then rm -f -- "$marker_stage" || cleanup_status=$?; fi
   if [[ -n "$retired_code" && -e "$retired_code" ]]; then gn_remove "$retired_code" || cleanup_status=$?; fi
   if [[ -n "$retired_cache" && -e "$retired_cache" ]]; then gn_remove "$retired_cache" || cleanup_status=$?; fi
@@ -950,7 +956,6 @@ function update_script() {
   if [[ "$cleanup_status" == 0 ]]; then gn_remove "$stage" || cleanup_status=$?; fi
   if [[ "$cleanup_status" != 0 ]]; then msg_error "Owned update artifacts retained at $stage / $retired_cache / $candidate_cache / $marker_stage (cleanup=$cleanup_status)"; fi
   [[ "$status" != 0 ]] || status=$cleanup_status
-  if [[ "$status" == 0 ]]; then gn_publish_offline "$major" || status=$?; fi
   return "$status"
 }
 
