@@ -32,6 +32,15 @@ v3 rejects old v2 setting names such as `GLOBNOTES_PATH`, `GLOBNOTES_INDEX_PATH`
 `GLOBNOTES_HOST` and `GLOBNOTES_PORT`. See the upstream
 [configuration guide](https://github.com/alexindigo/globnotes/blob/v3.0.0/docs/configuration.md).
 
+For the release-identity (`/_/api/config`) and fresh-setup (`/_/api/setup`)
+checks, use the service's effective bind address, port and path prefix, and send
+an allowed `Host` value when configured. v3 resolves defaults, the operator
+TOML (which `GLOBNOTES_CONFIG` can select), then environment overrides. For
+example, TOML can set `server.pathprefix = "/notes"` without
+`GLOBNOTES__SERVER_PATHPREFIX`; both probe paths then start with `/notes`.
+When probing from inside the container, use the matching loopback address for a
+wildcard bind (`127.0.0.1` for `0.0.0.0`, `[::1]` for `::`).
+
 Back up the notes and attachments, the **entire state directory**, and
 `/etc/globnotes`. Under the state directory, `_/` holds accounts, the sign-in
 signing key and the vault binding. `globnotes/` holds vault access, settings,
@@ -113,19 +122,28 @@ refresh_globnotes_updater
 
 This replaces the `update` command without changing the service, configuration
 or data. Resume scheduled updates and run `update` only after refresh succeeds.
-The `update` command installs newer stable releases on your current major line.
-On v2 it reports when v3 is held back for
-migration. On v3 it installs `globnotes-offline` if missing, even if you are
-already on the current release.
+The `update` command selects a stable release on your current major line.
+It redeploys when the selected version differs, or when a pending retry or
+`update --clean` forces deployment of the same version. An ordinary current-version
+check does not stop the service or rebuild. On v2 the updater reports when v3
+is held back for migration. On v3 it can publish `globnotes-offline` even on a
+current-version check; a helper publication error on that path does not change
+the release.
 
-A no-update check does not stop the service. If a build or publication fails, the
-updater attempts to restore the prior code, cache and running state without rolling
-back persistent user data. If the updater reports `recovery incomplete`, check
-which steps succeeded and inspect the retained paths listed in its output.
-The installed-version marker advances only after the new service reports the
-selected version and revision. Successful updates immediately remove their own
-retired code/cache trees. The default Deno cache is
-`/var/cache/globnotes`; it can grow with plugin use.
+During a redeploy, the installed-version marker advances only after the candidate
+reports the selected version and revision and passes the remaining checks.
+If code or cache replacement, candidate verification, or marker publication
+fails, the updater attempts to restore the prior code, cache, marker and running
+state. It does not roll back persistent user data. If it reports
+`recovery incomplete`, check which steps succeeded and inspect the retained paths.
+
+The fixed updater publishes `globnotes-offline` before retiring the previous
+generation, so a helper publication failure during a redeploy also triggers
+rollback. An older bundled updater can return a helper publication error after
+the new release and marker are already in place and the retired trees have been
+removed. In that case, verify the installed release and service state rather
+than assuming a rollback. The default Deno cache is `/var/cache/globnotes`; it
+can grow with plugin use.
 
 ### AI agents (MCP)
 

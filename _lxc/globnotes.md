@@ -32,6 +32,9 @@ deployment:
       - {file: scripts/lxc/globnotes.sh, start_line: 243, end_line: 270, sha256: 7eb5d0e4d752ec535c38347f537f8b57e46ce81e73c4bf442dc9baea8a6d56f6}
       - {file: scripts/lxc/globnotes.sh, start_line: 688, end_line: 696, sha256: 2ca074241342698e3ceb939ccd9894db5b2558413d508d592d157186683f916b}
     gn-health: {file: scripts/lxc/globnotes.sh, start_line: 565, end_line: 580, sha256: 05fb30145d6074080801dda2608f7b9e2cdf7a253609f98205299d231e9762a2}
+    gn-v3-listener:
+      - {file: scripts/lxc/globnotes.sh, start_line: 155, end_line: 168, sha256: 1fd74f5daf621c3daacd5e357df4eeb2a78df8b0226669a8930d1c3f6fba6d18}
+      - {repository: application, file: server/config/cli.ts, start_line: 24, end_line: 37}
     gn-marker:
       - {file: scripts/lxc/globnotes.sh, start_line: 38, end_line: 45, sha256: bad5efcc22e965098d1e0f5d2d6a05be54757bc064c29e293523cc27d42c3447}
       - {file: scripts/lxc/globnotes.sh, start_line: 697, end_line: 703, sha256: 67a0a71f0dc9a58e96e8694c19fdd13260a0471ed4ce7f7c0e8a11bb21356a13}
@@ -41,10 +44,11 @@ deployment:
       - {file: scripts/lxc/globnotes.sh, start_line: 328, end_line: 375, sha256: daa22aa0059d0aa6376b50c8a9ff8e8c74af90ead22cd09140bdecc21ad17051}
       - {file: scripts/lxc/globnotes.sh, start_line: 707, end_line: 711, sha256: d243d54a3f0821b250b01e628b7d3f38c0de943e9ec6db42b1becd666a8e516a}
     gn-update:
+      - {file: scripts/lxc/globnotes.sh, start_line: 582, end_line: 592, sha256: 2ac20cddd564d70e1ea35c8b626f54547505b91c28a6a6b985881d89aceed96f}
       - {file: scripts/lxc/globnotes.sh, start_line: 791, end_line: 832, sha256: 984ee3d7ee80cb68d53256a02fd0fe55c7d3cdb2512f85f4ec2594b39bf4155c}
       - {file: scripts/lxc/globnotes.sh, start_line: 849, end_line: 884, sha256: 0bfb3c23bb36957f302691a0efc90e95908832dfcb4d0f2fb7643998c669a2ae}
       - {file: scripts/lxc/globnotes.sh, start_line: 890, end_line: 955, sha256: 95d34ce962f9faf8adf02de1fc81d57d81106f458997406454f31589d65d3e2a}
-    gn-notes: {file: _lxc/globnotes.md, start_line: 215, end_line: 358, sha256: 84f096997c835f175b8e7bea95771387e908add6bef1942dcc9443b26637cb84}
+    gn-notes: {file: _lxc/globnotes.md, start_line: 220, end_line: 381, sha256: 7b79891fdddce8b8a9866ce13f22098a9f7a24e4248c01806c8f13177585f3b6}
     gn3-dockerfile: {repository: application, file: Dockerfile, start_line: 7, end_line: 27}
     gn3-config: {repository: application, file: docs/configuration.md, start_line: 1, end_line: 54}
     gn3-endpoint: {repository: application, file: server/api/endpoints/_/api/config/get.ts, start_line: 1, end_line: 10}
@@ -83,8 +87,9 @@ deployment:
       context: guest
       phase: update
       hook: update_script
-      condition: newer_selected_stable_release
-      summary: Validate download, stop service, copy effective cache independently, rebuild/publish code/cache, check version/revision before marker. On failure, attempt to restore prior code, cache and running state without rolling back persistent data. If recovery is incomplete, check the result and retained paths in the updater output.
+      condition: selected_same_major_release_due_including_forced_redeploy
+      summary: >-
+        Unforced same-version checks do not stop the service or rebuild. For a due deployment, validate the download, stop the service, copy the cache independently, and publish the rebuilt code and cache. Check version and revision before publishing the marker. Failures during replacement, verification or marker publication trigger an attempt to restore the prior code, cache, marker and running state, not persistent data. The fixed updater attempts the same recovery on offline helper publication failure. Older updaters can fail to publish the helper after the new release and marker are in place, without rolling back. Inspect updater output for retained recovery paths.
       evidence: [gn-update, gn-notes]
     - id: offline-recovery-helper
       kind: install
@@ -126,14 +131,14 @@ deployment:
       intent: read_only
       listener: http
       path: /_/api/config
-      path_prefix_from: GLOBNOTES__SERVER_PATHPREFIX
+      condition: Use the effective v3 bind address, port, path prefix and allowed Host value.
       authentication: not_required
       expected_status: 200
       json:
         - {pointer: /version, op: equals_expected, expected_from: selected_release.version}
         - {pointer: /revision, op: equals_expected, expected_from: selected_release.commit}
         - {pointer: /setupRequired, op: type, value: boolean}
-      evidence: [gn-health, gn3-endpoint, gn3-projection]
+      evidence: [gn-health, gn-v3-listener, gn3-config, gn3-endpoint, gn3-projection]
     - id: fresh-setup
       kind: http_get
       method: GET
@@ -141,13 +146,12 @@ deployment:
       intent: read_only
       listener: http
       path: /_/api/setup
-      path_prefix_from: GLOBNOTES__SERVER_PATHPREFIX
-      condition: fresh_v3_state_without_preseeded_account
+      condition: For fresh v3 state without a preseeded account, use the same effective bind address, port, path prefix and allowed Host value as release-identity.
       authentication: not_required
       expected_status: 200
       json:
         - {pointer: /setupRequired, op: equals, value: true}
-      evidence: [gn3-bootstrap, gn3-first-run]
+      evidence: [gn-v3-listener, gn3-config, gn3-bootstrap, gn3-first-run]
   persistence:
     - id: notes
       path: {default: /var/lib/globnotes/notes, override_env: GLOBNOTES_GLOBNOTES_PATH}
@@ -207,6 +211,7 @@ deployment:
   unknowns:
     - Guest template services and other listeners are not exhaustively known.
     - Effective roots, network settings and plugin destinations need local inspection.
+    - Resolve both HTTP probes from the active v3 configuration. Environment overrides win over TOML, but absence of an environment key does not imply an empty prefix or a default listener.
     - Obtain expected version/commit independently of the HTTP response; latest is not pinned.
     - Health and version do not prove editing, persistence, plugins or restore.
     - Reviewed against v3.0.0, not a pin or runtime test. Existing v2 installations stay on 2.x; do not point them at v3 or rename settings to migrate.
@@ -245,6 +250,15 @@ file `/opt/globnotes/runtime/release.env` alone.
 v3 rejects old v2 setting names such as `GLOBNOTES_PATH`, `GLOBNOTES_INDEX_PATH`,
 `GLOBNOTES_HOST` and `GLOBNOTES_PORT`. See the upstream
 [configuration guide](https://github.com/alexindigo/globnotes/blob/v3.0.0/docs/configuration.md).
+
+For the release-identity (`/_/api/config`) and fresh-setup (`/_/api/setup`)
+checks, use the service's effective bind address, port and path prefix, and send
+an allowed `Host` value when configured. v3 resolves defaults, the operator
+TOML (which `GLOBNOTES_CONFIG` can select), then environment overrides. For
+example, TOML can set `server.pathprefix = "/notes"` without
+`GLOBNOTES__SERVER_PATHPREFIX`; both probe paths then start with `/notes`.
+When probing from inside the container, use the matching loopback address for a
+wildcard bind (`127.0.0.1` for `0.0.0.0`, `[::1]` for `::`).
 
 Back up the notes and attachments, the **entire state directory**, and
 `/etc/globnotes`. Under the state directory, `_/` holds accounts, the sign-in
@@ -327,19 +341,28 @@ refresh_globnotes_updater
 
 This replaces the `update` command without changing the service, configuration
 or data. Resume scheduled updates and run `update` only after refresh succeeds.
-The `update` command installs newer stable releases on your current major line.
-On v2 it reports when v3 is held back for
-migration. On v3 it installs `globnotes-offline` if missing, even if you are
-already on the current release.
+The `update` command selects a stable release on your current major line.
+It redeploys when the selected version differs, or when a pending retry or
+`update --clean` forces deployment of the same version. An ordinary current-version
+check does not stop the service or rebuild. On v2 the updater reports when v3
+is held back for migration. On v3 it can publish `globnotes-offline` even on a
+current-version check; a helper publication error on that path does not change
+the release.
 
-A no-update check does not stop the service. If a build or publication fails, the
-updater attempts to restore the prior code, cache and running state without rolling
-back persistent user data. If the updater reports `recovery incomplete`, check
-which steps succeeded and inspect the retained paths listed in its output.
-The installed-version marker advances only after the new service reports the
-selected version and revision. Successful updates immediately remove their own
-retired code/cache trees. The default Deno cache is
-`/var/cache/globnotes`; it can grow with plugin use.
+During a redeploy, the installed-version marker advances only after the candidate
+reports the selected version and revision and passes the remaining checks.
+If code or cache replacement, candidate verification, or marker publication
+fails, the updater attempts to restore the prior code, cache, marker and running
+state. It does not roll back persistent user data. If it reports
+`recovery incomplete`, check which steps succeeded and inspect the retained paths.
+
+The fixed updater publishes `globnotes-offline` before retiring the previous
+generation, so a helper publication failure during a redeploy also triggers
+rollback. An older bundled updater can return a helper publication error after
+the new release and marker are already in place and the retired trees have been
+removed. In that case, verify the installed release and service state rather
+than assuming a rollback. The default Deno cache is `/var/cache/globnotes`; it
+can grow with plugin use.
 
 ### AI agents (MCP)
 
