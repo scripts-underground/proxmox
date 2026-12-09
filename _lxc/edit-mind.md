@@ -1,7 +1,7 @@
 ---
 slug: edit-mind
 title: Edit-Mind
-tags: [ai, media, photos]
+tags: [ai, media, photo]
 logo: /assets/logos/edit-mind.webp
 by: MickLesk
 repo: https://github.com/IliasHad/edit-mind

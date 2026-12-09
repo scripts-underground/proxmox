@@ -7,7 +7,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # Source: https://github.com/immichFrame/ImmichFrame
 
 APP="ImmichFrame"
-var_tags="${var_tags:-photos;slideshow}"
+var_tags="${var_tags:-photo;slideshow}"
 var_cpu="${var_cpu:-1}"
 var_ram="${var_ram:-1024}"
 var_disk="${var_disk:-8}"

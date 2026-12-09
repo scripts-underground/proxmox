@@ -1,7 +1,7 @@
 ---
 slug: mail-archiver
 title: Mail-Archiver
-tags: [mail, archive]
+tags: [email, archive]
 logo: /assets/logos/mail-archiver.webp
 by: tremor021
 repo: https://github.com/s1t5/mail-archiver

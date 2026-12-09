@@ -1,7 +1,7 @@
 ---
 slug: asterisk
 title: Asterisk
-tags: [telephone, pbx]
+tags: [telephony, pbx]
 logo: /assets/logos/asterisk.webp
 by: michelroegl-brunner
 repo: https://github.com/asterisk/asterisk

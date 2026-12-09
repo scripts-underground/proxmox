@@ -1,7 +1,7 @@
 ---
 slug: homebridge
 title: Homebridge
-tags: [smarthome, homekit]
+tags: [smart-home, homekit]
 logo: /assets/logos/homebridge.webp
 by: tteck
 repo: https://github.com/homebridge/homebridge

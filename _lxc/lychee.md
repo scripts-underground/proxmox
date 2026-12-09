@@ -1,7 +1,7 @@
 ---
 slug: lychee
 title: Lychee
-tags: [media, photos, gallery]
+tags: [media, photo, gallery]
 logo: /assets/logos/lychee.webp
 by: MickLesk
 repo: https://github.com/LycheeOrg/Lychee

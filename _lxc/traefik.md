@@ -1,7 +1,7 @@
 ---
 slug: traefik
 title: Traefik
-tags: [proxy, networking]
+tags: [proxy, network]
 logo: /assets/logos/traefik.webp
 by: tteck
 repo: https://github.com/traefik/traefik

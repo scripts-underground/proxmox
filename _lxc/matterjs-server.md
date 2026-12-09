@@ -1,7 +1,7 @@
 ---
 slug: matterjs-server
 title: MatterJS-Server
-tags: [matter, iot, smarthome, homeassistant]
+tags: [matter, iot, smart-home, homeassistant]
 logo: /assets/logos/matterjs-server.webp
 by: CanbiZ
 repo: https://github.com/matter-js/matterjs-server

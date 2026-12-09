@@ -12,3 +12,5 @@ ram: 4096
 disk: 20
 maintainer: MintHCM
 ---
+
+MintHCM is an open-source human capital management system. It supports recruitment, employee records, onboarding, time and leave management, and reporting.

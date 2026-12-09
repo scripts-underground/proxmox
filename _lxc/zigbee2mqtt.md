@@ -1,7 +1,7 @@
 ---
 slug: zigbee2mqtt
 title: Zigbee2MQTT
-tags: [smarthome, zigbee, mqtt]
+tags: [smart-home, zigbee, mqtt]
 logo: /assets/logos/zigbee2mqtt.webp
 by: tteck
 repo: https://github.com/Koenkk/zigbee2mqtt

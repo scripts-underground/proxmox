@@ -9,7 +9,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 
 # shellcheck disable=SC2034
 APP="CoreDNS"
-var_tags="${var_tags:-dns;network}"
+var_tags="${var_tags:-dns}"
 var_cpu="${var_cpu:-1}"
 var_ram="${var_ram:-256}"
 var_disk="${var_disk:-2}"

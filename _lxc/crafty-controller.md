@@ -8,8 +8,8 @@ repo: https://gitlab.com/crafty-controller/crafty-4
 site: https://craftycontrol.com/
 port: 8443
 cpu: 2
-ram: 2048
-disk: 8
+ram: 4096
+disk: 16
 maintainer: tteck
 ---
 Minecraft server management panel. Web UI for managing Minecraft servers.

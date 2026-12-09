@@ -1,7 +1,7 @@
 ---
 slug: zerotier-one
 title: Zerotier-One
-tags: [networking]
+tags: [network]
 logo: /assets/logos/zerotier-one.webp
 by: tremor021
 repo: https://github.com/zerotier/ZeroTierOne

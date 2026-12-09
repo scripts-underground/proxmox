@@ -1,7 +1,7 @@
 ---
 slug: excalidraw
 title: Excalidraw
-tags: [diagrams]
+tags: [diagram]
 logo: /assets/logos/excalidraw.webp
 by: tremor021
 repo: https://github.com/excalidraw/excalidraw

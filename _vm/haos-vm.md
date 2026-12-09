@@ -1,7 +1,7 @@
 ---
 slug: haos-vm
 title: Home Assistant OS
-tags: [iot-smart-home]
+tags: [smart-home]
 logo: /assets/logos/haos-vm.webp
 by: tteck
 repo: https://www.home-assistant.io/

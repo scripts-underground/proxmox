@@ -1,10 +1,10 @@
 ---
 slug: apt-cacher-ng
 title: Apt-Cacher-NG
-tags: [caching]
+tags: [cache]
 logo: ""
 by: tteck
-repo: https://wiki.debian.org/AptCacherNg
+repo: https://salsa.debian.org/blade/apt-cacher-ng
 site: https://wiki.debian.org/AptCacherNg
 port: 3142
 cpu: 1

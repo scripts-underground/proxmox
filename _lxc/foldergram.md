@@ -1,7 +1,7 @@
 ---
 slug: foldergram
 title: Foldergram
-tags: [photos]
+tags: [photo]
 logo: /assets/logos/foldergram.webp
 by: tremor021
 repo: https://github.com/foldergram/foldergram

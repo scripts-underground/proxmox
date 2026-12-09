@@ -103,12 +103,12 @@ func recipeLoadVariable(stmt *syntax.Stmt) string {
 	if call == nil || len(call.Args) == 0 {
 		return ""
 	}
-	command, _ := sourceIdentityLiteral(call.Args[0])
+	command := literalCommandWord(call)
 	if command == "eval" && len(call.Args) == 2 {
 		return quotedVariable(call.Args[1])
 	}
 	if (command == "source" || command == ".") && len(call.Args) >= 2 {
-		path, _ := sourceIdentityLiteral(call.Args[1])
+		path, _ := shellLiteralWord(call.Args[1])
 		if path == "/dev/stdin" || path == "/dev/fd/0" {
 			// Bash applies redirects in order; only the last change to fd 0
 			// can supply the data that source reads.
@@ -128,6 +128,12 @@ func recipeLoadVariable(stmt *syntax.Stmt) string {
 }
 
 func redirectChangesStdin(redir *syntax.Redirect) bool {
+	if redir.Op == syntax.DplIn {
+		// Duplicating fd 0 onto itself leaves its current input in place.
+		if fd, ok := shellLiteralWord(redir.Word); ok && fd != "" && strings.TrimLeft(fd, "0") == "" {
+			return false
+		}
+	}
 	if redir.N != nil {
 		return strings.TrimLeft(redir.N.Value, "0") == ""
 	}
@@ -165,6 +171,21 @@ func plainParam(part *syntax.ParamExp) bool {
 	return part.Param != nil && !part.Excl && !part.Length && !part.Width && part.Exp == nil && part.Slice == nil && part.Repl == nil && part.Names == 0
 }
 
+// catHeredoc recognizes a simple cat taking a heredoc on stdin, shared by
+// recipe captures and service renderers.
+func catHeredoc(stmt *syntax.Stmt) *syntax.Redirect {
+	call := getCallExpr(stmt)
+	if call == nil || len(call.Assigns) != 0 || len(call.Args) != 1 || callExprCommandName(call) != "cat" ||
+		len(stmt.Redirs) != 1 || stmt.Background || stmt.Negated {
+		return nil
+	}
+	redir := stmt.Redirs[0]
+	if redir.Hdoc != nil && redirectChangesStdin(redir) {
+		return redir
+	}
+	return nil
+}
+
 func recipeHeredoc(assign *syntax.Assign, src string) *syntax.Redirect {
 	parts := wordParts(assign.Value)
 	if assign.Append || assign.Index != nil || len(parts) != 1 {
@@ -174,16 +195,8 @@ func recipeHeredoc(assign *syntax.Assign, src string) *syntax.Redirect {
 	if !ok || len(subst.Stmts) != 1 {
 		return nil
 	}
-	stmt := subst.Stmts[0]
-	call := getCallExpr(stmt)
-	if call == nil || len(call.Assigns) != 0 || len(call.Args) != 1 || len(stmt.Redirs) != 1 || stmt.Negated || stmt.Background {
-		return nil
-	}
-	if command, _ := sourceIdentityLiteral(call.Args[0]); command != "cat" {
-		return nil
-	}
-	doc := stmt.Redirs[0]
-	if (doc.Op != syntax.Hdoc && doc.Op != syntax.DashHdoc) || doc.Hdoc == nil || (doc.N != nil && doc.N.Value != "0") {
+	doc := catHeredoc(subst.Stmts[0])
+	if doc == nil {
 		return nil
 	}
 	if !strings.ContainsAny(src[doc.Word.Pos().Offset():doc.Word.End().Offset()], "'\"\\") {

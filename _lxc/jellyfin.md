@@ -4,7 +4,7 @@ title: Jellyfin Media Server
 tags: [media-streaming]
 logo: /assets/logos/jellyfin.webp
 by: tteck
-repo: https://jellyfin.org/
+repo: https://github.com/jellyfin/jellyfin
 site: https://jellyfin.org/
 port: 8096
 cpu: 2

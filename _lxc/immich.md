@@ -1,7 +1,7 @@
 ---
 slug: immich
 title: Immich
-tags: [photos]
+tags: [photo]
 logo: /assets/logos/immich.webp
 by: vhsdream
 repo: https://github.com/immich-app/immich
@@ -12,6 +12,8 @@ ram: 6144
 disk: 20
 maintainer: vhsdream
 ---
+
+Immich is a self-hosted photo and video management application. It supports automatic mobile backups, albums and sharing, and search by metadata, objects, and faces.
 
 ## Notes
 

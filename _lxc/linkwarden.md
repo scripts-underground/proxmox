@@ -8,7 +8,7 @@ repo: https://github.com/linkwarden/linkwarden
 site: https://linkwarden.app/
 port: 3000
 cpu: 2
-ram: 2048
+ram: 4096
 disk: 12
 maintainer: MickLesk
 ---

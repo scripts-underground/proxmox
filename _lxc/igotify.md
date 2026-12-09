@@ -1,7 +1,7 @@
 ---
 slug: igotify
 title: iGotify
-tags: [notifications, gotify]
+tags: [notification, gotify]
 logo: /assets/logos/igotify.webp
 by: pfassina
 repo: https://github.com/androidseb25/iGotify-Notification-Assistent

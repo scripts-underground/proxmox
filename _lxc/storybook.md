@@ -1,7 +1,7 @@
 ---
 slug: storybook
 title: Storybook
-tags: [dev-tools, frontend, ui]
+tags: [developer-tools, frontend, ui]
 logo: /assets/logos/storybook.webp
 by: MickLesk
 repo: https://github.com/storybookjs/storybook

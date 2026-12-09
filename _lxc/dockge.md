@@ -13,3 +13,5 @@ ram: 2048
 disk: 18
 maintainer: tteckster
 ---
+
+Dockge is a self-hosted manager for Docker Compose stacks. Its web interface lets you edit compose files, start and stop stacks, update images, and access an interactive terminal.

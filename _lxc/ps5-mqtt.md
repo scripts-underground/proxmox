@@ -1,7 +1,7 @@
 ---
 slug: ps5-mqtt
 title: PS5-MQTT
-tags: [smarthome, automation]
+tags: [smart-home, automation]
 logo: /assets/logos/ps5-mqtt.webp
 by: liecno
 repo: https://github.com/FunkeyFlo/ps5-mqtt
