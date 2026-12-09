@@ -75,12 +75,12 @@ Descriptions come from `scripts.json`, whose sole extractor is
 defaults own CPU/RAM/disk. Generation fails on disagreement with frontmatter or
 catalogue rather than publishing contradictory resource values.
 
-`tags.yml` maps legacy IDs under `aliases:` to a canonical ID (string) or multiple
-IDs (array, combined with AND). Generation rejects alias keys and IDs outside
-`^[a-z0-9]+(-[a-z0-9]+)*$` in LXC source/catalogue tags, without silently rewriting
-source. Other collections are not yet validated. The map is published once in
-index.json for MCP filters; the pure ESM search module owns runtime token
-preparation and ranking.
+`_data/tags.yml` owns canonical tags and maps legacy IDs under `aliases:` to a
+canonical ID (string) or multiple IDs (array, combined with AND). Artifact
+generation uses the shared catalogue validator to reject aliases and
+unregistered tags in LXC metadata and catalogue entries. The alias map is
+published once in `index.json` for MCP filters; the pure ESM search module owns
+runtime token preparation and ranking.
 
 Each detail's `compatibility` records its AST-declared OS/version pair and
 direct package-manager command spans in `install_script`, with citations.
