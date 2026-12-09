@@ -1,7 +1,7 @@
 ---
 slug: cryptpad
 title: CryptPad
-tags: [docs, office]
+tags: [documentation, office]
 logo: /assets/logos/cryptpad.webp
 by: tremor021
 repo: https://github.com/cryptpad/cryptpad

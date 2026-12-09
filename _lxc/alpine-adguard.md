@@ -1,7 +1,7 @@
 ---
 slug: alpine-adguard
 title: Alpine-AdGuard
-tags: [alpine, adblock]
+tags: [alpine, adblock, dns]
 logo: /assets/logos/alpine-adguard.webp
 by: MickLesk
 repo: https://github.com/AdguardTeam/AdGuardHome

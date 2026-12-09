@@ -1,7 +1,7 @@
 ---
 slug: semaphore
 title: Semaphore
-tags: [dev_ops]
+tags: [devops]
 logo: /assets/logos/semaphore.webp
 by: kristocopani
 repo: https://github.com/semaphoreui/semaphore

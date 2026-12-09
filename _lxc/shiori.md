@@ -1,7 +1,7 @@
 ---
 slug: shiori
 title: Shiori
-tags: [bookmarks, read-it-later, notes]
+tags: [bookmark, read-it-later, notes]
 logo: /assets/logos/shiori.webp
 by: alexindigo
 repo: https://github.com/go-shiori/shiori

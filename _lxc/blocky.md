@@ -1,7 +1,7 @@
 ---
 slug: blocky
 title: Blocky
-tags: [adblock]
+tags: [adblock, dns]
 logo: /assets/logos/blocky.webp
 by: tteck
 repo: https://github.com/0xERR0R/blocky

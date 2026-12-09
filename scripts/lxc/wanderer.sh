@@ -8,7 +8,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 
 # shellcheck disable=SC2034
 APP="Wanderer"
-var_tags="${var_tags:-travelling;sport}"
+var_tags="${var_tags:-travel;sport}"
 var_cpu="${var_cpu:-2}"
 var_ram="${var_ram:-4096}"
 var_disk="${var_disk:-8}"

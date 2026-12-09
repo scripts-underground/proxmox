@@ -9,7 +9,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # shellcheck disable=SC2034
 # Read by the framework - shellcheck cannot see the caller
 APP="Paperclip"
-var_tags="${var_tags:-ai;automation;dev-tools}"
+var_tags="${var_tags:-ai;automation;developer-tools}"
 var_cpu="${var_cpu:-4}"
 var_ram="${var_ram:-8192}"
 var_disk="${var_disk:-20}"

@@ -13,3 +13,5 @@ ram: 1024
 disk: 10
 maintainer: tteck
 ---
+
+ESPHome creates firmware for microcontroller-based smart home devices from configuration files. It supports sensors, switches, and displays, with wireless updates and local integration with Home Assistant.

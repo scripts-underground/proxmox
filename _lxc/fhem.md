@@ -5,7 +5,7 @@ tags: [automation]
 logo: /assets/logos/fhem.webp
 by: tteck
 site: https://fhem.de
-repo: ""
+repo: https://svn.fhem.de/trac/browser/trunk/fhem
 port: 8083
 cpu: 2
 ram: 2048

@@ -1,7 +1,7 @@
 ---
 slug: adguard
 title: AdGuard Home
-tags: [adblock]
+tags: [adblock, dns]
 logo: /assets/logos/adguard.webp
 by: tteck
 repo: https://github.com/AdguardTeam/AdGuardHome

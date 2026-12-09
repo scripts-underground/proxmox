@@ -8,7 +8,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 
 # shellcheck disable=SC2034 # Read by the framework.
 APP="Tube Archivist"
-var_tags="${var_tags:-media;youtube;archiving}"
+var_tags="${var_tags:-media;youtube;archive}"
 var_cpu="${var_cpu:-4}"
 var_ram="${var_ram:-6144}"
 var_disk="${var_disk:-30}"

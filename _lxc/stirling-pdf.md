@@ -1,7 +1,7 @@
 ---
 slug: stirling-pdf
 title: Stirling-PDF
-tags: [documents]
+tags: [document]
 logo: /assets/logos/stirling-pdf.webp
 by: tteck
 repo: https://github.com/Stirling-Tools/Stirling-PDF

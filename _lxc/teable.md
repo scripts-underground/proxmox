@@ -12,3 +12,5 @@ ram: 10240
 disk: 25
 maintainer: MickLesk
 ---
+
+Teable is a PostgreSQL-backed database collaboration platform with a spreadsheet-style interface. It provides tables, multiple views, permissions, and an API for managing shared data.

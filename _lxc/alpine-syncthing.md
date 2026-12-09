@@ -1,7 +1,7 @@
 ---
 slug: alpine-syncthing
 title: Alpine-Syncthing
-tags: [alpine, networking]
+tags: [alpine, network]
 logo: /assets/logos/alpine-syncthing.webp
 by: MickLesk
 repo: https://github.com/syncthing/syncthing
