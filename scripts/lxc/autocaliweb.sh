@@ -10,7 +10,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # shellcheck disable=SC2034
 # Read by the framework - shellcheck cannot see the caller
 APP="Autocaliweb"
-var_tags="${var_tags:-ebooks}"
+var_tags="${var_tags:-ebook}"
 var_cpu="${var_cpu:-2}"
 var_ram="${var_ram:-2048}"
 var_disk="${var_disk:-6}"

@@ -3,7 +3,7 @@
   "slug": "alpine-traefik",
   "type": "lxc",
   "total_lines": 65,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://alpinelinux.org/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Alpine-Traefik\"\nvar_tags=\"${var_tags:-os;alpine}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-256}\"\nvar_disk=\"${var_disk:-1}\"\nvar_os=\"${var_os:-alpine}\"\nvar_version=\"${var_version:-3.23}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Traefik\"\n  $STD apk add ca-certificates\n  $STD apk add traefik --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community\n  msg_ok \"Installed Traefik\"\n\n  read -p \"${TAB3}Enable Traefik WebUI (Port 8080)? [y/N]: \" enable_webui\n  if [[ \"$enable_webui\" =~ ^[Yy]$ ]]; then\n    msg_info \"Configuring Traefik WebUI\"\n    sed -i 's/localhost//g' /etc/traefik/traefik.yaml\n    msg_ok \"Configured Traefik WebUI\"\n  fi\n\n  msg_info \"Enabling and starting Traefik service\"\n  $STD rc-update add traefik default\n  sed -i '/^command=.*/i directory=\"/etc/traefik\"' /etc/init.d/traefik\n  $STD rc-service traefik start\n  msg_ok \"Traefik service started\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:8080${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  msg_info \"Updating $APP LXC\"\n  $STD apk -U upgrade\n  msg_ok \"Updated $APP LXC\"\n  msg_info \"Restarting Traefik\"\n  rc-service traefik restart\n  msg_ok \"Restarted Traefik\"\n  msg_ok \"Updated successfully!\"\n  exit 0\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"alpine-traefik\" -- \"$@\"\n",
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://alpinelinux.org/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Alpine-Traefik\"\nvar_tags=\"${var_tags:-alpine;network}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-256}\"\nvar_disk=\"${var_disk:-1}\"\nvar_os=\"${var_os:-alpine}\"\nvar_version=\"${var_version:-3.23}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Traefik\"\n  $STD apk add ca-certificates\n  $STD apk add traefik --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community\n  msg_ok \"Installed Traefik\"\n\n  read -p \"${TAB3}Enable Traefik WebUI (Port 8080)? [y/N]: \" enable_webui\n  if [[ \"$enable_webui\" =~ ^[Yy]$ ]]; then\n    msg_info \"Configuring Traefik WebUI\"\n    sed -i 's/localhost//g' /etc/traefik/traefik.yaml\n    msg_ok \"Configured Traefik WebUI\"\n  fi\n\n  msg_info \"Enabling and starting Traefik service\"\n  $STD rc-update add traefik default\n  sed -i '/^command=.*/i directory=\"/etc/traefik\"' /etc/init.d/traefik\n  $STD rc-service traefik start\n  msg_ok \"Traefik service started\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:8080${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  msg_info \"Updating $APP LXC\"\n  $STD apk -U upgrade\n  msg_ok \"Updated $APP LXC\"\n  msg_info \"Restarting Traefik\"\n  rc-service traefik restart\n  msg_ok \"Restarted Traefik\"\n  msg_ok \"Updated successfully!\"\n  exit 0\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"alpine-traefik\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -17,7 +17,7 @@
     "# shellcheck disable=SC2034",
     "# Read by the framework - shellcheck cannot see the caller",
     "APP=\"Alpine-Traefik\"",
-    "var_tags=\"${var_tags:-os;alpine}\"",
+    "var_tags=\"${var_tags:-alpine;network}\"",
     "var_cpu=\"${var_cpu:-1}\"",
     "var_ram=\"${var_ram:-256}\"",
     "var_disk=\"${var_disk:-1}\"",
@@ -134,7 +134,7 @@
       "name": "var_tags",
       "line": 13,
       "start_col": 1,
-      "end_col": 34,
+      "end_col": 39,
       "value_has_cmdsubst": false,
       "is_repo_base": false,
       "in_bootstrap_zone": false,
@@ -330,7 +330,7 @@
       "start_line": 13,
       "start_col": 1,
       "end_line": 13,
-      "end_col": 34
+      "end_col": 39
     },
     {
       "kind": "var-name",
@@ -344,14 +344,14 @@
       "start_line": 13,
       "start_col": 10,
       "end_line": 13,
-      "end_col": 34
+      "end_col": 39
     },
     {
       "kind": "param-exp",
       "start_line": 13,
       "start_col": 11,
       "end_line": 13,
-      "end_col": 33
+      "end_col": 38
     },
     {
       "kind": "var-assign",

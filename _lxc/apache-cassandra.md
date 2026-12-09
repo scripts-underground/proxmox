@@ -1,7 +1,7 @@
 ---
 slug: apache-cassandra
 title: Apache Cassandra
-tags: [database, NoSQL]
+tags: [database, nosql]
 logo: /assets/logos/apache-cassandra.webp
 by: tteck
 repo: https://github.com/apache/cassandra
