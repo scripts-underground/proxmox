@@ -1,7 +1,7 @@
 ---
 slug: magicmirror
 title: MagicMirror
-tags: [smarthome]
+tags: [smart-home]
 logo: /assets/logos/magicmirror.webp
 by: tteckster
 co_author: [tremor021]

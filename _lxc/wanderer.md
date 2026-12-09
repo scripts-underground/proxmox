@@ -1,7 +1,7 @@
 ---
 slug: wanderer
 title: Wanderer
-tags: [travelling, sport]
+tags: [travel, sport]
 logo: /assets/logos/wanderer.webp
 by: rrole
 repo: https://github.com/open-wanderer/wanderer

@@ -1,7 +1,7 @@
 ---
 slug: oxicloud
 title: OxiCloud
-tags: [files, documents]
+tags: [file, document]
 logo: /assets/logos/oxicloud.webp
 by: vhsdream
 repo: https://github.com/DioCrafts/OxiCloud
