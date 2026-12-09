@@ -3,6 +3,7 @@ require 'minitest/mock'
 require 'open3'
 require 'tmpdir'
 require_relative '../agent-artifacts'
+require_relative '../catalogue-tags'
 
 class AgentArtifactsTest < Minitest::Test
   ROOT = File.expand_path('../..', __dir__)
@@ -279,12 +280,14 @@ class AgentArtifactsTest < Minitest::Test
   end
 
   def test_tag_registry_fixture_and_source_boundary
-    aliases = AgentArtifacts::Tags.aliases({'aliases' => {'eBook' => 'ebook', 'finance;expense-sharing' => %w[finance expense-sharing]}})
-    assert_failure(/alias tag "eBook"; replace with ebook/) { AgentArtifacts::Tags.validate!(['eBook'], aliases, '_lxc/fixture.md') }
-    assert_failure(/invalid tag "bad_tag"/) { AgentArtifacts::Tags.validate!(['bad_tag'], aliases, '_lxc/fixture.md') }
-    AgentArtifacts::Tags.validate!(%w[ebook dns 3d-printing], aliases, '_lxc/fixture.md')
-    assert_failure(/targets must be canonical/) { AgentArtifacts::Tags.aliases({'aliases' => {'old' => 'BAD'}}) }
-    assert_failure(/targets must be canonical/) { AgentArtifacts::Tags.aliases({'aliases' => {'old' => 'other', 'other' => 'canonical'}}) }
+    tags = %w[ebook dns 3d-printing finance expense-sharing]
+    registry = CatalogueTags.new('canonical' => tags, 'aliases' => {'eBook' => 'ebook', 'finance;expense-sharing' => %w[finance expense-sharing]})
+    path = '_lxc/fixture.md'
+    assert_match(/expected canonical tags \["ebook"\]/, assert_raises(ArgumentError) { registry.validate_source(['eBook'], path) }.message)
+    assert_match(/unregistered catalogue tags \["bad_tag"\]/, assert_raises(ArgumentError) { registry.validate_source(['bad_tag'], path) }.message)
+    assert_equal %w[ebook dns 3d-printing], registry.validate_source(%w[ebook dns 3d-printing], path)
+    assert_raises(ArgumentError) { CatalogueTags.new('canonical' => tags, 'aliases' => {'old' => 'BAD'}) }
+    assert_raises(ArgumentError) { CatalogueTags.new('canonical' => tags, 'aliases' => {'old' => 'other', 'other' => 'ebook'}) }
   end
 
   def test_resources_are_owned_by_script_ast
@@ -363,14 +366,16 @@ class AgentArtifactsTest < Minitest::Test
       documents = Marshal.load(Marshal.dump(INPUTS.documents))
       if case_name == 'tag'
         documents['cops'][0]['tags'] = ['eBook']
-        message = /_lxc\/cops.md: alias tag "eBook"; replace with ebook/
+        error = ArgumentError
+        message = /_lxc\/cops.md: expected canonical tags \["ebook"\]/
       else
         documents['cops'][0]['cpu'] = 99
+        error = AgentArtifacts::Error
         message = /_lxc\/cops.md: cpu=99 .*differs from script default 1/
       end
       loader.instance_variable_set(:@documents, documents)
       Dir.mktmpdir('agent-invalid-', ENV.fetch('TMPDIR')) do |out|
-        assert_failure(message) { AgentArtifacts::Writer.new(loader, out, 'https://public.example').run }
+        assert_match(message, assert_raises(error) { AgentArtifacts::Writer.new(loader, out, 'https://public.example').run }.message)
         assert_empty Dir.children(out), 'failed generator must not publish partial artifacts'
       end
     end
@@ -407,7 +412,7 @@ class AgentArtifactsTest < Minitest::Test
           assert_equal s[resource].to_s, variable['default']['value'], "#{s['slug']}/#{resource}"
         end
       end
-      assert_equal @loader.tag_aliases, index['tag_aliases']
+      assert_equal CatalogueTags.load(ROOT).aliases, index['tag_aliases']
     end
   end
 

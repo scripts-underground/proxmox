@@ -1,7 +1,7 @@
 ---
 slug: prometheus-paperless-ngx-exporter
 title: Prometheus Paperless-ngx Exporter
-tags: [monitoring, documents]
+tags: [monitoring, document]
 logo: /assets/logos/prometheus-paperless-ngx-exporter.webp
 by: andygrunwald
 repo: https://github.com/hansmi/prometheus-paperless-exporter

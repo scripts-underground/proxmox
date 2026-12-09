@@ -7,6 +7,7 @@ require 'fileutils'
 require 'tempfile'
 require 'time'
 require 'optparse'
+require_relative 'catalogue-tags'
 require_relative 'agent/evidence'
 require_relative 'agent/deployment'
 
@@ -15,7 +16,7 @@ module AgentArtifacts
 
   # Load all inputs once. AST source identity prevents publishing stale defaults.
   class Loader
-    attr_reader :root, :scripts, :registry, :mirrors, :documents, :asts, :sources, :tag_aliases
+    attr_reader :root, :scripts, :registry, :mirrors, :documents, :asts, :sources, :tag_registry
 
     def initialize(root)
       @root = root
@@ -23,7 +24,7 @@ module AgentArtifacts
       @scripts = JSON.parse(read('scripts.json')).fetch('scripts').select { |s| s['type'] == 'lxc' }.sort_by { |s| s.fetch('slug') }
       raise Error, 'duplicate LXC slug in scripts.json' unless @scripts.map { |s| s['slug'] }.uniq.size == @scripts.size
       @registry = YAML.safe_load(read('tools/agent/lxc-variables.yml'))
-      @tag_aliases = Tags.aliases(YAML.safe_load(read('tools/agent/tags.yml')))
+      @tag_registry = CatalogueTags.load(root)
       @mirrors = AgentArtifacts.enabled_mirrors(YAML.safe_load(read('_data/mirrors.yml')))
       @documents, @asts, @sources = {}, {}, {}
       @scripts.each do |script|
@@ -55,31 +56,6 @@ module AgentArtifacts
   def self.enabled_mirrors(mirrors)
     mirrors.reject { |_, m| m['enabled'] == false }.transform_values do |m|
       {'url' => m.fetch('url').gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox')}
-    end
-  end
-
-  module Tags
-    ID = /\A[a-z0-9]+(-[a-z0-9]+)*\z/
-
-    def self.aliases(registry)
-      aliases = registry.fetch('aliases')
-      raise Error, 'tags.yml: aliases must be a mapping' unless aliases.is_a?(Hash)
-      aliases.each do |key, value|
-        targets = value.is_a?(Array) ? value : [value]
-        unless key.is_a?(String) && !targets.empty? && targets.all? { |t| t.is_a?(String) && ID.match?(t) && !aliases.key?(t) }
-          raise Error, "tags.yml: invalid alias #{key.inspect} (targets must be canonical IDs)"
-        end
-      end
-      aliases
-    end
-
-    def self.validate!(tags, aliases, context)
-      tags.each do |tag|
-        if aliases.key?(tag)
-          raise Error, "#{context}: alias tag #{tag.inspect}; replace with #{Array(aliases[tag]).join(', ')}"
-        end
-        raise Error, "#{context}: invalid tag #{tag.inspect}; expected lowercase hyphenated ID" unless tag.is_a?(String) && ID.match?(tag)
-      end
     end
   end
 
@@ -421,8 +397,8 @@ module AgentArtifacts
       @loader.scripts.each do |script|
         slug = script.fetch('slug')
         frontmatter, body = @loader.documents.fetch(slug)
-        Tags.validate!(frontmatter.fetch('tags'), @loader.tag_aliases, "_lxc/#{slug}.md")
-        Tags.validate!(script.fetch('tags'), @loader.tag_aliases, "scripts.json lxc/#{slug}")
+        @loader.tag_registry.validate_source(frontmatter.fetch('tags'), "_lxc/#{slug}.md")
+        @loader.tag_registry.validate_source(script.fetch('tags'), "scripts.json lxc/#{slug}")
         raise Error, "#{slug}: tags differ from frontmatter; regenerate catalogue" unless frontmatter['tags'].uniq.sort == script['tags'].uniq.sort
         descriptors.validate_resources!(script, frontmatter)
         entry = {'id' => "lxc/#{slug}", 'type' => 'lxc', 'slug' => slug, 'title' => script.fetch('title'),
@@ -449,7 +425,7 @@ module AgentArtifacts
         payload["scripts/lxc/#{slug}.json"] = json(detail)
         payload[source_path] = source
       end
-      payload['index.json'] = json({'schema_version' => 1, 'tag_aliases' => @loader.tag_aliases, 'scripts' => index})
+      payload['index.json'] = json({'schema_version' => 1, 'tag_aliases' => @loader.tag_registry.aliases, 'scripts' => index})
       payload['tags.json'] = json(tags.sort.to_h)
       schemas = contracts.to_h { |name, schema| ["schema/#{name}.json", json(schema)] }
       # Revision is a digest of sorted logical paths and hashes, before inserting
@@ -491,7 +467,7 @@ module AgentArtifacts
     raise Error, parser.to_s unless args.size == 1
     result = generate(root: root, out_dir: args.first, site_url: site_url)
     puts "Agent artifacts: #{result['counts']['lxc']} LXC scripts, revision #{result['revision']}"
-  rescue Error, KeyError, Errno::ENOENT, JSON::ParserError, Psych::Exception, OptionParser::ParseError => e
+  rescue Error, ArgumentError, KeyError, Errno::ENOENT, JSON::ParserError, Psych::Exception, OptionParser::ParseError => e
     warn "agent-artifacts: #{e.message}"
     return 1
   end
