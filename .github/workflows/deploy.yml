@@ -50,7 +50,10 @@ jobs:
       - name: Generate AST files
         run:           go run -C tools/ast .
       - name: Regenerate scripts.json
+        # The generator validates canonical metadata and LXC var_tags parity.
         run: ruby tools/regen-scripts-json.rb
+      - name: Test catalogue tag source validation
+        run: ruby tests/catalogue-tag-sources.test.rb
       - name: Install image processor
         run: |
           sudo apt-get update && sudo apt-get install -y imagemagick librsvg2-bin

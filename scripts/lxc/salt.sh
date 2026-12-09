@@ -7,7 +7,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # Source: https://github.com/saltstack/salt
 
 APP="Salt"
-var_tags="${var_tags:-automation;}"
+var_tags="${var_tags:-automation}"
 var_cpu="${var_cpu:-1}"
 var_ram="${var_ram:-1024}"
 var_disk="${var_disk:-3}"

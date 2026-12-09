@@ -6,7 +6,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # Source: https://jeedom.com/
 # shellcheck disable=SC2034
 APP="Jeedom"
-var_tags="${var_tags:-automation;smarthome}"
+var_tags="${var_tags:-automation;smart-home}"
 var_cpu="${var_cpu:-2}"
 var_ram="${var_ram:-2048}"
 var_disk="${var_disk:-16}"

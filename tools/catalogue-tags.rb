@@ -30,6 +30,25 @@ class CatalogueTags
     tags.flat_map { |tag| Array(aliases.fetch(tag, tag)) }.uniq
   end
 
+  def validate_source(tags, metadata_path, script_path: nil)
+    canonical = normalize(tags, metadata_path)
+    unless tags == canonical
+      raise ArgumentError, "#{metadata_path}: expected canonical tags #{canonical.inspect}, got #{tags.inspect}"
+    end
+    return tags unless script_path
+
+    declarations = File.readlines(script_path, encoding: 'UTF-8').grep(/^\s*var_tags\+?=/)
+    default = declarations.first&.match(/\Avar_tags="\$\{var_tags:-([^}]*)\}"\s*\z/)
+    unless declarations.one? && default
+      raise ArgumentError, "#{script_path}: expected one literal var_tags default"
+    end
+    script_tags = default[1].split(';', -1)
+    unless script_tags == tags
+      raise ArgumentError, "#{script_path}: var_tags #{script_tags.inspect} must match #{metadata_path} tags #{tags.inspect}"
+    end
+    tags
+  end
+
   private
 
   def valid_alias?(old, targets)

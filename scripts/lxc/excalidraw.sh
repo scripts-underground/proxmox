@@ -8,7 +8,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # Source: https://github.com/excalidraw/excalidraw
 
 APP="Excalidraw"
-var_tags="${var_tags:-diagrams}"
+var_tags="${var_tags:-diagram}"
 var_cpu="${var_cpu:-2}"
 var_ram="${var_ram:-3072}"
 var_disk="${var_disk:-10}"
