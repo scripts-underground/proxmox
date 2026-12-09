@@ -1,7 +1,7 @@
 ---
 slug: gotify
 title: Gotify
-tags: [notifications, messaging]
+tags: [notification, messaging]
 logo: /assets/logos/gotify.webp
 by: tteckster
 repo: https://github.com/gotify/server

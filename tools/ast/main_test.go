@@ -8,7 +8,34 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"mvdan.cc/sh/v3/syntax"
 )
+
+func TestCallExprCommandName(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{`cat`, "cat"},
+		{`[`, "["},
+		{`['a']`, ""},
+		{`"/usr/bin/cat"`, "cat"},
+		{`cat'_extra'`, "cat_extra"},
+		{`c\at`, "cat"},
+		{`cat"$suffix"`, ""},
+		{`cat*`, ""},
+		{`cat{,-other}`, ""},
+		{`~/bin/cat`, ""},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			file, err := syntax.NewParser().Parse(strings.NewReader(tc.source), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := callExprCommandName(getCallExpr(file.Stmts[0])); got != tc.want {
+				t.Fatalf("command = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestUserCreationCommands(t *testing.T) {
 	cases := []struct {

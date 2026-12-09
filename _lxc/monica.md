@@ -12,3 +12,5 @@ ram: 2048
 disk: 8
 maintainer: bvdberg01
 ---
+
+Monica is an open-source personal relationship management application for documenting interactions with friends and family. It organizes contacts, notes, activities, and reminders.

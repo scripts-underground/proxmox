@@ -8,7 +8,7 @@ repo: https://github.com/coredns/coredns
 site: https://coredns.io/
 port: 0
 cpu: 1
-ram: 512
+ram: 256
 disk: 2
 maintainer: MickLesk
 ---

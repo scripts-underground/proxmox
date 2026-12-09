@@ -84,11 +84,7 @@ func validateAddonReleaseChecks(file *syntax.File, slug string, violations *[]st
 }
 
 func isReleaseChecker(call *syntax.CallExpr) bool {
-	if len(call.Args) == 0 {
-		return false
-	}
-	name, literal := sourceIdentityLiteral(call.Args[0])
-	return literal && name == "check_for_gh_release"
+	return literalCommandWord(call) == "check_for_gh_release"
 }
 
 func releaseStatementsEqual(actual, expected []*syntax.Stmt) bool {

@@ -9,7 +9,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 
 # shellcheck disable=SC2034
 APP="Storybook"
-var_tags="${var_tags:-dev-tools;frontend;ui}"
+var_tags="${var_tags:-developer-tools;frontend;ui}"
 var_cpu="${var_cpu:-2}"
 var_ram="${var_ram:-2048}"
 var_disk="${var_disk:-8}"

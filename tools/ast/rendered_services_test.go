@@ -17,19 +17,73 @@ func analyzeRenderedRecipe(t *testing.T, recipe, install string) ASTOutput {
 	return ast
 }
 
+func TestRenderedServiceCatCommandPaths(t *testing.T) {
+	const unit = " <<'UNIT'\n[Service]\nUser=worker\nUNIT\n"
+	for _, command := range []string{"cat", "/bin/cat", "/usr/bin/cat"} {
+		t.Run(command, func(t *testing.T) {
+			recipe := "render_direct() {\n" + command + unit + "}\n" +
+				"render_capture() {\ntext=$(\n" + command + unit + ")\nprintf '%s\\n' \"$text\"\n}"
+			install := "  render_direct > /etc/systemd/system/direct.service\n" +
+				"  render_capture > /etc/systemd/system/capture.service"
+			ast := analyzeRenderedRecipe(t, recipe, install)
+			want := []SystemdService{
+				{"direct.service", "/etc/systemd/system/direct.service", "worker", true},
+				{"capture.service", "/etc/systemd/system/capture.service", "worker", true},
+			}
+			if !slices.Equal(ast.SystemdServices, want) {
+				t.Fatalf("services = %+v, want %+v", ast.SystemdServices, want)
+			}
+		})
+	}
+}
+
 func TestRenderedServiceRequiresStdoutTemplate(t *testing.T) {
 	const unit = "cat <<'UNIT'\n[Service]\nUser=worker\nUNIT\n"
+	wantWorker := []SystemdService{{"worker.service", "/etc/systemd/system/worker.service", "worker", true}}
 	for _, tc := range []struct {
 		name, body string
 		want       []SystemdService
 	}{
-		{"direct", unit, []SystemdService{{"worker.service", "/etc/systemd/system/worker.service", "worker", true}}},
+		{"direct", unit, wantWorker},
+		{"direct cat lookalike", "cat'_extra'" + unit[3:], nil},
 		{"captured", "local text=$(\n" + unit + ")\nprintf '%s\\n' unrelated\n", nil},
+		{"captured and printed", "text=$(\n" + unit + ")\nprintf '%s\\n' \"$text\"\n", wantWorker},
+		{"double quoted newline escape", "text=$(\n" + unit + ")\nprintf \"%s\\n\" \"$text\"\n", wantWorker},
+		{"bare percent s", "text=$(\n" + unit + ")\nprintf %s \"$text\"\n", wantWorker},
+		{"bare backslash escapes n", "text=$(\n" + unit + ")\nprintf %s\\n \"$text\"\n", nil},
+		{"bare escaped backslash preserves format", "text=$(\n" + unit + ")\nprintf %s\\\\n \"$text\"\n", wantWorker},
+		{"literal format fragments", "text=$(\n" + unit + ")\nprintf %s'\\n' \"$text\"\n", wantWorker},
+		{"captured cat lookalike", "text=$(\ncat'_extra'" + unit[3:] + ")\nprintf %s \"$text\"\n", nil},
+		{"captured dynamic command", "text=$(\ncat\"$suffix\"" + unit[3:] + ")\nprintf %s \"$text\"\n", nil},
+		{"captured literal cat fragments", "text=$(\nc'a't" + unit[3:] + ")\nprintf %s \"$text\"\n", wantWorker},
+		{"local capture printed", "local text=$(\n" + unit + ")\nprintf '%s' \"${text}\"\n", wantWorker},
+		{"capture printed to a file", "local text=$(\n" + unit + ")\nprintf '%s\\n' \"$text\" > /dev/null\n", nil},
+		{"capture overwritten before print", "local text=$(\n" + unit + ")\ntext=unrelated\nprintf '%s\\n' \"$text\"\n", nil},
+		{"capture unused by format", "local text=$(\n" + unit + ")\nprintf unrelated \"$text\"\n", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ast := analyzeRenderedRecipe(t, "render() {\n"+tc.body+"}", "  render > /etc/systemd/system/worker.service")
 			if !slices.Equal(ast.SystemdServices, tc.want) {
 				t.Fatalf("services = %+v, want %+v", ast.SystemdServices, tc.want)
+			}
+		})
+	}
+}
+
+func TestRenderedServiceRequiresExactRenderer(t *testing.T) {
+	const recipe = "render() {\ncat <<'UNIT'\n[Service]\nUNIT\n}"
+	for _, tc := range []struct {
+		name, command string
+		want          int
+	}{
+		{"literal fragments", `ren'der'`, 1},
+		{"different command", `render'_other'`, 0},
+		{"path is not a function call", `./render`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ast := analyzeRenderedRecipe(t, recipe, "  "+tc.command+" > /etc/systemd/system/worker.service")
+			if len(ast.SystemdServices) != tc.want {
+				t.Fatalf("services = %+v, want %d", ast.SystemdServices, tc.want)
 			}
 		})
 	}

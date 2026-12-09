@@ -1,7 +1,7 @@
 ---
 slug: alpine-wireguard
 title: Alpine-Wireguard
-tags: [alpine, networking]
+tags: [alpine, network]
 logo: /assets/logos/alpine-wireguard.webp
 by: MickLesk
 repo: https://github.com/WireGuard/WireGuard

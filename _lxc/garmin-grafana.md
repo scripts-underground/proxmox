@@ -1,7 +1,7 @@
 ---
 slug: garmin-grafana
 title: Garmin Grafana
-tags: [sports, visualization]
+tags: [sport, visualization]
 logo: /assets/logos/garmin-grafana.webp
 by: aliaksei135
 repo: https://github.com/arpanghosh8453/garmin-grafana

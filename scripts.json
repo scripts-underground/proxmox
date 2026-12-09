@@ -1,11 +1,54 @@
 {
   "meta": {
-    "generated_at": "2026-12-07T07:33:53Z",
+    "generated_at": "2026-12-09T06:10:48Z",
     "total": 649
   },
   "commands": [
     "github"
   ],
+  "tag_aliases": {
+    "Arr": "arr",
+    "Dav": "dav",
+    "FMD": "fmd",
+    "IRC": "irc",
+    "Monitoring": "monitoring",
+    "NoSQL": "nosql",
+    "RSS": "rss",
+    "archiving": "archive",
+    "bookmarks": "bookmark",
+    "caching": "cache",
+    "dev-ops": "devops",
+    "dev-tools": "developer-tools",
+    "dev_ops": "devops",
+    "diagrams": "diagram",
+    "docs": "documentation",
+    "documents": "document",
+    "downloads": "download",
+    "eBook": "ebook",
+    "ebooks": "ebook",
+    "files": "file",
+    "finance-expense-sharing": [
+      "finance",
+      "expense-sharing"
+    ],
+    "finance;expense-sharing": [
+      "finance",
+      "expense-sharing"
+    ],
+    "investing": "investment",
+    "iot-smart-home": "smart-home",
+    "logs": "logging",
+    "mail": "email",
+    "networking": "network",
+    "nocode": "no-code",
+    "notifications": "notification",
+    "photos": "photo",
+    "smarthome": "smart-home",
+    "sports": "sport",
+    "telephone": "telephony",
+    "traveling": "travel",
+    "travelling": "travel"
+  },
   "scripts": [
     {
       "slug": "2fauth",
@@ -197,7 +240,8 @@
       "title": "AdGuard Home",
       "type": "lxc",
       "tags": [
-        "adblock"
+        "adblock",
+        "dns"
       ],
       "by": "tteck",
       "co_author": null,
@@ -293,7 +337,7 @@
       "title": "AdventureLog",
       "type": "lxc",
       "tags": [
-        "traveling"
+        "travel"
       ],
       "by": "MickLesk",
       "co_author": null,
@@ -882,7 +926,8 @@
       "type": "lxc",
       "tags": [
         "alpine",
-        "adblock"
+        "adblock",
+        "dns"
       ],
       "by": "MickLesk",
       "co_author": null,
@@ -2269,9 +2314,9 @@
       "repo": "https://github.com/MariaDB/server",
       "site": "https://mariadb.org/",
       "port": 3306,
-      "cpu": 1,
-      "ram": 256,
-      "disk": 1,
+      "cpu": 2,
+      "ram": 1024,
+      "disk": 4,
       "pinned_commit": null,
       "has_pinned_commit": false,
       "git_repo": null,
@@ -3294,7 +3339,7 @@
       "type": "lxc",
       "tags": [
         "alpine",
-        "networking"
+        "network"
       ],
       "by": "MickLesk",
       "co_author": null,
@@ -3577,7 +3622,7 @@
       "type": "lxc",
       "tags": [
         "alpine",
-        "networking"
+        "network"
       ],
       "by": "MickLesk",
       "co_author": null,
@@ -4030,7 +4075,7 @@
       "type": "lxc",
       "tags": [
         "alpine",
-        "networking"
+        "network"
       ],
       "by": "MickLesk",
       "co_author": null,
@@ -4212,7 +4257,7 @@
       ],
       "by": "tteck",
       "co_author": null,
-      "repo": "https://alpinelinux.org/",
+      "repo": "https://gitlab.alpinelinux.org/alpine/aports",
       "site": "https://alpinelinux.org/",
       "port": "",
       "cpu": 1,
@@ -4703,7 +4748,7 @@
       "type": "lxc",
       "tags": [
         "database",
-        "NoSQL"
+        "nosql"
       ],
       "by": "tteck",
       "co_author": null,
@@ -4953,7 +4998,7 @@
         {
           "name": "tomcat.service",
           "path": "/etc/systemd/system/tomcat.service",
-          "user": "tomcat",
+          "user": "",
           "required": true
         },
         {
@@ -5158,7 +5203,7 @@
         {
           "name": "tomcat.service",
           "path": "/etc/systemd/system/tomcat.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -5169,10 +5214,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -5279,11 +5321,11 @@
       "title": "Apt-Cacher-NG",
       "type": "lxc",
       "tags": [
-        "caching"
+        "cache"
       ],
       "by": "tteck",
       "co_author": null,
-      "repo": "https://wiki.debian.org/AptCacherNg",
+      "repo": "https://salsa.debian.org/blade/apt-cacher-ng",
       "site": "https://wiki.debian.org/AptCacherNg",
       "port": 3142,
       "cpu": 1,
@@ -5745,7 +5787,7 @@
       "title": "Asterisk",
       "type": "lxc",
       "tags": [
-        "telephone",
+        "telephony",
         "pbx"
       ],
       "by": "michelroegl-brunner",
@@ -6019,8 +6061,8 @@
       "site": "https://goauthentik.io/",
       "port": 9000,
       "cpu": 4,
-      "ram": 4096,
-      "disk": 11,
+      "ram": 8192,
+      "disk": 16,
       "pinned_commit": null,
       "has_pinned_commit": false,
       "git_repo": "goauthentik/authentik",
@@ -6230,7 +6272,7 @@
       "title": "Autocaliweb",
       "type": "lxc",
       "tags": [
-        "ebooks"
+        "ebook"
       ],
       "by": "vhsdream",
       "co_author": null,
@@ -6301,25 +6343,25 @@
         {
           "name": "autocaliweb.service",
           "path": "/etc/systemd/system/autocaliweb.service",
-          "user": "$SERVICE_USER",
+          "user": "",
           "required": true
         },
         {
           "name": "acw-ingest-service.service",
           "path": "/etc/systemd/system/acw-ingest-service.service",
-          "user": "${SERVICE_USER}",
+          "user": "",
           "required": true
         },
         {
           "name": "acw-auto-zipper.service",
           "path": "/etc/systemd/system/acw-auto-zipper.service",
-          "user": "${SERVICE_USER}",
+          "user": "",
           "required": true
         },
         {
           "name": "metadata-change-detector.service",
           "path": "/etc/systemd/system/metadata-change-detector.service",
-          "user": "${SERVICE_USER}",
+          "user": "",
           "required": true
         }
       ],
@@ -6330,14 +6372,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "$SERVICE_USER",
-          "source": "unknown"
-        },
-        {
-          "name": "${SERVICE_USER}",
-          "source": "unknown"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -6444,7 +6479,7 @@
       "title": "Baikal",
       "type": "lxc",
       "tags": [
-        "Dav"
+        "dav"
       ],
       "by": "bvdberg01",
       "co_author": null,
@@ -6721,7 +6756,7 @@
       "type": "lxc",
       "tags": [
         "database",
-        "nocode",
+        "no-code",
         "spreadsheet"
       ],
       "by": "MickLesk",
@@ -7616,7 +7651,8 @@
       "title": "Blocky",
       "type": "lxc",
       "tags": [
-        "adblock"
+        "adblock",
+        "dns"
       ],
       "by": "tteck",
       "co_author": null,
@@ -8641,25 +8677,25 @@
         {
           "name": "calibre-web-automated.service",
           "path": "/etc/systemd/system/calibre-web-automated.service",
-          "user": "root",
+          "user": "",
           "required": true
         },
         {
           "name": "cwa-ingest.service",
           "path": "/etc/systemd/system/cwa-ingest.service",
-          "user": "root",
+          "user": "",
           "required": true
         },
         {
           "name": "cwa-auto-zipper.service",
           "path": "/etc/systemd/system/cwa-auto-zipper.service",
-          "user": "root",
+          "user": "",
           "required": true
         },
         {
           "name": "cwa-metadata-detector.service",
           "path": "/etc/systemd/system/cwa-metadata-detector.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -8674,10 +8710,6 @@
           "name": "abc",
           "source": "useradd",
           "line": 93
-        },
-        {
-          "name": "root",
-          "source": "implicit"
         }
       ],
       "interactive_prompts": [
@@ -9373,7 +9405,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/checkmk.webp",
-      "description": "",
+      "description": "Checkmk monitors IT infrastructure and applications across physical servers, virtual machines, containers, and cloud environments. It provides a web interface with agent-based and agentless monitoring.",
       "page": "/lxc/checkmk/",
       "script": "/scripts/lxc/checkmk.sh",
       "install": {
@@ -9794,7 +9826,7 @@
         {
           "name": "cloudflare-ddns.service",
           "path": "/etc/systemd/system/cloudflare-ddns.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -9805,10 +9837,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -10776,7 +10805,7 @@
       "site": "https://coredns.io/",
       "port": 0,
       "cpu": 1,
-      "ram": 512,
+      "ram": 256,
       "disk": 2,
       "pinned_commit": null,
       "has_pinned_commit": false,
@@ -10969,8 +10998,8 @@
       "site": "https://craftycontrol.com/",
       "port": 8443,
       "cpu": 2,
-      "ram": 2048,
-      "disk": 8,
+      "ram": 4096,
+      "disk": 16,
       "pinned_commit": null,
       "has_pinned_commit": false,
       "git_repo": null,
@@ -11032,7 +11061,7 @@
         {
           "name": "crafty-controller.service",
           "path": "/etc/systemd/system/crafty-controller.service",
-          "user": "crafty",
+          "user": "",
           "required": true
         }
       ],
@@ -11242,7 +11271,7 @@
       "title": "CryptPad",
       "type": "lxc",
       "tags": [
-        "docs",
+        "documentation",
         "office"
       ],
       "by": "tremor021",
@@ -11438,7 +11467,7 @@
       "port": 8080,
       "cpu": 1,
       "ram": 512,
-      "disk": 2,
+      "disk": 4,
       "pinned_commit": null,
       "has_pinned_commit": false,
       "git_repo": null,
@@ -12118,7 +12147,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/deconz.webp",
-      "description": "",
+      "description": "deCONZ configures, controls, and visualizes Zigbee networks using ConBee or RaspBee gateways. It exposes a REST API and the browser-based Phoscon App to manage lights, sensors, and switches.",
       "page": "/lxc/deconz/",
       "script": "/scripts/lxc/deconz.sh",
       "install": {
@@ -12552,7 +12581,7 @@
         {
           "name": "discopanel.service",
           "path": "/etc/systemd/system/discopanel.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -12563,10 +12592,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -12909,7 +12935,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/dockge.webp",
-      "description": "",
+      "description": "Dockge is a self-hosted manager for Docker Compose stacks. Its web interface lets you edit compose files, start and stop stacks, update images, and access an interactive terminal.",
       "page": "/lxc/dockge/",
       "script": "/scripts/lxc/dockge.sh",
       "install": {
@@ -12977,7 +13003,7 @@
       "title": "Docmost",
       "type": "lxc",
       "tags": [
-        "documents"
+        "document"
       ],
       "by": "MickLesk",
       "co_author": null,
@@ -13355,7 +13381,7 @@
       "title": "Domain-Locker",
       "type": "lxc",
       "tags": [
-        "Monitoring"
+        "monitoring"
       ],
       "by": "CrazyWolf13",
       "co_author": null,
@@ -13707,7 +13733,7 @@
         {
           "name": "kestrel-aspnetapi.service",
           "path": "/etc/systemd/system/kestrel-aspnetapi.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -13722,10 +13748,6 @@
           "name": "ftpuser",
           "source": "useradd",
           "line": 38
-        },
-        {
-          "name": "root",
-          "source": "implicit"
         }
       ],
       "interactive_prompts": [
@@ -13827,7 +13849,7 @@
       "type": "lxc",
       "tags": [
         "database",
-        "dev-tools"
+        "developer-tools"
       ],
       "by": "MickLesk",
       "co_author": null,
@@ -13915,7 +13937,7 @@
       "title": "DrawIO",
       "type": "lxc",
       "tags": [
-        "diagrams"
+        "diagram"
       ],
       "by": "tremor021",
       "co_author": null,
@@ -13935,7 +13957,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/drawio.webp",
-      "description": "",
+      "description": "draw.io is a browser-based diagramming and whiteboarding application for creating and editing diagrams.",
       "page": "/lxc/drawio/",
       "script": "/scripts/lxc/drawio.sh",
       "install": {
@@ -14074,7 +14096,7 @@
         {
           "name": "duplicati.service",
           "path": "/etc/systemd/system/duplicati.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -14085,10 +14107,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -14287,7 +14306,7 @@
       "tags": [
         "ai",
         "media",
-        "photos"
+        "photo"
       ],
       "by": "MickLesk",
       "co_author": null,
@@ -14772,7 +14791,7 @@
       "title": "Ente",
       "type": "lxc",
       "tags": [
-        "photos"
+        "photo"
       ],
       "by": "MickLesk",
       "co_author": null,
@@ -15178,7 +15197,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/esphome.webp",
-      "description": "",
+      "description": "ESPHome creates firmware for microcontroller-based smart home devices from configuration files. It supports sensors, switches, and displays, with wireless updates and local integration with Home Assistant.",
       "page": "/lxc/esphome/",
       "script": "/scripts/lxc/esphome.sh",
       "install": {
@@ -15229,7 +15248,7 @@
         {
           "name": "esphome-device-builder.service",
           "path": "/etc/systemd/system/esphome-device-builder.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -15240,10 +15259,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -15254,7 +15270,7 @@
       "title": "Etherpad",
       "type": "lxc",
       "tags": [
-        "docs",
+        "documentation",
         "collaboration",
         "editor"
       ],
@@ -15445,7 +15461,7 @@
       "title": "ExcaliDash",
       "type": "lxc",
       "tags": [
-        "documents",
+        "document",
         "drawing",
         "collaboration"
       ],
@@ -15543,7 +15559,7 @@
       "title": "Excalidraw",
       "type": "lxc",
       "tags": [
-        "diagrams"
+        "diagram"
       ],
       "by": "tremor021",
       "co_author": null,
@@ -15919,7 +15935,7 @@
       ],
       "by": "tteck",
       "co_author": null,
-      "repo": "",
+      "repo": "https://svn.fhem.de/trac/browser/trunk/fhem",
       "site": "https://fhem.de",
       "port": 8083,
       "cpu": 2,
@@ -16856,7 +16872,7 @@
       "title": "FMD-Server",
       "type": "lxc",
       "tags": [
-        "FMD"
+        "fmd"
       ],
       "by": "tremor021",
       "co_author": null,
@@ -16927,7 +16943,7 @@
         {
           "name": "fmd-server.service",
           "path": "/etc/systemd/system/fmd-server.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -16938,10 +16954,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -16952,7 +16965,7 @@
       "title": "Foldergram",
       "type": "lxc",
       "tags": [
-        "photos"
+        "photo"
       ],
       "by": "tremor021",
       "co_author": null,
@@ -17121,7 +17134,7 @@
         {
           "name": "forgejo-runner.service",
           "path": "/etc/systemd/system/forgejo-runner.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -17132,10 +17145,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -17217,7 +17227,7 @@
         {
           "name": "forgejo.service",
           "path": "/etc/systemd/system/forgejo.service",
-          "user": "git",
+          "user": "",
           "required": true
         }
       ],
@@ -17333,7 +17343,7 @@
       "title": "FreshRSS",
       "type": "lxc",
       "tags": [
-        "RSS"
+        "rss"
       ],
       "by": "bvdberg01",
       "co_author": null,
@@ -17607,7 +17617,7 @@
         {
           "name": "fumadocs_${PROJECT_NAME}.service",
           "path": "/etc/systemd/system/fumadocs_${PROJECT_NAME}.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -17618,10 +17628,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -17729,7 +17736,7 @@
       "title": "Garmin Grafana",
       "type": "lxc",
       "tags": [
-        "sports",
+        "sport",
         "visualization"
       ],
       "by": "aliaksei135",
@@ -17801,7 +17808,7 @@
         {
           "name": "garmin-grafana.service",
           "path": "/etc/systemd/system/garmin-grafana.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -17812,10 +17819,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -18627,7 +18631,7 @@
         "github": "REPO_BASE=https://raw.githubusercontent.com/scripts-underground/proxmox/main bash -c \"$(curl -fsSL https://raw.githubusercontent.com/scripts-underground/proxmox/main/scripts/lxc/globnotes.sh)\""
       },
       "created_at": "2026-08-13T00:00:01-07:00",
-      "updated_at": "2026-11-07T12:33:29-08:00",
+      "updated_at": "2026-12-06T12:54:37-08:00",
       "hooks": {
         "header_info": false,
         "install_script": true,
@@ -18674,7 +18678,7 @@
         {
           "name": "globnotes.service",
           "path": "/etc/systemd/system/globnotes.service",
-          "user": "globnotes",
+          "user": "",
           "required": true
         }
       ],
@@ -18961,7 +18965,7 @@
         {
           "name": "go2rtc.service",
           "path": "/etc/systemd/system/go2rtc.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -18972,10 +18976,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -19279,7 +19280,7 @@
       "title": "Gotify",
       "type": "lxc",
       "tags": [
-        "notifications",
+        "notification",
         "messaging"
       ],
       "by": "tteckster",
@@ -19351,7 +19352,7 @@
         {
           "name": "gotify.service",
           "path": "/etc/systemd/system/gotify.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -19362,10 +19363,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -20130,7 +20128,7 @@
       "title": "Headscale",
       "type": "lxc",
       "tags": [
-        "networking",
+        "network",
         "vpn"
       ],
       "by": "tteck (tteckster)",
@@ -20893,11 +20891,11 @@
       "title": "Home Assistant Container",
       "type": "lxc",
       "tags": [
-        "iot-smart-home"
+        "smart-home"
       ],
       "by": "tteck",
       "co_author": null,
-      "repo": "https://www.home-assistant.io/",
+      "repo": "https://github.com/home-assistant/core",
       "site": "https://www.home-assistant.io/",
       "port": 8123,
       "cpu": 2,
@@ -20913,7 +20911,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/homeassistant.webp",
-      "description": "A standalone container-based installation of Home Assistant Core means that the software is installed inside a Docker container, separate from the host operating system. This allows for flexibility and scalability, as well as improved security, as the container can be easily moved or isolated from other processes on the host.",
+      "description": "Home Assistant is an open-source home automation platform that prioritizes local control and privacy. It connects smart home devices and services, automates routines, and provides customizable dashboards to monitor and control your home.",
       "page": "/lxc/homeassistant/",
       "script": "/scripts/lxc/homeassistant.sh",
       "install": {
@@ -21078,7 +21076,7 @@
       "title": "Homebridge",
       "type": "lxc",
       "tags": [
-        "smarthome",
+        "smart-home",
         "homekit"
       ],
       "by": "tteck",
@@ -21189,7 +21187,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/homelable.webp",
-      "description": "",
+      "description": "Homelable is a self-hosted tool for visualizing, documenting, and monitoring homelab infrastructure. It discovers network devices and services, draws infrastructure diagrams, and tracks service health.",
       "page": "/lxc/homelable/",
       "script": "/scripts/lxc/homelable.sh",
       "install": {
@@ -21574,7 +21572,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/hortusfox.webp",
-      "description": "",
+      "description": "HortusFox is a self-hosted collaborative plant management system. It organizes plants by location and tracks their attributes, photos, notes, care tasks, and inventory.",
       "page": "/lxc/hortusfox/",
       "script": "/scripts/lxc/hortusfox.sh",
       "install": {
@@ -21828,7 +21826,7 @@
       "title": "iGotify",
       "type": "lxc",
       "tags": [
-        "notifications",
+        "notification",
         "gotify"
       ],
       "by": "pfassina",
@@ -21925,7 +21923,7 @@
       "title": "Immich",
       "type": "lxc",
       "tags": [
-        "photos"
+        "photo"
       ],
       "by": "vhsdream",
       "co_author": null,
@@ -21945,7 +21943,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/immich.webp",
-      "description": "- The default supported source release is pinned to `v3.3.1` for both installation and updates. `var_lxc_release` selects that app-local pin; explicit requested-release overrides retain priority. - CPU machine learning uses the interpreter required by the selected source (Python3.13 for the default release). Image-processing libraries and build tools follow that source's pinned metadata. - Image-library/application compilation and initial dependency downloads can take substantial time. Failed dependency retries stop the update and retain its pending state for a later retry. - Existing upload locations, configuration and installed database-major choices are preserved during updates.",
+      "description": "Immich is a self-hosted photo and video management application. It supports automatic mobile backups, albums and sharing, and search by metadata, objects, and faces.",
       "page": "/lxc/immich/",
       "script": "/scripts/lxc/immich.sh",
       "install": {
@@ -21999,13 +21997,13 @@
         {
           "name": "immich-web.service",
           "path": "/etc/systemd/system/immich-web.service",
-          "user": "immich",
+          "user": "",
           "required": true
         },
         {
           "name": "immich-ml.service",
           "path": "/etc/systemd/system/immich-ml.service",
-          "user": "immich",
+          "user": "",
           "required": true
         }
       ],
@@ -22031,7 +22029,7 @@
       "title": "ImmichFrame",
       "type": "lxc",
       "tags": [
-        "photos",
+        "photo",
         "slideshow"
       ],
       "by": "tclahr",
@@ -22052,7 +22050,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/immichframe.webp",
-      "description": "",
+      "description": "ImmichFrame displays photos from Immich albums as a fullscreen digital photo frame. It provides a customizable slideshow that can run in a modern web browser.",
       "page": "/lxc/immichframe/",
       "script": "/scripts/lxc/immichframe.sh",
       "install": {
@@ -22306,7 +22304,7 @@
       "title": "InspIRCd",
       "type": "lxc",
       "tags": [
-        "IRC"
+        "irc"
       ],
       "by": "kristocopani",
       "co_author": null,
@@ -22483,7 +22481,7 @@
       "tags": [
         "finance",
         "portfolio",
-        "investing"
+        "investment"
       ],
       "by": "b3ni",
       "co_author": null,
@@ -22642,7 +22640,7 @@
         {
           "name": "invidious-companion.service",
           "path": "/etc/systemd/system/invidious-companion.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -22653,10 +22651,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -23415,7 +23410,7 @@
       "type": "lxc",
       "tags": [
         "automation",
-        "smarthome"
+        "smart-home"
       ],
       "by": "Mips2648",
       "co_author": null,
@@ -23507,7 +23502,7 @@
       ],
       "by": "tteck",
       "co_author": null,
-      "repo": "https://jellyfin.org/",
+      "repo": "https://github.com/jellyfin/jellyfin",
       "site": "https://jellyfin.org/",
       "port": 8096,
       "cpu": 2,
@@ -23971,8 +23966,8 @@
       "site": "https://github.com/fccview/jotty",
       "port": 3000,
       "cpu": 1,
-      "ram": 512,
-      "disk": 2,
+      "ram": 1024,
+      "disk": 4,
       "pinned_commit": null,
       "has_pinned_commit": false,
       "git_repo": null,
@@ -24060,7 +24055,7 @@
       "type": "lxc",
       "tags": [
         "ai",
-        "dev-tools"
+        "developer-tools"
       ],
       "by": "Dave-code-creater",
       "co_author": [
@@ -24134,7 +24129,7 @@
         {
           "name": "jupyternotebook.service",
           "path": "/etc/systemd/system/jupyternotebook.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -24145,10 +24140,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -24346,7 +24338,7 @@
       "title": "Kapowarr",
       "type": "lxc",
       "tags": [
-        "Arr"
+        "arr"
       ],
       "by": "tremor021",
       "co_author": null,
@@ -24366,7 +24358,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/kapowarr.webp",
-      "description": "",
+      "description": "Kapowarr builds and manages a digital comic book library. It automates downloading, renaming, moving, and converting comic issues, with support for importing an existing collection.",
       "page": "/lxc/kapowarr/",
       "script": "/scripts/lxc/kapowarr.sh",
       "install": {
@@ -24572,7 +24564,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/kasm.webp",
-      "description": "",
+      "description": "Kasm Workspaces streams desktops, applications, and isolated browsers to a web browser. It provides remote workspaces without requiring client software on the accessing device.",
       "page": "/lxc/kasm/",
       "script": "/scripts/lxc/kasm.sh",
       "install": {
@@ -24652,7 +24644,7 @@
       "port": 5000,
       "cpu": 2,
       "ram": 2048,
-      "disk": 4,
+      "disk": 8,
       "pinned_commit": null,
       "has_pinned_commit": false,
       "git_repo": null,
@@ -24813,7 +24805,7 @@
         {
           "name": "keycloak.service",
           "path": "/etc/systemd/system/keycloak.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -24824,10 +24816,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -24923,13 +24912,13 @@
         {
           "name": "kima-analyzer.service",
           "path": "/etc/systemd/system/kima-analyzer.service",
-          "user": "root",
+          "user": "",
           "required": true
         },
         {
           "name": "kima-analyzer-clap.service",
           "path": "/etc/systemd/system/kima-analyzer-clap.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -25614,7 +25603,7 @@
       "type": "lxc",
       "tags": [
         "media",
-        "eBook",
+        "ebook",
         "comic"
       ],
       "by": "DysfunctionalProgramming",
@@ -25689,7 +25678,7 @@
         {
           "name": "komga.service",
           "path": "/etc/systemd/system/komga.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -25700,10 +25689,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -26009,8 +25995,8 @@
       "site": "https://ipfs.tech/",
       "port": 5001,
       "cpu": 2,
-      "ram": 1024,
-      "disk": 8,
+      "ram": 4096,
+      "disk": 4,
       "pinned_commit": null,
       "has_pinned_commit": false,
       "git_repo": null,
@@ -26289,7 +26275,7 @@
       "title": "LazyLibrarian",
       "type": "lxc",
       "tags": [
-        "eBook"
+        "ebook"
       ],
       "by": "tteck",
       "co_author": [
@@ -26311,7 +26297,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/lazylibrarian.webp",
-      "description": "Initial installation clones the upstream default branch and installs into the app's Python3.12 `venv`, using its interpreter explicitly. Updates retain that interpreter and pull `origin master`; they do not preserve an operator's detached source pin. The installer does not add a source or uv version pin.",
+      "description": "LazyLibrarian follows authors and manages ebook and audiobook discovery, downloads, and metadata. It searches Usenet and torrent providers for wanted books, sends results to download clients, and can import an existing Calibre library.",
       "page": "/lxc/lazylibrarian/",
       "script": "/scripts/lxc/lazylibrarian.sh",
       "install": {
@@ -26856,7 +26842,7 @@
       "title": "LibreTranslate",
       "type": "lxc",
       "tags": [
-        "arr-suite"
+        "translation"
       ],
       "by": "tremor021",
       "co_author": null,
@@ -27141,7 +27127,7 @@
       "title": "linkding",
       "type": "lxc",
       "tags": [
-        "bookmarks",
+        "bookmark",
         "management"
       ],
       "by": "MickLesk",
@@ -27340,7 +27326,7 @@
       "site": "https://linkwarden.app/",
       "port": 3000,
       "cpu": 2,
-      "ram": 2048,
+      "ram": 4096,
       "disk": 12,
       "pinned_commit": null,
       "has_pinned_commit": false,
@@ -27402,7 +27388,7 @@
         {
           "name": "linkwarden.service",
           "path": "/etc/systemd/system/linkwarden.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -27413,10 +27399,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -27447,7 +27430,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/listmonk.webp",
-      "description": "",
+      "description": "listmonk is a self-hosted newsletter and mailing list manager. It manages subscribers and campaigns, supports email templates and transactional messages, and provides campaign analytics.",
       "page": "/lxc/listmonk/",
       "script": "/scripts/lxc/listmonk.sh",
       "install": {
@@ -27736,7 +27719,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/llama-cpp.webp",
-      "description": "Native llama.cpp HTTP API and Web UI, installed as an empty multi-model router. Models load on demand; the native four-instance limit is configurable in `/etc/llama-cpp.env`. Installation does not download model weights.",
+      "description": "llama.cpp runs large language and vision-language models using C/C++, with CPU and GPU backends. It provides an OpenAI-compatible API server and a built-in web interface.",
       "page": "/lxc/llama-cpp/",
       "script": "/scripts/lxc/llama-cpp.sh",
       "install": {
@@ -28201,7 +28184,7 @@
       "type": "lxc",
       "tags": [
         "monitoring",
-        "logs"
+        "logging"
       ],
       "by": "hoholms",
       "co_author": null,
@@ -28386,7 +28369,7 @@
       "type": "lxc",
       "tags": [
         "media",
-        "photos",
+        "photo",
         "gallery"
       ],
       "by": "MickLesk",
@@ -28583,7 +28566,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/mafl.webp",
-      "description": "",
+      "description": "Mafl is a configurable homepage dashboard for organizing services. It supports service groups, tags, themes, and interactive cards with real-time information.",
       "page": "/lxc/mafl/",
       "script": "/scripts/lxc/mafl.sh",
       "install": {
@@ -28659,7 +28642,7 @@
       "title": "MagicMirror",
       "type": "lxc",
       "tags": [
-        "smarthome"
+        "smart-home"
       ],
       "by": "tteckster",
       "co_author": [
@@ -28757,7 +28740,7 @@
       "title": "Mail-Archiver",
       "type": "lxc",
       "tags": [
-        "mail",
+        "email",
         "archive"
       ],
       "by": "tremor021",
@@ -29024,7 +29007,7 @@
         {
           "name": "mmdl.service",
           "path": "/etc/systemd/system/mmdl.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -29035,10 +29018,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -29253,7 +29233,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/matomo.webp",
-      "description": "",
+      "description": "Matomo is a self-hosted web analytics platform that tracks website visits and provides real-time reports. Analytics data is stored in your own database, with controls for visitor privacy.",
       "page": "/lxc/matomo/",
       "script": "/scripts/lxc/matomo.sh",
       "install": {
@@ -29345,7 +29325,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/matter-server.webp",
-      "description": "",
+      "description": "Matter Server implements a Matter controller over WebSockets using the official Matter SDK. It provides server and client components for integrating Matter devices with Home Assistant and other applications.",
       "page": "/lxc/matter-server/",
       "script": "/scripts/lxc/matter-server.sh",
       "install": {
@@ -29422,7 +29402,7 @@
       "type": "lxc",
       "tags": [
         "matter",
-        "smarthome"
+        "smart-home"
       ],
       "by": "MickLesk",
       "co_author": null,
@@ -29520,7 +29500,7 @@
       "tags": [
         "matter",
         "iot",
-        "smarthome",
+        "smart-home",
         "homeassistant"
       ],
       "by": "CanbiZ",
@@ -29726,7 +29706,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/mcp-drawio.webp",
-      "description": "",
+      "description": "Draw.io MCP Server lets AI assistants create, inspect, and modify Draw.io diagrams through the Model Context Protocol. It can host a built-in browser editor or connect to an existing editor through a browser extension.",
       "page": "/lxc/mcp-drawio/",
       "script": "/scripts/lxc/mcp-drawio.sh",
       "install": {
@@ -30074,7 +30054,7 @@
         {
           "name": "mediamanager.service",
           "path": "/etc/systemd/system/mediamanager.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -30085,10 +30065,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -30218,7 +30195,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/medusa.webp",
-      "description": "",
+      "description": "Medusa is a self-hosted TV show library manager. It monitors shows, searches configured torrent and Usenet providers, sends releases to download clients, and organizes completed episodes.",
       "page": "/lxc/medusa/",
       "script": "/scripts/lxc/medusa.sh",
       "install": {
@@ -31052,7 +31029,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/minio.webp",
-      "description": "",
+      "description": "MinIO is an S3-compatible object storage server. It stores data in buckets and works with S3 tools and client libraries.",
       "page": "/lxc/minio/",
       "script": "/scripts/lxc/minio.sh",
       "install": {
@@ -31148,7 +31125,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/minthcm.webp",
-      "description": "",
+      "description": "MintHCM is an open-source human capital management system. It supports recruitment, employee records, onboarding, time and leave management, and reporting.",
       "page": "/lxc/minthcm/",
       "script": "/scripts/lxc/minthcm.sh",
       "install": {
@@ -31236,7 +31213,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/mongodb.webp",
-      "description": "",
+      "description": "MongoDB is a document database for storing and querying application data. It supports flexible document structures, replication, and sharding.",
       "page": "/lxc/mongodb/",
       "script": "/scripts/lxc/mongodb.sh",
       "install": {
@@ -31325,14 +31302,14 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/monica.webp",
-      "description": "",
+      "description": "Monica is an open-source personal relationship management application for documenting interactions with friends and family. It organizes contacts, notes, activities, and reminders.",
       "page": "/lxc/monica/",
       "script": "/scripts/lxc/monica.sh",
       "install": {
         "github": "REPO_BASE=https://raw.githubusercontent.com/scripts-underground/proxmox/main bash -c \"$(curl -fsSL https://raw.githubusercontent.com/scripts-underground/proxmox/main/scripts/lxc/monica.sh)\""
       },
       "created_at": "2026-07-20T08:27:23-04:00",
-      "updated_at": "2026-11-07T12:33:29-08:00",
+      "updated_at": "2026-12-06T19:23:05-08:00",
       "hooks": {
         "header_info": false,
         "install_script": true,
@@ -33272,8 +33249,8 @@
       "title": "nextExplorer",
       "type": "lxc",
       "tags": [
-        "files",
-        "documents"
+        "file",
+        "document"
       ],
       "by": "vhsdream",
       "co_author": null,
@@ -33637,7 +33614,7 @@
         {
           "name": "npm.service",
           "path": "/lib/systemd/system/npm.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -34168,7 +34145,7 @@
       "has_git_tag": false,
       "image": "debian-13",
       "logo": "/assets/logos/nomad.webp",
-      "description": "Node for Offline Media, Archives, and Data.",
+      "description": "Project N.O.M.A.D. is an offline-first knowledge and education server. It provides browser access to offline reference libraries, courses, maps, notes, and AI chat tools.",
       "page": "/lxc/nomad/",
       "script": "/scripts/lxc/nomad.sh",
       "install": {
@@ -35821,7 +35798,7 @@
       "title": "OpenCloud",
       "type": "lxc",
       "tags": [
-        "files",
+        "file",
         "cloud"
       ],
       "by": "vhsdream",
@@ -35893,13 +35870,13 @@
         {
           "name": "opencloud.service",
           "path": "/etc/systemd/system/opencloud.service",
-          "user": "opencloud",
+          "user": "",
           "required": true
         },
         {
           "name": "opencloud-wopi.service",
           "path": "/etc/systemd/system/opencloud-wopi.service",
-          "user": "opencloud",
+          "user": "",
           "required": true
         }
       ],
@@ -37144,8 +37121,8 @@
       "title": "OxiCloud",
       "type": "lxc",
       "tags": [
-        "files",
-        "documents"
+        "file",
+        "document"
       ],
       "by": "vhsdream",
       "co_author": null,
@@ -37415,7 +37392,7 @@
         {
           "name": "gerbil.service",
           "path": "/etc/systemd/system/gerbil.service",
-          "user": "root",
+          "user": "",
           "required": true
         },
         {
@@ -37448,7 +37425,7 @@
       "tags": [
         "ai",
         "automation",
-        "dev-tools"
+        "developer-tools"
       ],
       "by": "fpulch",
       "co_author": null,
@@ -38632,7 +38609,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/photoprism.webp",
-      "description": "",
+      "description": "PhotoPrism is a self-hosted application for browsing, organizing, and sharing photos and videos. It uses AI-assisted labeling and search to help find media in your collection.",
       "page": "/lxc/photoprism/",
       "script": "/scripts/lxc/photoprism.sh",
       "install": {
@@ -38887,7 +38864,8 @@
       "title": "Pi-hole",
       "type": "lxc",
       "tags": [
-        "adblock"
+        "adblock",
+        "dns"
       ],
       "by": "tteck",
       "co_author": null,
@@ -39773,7 +39751,7 @@
       "type": "lxc",
       "tags": [
         "podman",
-        "smarthome"
+        "smart-home"
       ],
       "by": "tteck",
       "co_author": null,
@@ -39793,7 +39771,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/podman-homeassistant.webp",
-      "description": "Home Assistant running as a Podman container with optional Portainer or Portainer Agent support.",
+      "description": "Home Assistant is an open-source home automation platform that prioritizes local control and privacy. It connects smart home devices and services, automates routines, and provides customizable dashboards to monitor and control your home.",
       "page": "/lxc/podman-homeassistant/",
       "script": "/scripts/lxc/podman-homeassistant.sh",
       "install": {
@@ -40125,19 +40103,19 @@
         {
           "name": "postiz-backend.service",
           "path": "/etc/systemd/system/postiz-backend.service",
-          "user": "root",
+          "user": "",
           "required": true
         },
         {
           "name": "postiz-frontend.service",
           "path": "/etc/systemd/system/postiz-frontend.service",
-          "user": "root",
+          "user": "",
           "required": true
         },
         {
           "name": "postiz-orchestrator.service",
           "path": "/etc/systemd/system/postiz-orchestrator.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -40912,7 +40890,7 @@
       "title": "Proton Mail Bridge",
       "type": "lxc",
       "tags": [
-        "mail",
+        "email",
         "proton"
       ],
       "by": "steveonjava",
@@ -41310,11 +41288,11 @@
       "title": "Proxmox Mail Gateway",
       "type": "lxc",
       "tags": [
-        "mail"
+        "email"
       ],
       "by": "thost96",
       "co_author": null,
-      "repo": "https://git.proxmox.com/?p=pmg.git;a=summary",
+      "repo": "https://git.proxmox.com/?p=pmg-api.git;a=summary",
       "site": "https://www.proxmox.com/en/products/proxmox-mail-gateway",
       "port": 8006,
       "cpu": 2,
@@ -41398,7 +41376,7 @@
       "title": "PS5-MQTT",
       "type": "lxc",
       "tags": [
-        "smarthome",
+        "smart-home",
         "automation"
       ],
       "by": "liecno",
@@ -42519,7 +42497,7 @@
         {
           "name": "radicale.service",
           "path": "/etc/systemd/system/radicale.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -42530,10 +42508,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -42843,7 +42818,7 @@
       "title": "Reactive-Resume",
       "type": "lxc",
       "tags": [
-        "documents"
+        "document"
       ],
       "by": "vhsdream",
       "co_author": [
@@ -43599,7 +43574,7 @@
       "title": "RevealJS",
       "type": "lxc",
       "tags": [
-        "documents",
+        "document",
         "presentation"
       ],
       "by": "tremor021",
@@ -45060,7 +45035,7 @@
       "title": "Semaphore",
       "type": "lxc",
       "tags": [
-        "dev_ops"
+        "devops"
       ],
       "by": "kristocopani",
       "co_author": null,
@@ -45245,7 +45220,7 @@
       "title": "Shelfmark",
       "type": "lxc",
       "tags": [
-        "ebooks"
+        "ebook"
       ],
       "by": "vhsdream",
       "co_author": null,
@@ -45442,7 +45417,7 @@
       "title": "Shiori",
       "type": "lxc",
       "tags": [
-        "bookmarks",
+        "bookmark",
         "read-it-later",
         "notes"
       ],
@@ -45669,7 +45644,7 @@
         "github": "REPO_BASE=https://raw.githubusercontent.com/scripts-underground/proxmox/main bash -c \"$(curl -fsSL https://raw.githubusercontent.com/scripts-underground/proxmox/main/scripts/lxc/signoz.sh)\""
       },
       "created_at": "2026-07-22T01:12:03-04:00",
-      "updated_at": "2026-11-07T12:33:29-08:00",
+      "updated_at": "2026-12-06T19:23:05-08:00",
       "hooks": {
         "header_info": false,
         "install_script": true,
@@ -46117,7 +46092,7 @@
         {
           "name": "snapotter.service",
           "path": "/etc/systemd/system/snapotter.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -46128,10 +46103,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -47097,7 +47069,8 @@
       "title": "Split Pro",
       "type": "lxc",
       "tags": [
-        "finance;expense-sharing"
+        "finance",
+        "expense-sharing"
       ],
       "by": "johanngrobe",
       "co_author": null,
@@ -47841,7 +47814,7 @@
       "title": "Stirling-PDF",
       "type": "lxc",
       "tags": [
-        "documents"
+        "document"
       ],
       "by": "tteck",
       "co_author": null,
@@ -47949,7 +47922,7 @@
       "title": "Storybook",
       "type": "lxc",
       "tags": [
-        "dev-tools",
+        "developer-tools",
         "frontend",
         "ui"
       ],
@@ -48022,7 +47995,7 @@
         {
           "name": "storybook.service",
           "path": "/etc/systemd/system/storybook.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -48033,10 +48006,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -48263,7 +48233,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/strata.webp",
-      "description": "Native Strata CUDA engine and the author's Chat/Monitor/Settings server, built from pinned source for CUDA 12.8 / SM89. Supports the project's Qwen3.8-Flash-Next native packs. Installation downloads no model weights and starts no mock server. The service is enabled but intentionally skipped until a genuine model pack/tokenizer is supplied.",
+      "description": "Strata is an open-source local AI inference engine for running large language models on your own hardware, with chat and coding tool integrations.",
       "page": "/lxc/strata/",
       "script": "/scripts/lxc/strata.sh",
       "install": {
@@ -48320,7 +48290,7 @@
         {
           "name": "strata.service",
           "path": "/etc/systemd/system/strata.service",
-          "user": "strata",
+          "user": "",
           "required": true
         }
       ],
@@ -48730,7 +48700,7 @@
       "title": "Sync-in",
       "type": "lxc",
       "tags": [
-        "files",
+        "file",
         "sync",
         "collaboration"
       ],
@@ -49013,7 +48983,7 @@
       "type": "lxc",
       "tags": [
         "tasmota",
-        "smarthome"
+        "smart-home"
       ],
       "by": "tteck",
       "co_author": null,
@@ -49418,7 +49388,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/teable.webp",
-      "description": "",
+      "description": "Teable is a PostgreSQL-backed database collaboration platform with a spreadsheet-style interface. It provides tables, multiple views, permissions, and an API for managing shared data.",
       "page": "/lxc/teable/",
       "script": "/scripts/lxc/teable.sh",
       "install": {
@@ -51001,7 +50971,7 @@
       "type": "lxc",
       "tags": [
         "proxy",
-        "networking"
+        "network"
       ],
       "by": "tteck",
       "co_author": null,
@@ -51185,7 +51155,7 @@
       "title": "Transmute",
       "type": "lxc",
       "tags": [
-        "files",
+        "file",
         "converter"
       ],
       "by": "MickLesk",
@@ -51575,7 +51545,7 @@
       "tags": [
         "media",
         "youtube",
-        "archiving"
+        "archive"
       ],
       "by": "MickLesk",
       "co_author": null,
@@ -51646,25 +51616,25 @@
         {
           "name": "ta-bgutil.service",
           "path": "/etc/systemd/system/ta-bgutil.service",
-          "user": "root",
+          "user": "",
           "required": true
         },
         {
           "name": "tubearchivist.service",
           "path": "/etc/systemd/system/tubearchivist.service",
-          "user": "root",
+          "user": "",
           "required": true
         },
         {
           "name": "tubearchivist-celery.service",
           "path": "/etc/systemd/system/tubearchivist-celery.service",
-          "user": "root",
+          "user": "",
           "required": true
         },
         {
           "name": "tubearchivist-beat.service",
           "path": "/etc/systemd/system/tubearchivist-beat.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -51675,10 +51645,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -53744,7 +53711,7 @@
       "title": "Wanderer",
       "type": "lxc",
       "tags": [
-        "travelling",
+        "travel",
         "sport"
       ],
       "by": "rrole",
@@ -55374,7 +55341,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/writefreely.webp",
-      "description": "",
+      "description": "WriteFreely is a publishing platform for personal blogs, organizational knowledge sharing, and writing communities. It supports multiple blogs and connects with other communities through ActivityPub.",
       "page": "/lxc/writefreely/",
       "script": "/scripts/lxc/writefreely.sh",
       "install": {
@@ -55744,7 +55711,7 @@
       "title": "yt-dlp-webui",
       "type": "lxc",
       "tags": [
-        "downloads",
+        "download",
         "yt-dlp"
       ],
       "by": "CrazyWolf13",
@@ -55765,7 +55732,7 @@
       "has_git_tag": false,
       "image": null,
       "logo": "/assets/logos/yt-dlp-webui.webp",
-      "description": "",
+      "description": "yt-dlp-webui provides a self-hosted web interface and RPC server for yt-dlp. It downloads videos and audio, manages a download queue, and monitors upcoming livestreams.",
       "page": "/lxc/yt-dlp-webui/",
       "script": "/scripts/lxc/yt-dlp-webui.sh",
       "install": {
@@ -56399,7 +56366,7 @@
       "title": "Zerotier-One",
       "type": "lxc",
       "tags": [
-        "networking"
+        "network"
       ],
       "by": "tremor021",
       "co_author": null,
@@ -56496,7 +56463,7 @@
       "title": "Zigbee2MQTT",
       "type": "lxc",
       "tags": [
-        "smarthome",
+        "smart-home",
         "zigbee",
         "mqtt"
       ],
@@ -56981,7 +56948,7 @@
       "title": "Z-Wave JS UI",
       "type": "lxc",
       "tags": [
-        "smarthome",
+        "smart-home",
         "zwave"
       ],
       "by": "tteck",
@@ -57053,7 +57020,7 @@
         {
           "name": "zwave-js-ui.service",
           "path": "/etc/systemd/system/zwave-js-ui.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -57064,10 +57031,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -57233,7 +57197,7 @@
         {
           "name": "${var_addon_service}.service",
           "path": "/etc/systemd/system/${var_addon_service}.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -57597,7 +57561,7 @@
         {
           "name": "copyparty.service",
           "path": "/etc/systemd/system/copyparty.service",
-          "user": "${var_addon_svc_user}",
+          "user": "",
           "required": true
         }
       ],
@@ -57614,10 +57578,6 @@
         "openrc"
       ],
       "users": [
-        {
-          "name": "${var_addon_svc_user}",
-          "source": "unknown"
-        },
         {
           "name": "root",
           "source": "implicit"
@@ -57877,7 +57837,7 @@
         {
           "name": "dockge.service",
           "path": "/etc/systemd/system/dockge.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -57888,10 +57848,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -57987,7 +57944,7 @@
       "title": "FileBrowser Quantum",
       "type": "addon",
       "tags": [
-        "files",
+        "file",
         "management",
         "web"
       ],
@@ -58058,7 +58015,7 @@
         {
           "name": "filebrowser.service",
           "path": "/etc/systemd/system/filebrowser.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -58089,7 +58046,7 @@
       "title": "File Browser",
       "type": "addon",
       "tags": [
-        "files",
+        "file",
         "management",
         "web"
       ],
@@ -58161,7 +58118,7 @@
         {
           "name": "filebrowser.service",
           "path": "/etc/systemd/system/filebrowser.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -58261,7 +58218,7 @@
         {
           "name": "${var_addon_service}.service",
           "path": "/etc/systemd/system/${var_addon_service}.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -58382,7 +58339,7 @@
       "title": "Immich Public Proxy",
       "type": "addon",
       "tags": [
-        "photos",
+        "photo",
         "proxy"
       ],
       "by": "vhsdream",
@@ -58712,7 +58669,7 @@
         {
           "name": "${var_addon_service}.service",
           "path": "/etc/systemd/system/${var_addon_service}.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -58723,10 +58680,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -58806,7 +58760,7 @@
         {
           "name": "${var_addon_service}.service",
           "path": "/etc/systemd/system/${var_addon_service}.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -58817,10 +58771,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -59071,7 +59022,7 @@
         {
           "name": "${var_addon_service}.service",
           "path": "/etc/systemd/system/${var_addon_service}.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -59171,7 +59122,7 @@
         {
           "name": "portainer.service",
           "path": "/etc/systemd/system/portainer.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -59182,10 +59133,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -59197,7 +59145,7 @@
       "type": "addon",
       "tags": [
         "monitoring",
-        "documents"
+        "document"
       ],
       "by": "andygrunwald",
       "co_author": null,
@@ -59268,7 +59216,7 @@
         {
           "name": "${var_addon_service}.service",
           "path": "/etc/systemd/system/${var_addon_service}.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -59279,10 +59227,7 @@
         "systemd"
       ],
       "users": [
-        {
-          "name": "root",
-          "source": "implicit"
-        }
+
       ],
       "interactive_prompts": [
 
@@ -59460,7 +59405,7 @@
         {
           "name": "${var_addon_service}.service",
           "path": "/etc/systemd/system/${var_addon_service}.service",
-          "user": "root",
+          "user": "",
           "required": true
         }
       ],
@@ -60345,7 +60290,7 @@
         "github": "REPO_BASE=https://raw.githubusercontent.com/scripts-underground/proxmox/main bash -c \"$(curl -fsSL https://raw.githubusercontent.com/scripts-underground/proxmox/main/scripts/pve/post-pve-install.sh)\""
       },
       "created_at": "2026-06-09T01:40:56-04:00",
-      "updated_at": "2026-11-05T23:59:05-08:00",
+      "updated_at": "2026-12-06T16:50:10-08:00",
       "hooks": {
         "header_info": true,
         "install_script": false,
@@ -60819,7 +60764,7 @@
       "title": "Home Assistant OS",
       "type": "vm",
       "tags": [
-        "iot-smart-home"
+        "smart-home"
       ],
       "by": "tteck",
       "co_author": null,

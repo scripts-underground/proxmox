@@ -188,6 +188,10 @@ call redirects stdout to a concrete unit path. A staged variant matches
 template output to a later `mv` in the same function, using matching loop
 paths and literal unit lists (including a uniquely named literal array).
 This is a syntax heuristic, not a general shell data-flow or interpreter.
+Direct writes and renderers leave the service user unknown if the heredoc
+contains a shell expansion: even an expansion outside of `User=` can add
+unit directives. Literal bodies still support user detection; for an unquoted
+delimiter, Bash escape handling precedes systemd's continuation rules.
 
 ## 7. Host range detection
 
@@ -299,9 +303,9 @@ already retain the literal declaration.
 3. **Modifier prefixes**: `sudo bash -c "$(curl ...)"`,
    `command bash ...`, `env bash ...`, `exec bash ...`. First word
    is not in `shellEvalCommands`, so no depth push.
-4. **Parametric shells**: `$SHELL -c "..."`, `"bash" -c "..."`.
-   First arg is `ParamExp` or quoted string; `callExprCommandName`
-   returns `""`.
+4. **Parametric shells**: `$SHELL -c "..."` does not identify a shell.
+   Literal words, including `"bash"` and joined quoted fragments, are matched
+   after quote removal; words requiring expansion are not resolved.
 5. **Non-shell interpreters**: `python -c "$(curl ...)"`,
    `perl -e ...`, `ruby -e ...`, `node -e ...`. Not in
    `shellEvalCommands`. The map is extensible.

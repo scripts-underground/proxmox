@@ -1,7 +1,7 @@
 ---
 slug: etherpad
 title: Etherpad
-tags: [docs, collaboration, editor]
+tags: [documentation, collaboration, editor]
 logo: /assets/logos/etherpad.webp
 by: John McLear
 repo: https://github.com/ether/etherpad-lite

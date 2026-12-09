@@ -7,7 +7,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # Source: https://github.com/Casvt/Kapowarr
 
 APP="Kapowarr"
-var_tags="${var_tags:-Arr}"
+var_tags="${var_tags:-arr}"
 var_cpu="${var_cpu:-1}"
 var_ram="${var_ram:-256}"
 var_disk="${var_disk:-2}"

@@ -383,9 +383,49 @@ select_release() {
   local selector=$1 label=$2
   shift 2
   selected_target="$evidence/selected-$label.json"
-  python3 - "$selector" "$selected_target" "$@" << 'PY'
+  write_release_target "$selector" "$selected_target" "$@"
+}
+
+write_release_target() (
+  # gn_select_release requires both output variables, even when only the target is observed.
+  # shellcheck disable=SC2034
+  local selector=$1 path=$2 release_list='' selected_tag='' major dir held_back
+  shift 2
+  if (($#)); then
+    [[ "$selector" == latest && $# == 1 ]] || return 64
+    # Load the same literal recipe baked into the updater, not its bootstrap.
+    # shellcheck source=/dev/null
+    source <(sed -n "/<< 'GN_RECIPE'/,/^GN_RECIPE\$/{ /GN_RECIPE/d; p; }" "$repo/scripts/lxc/globnotes.sh") || return $?
+    major=$(gn_version_major "$1") || {
+      printf 'Invalid installed Globnotes version: %q\n' "$1" >&2
+      return 1
+    }
+    dir=$(mktemp -d "$TMPDIR/globnotes-release.XXXXXX") || return $?
+    trap 'rm -rf -- "$dir"' EXIT
+    msg_error() { printf '%s\n' "$*" >&2; }
+    _github_release_list() {
+      # The observer owns the wire capture; the recipe owns release eligibility
+      # and order. Keep the captured list for the exact selected tag's receipt.
+      python3 - "$1" "$2" << 'PY'
+import json,pathlib,subprocess,sys
+repo,path=sys.argv[1:];releases=[];previous=None;page=1
+while True:
+    url=f'https://api.github.com/repos/{repo}/releases?per_page=100&page={page}'
+    batch=json.loads(subprocess.check_output(['curl','-fsS','--max-time','30',url],timeout=40))
+    if not isinstance(batch,list) or batch==previous:
+        raise SystemExit(f'Invalid GitHub release list at page {page}')
+    releases.extend(batch)
+    if len(batch)<100: break
+    previous=batch; page+=1
+pathlib.Path(path).write_text(json.dumps(releases))
+PY
+    }
+    gn_select_release latest "$major" "$dir" selected_tag held_back || return 1
+    release_list="$dir/release-list.json"
+  fi
+  python3 - "$selector" "$path" "$release_list" "$selected_tag" << 'PY'
 import json,pathlib,re,subprocess,sys,urllib.parse
-selector,path,*installed=sys.argv[1:];api='https://api.github.com/repos/alexindigo/globnotes/'
+selector,path,release_list,selected_tag=sys.argv[1:];api='https://api.github.com/repos/alexindigo/globnotes/'
 def get(url):
     return json.loads(subprocess.check_output(['curl','-fsS','--max-time','30',url],timeout=40))
 def published(release):
@@ -393,30 +433,15 @@ def published(release):
             and isinstance(release.get('published_at'),str) and bool(release['published_at'])
             and release.get('url')==api+'releases/'+str(release['id'])
             and release.get('draft') is False and release.get('prerelease') is False)
-def stable_version(tag):
-    if isinstance(tag,str) and re.fullmatch(r'v?[23]\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?',tag):
-        return tuple(map(int,tag.removeprefix('v').split('.')))
-def newest_on_installed_major(marker):
-    version=stable_version(marker)
-    if version is None:
-        raise SystemExit(f'Invalid installed Globnotes version: {marker!r}')
-    newest=None; best=(); previous=None; page=1
-    while True:
-        releases=get(api+f'releases?per_page=100&page={page}')
-        if not isinstance(releases,list) or releases==previous:
-            raise SystemExit(f'Invalid GitHub release list at page {page}')
-        for release in releases:
-            if not published(release): continue
-            candidate=stable_version(release.get('tag_name'))
-            if candidate and candidate[0]==version[0] and candidate>best:
-                newest,best=release,candidate
-        if len(releases)<100: break
-        previous=releases; page+=1
-    if newest is None:
-        raise SystemExit(f'No published stable Globnotes release on v{version[0]}')
-    return newest
-assert not installed or (selector=='latest' and len(installed)==1)
-release=newest_on_installed_major(installed[0]) if installed else get(api+'releases/'+selector)
+def observed_release():
+    if not release_list:
+        return get(api+'releases/'+selector)
+    releases=json.loads(pathlib.Path(release_list).read_text())
+    for release in releases:
+        if published(release) and release.get('tag_name')==selected_tag:
+            return release
+    raise SystemExit(f'Missing published Globnotes release for selected tag {selected_tag!r}')
+release=observed_release()
 assert published(release)
 tag=release['tag_name'];assert isinstance(tag,str) and re.fullmatch(r'^v?\d+\.\d+(\.\d+)?$',tag)
 ref=get(api+'git/ref/tags/'+urllib.parse.quote(tag,safe=''));assert ref['ref']=='refs/tags/'+tag
@@ -429,7 +454,7 @@ for _ in range(16):
 else:raise ValueError('tag peel depth')
 pathlib.Path(path).write_text(json.dumps({'tag':tag,'version':tag.removeprefix('v'),'commit':sha,'release':release,'gitObjects':objects},indent=2))
 PY
-}
+)
 
 check_target() {
   if ! jq -e --slurpfile target "$1" '.version==$target[0].version and .revision==$target[0].commit' "$2" > /dev/null; then
