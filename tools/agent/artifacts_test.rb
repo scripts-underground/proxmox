@@ -382,6 +382,10 @@ class AgentArtifactsTest < Minitest::Test
   end
 
   def test_writer_exact_inventory_hashes_source_bytes_and_determinism
+    set_authored_deployment('jellyfin', multi_authored.merge('verification' => [
+      {'id' => 'service', 'kind' => 'service_status', 'context' => 'guest', 'intent' => 'read_only',
+       'manager' => 'systemd', 'unit' => 'jellyfin.service', 'expected' => {'active' => 'active'}, 'evidence' => ['shared-path']}
+    ]))
     Dir.mktmpdir('agent-artifacts-', ENV.fetch('TMPDIR')) do |out|
       writer = AgentArtifacts::Writer.new(@loader, out, 'https://example.test')
       first = writer.run
@@ -390,8 +394,8 @@ class AgentArtifactsTest < Minitest::Test
       assert_equal first.reject { |k, _| k == 'generated_at' }, second.reject { |k, _| k == 'generated_at' }
       before.each { |path, bytes| assert_equal bytes, File.binread(path), path unless path.end_with?('/manifest.json') }
       # Three core artifacts (index/tags/framework), one effects artifact per
-      # script, plus the two optional authored sections for Globnotes.
-      authored_sections = @loader.documents.values.sum { |frontmatter, _| frontmatter['deployment'] ? 2 : 0 }
+      # script, plus the independently authored verification and persistence sections.
+      authored_sections = assert_optional_deployment_inventory(first)
       assert_equal first['counts']['lxc'] * 3 + 3 + AgentArtifacts::Schemas.all.size + authored_sections, first['artifacts'].size
       schema_aliases = Dir.glob("#{out}/agent/v1/schema/*.json")
       assert_equal AgentArtifacts::Schemas.all.size, schema_aliases.size
@@ -416,8 +420,43 @@ class AgentArtifactsTest < Minitest::Test
     end
   end
 
+  def assert_optional_deployment_inventory(manifest)
+    %w[verification persistence].sum do |section|
+      expected = @loader.documents.filter_map do |slug, (frontmatter, _)|
+        deployment = frontmatter.fetch('deployment', {})
+        next if deployment.fetch(section, []).empty? && !(section == 'verification' && deployment.key?('first_run'))
+
+        "agent/v1/#{manifest.fetch('revision')}/deployment/lxc/#{slug}/#{section}.json"
+      end
+      actual = manifest.fetch('artifacts').map { |artifact| artifact.fetch('path') }.grep(%r{/deployment/lxc/[^/]+/#{section}\.json\z})
+      assert_equal expected.sort, actual.sort, "#{section} artifact inventory"
+      expected.size
+    end
+  end
+
   def deployment_builder
     AgentArtifacts::DeploymentBuilder.new(@loader)
+  end
+
+  def set_authored_deployment(slug, value)
+    frontmatter, notes = @loader.documents.fetch(slug)
+    @loader.instance_variable_set(:@documents, @loader.documents.merge(slug => [frontmatter.merge('deployment' => value), notes]))
+  end
+
+  def assert_writer_rejects_malformed_deployment(value)
+    set_authored_deployment('cops', value)
+    Dir.mktmpdir('agent-invalid-deployment-', ENV.fetch('TMPDIR')) do |out|
+      assert_failure(/deployment: wrong type/) { AgentArtifacts::Writer.new(@loader, out, 'https://public.example').run }
+      assert_empty Dir.children(out), 'invalid deployment must not publish partial artifacts'
+    end
+  end
+
+  def test_writer_rejects_false_deployment
+    assert_writer_rejects_malformed_deployment(false)
+  end
+
+  def test_writer_rejects_null_deployment
+    assert_writer_rejects_malformed_deployment(nil)
   end
 
   def globnotes

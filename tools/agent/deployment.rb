@@ -399,8 +399,9 @@ module AgentArtifacts
     # section artifacts. Consumers page items losslessly, not serialized JSON.
     def build(script, variables)
       slug = script.fetch('slug')
-      authored = @loader.documents.fetch(slug)[0]['deployment']
-      evidence = authored ? validate_authored!(authored, script, variables) : {}
+      frontmatter = @loader.documents.fetch(slug)[0]
+      authored = frontmatter['deployment']
+      evidence = frontmatter.key?('deployment') ? validate_authored!(authored, script, variables) : {}
       observed_items, coverage = observed(slug)
       status = if !authored
         'not_authored'
