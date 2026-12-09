@@ -64,6 +64,8 @@ jobs:
         env:
           PAGES_REPO_NWO: ${{ github.repository }}
           JEKYLL_ENV: production
+      - name: Test built catalogue tag filters
+        run: node tests/catalogue-tags.test.cjs
       - name: Commit generated artifacts
         if: github.event_name == 'pull_request'
         continue-on-error: true
