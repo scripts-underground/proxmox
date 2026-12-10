@@ -3,12 +3,14 @@
 Uses the real installer, celld and systemd. pveversion is a fixture only.
 """
 
+import fcntl
 import functools
 import hashlib
 import http.server
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -61,6 +63,118 @@ class Source(http.server.SimpleHTTPRequestHandler):
 
 
 class InstallerHelpersTest(unittest.TestCase):
+    def run_fixture(self, directory, commands, *, dispatch=None, **settings):
+        script = (REPO / 'scripts/pve/proxmox-mcp.sh').read_text()
+        helpers, bootstrap = script.split('\n# framework bootstrap\n', 1)
+        fixtures = r'''
+MCP_ROOT=$FIXTURE/app
+MCP_CONFIG=$FIXTURE/config
+MCP_STATE=$FIXTURE/state
+MCP_UNIT=$FIXTURE/unit
+msg_error() { printf '%s\n' "$*" >&2; }
+msg_ok() { printf '%s\n' "$*"; }
+msg_info() { :; }
+stop_spinner() { echo spinner-stopped; }
+load_functions() { trap stop_spinner EXIT TERM INT; }
+dpkg() { echo amd64; }
+app_maintenance_begin() {
+  [[ "$1" == proxmox-mcp ]] || return 2
+  exec {lock_fd}>> "$FIXTURE/lock"
+  flock -n "$lock_fd" || { echo busy >&2; return 75; }
+}
+'''
+        if dispatch is not None:
+            # Keep the real dispatch and its traps. Stub the bootstrap and root check only.
+            fixtures += 'curl() { [[ "${*: -1}" == */misc/bootstrap/pve ]]; }\n'
+            bootstrap = bootstrap.replace('[[ "$EUID" -eq 0 ]] || fail "Run this script as root on a Proxmox host."', ':')
+        return subprocess.run(['bash', '-c', '\n'.join((helpers, fixtures, commands, bootstrap if dispatch is not None else ''))],
+                              env=dict(os.environ, FIXTURE=str(directory), PROXMOX_MCP_ACTION=dispatch or '', **settings),
+                              capture_output=True, text=True, timeout=15)
+
+    def test_settings_reject_bad_artifact_bases_before_install(self):
+        with tempfile.TemporaryDirectory() as work:
+            for url in ('https://?', 'https://:443', 'https://[::g]/path', 'http://host:65536',
+                        'https://host/path?query', 'https://host/path#fragment', 'http://999.1.1.1'):
+                with self.subTest(url=url):
+                    result = self.run_fixture(work, 'validate_settings', var_mcp_artifacts=url)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn('var_mcp_artifacts', result.stderr)
+            for url in ('https://example.org/prefix/', 'http://127.0.0.1:8100/prefix', 'http://[::1]:8100'):
+                with self.subTest(url=url):
+                    result = self.run_fixture(work, 'validate_settings', var_mcp_artifacts=url)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_specific_bind_uses_saved_host_without_advertising_rejected_address(self):
+        with tempfile.TemporaryDirectory() as work:
+            config = Path(work) / 'config'
+            config.mkdir()
+            (config / '.dev.vars').write_text('ALLOWED_HOSTS=127.0.0.1\nexport ALLOWED_HOSTS = "mcp.example"\n')
+            for bind, address in [('127.0.0.1', '127.0.0.1'), ('::1', '[::1]')]:
+                with self.subTest(bind=bind):
+                    result = self.run_fixture(work, r'''
+systemd-run() { printf '%s\n' "$FIXTURE_BIND" 9000; }
+systemctl() { return 0; }
+curl() {
+  [[ "${*: -1}" == "http://$FIXTURE_ADDRESS:9000/" && "${*: -2:1}" == 'Host: mcp.example' ]] || return 1
+  printf '%s' 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).'
+}
+sleep() { :; }
+read_saved_listener
+wait_for_service
+post_install_script
+''', FIXTURE_BIND=bind, FIXTURE_ADDRESS=address)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('Use the configured endpoint for mcp.example.', result.stdout)
+                    self.assertNotIn('MCP URL:', result.stdout)
+
+    def fixture_managed(self, work):
+        app = Path(work) / 'app'
+        app.mkdir()
+        (app / '.managed').write_text('scripts-underground/proxmox-mcp\n')
+
+    def test_signal_exits_through_rollback_before_continuing_update(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.fixture_managed(work)
+            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                with self.subTest(sig=sig):
+                    result = self.run_fixture(work, r'''
+update_script() {
+  MCP_UPDATE_PENDING=1
+  kill -s "$FIXTURE_SIGNAL" "$BASHPID"
+  printf 'unexpected continuation\n'
+}
+restore_update() { printf 'restored\n'; }
+post_install_script() { :; }
+''', dispatch='update', FIXTURE_SIGNAL=str(sig.value))
+                    self.assertEqual(result.returncode, 128 + sig.value, result.stdout + result.stderr)
+                    self.assertIn('restored\nspinner-stopped\n', result.stdout)
+                    self.assertNotIn('unexpected continuation', result.stdout)
+
+    def test_lifecycle_lock_is_taken_before_marker_lookup(self):
+        with tempfile.TemporaryDirectory() as work, (Path(work) / 'lock').open('w') as lock:
+            commands = '''
+cat() { echo marker-read >&2; command cat "$@"; }
+install_script() { echo install-started; }
+update_script() { echo update-started; }
+uninstall_script() { echo uninstall-started; }
+post_install_script() { :; }
+'''
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            blocked_install = self.run_fixture(work, commands, dispatch='')
+            self.assertEqual(blocked_install.returncode, 75, blocked_install.stdout + blocked_install.stderr)
+            self.assertNotIn('install-started', blocked_install.stdout)
+            self.fixture_managed(work)
+            for action in ('update', 'uninstall'):
+                with self.subTest(action=action):
+                    result = self.run_fixture(work, commands, dispatch=action)
+                    self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+                    self.assertNotIn('marker-read', result.stderr)
+                    self.assertNotIn('started', result.stdout)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            result = self.run_fixture(work, commands, dispatch='update')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('update-started', result.stdout)
+
     def run_helper(self, helper, bind, allowed=''):
         script = (REPO / 'scripts/pve/proxmox-mcp.sh').read_text().split('\n# framework bootstrap\n', 1)[0]
         fixtures = '''
@@ -85,7 +199,7 @@ if [[ "$1" == client_host ]]; then
     [[ -z "$allowed" || "${@: -2:1}" == "Host: $allowed:$MCP_PORT" ]] || return 1
     printf '%s' 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).'
   }
-  client_host
+  select_mcp_host client
 else
   "$1" "$2"
 fi

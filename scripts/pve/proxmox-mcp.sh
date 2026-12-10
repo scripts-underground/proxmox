@@ -69,6 +69,8 @@ function rollback_install() {
 function cleanup_installation() {
   local status=$? keep_stage=0
   trap - EXIT
+  # Complete recovery even if the operator repeats the signal.
+  trap '' HUP INT TERM
   if ((MCP_INSTALL_PENDING)); then
     rollback_install || printf 'Incomplete proxmox-mcp install rollback; inspect remaining resources.\n' >&2
   elif ((MCP_UPDATE_PENDING)); then
@@ -114,10 +116,26 @@ function validate_listener() {
   [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1 && 10#$port <= 65535)) || fail "MCP port must be an integer from 1 to 65535."
 }
 
+function validate_artifacts_base() {
+  local url=$1 setting=$2
+  # The Worker appends /agent/v1/... to this base. A query or fragment
+  # would consume that suffix; userinfo is not supported by fetch.
+  LC_ALL=C perl -MSocket=AF_INET,AF_INET6,inet_pton -e '
+    my ($url) = @ARGV;
+    exit 1 if $url =~ /[[:space:][:cntrl:]\x22\x27\\?#]/;
+    exit 1 unless $url =~ m{\Ahttps?://(\[[0-9a-fA-F:.]+\]|[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.?)(?::([0-9]+))?(?:/.*)?\z}i;
+    my ($host, $port) = ($1, $2);
+    exit 1 if defined $port && $port > 65535;
+    if ($host =~ /\A\[(.*)\]\z/) { exit !defined inet_pton(AF_INET6, $1); }
+    # URL parsers interpret a numeric final label as an IPv4 address.
+    if ($host =~ /(?:\A|\.)(?:[0-9]+|0x[0-9a-f]*)\.?\z/i) { exit !defined inet_pton(AF_INET, $host =~ s/\.\z//r); }
+  ' -- "$url" || fail "$setting must be an HTTP(S) base URL with a valid host and optional port/path, without credentials, query or fragment."
+}
+
 function validate_settings() {
   validate_listener "$var_mcp_bind" "$var_mcp_port"
   var_mcp_port=$((10#$var_mcp_port))
-  [[ "$var_mcp_artifacts" =~ ^https?://[^[:space:]\"\'\\]+$ ]] || fail "var_mcp_artifacts must be a single HTTP(S) URL without quotes or whitespace."
+  validate_artifacts_base "$var_mcp_artifacts" var_mcp_artifacts
 }
 
 function download_bundle() {
@@ -185,18 +203,10 @@ function restore_update() {
   fi
 }
 
-function select_probe_target() {
-  local bind=$1 host
-  case "$bind" in
-    0.0.0.0) bind=127.0.0.1 ;;
-    ::) bind='[::1]' ;;
-    *:*) bind="[$bind]" ;;
-  esac
-  host=$bind
-  if [[ "$1" == 0.0.0.0 || "$1" == :: ]]; then
-    # Read dotenv as data. Match celld 0.6.3's last assignment, optional
-    # export, and single/double-quoted values (including continued lines).
-    host=$(awk '
+function read_worker_setting() {
+  # Read dotenv as data. Match celld 0.6.3's last assignment, optional
+  # export, and single/double-quoted values (including continued lines).
+  awk -v wanted="$1" -v fallback="${2:-}" '
       function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
       { lines[NR] = $0 }
       END {
@@ -217,22 +227,15 @@ function select_probe_target() {
               }
             }
           }
-          if (key == "ALLOWED_HOSTS") hosts = value
+          if (key == wanted) { saved = value; found = 1 }
         }
-        n = split(hosts, entries, ",")
-        for (i = 1; i <= n; i++) if ((host = trim(entries[i])) != "") { print host; break }
+        print found ? saved : fallback
       }
-    ' "$MCP_CONFIG/.dev.vars") || return
-    host=${host:-$bind}
-  fi
-  # Never pass whitespace/control bytes from configuration to curl as a header.
-  [[ "$host" != *[[:space:][:cntrl:]]* ]] || fail "Invalid Host for the MCP readiness probe. Check ALLOWED_HOSTS."
-  MCP_PROBE_HOST=$host
-  MCP_PROBE_ADDRESS=$bind
+    ' "$MCP_CONFIG/.dev.vars"
 }
 
 function read_saved_listener() {
-  local saved
+  local saved base
   local -a settings
   # Use systemd's EnvironmentFile parser, not shell evaluation or inherited
   # installer defaults. Allow the same quoting as the installed unit.
@@ -241,23 +244,38 @@ function read_saved_listener() {
   [[ ${#settings[@]} == 2 ]] || fail "Cannot read saved MCP bind and port."
   validate_listener "${settings[0]}" "${settings[1]}"
   MCP_PORT=$((10#${settings[1]}))
-  select_probe_target "$MCP_BIND"
+  case "$MCP_BIND" in
+    0.0.0.0) MCP_PROBE_ADDRESS=127.0.0.1 ;;
+    ::) MCP_PROBE_ADDRESS='[::1]' ;;
+    *:*) MCP_PROBE_ADDRESS="[$MCP_BIND]" ;;
+    *) MCP_PROBE_ADDRESS=$MCP_BIND ;;
+  esac
+  base=$(read_worker_setting ARTIFACTS_BASE_URL 'https://scripts-underground.org')
+  validate_artifacts_base "$base" ARTIFACTS_BASE_URL
+  MCP_PROBE_HOST=$(select_mcp_host readiness) || fail "Invalid Host for the MCP readiness probe. Check ALLOWED_HOSTS."
 }
 
-function client_host() {
-  local family host addresses
+function select_mcp_host() {
+  local mode=$1 family host addresses hosts candidates=$MCP_PROBE_ADDRESS
+  if [[ "$mode" == readiness ]]; then
+    hosts=$(read_worker_setting ALLOWED_HOSTS) || return
+    host=$(awk -v RS=, '{sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if (length) { print; exit }}' <<< "$hosts")
+    host=${host:-$MCP_PROBE_ADDRESS}
+    # Readiness can use a proxy alias while connecting to the literal address.
+    [[ "$host" != *[[:space:][:cntrl:]]* ]] || return 1
+    printf '%s\n' "$host"
+    return
+  fi
   case "$MCP_BIND" in
     0.0.0.0) family=-4 ;;
     ::) family=-6 ;;
-    *)
-      printf '%s\n' "$MCP_PROBE_ADDRESS"
-      return
-      ;;
+    *) family='' ;;
   esac
-  # Prefer a reachable interface address, but ask the same Worker as the
-  # readiness probe whether it accepts that Host. Do not resolve arbitrary
-  # saved Host aliases or reimplement the Worker's host normalization.
-  addresses=$(ip -o "$family" addr show scope global | awk '{split($4, address, "/"); print address[1]}') || addresses=''
+  if [[ -n "$family" ]]; then
+    addresses=$(ip -o "$family" addr show scope global | awk '{split($4, address, "/"); print address[1]}') || addresses=''
+    candidates="${addresses}"$'\n'"${MCP_PROBE_ADDRESS}"$'\nlocalhost'
+  fi
+  # For every bind, only advertise a direct URL the Worker actually accepts.
   while IFS= read -r host; do
     [[ -n "$host" ]] || continue
     if [[ "$host" == *:* && "$host" != \[*\] ]]; then host="[$host]"; fi
@@ -265,7 +283,7 @@ function client_host() {
       printf '%s\n' "$host"
       return
     fi
-  done <<< "${addresses}"$'\n'"${MCP_PROBE_ADDRESS}"$'\nlocalhost'
+  done <<< "$candidates"
   return 1
 }
 
@@ -393,7 +411,7 @@ function install_script() {
 
 function post_install_script() {
   local host url loopback_notice=''
-  if host=$(client_host); then
+  if host=$(select_mcp_host client); then
     url="http://${host}:${MCP_PORT}/mcp"
     case "$host" in
       localhost | 127.* | '[::1]' | '[::ffff:127.'*) loopback_notice=$'\nRemote clients need a proxy or tunnel to reach this local URL.' ;;
@@ -428,8 +446,8 @@ function update_script() {
   read_saved_listener
   if systemctl is-active --quiet "$APP"; then MCP_WAS_ACTIVE=1; fi
   msg_info "Updating binary and bundle; preserving /etc/proxmox-mcp"
-  systemctl stop "$APP"
   MCP_UPDATE_PENDING=1
+  systemctl stop "$APP"
   promote_generation next
   systemctl restart "$APP"
   wait_for_service
@@ -471,6 +489,9 @@ source <(curl -fsSL "$REPO_BASE/misc/bootstrap/pve") 2> /dev/null
 
 load_functions
 trap cleanup_installation EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 header_info
 [[ "$EUID" -eq 0 ]] || fail "Run this script as root on a Proxmox host."
 [[ "$(dpkg --print-architecture)" == amd64 ]] || fail "proxmox-mcp supports amd64 only (pinned celld x86_64 Linux build)."
@@ -485,6 +506,9 @@ case "$ACTION" in
   *) fail "PROXMOX_MCP_ACTION must be update, uninstall or abort." ;;
 esac
 
+# Framework-owned per-app flock is outside the removable payload and stays
+# held until this shell and its productive children finish, including EXIT.
+app_maintenance_begin "$APP"
 if [[ -f "$MCP_ROOT/.managed" ]] && [[ "$(cat "$MCP_ROOT/.managed")" == scripts-underground/proxmox-mcp ]]; then
   printf 'Installed celld version: %s\n' "$(cat "$MCP_ROOT/celld/version" 2> /dev/null || printf unknown)"
   if [[ -z "$ACTION" ]]; then
