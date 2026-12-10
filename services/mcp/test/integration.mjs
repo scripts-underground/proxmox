@@ -241,6 +241,16 @@ try {
   assert.ok(command.warnings.some(w => typeof w === 'string' && /not downloads.*main/.test(w)));
   const detailedCommand = await ok('build_install_command', { ...identity, mirror, values: {}, include_details: true });
   assert.doesNotMatch(detailedCommand.command, / var_cpu=/);
+  const github = await ok('build_install_command', { ...identity, mirror: 'github', values: {} });
+  const catalogueResponse = await fetch(`${artifactsBase}/scripts.json`);
+  assert.equal(catalogueResponse.status, 200);
+  const siteEntry = (await catalogueResponse.json()).scripts.find(s => s.type === 'lxc' && s.slug === identity.slug);
+  assert.equal(github.command, `mode='default' ${siteEntry.install.github}`);
+  const siteResponse = await fetch(`${artifactsBase}${siteEntry.page}`);
+  assert.equal(siteResponse.status, 200);
+  const htmlCommand = (await siteResponse.text()).match(/<code class="install-code">([^<]*)<\/code>/)?.[1];
+  const entities = { amp: '&', quot: '"', apos: "'", '#39': "'" };
+  assert.equal(htmlCommand?.replace(/&(amp|quot|apos|#39);/g, (_, entity) => entities[entity]), siteEntry.install.github);
   assert.equal(detailedCommand.installer_pinned, false); assert.equal(detailedCommand.installer_tracking_ref, 'main');
   assert.ok(Object.hasOwn(detailedCommand.effective_values, 'var_brg'));
   assert.deepEqual(detailedCommand.effective_values, Object.fromEntries(published.variables.filter(v => !v.sensitive).map(v => [v.name, v.default.kind === 'literal' ? v.default.value : null])));
@@ -292,8 +302,7 @@ try {
   for (const mirror of mirrors) {
     const quoted = await ok('build_install_command', { ...identity, mirror, values: { var_ssh_authorized_key: literal } });
     assert.equal(quoted.valid, true); assert.ok(quoted.command.includes("agent'\\''s $(printf INJECTION)"));
-    const prefix = quoted.command.slice(0, quoted.command.lastIndexOf(' bash -c '));
-    const environment = execFileSync('bash', ['-c', `${prefix} env -0`]).toString().split('\0');
+    const environment = execFileSync('bash', ['-c', `curl() { echo 'env -0'; }; export -f curl; ${quoted.command}`], { timeout: 5_000 }).toString().split('\0');
     assert.ok(environment.includes(`var_ssh_authorized_key=${literal}`));
     assert.ok(environment.includes('mode=default'));
     assert.ok(environment.includes(`REPO_BASE=${manifest.mirrors[mirror].url}`));

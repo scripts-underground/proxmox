@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { buildCommand, quote } from '../src/command';
 import { checkCompatibility, domainReason, resolveValues, validDomain } from '../src/variables';
 import { type Descriptor, type Detail, type Domain, type Manifest } from '../src/data';
@@ -11,6 +11,12 @@ import { checkRequest } from '../src/index';
 export const descriptor = (name: string, overrides: Partial<Descriptor> = {}): Descriptor => ({ name, origin: 'script', label: name, help: null, sensitive: false,
   default: { kind: 'literal', value: '', operator: ':-' }, empty_semantics: 'uses_default', domain: { kind: 'string' }, evidence: [{ file: 'fixture', line: 1 }], ...overrides });
 const manifest: Manifest = { schema_version: 1, generated_at: '', counts: { scripts: 1, lxc: 1, tags: 0 }, artifacts: [], site_url: 'https://fixture', revision: '1234567890abcdef', mirrors: { github: { url: 'https://raw.githubusercontent.com/scripts-underground/proxmox/main' }, codeberg: { url: 'https://codeberg.org/scripts-underground/proxmox/raw/branch/main' } } };
+
+function runDownloadedStub(command: string, body: string, downloadStatus = 0) {
+  return spawnSync('bash', ['-c', `curl() { printf '%s' "$FIXTURE_BODY"; return "$FIXTURE_STATUS"; }; export -f curl; ${command}`], {
+    env: { ...process.env, FIXTURE_BODY: body, FIXTURE_STATUS: String(downloadStatus), var_cpu: '2' }, encoding: 'utf8', timeout: 5_000,
+  });
+}
 
 test('POSIX quoting preserves hostile bytes in the real shell without running an installer', () => {
   for (const value of ["a'b $(printf INJECTED)", '`printf INJECTED`', 'two words', 'line1\nline2', 'cafe \u00e9 \ud83d\ude80', '', '$HOME; echo bad']) {
@@ -24,8 +30,7 @@ test('command has exact default mode, mirror and quoted overrides', () => {
   const built = buildCommand(detail, manifest, 'codeberg', { var_fixture: "quote' $(false)\nnext" });
   assert.equal(built.valid, true);
   assert.match(built.command!, /^mode='default'/);
-  const prefix = built.command!.slice(0, built.command!.lastIndexOf(' bash -c '));
-  const entries = execFileSync('bash', ['-c', `${prefix} env -0`]).toString().split('\0');
+  const entries = runDownloadedStub(built.command!, 'env -0').stdout.split('\0');
   assert.ok(entries.includes("var_fixture=quote' $(false)\nnext"));
   assert.ok(entries.includes('mode=default'));
   assert.ok(entries.includes(`REPO_BASE=${manifest.mirrors.codeberg.url}`));
@@ -35,12 +40,27 @@ const copsCpuDetail = { variables: [descriptor('var_cpu', { domain: { kind: 'int
   source: { path: 'scripts/lxc/cops.sh' }, execution_context: 'run as root on the Proxmox host' } as Detail;
 
 function readCopsCpuInShell(command: string) {
-  const end = command.lastIndexOf(' bash -c ');
-  assert.ok(end > 0, 'replace the installer invocation, never execute it');
   const stub = 'var_cpu="${var_cpu:-1}"; printf "%s" "$var_cpu"';
-  return execFileSync('bash', ['-c', `${command.slice(0, end)} bash -c ${quote(stub)}`],
-    { env: { ...process.env, var_cpu: '2' }, encoding: 'utf8' });
+  const result = runDownloadedStub(command, stub);
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
 }
+
+test('install command returns the download failure and does not run partial input', () => {
+  const command = buildCommand(copsCpuDetail, manifest, 'github', {}).command!;
+  const result = runDownloadedStub(command, 'printf partial', 18);
+  assert.equal(result.stdout, '');
+  assert.equal(result.status, 18);
+});
+
+test('install command fails on empty input and preserves the installer exit status', () => {
+  const command = buildCommand(copsCpuDetail, manifest, 'github', {}).command!;
+  assert.doesNotMatch(command, /\n/);
+  assert.equal(runDownloadedStub(command, '\n').status, 1);
+  const result = runDownloadedStub(command, 'printf success; exit 23');
+  assert.equal(result.stdout, 'success');
+  assert.equal(result.status, 23);
+});
 
 test('explicit COPS CPU equal to its default overrides the inherited shell value', () => {
   const built = buildCommand(copsCpuDetail, manifest, 'github', { var_cpu: '1' });
