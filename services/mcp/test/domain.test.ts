@@ -103,6 +103,22 @@ test('domains match the Phase B facets, not advisory suggestions', () => {
   assert.equal(validDomain('/a/../b', { kind: 'string', format: 'absolute_path' }), false);
   assert.equal(validDomain('/data/app', { kind: 'string', format: 'absolute_path' }), true);
 });
+test('command validation rejects an oversized padded seed list without emitting a command', () => {
+  const name = 'var_lxc_kosmozoo_hosts';
+  const detail = { variables: [descriptor(name, { domain: { kind: 'string', format: 'named_source_list' } })],
+    source: { path: 'scripts/lxc/kosmozoo.sh' } } as Detail;
+  const built = buildCommand(detail, manifest, 'github', { [name]: 'a=host' + ' '.repeat(50_000) });
+  assert.equal(built.valid, false);
+  assert.equal(built.command, null);
+  assert.deepEqual(built.errors.map(({ code, variable }) => ({ code, variable })), [{ code: 'invalid_value', variable: name }]);
+});
+test('default domain limit counts code points and yields to an explicit limit', () => {
+  const value = '\u{1f680}'.repeat(4096);
+  assert.equal(validDomain(value, { kind: 'string' }), true);
+  assert.equal(validDomain(value + 'a', { kind: 'string' }), false);
+  assert.equal(validDomain(value + 'a', { kind: 'string', max_length: 4097 }), true);
+  assert.equal(validDomain(value, { kind: 'string', max_length: 4095 }), false);
+});
 test('unknown and sensitive values rejected without echoing secrets', () => {
   const r = resolveValues([descriptor('var_pw', { sensitive: true })], { var_pw: 'NEVER_ECHO_THIS', evil: 'NEVER_ECHO_THIS' });
   assert.deepEqual(r.errors.map(e => e.code), ['unknown_variable', 'sensitive_variable']);
@@ -134,7 +150,7 @@ test('seed lists require unique names, supported addresses and bounded decimal p
   for (const value of ['', ' ', 'one=localhost', ' One = host:00080 , one = folder:/disk/not-mounted here ', 'a=host:65535']) {
     assert.equal(validDomain(value, domain), true, value);
   }
-  for (const value of ['one', 'a=host,a=other', 'a=', 'a=b,', 'a=b,,c=d', 'a=b, ,c=d', 'a=http://host',
+  for (const value of ['one', 'a=host,a=other', 'a=', 'a=b,', 'a=b,,c=d', 'a=b, ,c=d', 'a=http://host', 'a=two words', 'two names=host', '\u00a0a=host',
     'a=folder:relative', 'a=b:0', 'a=b:65536', 'a=b:99999999999999999', 'a=folder:/b\nc']) {
     assert.equal(domainReason(value, domain), 'invalid_format', value);
   }

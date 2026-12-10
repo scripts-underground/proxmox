@@ -9,6 +9,13 @@ export interface ValidationError {
 export type Warning = string
   | { code: 'empty_uses_default'; message: string; variable: string; default_value: string | null; default: Descriptor['default'] }
   | { code: 'selection_shadowed'; message: string; requested_selection?: Selection; effective_selection?: Selection; blocking_variable?: string; default?: Descriptor['default'] };
+const DEFAULT_MAX_LENGTH = 4096;
+function exceedsLength(value: string, limit: number): boolean {
+  if (value.length <= limit) return false;
+  let count = 0;
+  for (const _ of value) if (++count > limit) return true;
+  return false;
+}
 function ipv4(value: string, cidr = false): boolean {
   const [address, prefix, extra] = value.split('/');
   return extra === undefined && /^\d{1,3}(\.\d{1,3}){3}$/.test(address) && address.split('.').every(n => +n <= 255)
@@ -33,16 +40,22 @@ function absolutePath(value: string, canonical: boolean): boolean {
   return value.startsWith('/') && value !== '/' && !/[\x00-\x1f\x7f]/.test(value) && !value.includes('//')
     && (!canonical || !value.endsWith('/')) && !value.split('/').some(s => s === '.' || s === '..');
 }
+function trimAsciiSpaces(value: string): string {
+  let start = 0, end = value.length;
+  while (start < end && value[start] === ' ') start++;
+  while (end > start && value[end - 1] === ' ') end--;
+  return value.slice(start, end);
+}
 function namedSourceList(value: string): boolean {
   if (/[\x00-\x1f\x7f-\x9f]/.test(value)) return false;
-  if (/^ *$/.test(value)) return true;
+  if (!trimAsciiSpaces(value)) return true;
 
   const names = new Set<string>();
   for (const pair of value.split(',')) {
     const separator = pair.indexOf('=');
     if (separator < 0) return false;
-    const name = pair.slice(0, separator).replace(/^ +| +$/g, '');
-    const address = pair.slice(separator + 1).replace(/^ +| +$/g, '');
+    const name = trimAsciiSpaces(pair.slice(0, separator));
+    const address = trimAsciiSpaces(pair.slice(separator + 1));
     if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name) || names.has(name)) return false;
     names.add(name);
     if (address.startsWith('folder:/')) continue; // Existence and permissions are runtime checks.
@@ -55,6 +68,7 @@ function namedSourceList(value: string): boolean {
   return true;
 }
 export function domainReason(value: string, domain: Domain): string | undefined {
+  if (exceedsLength(value, domain.max_length ?? DEFAULT_MAX_LENGTH)) return 'invalid_format';
   if (value.includes('\0')) return 'invalid_format'; // Environment variables cannot contain NUL.
   if (value === '' && domain.allow_empty) return;
   if (domain.kind === 'integer') {
@@ -67,7 +81,6 @@ export function domainReason(value: string, domain: Domain): string | undefined 
     const match = new RegExp(domain.pattern).exec(value);
     if (!match || match.index !== 0 || match[0] !== value) return 'invalid_format';
   }
-  if (domain.max_length && [...value].length > domain.max_length) return 'invalid_format';
   switch (domain.kind) {
     case 'git_repo': if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value)) return 'invalid_format'; break;
     case 'commit': if (!/^[a-fA-F0-9]{7,40}$/.test(value)) return 'invalid_format'; break;
@@ -98,7 +111,7 @@ export function formatDomain(domain: Domain, fallback?: string) {
     : domain.format ? formats[domain.format][0] : domain.kind === 'git_ref' ? 'a Git ref (no whitespace, .., @{, .lock components or leading -)'
     : domain.kind === 'git_repo' ? 'a GitHub owner/repository' : domain.kind === 'commit' ? 'a 7-40 hexadecimal commit hash' : 'a string';
   if (domain.pattern) text += ` matching ${domain.pattern}`;
-  if (domain.max_length) text += ` (at most ${domain.max_length} characters)`;
+  text += ` (at most ${domain.max_length ?? DEFAULT_MAX_LENGTH} characters)`;
   if (domain.allow_empty) text += '; empty is allowed';
   const generic = domain.kind === 'integer' ? String(domain.min ?? 1) : domain.kind === 'enum' ? domain.values![0]
     : domain.kind === 'git_ref' ? 'main' : domain.kind === 'git_repo' ? 'owner/repository' : domain.kind === 'commit' ? 'abc1234'
