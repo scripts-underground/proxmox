@@ -258,7 +258,9 @@ page. Existing v2 installations stay on 2.x until a migration tool ships.
 ### Mirrors and audit
 
 Both generators omit mirrors with explicit `enabled: false`; missing/true means
-enabled for compatibility. Only URL fields are published by the agent manifest.
+enabled for compatibility. The agent generator validates enabled HTTPS bases
+against the MCP URL contract and normalizes them before hashing and publishing.
+Only URL fields are published by the agent manifest.
 Codeberg is disabled because the configured mirror does not exist yet; setting
 `enabled: true` re-enables the existing URL path after mirror creation.
 
@@ -268,8 +270,11 @@ semantic validation or permission to auto-retag: review upstream purpose and
 keep ambiguous/broad-category cases. The audit is read-only; LXC frontmatter
 and installer `var_tags` defaults must agree under the shared catalogue policy.
 
-After generating/building, independently validate all JSON and manifest hashes:
+After generating/building, independently validate the revision inventory, JSON
+and manifest hashes:
 `python3 tools/agent/validate-artifacts.py OUT` (requires python3-jsonschema).
+Run its inventory regressions on the same generated output with
+`python3 tools/agent/validate-artifacts_test.py OUT`.
 Run it only inside the authorized execution container/guest, never on a host.
 
 ### Stable registry citations

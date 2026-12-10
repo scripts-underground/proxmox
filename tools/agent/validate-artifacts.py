@@ -7,31 +7,73 @@ Usage: python3 tools/agent/validate-artifacts.py _site
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 from jsonschema import Draft7Validator
+
+
+SCHEMA_NAMES = ("manifest", "index", "tags", "script", "framework-lxc",
+                "deployment-authored", "deployment-section")
+
+
+def require_records(inventory, required):
+    missing = sorted(set(required) - inventory.keys())
+    if missing:
+        raise ValueError(f"missing required artifact records: {', '.join(missing)}")
+
+
+def load_inventory(manifest):
+    prefix = f"agent/v1/{manifest['revision']}/"
+    inventory = {}
+    for artifact in manifest["artifacts"]:
+        path = artifact["path"]
+        logical = path.removeprefix(prefix)
+        if logical == path or any(part in ("", ".", "..") for part in logical.split("/")):
+            raise ValueError(f"artifact path must be under the selected revision: {path}")
+        if logical in inventory:
+            raise ValueError(f"duplicate artifact record: {path}")
+        inventory[logical] = artifact
+    require_records(inventory, ["index.json", "tags.json", "framework/lxc.json",
+                                *(f"schema/{name}.json" for name in SCHEMA_NAMES)])
+    return inventory
+
+
+def script_inventory(inventory, scripts):
+    slugs = set()
+    required = []
+    for script in scripts:
+        slug = script["slug"]
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", slug):
+            raise ValueError(f"invalid LXC slug: {slug!r}")
+        if slug in slugs:
+            raise ValueError(f"duplicate LXC slug in index.json: {slug}")
+        slugs.add(slug)
+        required.extend((f"scripts/lxc/{slug}.json", f"source/lxc/{slug}.sh",
+                         f"deployment/lxc/{slug}/effects.json"))
+    require_records(inventory, required)
 
 
 def main():
     site = Path(sys.argv[1])
     base = site / "agent/v1"
     manifest = json.loads((base / "manifest.json").read_text())
-    schemas = {p.stem: json.loads(p.read_text()) for p in (base / "schema").glob("*.json")}
+    schemas = {name: json.loads((base / "schema" / f"{name}.json").read_text()) for name in SCHEMA_NAMES}
     for schema in schemas.values():
         Draft7Validator.check_schema(schema)
     Draft7Validator(schemas["manifest"]).validate(manifest)
+    inventory = load_inventory(manifest)
     checked = 1
     sources = 0
-    for artifact in manifest["artifacts"]:
+    documents = {}
+    for logical, artifact in inventory.items():
         path = site / artifact["path"]
         data = path.read_bytes()
         assert hashlib.sha256(data).hexdigest() == artifact["sha256"], path
-        relative = path.relative_to(base).as_posix()
-        if relative.endswith(".sh"):
+        if re.fullmatch(r"source/lxc/[a-z0-9][a-z0-9._-]*\.sh", logical):
             sources += 1
             continue
         value = json.loads(data)
-        logical = relative.split("/", 1)[1]
         if logical.startswith("schema/"):
             assert value == schemas[Path(logical).stem], path
             continue
@@ -48,8 +90,21 @@ def main():
         else:
             raise AssertionError(f"unclassified artifact: {logical}")
         Draft7Validator(schemas[name]).validate(value)
+        documents[logical] = value
         checked += 1
+    scripts = documents["index.json"]["scripts"]
+    if manifest["counts"]["scripts"] != len(scripts) or manifest["counts"]["lxc"] != len(scripts):
+        raise ValueError("index.json does not match manifest script counts")
+    script_inventory(inventory, scripts)
+    require_deployment_sections(inventory, documents, scripts)
     print(f"PASS: {checked} JSON artifacts, {len(schemas)} schemas, {sources} exact sources; all manifest hashes agree")
+
+
+def require_deployment_sections(inventory, documents, scripts):
+    for script in scripts:
+        slug = script["slug"]
+        sections = documents[f"scripts/lxc/{slug}.json"]["deployment"]["sections"]
+        require_records(inventory, (f"deployment/lxc/{slug}/{name}.json" for name in sections))
 
 
 if __name__ == "__main__":

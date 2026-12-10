@@ -492,6 +492,8 @@ class AgentArtifactsTest < Minitest::Test
       enabled = publish.call(config)
       refute_equal first, enabled
       assert_equal enabled, publish.call(config.to_a.reverse.to_h)
+      config['codeberg']['url'] += '///'
+      assert_equal enabled, publish.call(config)
       config['github']['url'] = 'https://new-primary.example/main'
       refute_equal enabled, publish.call(config)
     end
@@ -593,6 +595,22 @@ class AgentArtifactsTest < Minitest::Test
       File.write(config, YAML.dump(mirrors))
       assert_equal %w[github codeberg], mirror_reader.send(:load_mirrors, root).keys
     end
+  end
+
+  def test_enabled_mirrors_require_consumer_compatible_https_bases
+    bad_urls = [nil, 'http://example.test/main', 'https:///main', 'https://example.test:65536/main',
+                'https://example.test/mirror(a)/main', 'https://example.test/main?', 'https://example.test/main#',
+                'https://user@example.test/main', 'https://example.test/./main', 'https://example.test/%2e%2e/main']
+    bad_urls.each do |url|
+      mirrors = {'bad' => {'url' => url, 'enabled' => false}}
+      assert_empty AgentArtifacts.enabled_mirrors(mirrors)
+      mirrors['bad']['enabled'] = true
+      error = assert_raises(AgentArtifacts::Error, url.inspect) { AgentArtifacts.enabled_mirrors(mirrors) }
+      assert_match(/mirror.*bad/, error.message)
+    end
+    url = 'HTTPS://EXAMPLE.TEST:443/{owner}/{repo}/main///'
+    assert_equal({'github' => {'url' => 'https://example.test/scripts-underground/proxmox/main'}},
+                 AgentArtifacts.enabled_mirrors({'github' => {'url' => url}}))
   end
 
   def test_fixture_authored_globnotes_schema_crosschecks_and_missing_metadata

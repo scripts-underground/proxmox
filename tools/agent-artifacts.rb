@@ -7,6 +7,8 @@ require 'fileutils'
 require 'tempfile'
 require 'time'
 require 'optparse'
+require 'uri'
+require 'ipaddr'
 require_relative 'catalogue-tags'
 require_relative 'agent/evidence'
 require_relative 'agent/deployment'
@@ -65,9 +67,35 @@ module AgentArtifacts
   end
 
   def self.enabled_mirrors(mirrors)
-    mirrors.reject { |_, m| m['enabled'] == false }.transform_values do |m|
-      {'url' => m.fetch('url').gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox')}
+    mirrors.reject { |_, m| m['enabled'] == false }.to_h do |name, mirror|
+      [name, {'url' => mirror_base(name, mirror['url'])}]
     end
+  end
+
+  def self.mirror_base(name, value)
+    error = "mirror #{name.inspect}: expected an absolute HTTPS base URL without credentials, query or fragment"
+    raise Error, error unless value.is_a?(String)
+    base = value.gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox')
+    # Match the MCP consumer's base alphabet, before URI can repair input.
+    raise Error, error unless %r{\Ahttps://(?:[a-z0-9._-]+|\[[a-f0-9:.]+\])(?::[0-9]+)?(?:/[a-z0-9._~/%-]*)?\z}i.match?(base)
+    uri = URI.parse(base)
+    host = uri.host.downcase
+    path = uri.path
+    # Avoid browser/client normalization changing which script bytes are selected.
+    if /%(?![a-f0-9]{2})/i.match?(path) || path.split('/').any? { |p| %w[. ..].include?(p.gsub(/%2e/i, '.')) }
+      raise Error, "mirror #{name.inspect}: expected a normalized URL path"
+    end
+    raise Error, error unless uri.port.between?(1, 65_535)
+    if host.start_with?('[')
+      raise Error, error unless IPAddr.new(uri.hostname).ipv6?
+    elsif /\A(?:[0-9]+|0x[0-9a-f]*)\z/i.match?(host.delete_suffix('.').split('.').last)
+      # WHATWG interprets DNS names ending in a number as IPv4 literals.
+      raise Error, error unless IPAddr.new(host).ipv4?
+    end
+    port = uri.port == 443 ? '' : ":#{uri.port}"
+    "https://#{host}#{port}#{path.sub(%r{/+\z}, '')}"
+  rescue URI::Error, IPAddr::Error
+    raise Error, error
   end
 
   # Domain semantics are shared by every descriptor; values always remain strings.
