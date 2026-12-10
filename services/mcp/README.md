@@ -7,7 +7,7 @@ no sessions, SSE, credentials, installer execution or Proxmox API access.
 
 All project execution runs in dedicated agora CT 811,
 `scripts-underground-mcp`, workspace `/root/scripts-underground/src`.
-Source editing happens outside that container. See the project's Phase C
+Source editing happens outside that container. See the project's MCP
 plan and execution helpers for the delivery/access route.
 
 ## Configuration
@@ -27,12 +27,13 @@ This server has no authentication, rate limiting or approval workflow.
 
 | # | Tool | Use |
 |---|---|---|
-| 1 | `search_scripts` | Title-first matching across title, slug, tags and description; max 25 per page |
-| 2 | `list_tags` | Prefix-filtered tags/counts; max 100 per page |
-| 3 | `get_script` | Metadata, complete notes, links, execution context and variable names |
-| 4 | `get_script_variables` | Unchanged Phase B descriptors; follow `next_cursor` for all variables |
-| 5 | `build_install_command` | Validate string values and return an exact quoted command, never execute |
+| 1 | `search_scripts` | All words AND canonicalized tags; default 10, max 25; compact id/slug/title/tags/snippet and `matched` field names |
+| 2 | `list_tags` | Case-insensitive prefix-filtered tags/counts; default 30, max 100 |
+| 3 | `get_script` | Metadata/notes, variable names and compact deployment summary; `section` pages guidance, `field` recovers prose |
+| 4 | `get_script_variables` | Default script-declared descriptors and other accepted framework names; `scope`/`names` select descriptors; evidence/dynamic refs opt-in |
+| 5 | `build_install_command` | Validate every accepted input and return a quoted command; `include_details: true` adds the full effective-value/provenance audit |
 | 6 | `get_script_source` | Source chunks, max 8000 Unicode characters; follow `next_offset` |
+| 7 | `plan_deployment` | Shared command validation plus static input audit, supplied override descriptors, deployment summary and unchecked host-facts checklist; details opt-in |
 
 Only `type: "lxc"` is accepted (optional on search/tags). Unknown input
 properties are rejected. Every tool offers an optional `revision`; pin the
@@ -40,25 +41,197 @@ revision returned by discovery for coherent multi-call reads. Cursors pin
 revision and filters. An unpublished revision returns `revision_unavailable`.
 
 Every emitted tool result, including both structured JSON and the identical
-JSON text, fits 24 KiB. Pages shrink to fit. Variables use optional
-`limit`/`cursor` because full descriptors alone exceed that budget. No
-descriptor fields are shortened. An indivisible oversized result returns
-`result_too_large`, rather than silently cutting content.
+JSON text, fits 24 KiB. Pages shrink to fit. If one entry still exceeds the
+budget, display prose (title, description, notes, variable label/help) may be
+shortened with ` [truncated]` and a `truncated` entry naming the field and
+`follow_up: {tool, args}`. Search descriptions become marked snippets of at
+most 160 Unicode characters; `get_script` reads the full description. Search
+still matches/ranks the entire description, not the snippet.
+
+Follow recovery handles before relying on abbreviated prose, especially notes.
+`get_script` with `field` (a prose JSON pointer), `offset` (default 0) and
+`length` (default/max 8000) returns `text`, `total_chars`, `next_offset` and
+`revision`. Offsets count Unicode code points, as in `get_script_source`.
+Follow `next_offset` to null to recover the exact text, including Unicode and
+newlines. Allowed pointers are `/title`, `/description`, `/notes_markdown`
+and `/variables/<index>/label` or `/variables/<index>/help`. No defaults or
+secrets are exposed through this route. Identities, commands, source, hashes,
+defaults, domains, rules and compatibility facts are never shortened. An
+irreducible oversized result returns `result_too_large`.
 
 Dynamic git suggestions are advisory, tokenless GitHub tag/branch lists
 (up to 50 each), cached for 15 minutes. Failures return
 `dynamic.status: "unavailable"`, never an invalid-value verdict.
 The manifest is cached for five minutes; artifact bytes are SHA256-checked
 against it. Details/sources use a bounded in-memory LRU, not Cache API.
+Only completed plain values are shared between requests. Cold overlapping
+misses can fetch more than once; no request shares another's pending I/O.
+Artifact configurations retain independent handlers/caches without closing
+another configuration's active requests.
+
+Search is owned by the dependency-free browser-compatible `src/search.ts`.
+Queries are case-insensitive and split on separators, never capitalization.
+Indexed text also splits CamelCase and acronyms, keeping whole spellings as
+exact alternatives. Reviewed spellings such as eBook/NoSQL stay intact, and
+lexical aliases normalize ebooks/photos/libraries. Each word's best field
+contributes title 100, slug 70, tags 40, description 10; prefixes (3+ characters)
+contribute 60%. Exact contiguous
+phrases add the best field bonus. Interior substrings never match. Ties use
+normalized title then slug/id, without locale sorting. All distinct words AND
+every tag must match; no automatic OR. Tag aliases come from generated
+index.json (`_data/tags.yml` owns the map). Unknown tags remain filters
+and return guidance. Empty results can suggest distance-one corrections for
+words of 5+ characters, only when the correction finds results with the same
+filters; no correction is applied silently. Tokens/vocabulary are prepared
+once per verified revision in memory. Cursors bind normalized words, canonical
+tags, search version and revision.
+`matched: ["title", "slug", "tags", "description"]` contains only fields
+with accepted text-token matches, in that order; it is not a confidence score.
+Empty text queries return `matched: []`, even with tag filters. Ranking and
+provenance use the same matching pass; full matched paragraphs are not repeated.
+
+Read the script and every page in the selected scope before building a command;
+read descriptors for every override, not every inherited input. Variable reads
+default to `scope: "script"`: only descriptors whose origin is script-declared
+(including sizing/OS defaults) are returned in `items`. Other accepted names
+appear in `framework_names`, with `framework_total`. `scope: "framework"`
+returns only inherited descriptors; `scope: "all"` restores the previous full
+view. `names: ["var_brg", "var_cpu"]` selects exactly those descriptors in
+request order, regardless of scope; duplicate names are collapsed, an empty
+list selects none, and any unknown name rejects the entire read without
+echoing inputs. The command builder always accepts/validates the full set.
+
+`limit`/`cursor` page descriptors followed by framework names in one stream;
+`total` counts selected descriptors, not framework names. Continue until
+`next_cursor` is null even if a page has no descriptors. Cursors bind slug,
+revision, scope, names, evidence and dynamic selectors; keep them unchanged.
+Variable pages omit null help, false sensitivity and redundant empty behavior:
+shell operator `:-` uses the default for empty or unset values; `-` uses it
+only for unset values. Without an operator, `default.empty_semantics` states
+the empty behavior explicitly. An empty value that does not trigger the default
+still has to pass the [variable domain](../../tools/agent/README.md#variable-contract).
+Variable `rules` IDs refer only to rules used on that page; unrelated rules
+are omitted. Compatibility
+facts appear once; evidence is opt-in. Dynamic tags/branches appear once in
+`dynamic`, not duplicated in each variable domain.
 
 Commands always include `mode='default'`, the selected mirror's `REPO_BASE`
-and only non-default overrides. Assignments use POSIX single quotes.
+and POSIX-quoted assignments for every accepted input the caller supplied,
+even when it matches the script default. Unrequested inputs stay omitted, so
+values already exported in the Proxmox shell can still take precedence for
+those inputs.
 Sensitive inputs such as `var_pw` must be configured locally on the Proxmox
 host; never send a real secret to an agent. `null` effective values mean
 unresolved expression/host-derived defaults, not empty strings. Domain
 validation is syntactic, not proof of host/template availability or successful
 installation. Commit > tag > branch precedence follows the descriptors;
-nonempty `:-` defaults that shadow a requested selection cannot be cleared.
+nonempty omitted defaults return `shadowed_by_default`; explicit empty `:-`
+overrides return `cannot_clear_default`. Both report requested/effective
+selection, blocking variable, default and operator. Explicit higher-priority
+inputs produce structured `selection_shadowed` warnings for lower requested
+modes (a branch can still affect initial cloning).
+An explicit empty value is passed as `name=''`, overriding any inherited value.
+For any accepted variable with `uses_default` empty semantics, explicit empty
+input lets the script apply its default and produces an `empty_uses_default`
+warning with `variable`, `default_value` and the full `default` descriptor.
+Unresolved expression/host defaults have `default_value: null`; no shell
+expression is evaluated. Omitted
+inputs and `empty_allowed` inputs do not produce that warning. Sensitive inputs
+remain refused before default resolution. Warnings retain the string-or-object
+array contract, with a common extensible warning object in outputSchema.
+
+`invalid_value` includes `reason`, `expected` domain and a format example.
+Integer bounds retain units/scope: framework config-file policy is CPU 1-128,
+RAM >=256 MiB, disk >=1 GiB. RAM's decimal-string maximum comes from signed
+64-bit resource comparisons; disk <=8796093022207 GiB comes from signed
+GiB-to-KiB arithmetic. These are representation limits, not capacity promises.
+Oversized decimal inputs are compared with BigInt.
+
+Compatibility is separate from template vocabulary. AST-declared default
+OS/version and direct install-hook package commands are facts, not support
+lists. Conflicting package-manager families or cited source guards return
+`incompatible_os`; other nondefault targets warn "not verified for this script".
+A default target still is not an independently tested installation.
+
+Command results default to `valid`, `command`, `errors`, concise `warnings`,
+`execution_context` and `revision`. `include_details: true` additionally returns
+`effective_values`, `requested_selection`, `effective_selection`,
+`installer_tracking_ref: "main"` and `installer_pinned: false`, including on
+validation failures. This changes the former full-audit default; clients needing
+those fields must opt in. Shadowing, empty-default and compatibility diagnostics
+remain in the compact result. Errors direct callers to the appropriate
+`get_script_variables` names/scope, without relaxing validation.
+
+Every command result retains a moving-main warning: revision pins catalogue
+and validation only. The command downloads the mirror's current main when run,
+which may differ from inspected bytes. Installed updater code/libraries are
+frozen in bundles; later base-relative fetches use the baked main REPO_BASE.
+Source `source_url` instead names
+exact revisioned bytes using public `manifest.site_url`, never the private fetch
+origin; absent public URL means null.
+
+### Deployment planning and guidance
+
+Both command tools accept only mirror names in the manifest. Disabled mirrors
+are absent from the enum and refused, without fallback. Registration reads the
+cached manifest to advertise that enum; it does not fetch script/index data.
+
+`plan_deployment` takes the same identity, mirror, values and revision as
+`build_install_command`. One `prepareCommand` owns validation, compatibility,
+Git precedence, quoting and emission for both tools. `valid` means static input
+validation, never approval to execute or proof of target-host readiness.
+
+Default plans return a short script summary, execution context, requested and
+effective value rows for supplied non-sensitive inputs, emitted flags,
+script-declared names, descriptors/rules
+only for supplied non-sensitive overrides, compatibility, compact deployment
+summary, unresolved inputs, warnings and command. Requested `""` stays distinct
+from omission. Effective values are static inputs, not observed CT settings;
+expression/host-derived values remain null. Empty auto-selected storage/ID
+inputs are explicitly unresolved. Unknown and sensitive inputs are refused;
+rejected secret values never enter the audit or descriptor output.
+
+`unresolved` groups names by default kind. Every plan has
+`host_facts: {status: "unchecked", items: [...]}` for the selected Linux/OVS bridge,
+active rootdir and vztmpl storage roles, free CTID/configs/backing volumes,
+OS/version/host-architecture template availability, free CPU/RAM/disk plus
+template staging space, and the selected onboot effect. IDs are not reserved;
+installer substitution/storage fallbacks remain possible. Architecture/libc
+requirements from reviewed compatibility facts are included when present.
+The MCP never queries the host or runs these checks.
+
+Host-check targets expose the relevant effective defaults without repeating them
+as value rows. `include_details: true` adds full effective-value/provenance audit and all
+non-sensitive descriptors with evidence. Descriptor lists shrink to fit the
+wire budget with `variables.total` and an exact-name `variables.follow_up`
+handle to `get_script_variables`; rules are page-local. Follow it to completion.
+Commands/defaults/domains/constraints are never shortened. Irreducibly oversized
+plans return `result_too_large`, not a partial command or input audit.
+
+Normal `get_script` and plan results carry the artifact's compact `deployment`:
+authored review status/runtime highlights/warnings, partial observed counts,
+framework reference and section names/counts (read with the `section` selector).
+Review identities and artifact paths stay in detailed reads. Missing guidance is
+`authored.status: "not_authored"`, not evidence of no effects, services or data.
+No effect inference or live upstream fetch is performed by handlers.
+
+Read full guidance with `get_script {type:"lxc", slug, section}` where section is
+`effects`, `verification`, `persistence` or `framework`. `limit` defaults to 100;
+actual pages shrink under the 24 KiB dual-channel budget. `items`, exact `total`
+and `next_cursor` preserve stored order losslessly. Cursors bind revision, slug,
+section and `include_evidence` (default false); keep selectors unchanged.
+Section paging and prose `field`/`offset`/`length` are mutually exclusive;
+`cursor`, `limit` and `include_evidence` require a section.
+
+Section `context` accompanies every page, retaining coverage/opacity, conditions,
+first-run state, backup consistency, cleanup/preservation boundaries and unknowns
+as applicable. `include_evidence: true` retains inline source references and
+returns only authored reference IDs used by page items/context. Framework pages
+contain shared effects followed by named `kind: "helper"` records; sequence,
+review status, source hashes and onboot semantics stay in context. All files use
+the same revision and hash-checked `Artifacts` read path. Absent authored sections
+return an empty page plus authored status, not a claim of empty deployment state.
+Reviewed GET/service probes are declarative guidance only, never executed.
 
 ## Build and verify (inside CT 811 only)
 
@@ -71,20 +244,44 @@ npm run typecheck
 npm test
 npm run build
 npm run check-dist
+node test/cold-burst.mjs dist/worker.js
+node --import tsx test/search-corpus.mjs ../../_site
 ```
 
 `dist/worker.js` is a single ESM bundle; `dist/wrangler.json` has
 `no_bundle: true` for hosts without Node/esbuild. The source Wrangler config
 also runs the prebuilt bundle. For live integration, serve the built `_site`
-on `127.0.0.1:8000`, set `ARTIFACTS_BASE_URL=http://127.0.0.1:8000` and
+on an unused port such as `127.0.0.1:8011`, set `ARTIFACTS_BASE_URL=http://127.0.0.1:8011` and
 `ALLOWED_HOSTS=127.0.0.1,localhost` in `.dev.vars`, then start
-`celld dev --no-watch --host 127.0.0.1 --port 9876` in this directory and run:
+`celld dev --no-watch --host 127.0.0.1 --port 9887` in this directory and run:
 
 ```sh
-node test/integration.mjs http://127.0.0.1:9876/mcp
+ARTIFACTS_BASE_URL=http://127.0.0.1:8011 node test/integration.mjs http://127.0.0.1:9887/mcp
 ```
 
-The integration uses the official SDK client plus raw legacy exchanges.
+Do not reuse ports 8000/9876 or the frozen `/root/scripts-underground/demo`:
+they belong to the user's demo. Use a fresh site build and separate runtime
+directory/config for verification.
+
+The integration uses the official SDK client plus raw legacy exchanges. It
+explicitly validates every structured result against the advertised output
+schema (including handler errors, which SDK clients otherwise skip), checks scopes,
+defaults, planning parity, section reconstruction and recovery, and prints logical payload sizes for context
+samples. `test/context-sizes.mjs <mcp-url>` captures the same sizes separately,
+using the target worker's advertised mirror with no separate artifact URL;
+`--baseline` measures the old full-variable default for both variable samples.
+Sizes are UTF-8 JSON bytes, not token counts; result envelopes include both
+channels, whereas logical payload sizes count one copy. `tools/list` is measured
+as the SDK client's full returned catalog object.
 Command quoting is verified by replacing only the trailing installer
 invocation with `env -0`; the installer and its curl invocation never run.
 Stop the artifact server and celld by their recorded PIDs after each run.
+
+`cold-burst.mjs` owns/stops its fixture and single-isolate celld. It uses only
+test-process env controls (two-second handler budget), an external delayed
+hashed manifest and gated index replies. After SDK schema discovery, it restarts
+its own stateless worker so BOTH manifest and index caches are cold. It asserts
+12 concurrent cold calls with independently owned manifest misses, 12 warm
+calls and zero warm refetches. Pass an original bundle path and
+`--expect-failure` to require the exact original HTTP 500 ownership failure.
+Logs/results stay in an owned directory under disk-backed TMPDIR.

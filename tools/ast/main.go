@@ -161,6 +161,7 @@ type FunctionInfo struct {
 type Assign struct {
 	Name                string `json:"name"`
 	Line                int    `json:"line"`
+	EndLine             int    `json:"end_line"`
 	StartCol            int    `json:"start_col"`
 	EndCol              int    `json:"end_col"`
 	ValueHasCmdSubst    bool   `json:"value_has_cmdsubst"`
@@ -1609,6 +1610,7 @@ func finishAnalysis(w *walker, astFile *syntax.File, scriptType ScriptType, slug
 				a := Assign{
 					Name:                name,
 					Line:                w.posLine(as.Pos()),
+					EndLine:             w.posLine(as.End()),
 					StartCol:            w.posCol(as.Pos()),
 					EndCol:              w.posCol(as.End()),
 					ValueHasCmdSubst:    hasCmd,

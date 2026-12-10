@@ -2,6 +2,15 @@ require 'json'
 require 'fileutils'
 require_relative '../tools/catalogue-tags'
 require_relative '../tools/agent-artifacts'
+require_relative '../tools/install-command'
+
+module InstallCommandFilter
+  def install_command(path, base)
+    InstallCommand.render(base, path)
+  end
+end
+
+Liquid::Template.register_filter(InstallCommandFilter)
 
 # Thin loader — reads the pre-committed scripts.json produced by
 # tools/regen-scripts-json.rb. No git, no frontmatter scanning,
@@ -53,6 +62,10 @@ Jekyll::Hooks.register :documents, :pre_render do |doc|
   doc.data['created_at'] = entry['created_at']
 end
 
+def artifact_site_url(site)
+  Liquid::Template.parse("{{ '' | absolute_url }}").render!({}, registers: { site: site })
+end
+
 Jekyll::Hooks.register :site, :post_write do |site|
   scripts_src = File.join(site.source, 'scripts.json')
   scripts_dst = File.join(site.dest, 'scripts.json')
@@ -65,5 +78,5 @@ Jekyll::Hooks.register :site, :post_write do |site|
     FileUtils.cp_r(ast_src, ast_dst)
   end
 
-  AgentArtifacts.generate(root: site.source, out_dir: site.dest, site_url: site.config.fetch('url'))
+  AgentArtifacts.generate(root: site.source, out_dir: site.dest, site_url: artifact_site_url(site))
 end

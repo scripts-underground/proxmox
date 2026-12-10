@@ -8,19 +8,19 @@ framework:
     label: CPU cores
     help: Number of container CPU cores.
     default: {kind: literal, value: '1', operator: ':-'}
-    domain: {kind: integer, min: 1, max: 128}
+    domain: {kind: integer, min: 1, max: 128, unit: cores, bounds_scope: {min: framework config-file policy, max: framework config-file policy}, example: '4'}
     evidence: [{file: misc/build.func, match: 'local final_cpu="${var_cpu:-1}"'}, {file: misc/build.func, match: 'if ! [[ "$var_val" =~ ^[0-9]+$ ]] || ((var_val < 1 || var_val > 128)); then'}, {file: misc/build.func, match: '-cores $CORE_COUNT'}]
   - name: var_ram
     label: Memory (MiB)
     help: Container memory in MiB.
     default: {kind: literal, value: '1024', operator: ':-'}
-    domain: {kind: integer, min: 256}
+    domain: {kind: integer, min: 256, max: '9223372036854775807', unit: MiB, bounds_scope: {min: framework config-file policy, max: signed 64-bit Bash resource comparison}, example: '4096'}
     evidence: [{file: misc/build.func, match: 'local final_ram="${var_ram:-1024}"'}, {file: misc/build.func, match: 'if ! [[ "$var_val" =~ ^[0-9]+$ ]] || ((var_val < 256)); then'}, {file: misc/build.func, match: '-memory $RAM_SIZE'}]
   - name: var_disk
-    label: Disk (GB)
-    help: Root filesystem size in GB; sufficient host storage must be available.
+    label: Disk (GiB)
+    help: Root filesystem size in GiB; sufficient host storage must be available.
     default: {kind: literal, value: '4', operator: ':-'}
-    domain: {kind: integer, min: 1}
+    domain: {kind: integer, min: 1, max: 8796093022207, unit: GiB, bounds_scope: {min: framework config-file policy, max: signed 64-bit Bash GiB-to-KiB conversion}, example: '32'}
     evidence: [{file: misc/build.func, match: 'local final_disk="${var_disk:-4}"'}, {file: misc/build.func, match: 'if ! [[ "$var_val" =~ ^[0-9]+$ ]] || ((var_val < 1)); then'}, {file: misc/build.func, match: 'export PCT_DISK_SIZE="$DISK_SIZE"'}, {file: misc/build.func, match: 'local required_kb=$((required_gb * 1024 * 1024))', occurrence: 2}, {file: misc/build.func, match: 'PCT_OPTIONS="$PCT_OPTIONS', occurrence: 2}]
   - name: var_os
     label: Operating system
@@ -42,6 +42,12 @@ framework:
     default: {kind: literal, value: '1', operator: ':-'}
     domain: {kind: enum, values: ['0', '1']}
     evidence: [{file: misc/build.func, match: 'CT_TYPE=${var_unprivileged:-"1"}'}, {file: misc/build.func, match: 'if [[ "$var_val" != "0" && "$var_val" != "1" ]]; then', context: "var_unprivileged)\n            if [[ \"$var_val\" != \"0\" && \"$var_val\" != \"1\" ]]; then"}, {file: misc/build.func, match: '-unprivileged $CT_TYPE"'}]
+  - name: var_onboot
+    label: Autostart
+    help: '1 starts the container when the Proxmox host boots; 0 leaves it stopped at host boot. Both values still start the container immediately for installation. Applies to new LXC creation only, not VM creation or updates.'
+    default: {kind: literal, value: '1', operator: ':-'}
+    domain: {kind: enum, values: ['0', '1']}
+    evidence: [{file: misc/build.func, match: 'ONBOOT=${var_onboot:-"1"}'}, {file: misc/build.func, match: 'if ! validate_onboot "$ONBOOT"; then'}, {file: misc/build.func, match: 'if ! validate_onboot "${ONBOOT-}"; then'}, {file: misc/build.func, match: '-onboot $ONBOOT'}]
   - name: var_hostname
     label: Hostname
     help: Lowercase DNS hostname or FQDN, up to 253 characters and 63 per label. Defaults to the normalized application name.
@@ -64,7 +70,7 @@ framework:
     label: IPv4 configuration
     help: dhcp, an IPv4/CIDR address (prefix 1-32), or a same-prefix start/end range. Range scanning chooses a free address or falls back to DHCP.
     default: {kind: literal, value: dhcp, operator: ':-'}
-    domain: {kind: string, format: ipv4_network}
+    domain: {kind: string, format: ipv4_network, example: '192.168.1.50/24-192.168.1.60/24'}
     evidence: [{file: misc/build.func, match: 'validate_ip_address() {'}, {file: misc/build.func, match: 'NET=${var_net:-"dhcp"}'}, {file: misc/build.func, match: 'if is_ip_range "$NET"; then'}, {file: misc/build.func, match: 'NET_STRING+=",ip=${NET:-dhcp}"'}]
   - name: var_gateway
     label: IPv4 gateway
@@ -100,13 +106,13 @@ framework:
     label: Nameserver option
     help: 'Full pct option, not a bare IP: -nameserver=ADDRESS or -nameserver ADDRESS. Default mode passes this string verbatim.'
     default: {kind: literal, value: '', operator: ':-'}
-    domain: {kind: string, pattern: '^-nameserver[= ][0-9A-Fa-f:.]+$', allow_empty: true}
+    domain: {kind: string, pattern: '^-nameserver[= ][0-9A-Fa-f:.]+$', allow_empty: true, example: '-nameserver=1.1.1.1'}
     evidence: [{file: misc/build.func, match: 'NS=${var_ns:-""}'}, {file: misc/build.func, match: 'if [ -n "$NS" ]; then'}, {file: misc/build.func, match: '$NS"', context: "    PCT_OPTIONS_STRING=\"$PCT_OPTIONS_STRING\n  $NS\"\n  fi"}]
   - name: var_storage
     label: Search domain option
     help: 'Legacy name: full -searchdomain=DOMAIN or -searchdomain DOMAIN pct option. This is not a storage ID; use var_container_storage for that.'
     default: {kind: literal, value: '', operator: ':-'}
-    domain: {kind: string, pattern: '^-searchdomain[= ][A-Za-z0-9.-]+$', allow_empty: true}
+    domain: {kind: string, pattern: '^-searchdomain[= ][A-Za-z0-9.-]+$', allow_empty: true, example: '-searchdomain=home.arpa'}
     evidence: [{file: misc/build.func, match: 'SD=${var_storage:-""}'}, {file: misc/build.func, match: '-searchdomain=*) _searchdomain=$(echo "$SD" | sed ''s/^-searchdomain=//'') ;;'}, {file: misc/build.func, match: 'if [ -n "$SD" ]; then'}, {file: misc/build.func, match: '$SD"', context: "    PCT_OPTIONS_STRING=\"$PCT_OPTIONS_STRING\n  $SD\"\n  fi"}]
   - name: var_container_storage
     label: Container storage
@@ -146,13 +152,13 @@ framework:
     evidence: [{file: misc/build.func, match: 'ENABLE_GPU=${var_gpu:-"no"}'}, {file: misc/build.func, match: 'var_fuse | var_tun | var_gpu | var_ssh | var_verbose | var_protection)'}, {file: misc/build.func, match: 'export ENABLE_GPU="$ENABLE_GPU"'}, {file: misc/build.func, match: '[[ "${ENABLE_GPU:-${var_gpu:-no}}" == yes ]]'}]
   - name: var_ssh
     label: Root SSH
-    help: Yes requests SSH install if needed and root login setup. No does not disable SSH or close port 22.
+    help: With yes, request SSH server installation if needed and attempt root-login configuration. With no, skip this root setup. This does not disable SSH or close port 22. Key provisioning and opt-in app-account SSH setup are separate.
     default: {kind: literal, value: 'no', operator: ':-'}
     domain: {kind: enum, values: ['yes', 'no']}
     evidence: [{file: misc/build.func, match: 'SSH=${var_ssh:-"no"}'}, {file: misc/build.func, match: 'var_fuse | var_tun | var_gpu | var_ssh | var_verbose | var_protection)'}, {file: misc/build.func, match: 'export SSH_ROOT="${SSH}"'}, {file: misc/install.func, match: 'if [[ "${SSH_ROOT:-}" == "yes" ]]; then'}, {file: misc/build.func, match: '_apply_lxc_ssh_access || return $?'}]
   - name: var_ssh_authorized_key
     label: SSH public key
-    help: Root public key; guest setup can write it independently of var_ssh. Does not start SSH or guarantee login. Never use a private key.
+    help: Public authorized_keys entry that may be written independently of var_ssh; never supply a private key. Providing a key does not install or start an SSH server or prove that authentication succeeds.
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: string, pattern: '^(ssh-|ecdsa-|sk-)[^\r\n]+$', allow_empty: true}
     evidence: [{file: misc/build.func, match: 'if [[ -z "$SSH_KEYS_FILE" || ! -s "$SSH_KEYS_FILE" ]] && [[ -n "${SSH_AUTHORIZED_KEY:-}" ]]; then'}, {file: misc/build.func, match: 'SSH_AUTHORIZED_KEY=${var_ssh_authorized_key:-""}'}, {file: misc/build.func, match: 'export SSH_AUTHORIZED_KEY'}, {file: misc/install.func, match: 'echo "${SSH_AUTHORIZED_KEY}" > /root/.ssh/authorized_keys'}]
@@ -301,7 +307,7 @@ scripts:
     - name: var_lxc_port
       label: HTTP port
       help: Port written to the Strata server configuration.
-      domain: {kind: integer, min: 1, max: 65535}
+      domain: {kind: integer, min: 1, max: 65535, pattern: '^[1-9][0-9]*$'}
       evidence: [{file: scripts/lxc/strata.sh, match: '"$var_lxc_port" =~ ^[0-9]+$ && "$var_lxc_memory_max_mib" =~ ^[1-9][0-9]*$ ]] || exit 65'}, {file: scripts/lxc/strata.sh, match: '"port": $var_lxc_port,'}]
     - name: var_lxc_memory_max_mib
       label: Service memory limit (MiB)
@@ -312,7 +318,7 @@ scripts:
     - name: var_lxc_tmpdir
       label: Container temporary directory
       help: Absolute normalized non-root receiver path, with no symlink components. The framework prepares it before guest package commands and also uses it for the install bundle.
-      domain: {kind: string, format: absolute_path}
+      domain: {kind: string, format: canonical_absolute_path}
       evidence: [{file: misc/build.func, match: '_prepare_receiving_context || _rc_status=$?'}, {file: misc/build.func, match: 'local install_tmpdir="${var_lxc_tmpdir:-/tmp}"'}, {file: misc/bundle.func, match: '_validate_lxc_tmpdir() ('}, {file: misc/bundle.func, match: 'if [ -L "$path" ]; then'}]
   globnotes:
     - name: var_lxc_globnotes_index_path
@@ -320,6 +326,11 @@ scripts:
       help: Legacy v2 state directory inside the container. This is not the v3 state setting.
       domain: {kind: string, format: absolute_path, allow_empty: true}
       evidence: [{file: scripts/lxc/globnotes.sh, match: '2) gn_path "${index_path:-$2/.globnotes}"'}, {file: scripts/lxc/globnotes.sh, match: 'state=$(gn_install_state "$major" "$notes" "${var_lxc_globnotes_index_path:-}" "${var_lxc_globnotes_metadata_path:-}") || return $?'}]
+    - name: var_lxc_globnotes_metadata_path
+      label: v3 state directory
+      help: Absolute directory inside the container for v3 account and vault state. Empty selects /var/lib/globnotes/state. Keep it separate from notes, code, configuration and cache.
+      domain: {kind: string, format: absolute_path, allow_empty: true}
+      evidence: [{file: scripts/lxc/globnotes.sh, match: '3) gn_path "${metadata_path:-/var/lib/globnotes/state}"'}, {file: scripts/lxc/globnotes.sh, match: 'state=$(gn_install_state "$major" "$notes" "${var_lxc_globnotes_index_path:-}" "${var_lxc_globnotes_metadata_path:-}") || return $?'}]
     - name: var_lxc_globnotes_initial_release
       label: Initial release
       help: Initial release tag or latest; the installer verifies its release manifest.
@@ -329,23 +340,43 @@ scripts:
     - name: var_lxc_kosmozoo_state
       label: State directory
       help: Absolute canonical non-root state directory. Must not overlap cache, plugins, temporary storage or code, or use protected system paths; receiver checks ownership and access.
-      domain: {kind: string, format: absolute_path}
+      domain: {kind: string, format: canonical_absolute_path}
       evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_path() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'local -a paths=("$var_lxc_kosmozoo_state" "$var_lxc_kosmozoo_cache" /data/plugins /data/tmp)'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$path/" != "$other/"* && "$other/" != "$path/"* ]] || {', occurrence: 1}]
     - name: var_lxc_kosmozoo_cache
       label: Cache directory
       help: Absolute canonical non-root cache directory, separate from all other persistent roles. Receiver checks protected paths, ownership and access.
-      domain: {kind: string, format: absolute_path}
+      domain: {kind: string, format: canonical_absolute_path}
       evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_path() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'local -a paths=("$var_lxc_kosmozoo_state" "$var_lxc_kosmozoo_cache" /data/plugins /data/tmp)'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$path/" != "$other/"* && "$other/" != "$path/"* ]] || {', occurrence: 1}]
     - name: var_lxc_kosmozoo_hosts
       label: Initial sources
       help: Comma-separated unique name=host[:port] or name=folder:/absolute/path entries; ports 1-65535, no controls or empty entries. Folder sources must already be accessible inside the container.
-      domain: {kind: string, pattern: '^[^\x00-\x1f\x7f]*$', allow_empty: true}
+      domain: {kind: string, format: named_source_list, allow_empty: true, example: 'local=localhost:80'}
       evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_seed_error() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'if [[ -n "$var_lxc_kosmozoo_hosts" ]]; then'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$name" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ && ! -v ''names[$name]'' ]] || {'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ ${#port} -le 5 ]] && ((10#$port >= 1 && 10#$port <= 65535)) || {'}]
     - name: var_lxc_kosmozoo_initial_release
       label: Initial release
       help: Release tag or latest passed to the release verifier.
       domain: {kind: git_ref}
       evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'check_for_gh_release kosmozoo alexindigo/kosmozoo "$var_lxc_kosmozoo_initial_release" || rc=$?'}]
+
+compatibility:
+  strata:
+    - kind: target
+      os: ubuntu
+      version: '24.04'
+      architecture: amd64
+      message: Strata explicitly requires Ubuntu 24.04 amd64; architecture is determined on the target host.
+      evidence: [{file: scripts/lxc/strata.sh, match: '[[ "$OS_TYPE" == ubuntu && "$OS_VERSION" == 24.04 && "$(get_system_arch)" == amd64 ]] || exit 65'}]
+  frigate:
+    - kind: target
+      os: debian
+      version: '12'
+      message: Frigate requires Debian 12 (Bookworm) for Python 3.11 and its Debian repositories.
+      evidence: [{file: scripts/lxc/frigate.sh, match: 'if [[ "$VERSION_ID" != "12" ]]; then'}, {file: scripts/lxc/frigate.sh, match: 'msg_error "Frigate requires Debian 12 (Bookworm) due to Python 3.11 dependencies"'}, {file: scripts/lxc/frigate.sh, match: 'URIs: http://deb.debian.org/debian', occurrence: 1}]
+  kosmozoo:
+    - kind: libc
+      excluded_os: [alpine]
+      message: Native Kosmozoo requires glibc >=2.27, not musl/Alpine; the installer checks the actual libc.
+      evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'libc=$(getconf GNU_LIBC_VERSION) || return 65'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$libc" =~ ^glibc\ ([0-9]+\.[0-9]+)$ && "$(printf ''%s\n'' 2.27 "${BASH_REMATCH[1]}" | sort -V | tail -n 1)" == "${BASH_REMATCH[1]}" ]] || {'}, {file: scripts/lxc/kosmozoo.sh, match: 'msg_error ''Native Kosmozoo requires glibc >=2.27 (not musl/Alpine)'' >&2', occurrence: 1}]
 
 metadata_only:
   - name: var_arm64

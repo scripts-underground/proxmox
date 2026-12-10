@@ -9,6 +9,7 @@ require 'yaml'
 require 'open3'
 require 'time'
 require_relative 'catalogue-tags'
+require_relative 'install-command'
 
 COLLECTIONS = {
   'lxc'   => '_lxc',
@@ -40,10 +41,6 @@ def load_mirrors(root)
   mirror_file = File.join(root, '_data', 'mirrors.yml')
   custom = File.exist?(mirror_file) ? (YAML.load_file(mirror_file) || {}) : {}
   defaults.merge(custom).reject { |_, mirror| mirror['enabled'] == false }
-end
-
-def install_cmd(base_url, type, slug)
-  "REPO_BASE=#{base_url} bash -c \"$(curl -fsSL #{base_url}/scripts/#{type}/#{slug}.sh)\""
 end
 
 # Phase 1: build the git-log index. One subprocess (git log via exec, no
@@ -239,7 +236,7 @@ COLLECTIONS.each do |type, dir|
     installs = {}
     mirrors.each do |name, mirror|
       base = mirror['url'].gsub('{owner}', owner).gsub('{repo}', repo)
-      installs[name] = install_cmd(base, type, slug)
+      installs[name] = InstallCommand.render(base, script_url.delete_prefix('/'))
     end
 
     scripts << {
