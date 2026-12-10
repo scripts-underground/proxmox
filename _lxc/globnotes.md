@@ -14,7 +14,7 @@ maintainer: alexindigo
 deployment:
   schema_version: 1
   reviewed_against:
-    installer_commit: 295012f62b5018a45a8f262eab8e6c3d0b8f2f89
+    installer_commit: ce946992571e5f292146d18d4da3bcf047eee8f4
     application:
       repo: https://github.com/alexindigo/globnotes
       commit: c71ced306779af0734625c05a6a2fc71ef74ef9f
@@ -47,7 +47,7 @@ deployment:
       - {file: scripts/lxc/globnotes.sh, start_line: 582, end_line: 592, sha256: 2ac20cddd564d70e1ea35c8b626f54547505b91c28a6a6b985881d89aceed96f}
       - {file: scripts/lxc/globnotes.sh, start_line: 791, end_line: 832, sha256: 984ee3d7ee80cb68d53256a02fd0fe55c7d3cdb2512f85f4ec2594b39bf4155c}
       - {file: scripts/lxc/globnotes.sh, start_line: 849, end_line: 884, sha256: 0bfb3c23bb36957f302691a0efc90e95908832dfcb4d0f2fb7643998c669a2ae}
-      - {file: scripts/lxc/globnotes.sh, start_line: 890, end_line: 955, sha256: 95d34ce962f9faf8adf02de1fc81d57d81106f458997406454f31589d65d3e2a}
+      - {file: scripts/lxc/globnotes.sh, start_line: 890, end_line: 960, sha256: a44a6cb40da3d141bd1ae1e1c7c27e031a99fd4c7756789ec9a869c8d97dddab}
     gn-notes: {file: _lxc/globnotes.md, start_line: 220, end_line: 381, sha256: 7b79891fdddce8b8a9866ce13f22098a9f7a24e4248c01806c8f13177585f3b6}
     gn3-dockerfile: {repository: application, file: Dockerfile, start_line: 7, end_line: 27}
     gn3-config: {repository: application, file: docs/configuration.md, start_line: 1, end_line: 54}
