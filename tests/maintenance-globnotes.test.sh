@@ -718,6 +718,7 @@ mv() {
     publish:/opt/globnotes) [[ -e /fixture/publish-failed ]] || { touch /fixture/publish-failed; return 74; } ;;
     cache-publish:/var/cache/globnotes) [[ -e /fixture/cache-publish-failed ]] || { touch /fixture/cache-publish-failed; return 78; } ;;
     marker:/root/.globnotes) return 75 ;;
+    offline-publish:/usr/local/sbin/globnotes-offline) return 82 ;;
   esac
   if [[ "$(cat /fixture/fault)" == incomplete-restore && "$*" == *retired-code* && "${*: -1}" == /opt/globnotes ]]; then return 80; fi
   command mv "$@"
@@ -1243,10 +1244,15 @@ COLD_MODELS
   v3_update_contract() {
     local outcome expected health_trace
     health_trace=$'http://[::1]:8181/notes/_/api/health|Host: globnotes.home:8181|3.0.0\nhttp://[::1]:8181/notes/_/api/config|Host: globnotes.home:8181|3.0.0'
-    for outcome in success health still-active candidate-roots; do
+    for outcome in success health still-active candidate-roots offline-publish; do
       v3_update_case "$outcome"
       expected=0
-      case "$outcome" in health) expected=22 ;; still-active) expected=75 ;; candidate-roots) expected=65 ;; esac
+      case "$outcome" in health) expected=22 ;; still-active) expected=75 ;; candidate-roots) expected=65 ;; offline-publish) expected=82 ;; esac
+      if [[ "$outcome" == offline-publish ]]; then
+        mkdir -p "$c/local/sbin"
+        printf 'prior helper\n' > "$c/local/sbin/globnotes-offline"
+        chmod 700 "$c/local/sbin/globnotes-offline"
+      fi
       printf '%s\n' "$outcome" > "$c/root/fixture/fault"
       run_case
       check "$rc" "$expected" "v3 update/$outcome gives the actual transaction status"
@@ -1268,6 +1274,12 @@ COLD_MODELS
         candidate-roots)
           check "$(head -n 2 "$c/root/fixture/health-context" 2> /dev/null || true)" "$health_trace" 'v3 candidate roots mismatch is checked after both HTTP checks'
           preserved v3-candidate-roots-rollback
+          ;;
+        offline-publish)
+          check "$(cat "$c/root/fixture/health-context" 2> /dev/null || true)" "$health_trace" 'v3 offline publication failure follows successful candidate HTTP checks'
+          preserved v3-offline-publication-rollback
+          check "$(cat "$c/local/sbin/globnotes-offline")" 'prior helper' 'v3 helper publication failure preserves the prior command'
+          check "$(find "$c/local/sbin" -maxdepth 1 -name 'globnotes-offline.*' -print)" '' 'v3 helper publication failure removes its staging file'
           ;;
         still-active)
           check "$(test -e "$c/root/fixture/stopped" && printf attempted || printf absent)" attempted 'v3 quiescence checks the actual stop attempt'
