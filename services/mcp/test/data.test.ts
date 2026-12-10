@@ -56,11 +56,37 @@ test('overlapping cold loads own separate I/O; completed caches and refreshes re
   time = 300_001;
   await Promise.all(Array.from({ length: 12 }, () => data.manifest())); assert.equal(calls, 24);
 });
+test('a slow older manifest load cannot replace a later successful refresh or extend its TTL', async () => {
+  const older = manifestFixture(), newer = manifestFixture('fedcba0987654321');
+  let time = 0, calls = 0, release!: () => void;
+  const slow = new Promise<void>(resolve => { release = resolve; });
+  const data = new Artifacts('https://fixture', async () => {
+    if (++calls !== 1) return Response.json(newer);
+    await slow;
+    return Response.json(older);
+  }, () => time);
+  const late = data.revision(older.revision);
+  try {
+    assert.equal((await data.revision()).revision, newer.revision);
+  } finally { time = 1_000; release(); }
+  assert.equal((await late).revision, older.revision);
+  assert.equal((await data.revision(newer.revision)).revision, newer.revision);
+  assert.equal(calls, 2);
+  time = 300_001;
+  assert.equal((await data.revision()).revision, newer.revision);
+  assert.equal(calls, 3);
+});
 test('a failed manifest request does not poison a later request', async () => {
   let calls = 0;
   const data = new Artifacts('https://fixture', async () => ++calls === 1 ? new Response('', { status: 503 }) : Response.json(manifestFixture()));
   await assert.rejects(data.manifest(), { code: 'upstream_unavailable' });
   assert.equal((await data.manifest()).revision, '1234567890abcdef');
+});
+
+test('manifest accepts a published site base containing a plus in its path', async () => {
+  const manifest = { ...manifestFixture(), site_url: 'https://example.test/proxmox+lab' };
+  const data = new Artifacts('https://fixture', async () => Response.json(manifest));
+  assert.deepEqual(await data.manifest(), manifest);
 });
 
 test('invalid manifest records never enter the TTL cache', async t => {
@@ -71,6 +97,10 @@ test('invalid manifest records never enter the TTL cache', async t => {
     badPath: { artifacts: [{ path: 'agent/v1/../manifest.json', sha256: sha }] },
     duplicatePath: { artifacts: [{ path, sha256: sha }, { path, sha256: sha }] },
     badMirror: { mirrors: { github: { url: 'not-an-http-url' } } },
+    badSiteProtocol: { site_url: 'ftp://example.test/proxmox' },
+    badSiteAuthority: { site_url: 'https:///proxmox' },
+    badSiteQuery: { site_url: 'https://example.test/proxmox?' },
+    badSiteFragment: { site_url: 'https://example.test/proxmox#' },
   })) await t.test(name, async () => {
     let calls = 0;
     const data = new Artifacts('https://fixture', async () => Response.json(++calls === 1 ? { ...valid, ...change } : valid));

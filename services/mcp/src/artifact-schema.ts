@@ -56,6 +56,13 @@ function isHttpBase(value: string) {
   try { return Boolean(new URL(value).hostname); } catch { return false; }
 }
 
+function isSiteUrl(value: string) {
+  // Require a literal authority and reject even empty query/fragment markers.
+  // Let WHATWG URL validate the host and port without restricting path punctuation.
+  if (!/^https?:\/\/[^/?#@\\\s]+(?=\/|$)/i.test(value) || /[?#\\\s\x00-\x1f\x7f]/.test(value)) return false;
+  try { return Boolean(new URL(value).hostname); } catch { return false; }
+}
+
 function hasSafeInventory(value: { revision: string; artifacts: { path: string }[] }) {
   // Old builds listed public schema aliases; new builds list revisioned schemas.
   const paths = new Set<string>();
@@ -73,7 +80,7 @@ export const manifestSchema = z.object({
   schema_version: version, revision: text.regex(/^[a-f0-9]{16}$/), generated_at: z.iso.datetime(),
   counts: z.object({ scripts: count, lxc: count, tags: count }),
   artifacts: z.array(z.object({ path: text, sha256: digest })),
-  mirrors: z.record(text, z.object({ url: text.refine(isHttpBase) })), site_url: text.refine(isHttpBase).nullish(),
+  mirrors: z.record(text, z.object({ url: text.refine(isHttpBase) })), site_url: text.refine(isSiteUrl).nullish(),
 }).refine(hasSafeInventory);
 
 export const artifactSchemas = {
