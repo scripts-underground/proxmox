@@ -7,13 +7,20 @@ export function encodeCursor(revision: string, offset: number, scope: string): s
   const bytes = new TextEncoder().encode(JSON.stringify({ revision, offset, scope }));
   return btoa(String.fromCharCode(...bytes));
 }
-export function decodeCursor(cursor: string | undefined, scope: string): Cursor | undefined {
+function invalidCursor(): ToolError {
+  return new ToolError('invalid_value', 'Invalid cursor or changed query. Restart pagination.');
+}
+export function assertCursorScope(cursor: Cursor | undefined, scope: string) {
+  if (cursor && cursor.scope !== scope) throw invalidCursor();
+}
+export function decodeCursor(cursor: string | undefined, scope?: string): Cursor | undefined {
   if (!cursor) return;
   try {
     const value = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(cursor), c => c.charCodeAt(0))));
-    if (!/^[a-f0-9]{16}$/.test(value.revision) || !Number.isSafeInteger(value.offset) || value.offset < 0 || value.scope !== scope) throw new Error();
+    if (typeof value.revision !== 'string' || !/^[a-f0-9]{16}$/.test(value.revision) || !Number.isSafeInteger(value.offset) || value.offset < 0 || typeof value.scope !== 'string') throw new Error();
+    if (scope !== undefined) assertCursorScope(value, scope);
     return value;
-  } catch { throw new ToolError('invalid_value', 'Invalid cursor or changed query. Restart pagination.'); }
+  } catch { throw invalidCursor(); }
 }
 export function summary({ id, slug, title, description, tags }: Entry, revision: string) {
   const snippet = excerpt(description, 160);

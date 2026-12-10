@@ -37,6 +37,24 @@ test('manifest TTL, revision pinning, exact-byte digest verification and cache',
   await assert.rejects(missing.text(m, m.artifacts[0].path), { code: 'revision_unavailable' });
   await assert.rejects(missing.detail(m, 'absent'), { code: 'script_not_found' });
 });
+test('a pinned revision refreshes a cached mismatch once, but never accepts the wrong revision', async () => {
+  const older = manifestFixture(), newer = manifestFixture('fedcba0987654321');
+  let published = older, reads = 0, now = 0;
+  const data = new Artifacts('https://fixture', async () => { reads++; return Response.json(published); }, () => now);
+  assert.deepEqual(await data.revision(older.revision), older);
+  published = newer;
+  assert.deepEqual(await data.revision(older.revision), older);
+  assert.equal(reads, 1, 'matching pin reuses the cache');
+  assert.deepEqual(await data.revision(newer.revision), newer);
+  assert.equal(reads, 2, 'cached mismatch refreshes once');
+  assert.deepEqual(await data.manifest(), newer);
+  assert.equal(reads, 2, 'refresh replaced the cached manifest');
+  await assert.rejects(data.revision(older.revision), { code: 'revision_unavailable' });
+  assert.equal(reads, 3, 'a fresh mismatch is final');
+  now = 300_001;
+  await assert.rejects(data.revision(older.revision), { code: 'revision_unavailable' });
+  assert.equal(reads, 4, 'an expired entry needs one fresh read, not two');
+});
 test('GitHub failure is advisory and cached for fifteen minutes', async () => {
   let calls = 0, now = 0;
   const refs = new GitRefs(async () => { calls++; throw new Error('fixture'); }, () => now);
@@ -129,7 +147,6 @@ test('listed 404 or 410 invalidates only the matching cached manifest', async t 
       manifest = b;
       await assert.rejects(data.text(snapshot, path), { code: 'revision_unavailable' });
       assert.equal((await data.revision()).revision, b.revision);
-      await assert.rejects(data.revision(a.revision), { code: 'revision_unavailable' });
     } finally { release(); await lateError; }
     assert.equal((await data.revision()).revision, b.revision);
     assert.equal(manifestReads, 2);
@@ -145,4 +162,24 @@ test('digest-matching invalid index and tag bodies yield typed artifact errors',
   const data = new Artifacts('https://fixture', async input => new Response(files.get(String(input).split('/').pop()!)));
   await assert.rejects(data.searchIndex(manifest), { code: 'upstream_unavailable' });
   await assert.rejects(data.tags(manifest), { code: 'upstream_unavailable' });
+});
+
+test('deployment paths are revision-bound and new payloads are validated after hashing', async () => {
+  const manifest = manifestFixture();
+  const files = new Map<string, unknown>([
+    ['framework/lxc.json', { schema_version: 1, effects: null }],
+    ['deployment/lxc/fixture/effects.json', { schema_version: 1, section: 'verification', items: [], evidence: {}, authored_status: 'not_authored' }],
+  ]);
+  const prefix = `agent/v1/${manifest.revision}/`;
+  for (const [name, value] of files) manifest.artifacts.push({ path: prefix + name, sha256: await sha256(new TextEncoder().encode(JSON.stringify(value))) });
+  const data = new Artifacts('https://fixture', async input => {
+    const path = new URL(String(input)).pathname.slice(1);
+    return Response.json(path.endsWith('/manifest.json') ? manifest : files.get(path.slice(prefix.length)));
+  });
+  const snapshot = await data.manifest();
+  await assert.rejects(data.framework(snapshot), { code: 'upstream_unavailable' });
+  await assert.rejects(data.deploymentSection(snapshot, 'fixture', 'effects'), { code: 'upstream_unavailable' });
+  manifest.artifacts[1].path = `${prefix}deployment/lxc/fixture/unknown.json`;
+  const invalid = new Artifacts('https://fixture', async () => Response.json(manifest));
+  await assert.rejects(invalid.manifest(), { code: 'upstream_unavailable' });
 });

@@ -9,12 +9,66 @@ export interface ValidationError {
 export type Warning = string
   | { code: 'empty_uses_default'; message: string; variable: string; default_value: string | null; default: Descriptor['default'] }
   | { code: 'selection_shadowed'; message: string; requested_selection?: Selection; effective_selection?: Selection; blocking_variable?: string; default?: Descriptor['default'] };
+const DEFAULT_MAX_LENGTH = 4096;
+function exceedsLength(value: string, limit: number): boolean {
+  if (value.length <= limit) return false;
+  let count = 0;
+  for (const _ of value) if (++count > limit) return true;
+  return false;
+}
 function ipv4(value: string, cidr = false): boolean {
   const [address, prefix, extra] = value.split('/');
   return extra === undefined && /^\d{1,3}(\.\d{1,3}){3}$/.test(address) && address.split('.').every(n => +n <= 255)
     && (cidr ? prefix !== undefined && /^\d{1,2}$/.test(prefix) && +prefix >= 1 && +prefix <= 32 : prefix === undefined);
 }
+function ipv4Network(value: string): boolean {
+  if (value === 'dhcp') return true;
+  const parts = value.split('-');
+  if (parts.length > 2 || !parts.every(part => ipv4(part, true))) return false;
+  if (parts.length === 1) return true;
+
+  const [[start, prefix], [end, endPrefix]] = parts.map(part => part.split('/'));
+  const startOctets = start.split('.'), endOctets = end.split('.');
+  // The installer iterates using Bash arithmetic, which treats leading zeros as octal.
+  if (+prefix !== +endPrefix || [...startOctets, ...endOctets].some(o => /^0[0-9]/.test(o))) return false;
+  for (let i = 0; i < startOctets.length; i++) {
+    if (startOctets[i] !== endOctets[i]) return +startOctets[i] < +endOctets[i];
+  }
+  return true;
+}
+function absolutePath(value: string, canonical: boolean): boolean {
+  return value.startsWith('/') && value !== '/' && !/[\x00-\x1f\x7f]/.test(value) && !value.includes('//')
+    && (!canonical || !value.endsWith('/')) && !value.split('/').some(s => s === '.' || s === '..');
+}
+function trimAsciiSpaces(value: string): string {
+  let start = 0, end = value.length;
+  while (start < end && value[start] === ' ') start++;
+  while (end > start && value[end - 1] === ' ') end--;
+  return value.slice(start, end);
+}
+function namedSourceList(value: string): boolean {
+  if (/[\x00-\x1f\x7f-\x9f]/.test(value)) return false;
+  if (!trimAsciiSpaces(value)) return true;
+
+  const names = new Set<string>();
+  for (const pair of value.split(',')) {
+    const separator = pair.indexOf('=');
+    if (separator < 0) return false;
+    const name = trimAsciiSpaces(pair.slice(0, separator));
+    const address = trimAsciiSpaces(pair.slice(separator + 1));
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name) || names.has(name)) return false;
+    names.add(name);
+    if (address.startsWith('folder:/')) continue; // Existence and permissions are runtime checks.
+
+    const match = /^[A-Za-z0-9_.-]+(?::([0-9]+))?$/.exec(address);
+    if (!match || match[0] !== address) return false;
+    const port = match[1]?.replace(/^0+/, '');
+    if (port !== undefined && (port.length > 5 || +port < 1 || +port > 65_535)) return false;
+  }
+  return true;
+}
 export function domainReason(value: string, domain: Domain): string | undefined {
+  if (exceedsLength(value, domain.max_length ?? DEFAULT_MAX_LENGTH)) return 'invalid_format';
   if (value.includes('\0')) return 'invalid_format'; // Environment variables cannot contain NUL.
   if (value === '' && domain.allow_empty) return;
   if (domain.kind === 'integer') {
@@ -27,7 +81,6 @@ export function domainReason(value: string, domain: Domain): string | undefined 
     const match = new RegExp(domain.pattern).exec(value);
     if (!match || match.index !== 0 || match[0] !== value) return 'invalid_format';
   }
-  if (domain.max_length && [...value].length > domain.max_length) return 'invalid_format';
   switch (domain.kind) {
     case 'git_repo': if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value)) return 'invalid_format'; break;
     case 'commit': if (!/^[a-fA-F0-9]{7,40}$/.test(value)) return 'invalid_format'; break;
@@ -36,25 +89,33 @@ export function domainReason(value: string, domain: Domain): string | undefined 
   }
   switch (domain.format) {
     case 'ipv4': if (!ipv4(value)) return 'invalid_format'; break;
-    case 'ipv4_network': if (!(value === 'dhcp' || (value.split('-').length <= 2 && value.split('-').every(s => ipv4(s, true))))) return 'invalid_format'; break;
-    case 'absolute_path': if (!(value.startsWith('/') && value !== '/' && !/[\x00-\x1f\x7f]/.test(value) && !value.includes('//') && !value.split('/').some(s => s === '.' || s === '..'))) return 'invalid_format'; break;
+    case 'ipv4_network': if (!ipv4Network(value)) return 'invalid_format'; break;
+    case 'absolute_path':
+    case 'canonical_absolute_path': if (!absolutePath(value, domain.format === 'canonical_absolute_path')) return 'invalid_format'; break;
+    case 'named_source_list': if (!namedSourceList(value)) return 'invalid_format'; break;
   }
 }
 export const validDomain = (value: string, domain: Domain) => domainReason(value, domain) === undefined;
 
 export function formatDomain(domain: Domain, fallback?: string) {
   const bound = (key: 'min' | 'max') => domain[key] === undefined ? '' : ` ${key === 'min' ? '>=' : '<='} ${domain[key]}${domain.unit ? ` ${domain.unit}` : ''}${domain.bounds_scope?.[key] ? ` (${domain.bounds_scope[key]})` : ''}`;
-  const formats = { ipv4: 'IPv4 address without CIDR', ipv4_network: 'dhcp, IPv4/CIDR or start/end CIDR range', absolute_path: 'normalized absolute non-root path' };
+  const formats = {
+    ipv4: ['IPv4 address without CIDR', '192.168.1.1'],
+    ipv4_network: ['dhcp, IPv4/CIDR or ascending CIDR range with matching prefixes and no zero-padded octets', '192.168.1.50/24-192.168.1.60/24'],
+    absolute_path: ['normalized absolute non-root path', '/var/lib/app'],
+    canonical_absolute_path: ['normalized absolute non-root path without a trailing slash', '/var/lib/app'],
+    named_source_list: ['comma-separated unique name=host[:port] or name=folder:/absolute/path entries (port 1-65535)', 'local=localhost:80'],
+  };
   let text = domain.kind === 'integer' ? `an integer${bound('min')}${bound('max')}`
     : domain.kind === 'enum' ? `one of ${domain.values!.map(v => JSON.stringify(v)).join(', ')}`
-    : domain.format ? formats[domain.format] : domain.kind === 'git_ref' ? 'a Git ref (no whitespace, .., @{, .lock components or leading -)'
+    : domain.format ? formats[domain.format][0] : domain.kind === 'git_ref' ? 'a Git ref (no whitespace, .., @{, .lock components or leading -)'
     : domain.kind === 'git_repo' ? 'a GitHub owner/repository' : domain.kind === 'commit' ? 'a 7-40 hexadecimal commit hash' : 'a string';
   if (domain.pattern) text += ` matching ${domain.pattern}`;
-  if (domain.max_length) text += ` (at most ${domain.max_length} characters)`;
+  text += ` (at most ${domain.max_length ?? DEFAULT_MAX_LENGTH} characters)`;
   if (domain.allow_empty) text += '; empty is allowed';
   const generic = domain.kind === 'integer' ? String(domain.min ?? 1) : domain.kind === 'enum' ? domain.values![0]
     : domain.kind === 'git_ref' ? 'main' : domain.kind === 'git_repo' ? 'owner/repository' : domain.kind === 'commit' ? 'abc1234'
-    : domain.format === 'ipv4' ? '192.168.1.1' : domain.format === 'ipv4_network' ? '192.168.1.50/24-192.168.1.60/24' : domain.format === 'absolute_path' ? '/var/lib/app' : 'value';
+    : domain.format ? formats[domain.format][1] : 'value';
   const example = domain.example ?? (fallback !== undefined && validDomain(fallback, domain) ? fallback : generic);
   return { text, example };
 }
@@ -122,11 +183,11 @@ export function resolveValues(descriptors: Descriptor[], values: Record<string, 
     const fallback = d.default.kind === 'literal' ? d.default.value! : null;
     const usesDefault = !supplied || (value === '' && d.empty_semantics === 'uses_default');
     effective[d.name] = usesDefault ? fallback : value;
-    if (supplied && value === '' && d.empty_semantics === 'uses_default') {
+    if (!supplied) continue;
+    if (usesDefault) {
       warnings.push({ code: 'empty_uses_default', variable: d.name, default_value: fallback, default: d.default,
-        message: `Empty ${d.name} uses the default${d.default.operator ? ` (${d.default.operator})` : ''} instead of clearing it; the empty override is not emitted.` });
-    }
-    if (supplied && !usesDefault) {
+        message: `Empty ${d.name} uses the default${d.default.operator ? ` (${d.default.operator})` : ''} instead of clearing it.` });
+    } else {
       const reason = domainReason(value, d.domain);
       if (reason) {
         const formatted = formatDomain(d.domain, fallback ?? undefined);
@@ -134,7 +195,8 @@ export function resolveValues(descriptors: Descriptor[], values: Record<string, 
           message: `${d.name} must be ${formatted.text}. Example: ${JSON.stringify(formatted.example)}.` });
       }
     }
-    if (supplied && !usesDefault && value !== fallback) emitted[d.name] = value;
+    // The target shell can have its own value. Emit the request, not a diff against the script default.
+    emitted[d.name] = value;
   }
   const selection = resolveGitSelection(descriptors, values, effective);
   errors.push(...selection.errors); warnings.push(...selection.warnings);

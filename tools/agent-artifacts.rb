@@ -9,15 +9,10 @@ require 'time'
 require 'optparse'
 require_relative 'catalogue-tags'
 require_relative 'agent/evidence'
+require_relative 'agent/deployment'
 
 module AgentArtifacts
   class Error < StandardError; end
-
-  def self.enabled_mirrors(mirrors)
-    mirrors.reject { |_, m| m['enabled'] == false }.transform_values do |m|
-      {'url' => m.fetch('url').gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox')}
-    end
-  end
 
   # Load all inputs once. AST source identity prevents publishing stale defaults.
   class Loader
@@ -56,12 +51,29 @@ module AgentArtifacts
     def overrides(slug)
       asts.fetch(slug).fetch('assigns').select { |a| a['name'].start_with?('var_') && a['value_is_param_default'] }
     end
+
+    # Top-level assignment columns are one-based byte positions from the shell
+    # parser, with an exclusive end. Recipe token coordinates are separate.
+    def assignment_source(slug, assignment)
+      first, last, start_col, end_col = assignment.values_at('line', 'end_line', 'start_col', 'end_col')
+      lines = asts.fetch(slug).fetch('source_lines')
+      return lines.fetch(first - 1).byteslice(start_col - 1, end_col - start_col) if first == last
+
+      [lines.fetch(first - 1).byteslice(start_col - 1..), *lines[first...(last - 1)],
+       lines.fetch(last - 1).byteslice(0, end_col - 1)].join("\n")
+    end
+  end
+
+  def self.enabled_mirrors(mirrors)
+    mirrors.reject { |_, m| m['enabled'] == false }.transform_values do |m|
+      {'url' => m.fetch('url').gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox')}
+    end
   end
 
   # Domain semantics are shared by every descriptor; values always remain strings.
   module Domain
     KINDS = %w[enum integer string git_ref git_repo commit].freeze
-    FORMATS = %w[ipv4 ipv4_network absolute_path].freeze
+    FORMATS = %w[ipv4 ipv4_network absolute_path canonical_absolute_path named_source_list].freeze
     KEYS = %w[kind values min max pattern suggestions allow_empty max_length format unit bounds_scope example].freeze
 
     def self.check!(domain, context)
@@ -97,6 +109,42 @@ module AgentArtifacts
       !cidr || (/\A[0-9]{1,2}\z/.match?(prefix) && prefix.to_i.between?(1, 32))
     end
 
+    def self.ipv4_network?(value)
+      return true if value == 'dhcp'
+      parts = value.split('-', -1)
+      return false unless parts.size.between?(1, 2) && parts.all? { |part| ipv4?(part, cidr: true) }
+      return true if parts.size == 1
+
+      first, last = parts.map { |part| part.split('/') }
+      start_octets, end_octets = [first, last].map { |address, _| address.split('.') }
+      # The installer iterates using Bash arithmetic, which treats leading zeros as octal.
+      return false if (start_octets + end_octets).any? { |o| o.length > 1 && o.start_with?('0') }
+      first[1].to_i == last[1].to_i && (start_octets.map(&:to_i) <=> end_octets.map(&:to_i)) <= 0
+    end
+
+    def self.absolute_path?(value, canonical:)
+      value.start_with?('/') && value != '/' && !/[\x00-\x1f\x7f]/.match?(value) && !value.include?('//') &&
+        (!canonical || !value.end_with?('/')) && value.split('/').none? { |part| ['.', '..'].include?(part) }
+    end
+
+    def self.named_source_list?(value)
+      return false if /[\u0000-\u001f\u007f-\u009f]/.match?(value)
+      return true if value.strip.empty?
+
+      names = {}
+      value.split(',', -1).all? do |pair|
+        name, address = pair.split('=', 2).map(&:strip)
+        next false unless /\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z/.match?(name) && address && !names.key?(name)
+        names[name] = true
+        next true if address.start_with?('folder:/') # Existence and permissions are runtime checks.
+
+        match = /\A[A-Za-z0-9_.-]+(?::([0-9]+))?\z/.match(address)
+        next false unless match
+        port = match[1]&.sub(/\A0+/, '')
+        port.nil? || (port.length <= 5 && port.to_i.between?(1, 65_535))
+      end
+    end
+
     def self.valid?(value, domain)
       return false unless value.is_a?(String)
       return true if value.empty? && domain['allow_empty']
@@ -126,12 +174,11 @@ module AgentArtifacts
       when 'ipv4'
         return false unless ipv4?(value)
       when 'ipv4_network'
-        return true if value == 'dhcp'
-        parts = value.split('-', -1)
-        return false unless parts.size.between?(1, 2) && parts.all? { |part| ipv4?(part, cidr: true) }
-      when 'absolute_path'
-        return false unless value.start_with?('/') && value != '/' && !/[\x00-\x1f\x7f]/.match?(value)
-        return false if value.include?('//') || value.split('/').any? { |part| ['.', '..'].include?(part) }
+        return false unless ipv4_network?(value)
+      when 'absolute_path', 'canonical_absolute_path'
+        return false unless absolute_path?(value, canonical: domain['format'] == 'canonical_absolute_path')
+      when 'named_source_list'
+        return false unless named_source_list?(value)
       end
       true
     end
@@ -257,7 +304,7 @@ module AgentArtifacts
             assignment.fetch('default_value')
           else
             # Preserve the exact unevaluated assignment, not an invented value.
-            @loader.asts.fetch(slug).fetch('source_lines').fetch(assignment.fetch('line') - 1).strip
+            @loader.assignment_source(slug, assignment)
           end
           citations << {'file' => "scripts/lxc/#{slug}.sh", 'line' => assignment.fetch('line')}
         end
@@ -283,13 +330,12 @@ module AgentArtifacts
         raise Error, "#{slug}: missing literal declared #{key}" unless assignment.size == 1 && assignment[0]['default_is_literal']
         [key, assignment[0].fetch('default_value')]
       end
-      hook = ast.fetch('functions').find { |f| f['name'] == 'install_script' }
-      managers = ast.fetch('tokens').filter_map do |token|
-        next unless hook && token['kind'] == 'command' && token['start_line'] >= hook['start_line'] && token['end_line'] <= hook['end_line'] && token['start_line'] == token['end_line']
-        command = ast.fetch('source_lines')[token['start_line'] - 1].byteslice(token['start_col'] - 1, token['end_col'] - token['start_col'])
+      managers = []
+      HookCommands.each(ast) do |token, command, hook, _|
+        next unless hook['name'] == 'install_script' && token['kind'] == 'command'
         manager = {'apt' => 'apt', 'apt-get' => 'apt', 'apk' => 'apk', 'dnf' => 'dnf', 'yum' => 'dnf', 'zypper' => 'zypper', 'pacman' => 'pacman', 'emerge' => 'emerge'}[command]
         next unless manager
-        {'manager' => manager, 'command' => command, 'hook' => 'install_script', 'evidence' => [{'file' => "scripts/lxc/#{slug}.sh", 'line' => token['start_line']}]}
+        managers << {'manager' => manager, 'command' => command, 'hook' => 'install_script', 'evidence' => [{'file' => "scripts/lxc/#{slug}.sh", 'line' => token['start_line']}]}
       end
       requirements = @loader.registry.fetch('compatibility').fetch(slug, []).map { |r| r.merge('evidence' => r['evidence'].map { |e| evidence(e) }) }
       {'declared_target' => target, 'package_managers' => managers.uniq, 'requirements' => requirements}
@@ -347,6 +393,7 @@ module AgentArtifacts
                               'package_managers' => {'type' => 'array', 'items' => object({'manager' => string, 'command' => string, 'hook' => string, 'evidence' => {'type' => 'array', 'items' => evidence}})},
                               'requirements' => {'type' => 'array', 'items' => object({'kind' => string, 'message' => string, 'os' => string, 'version' => string, 'excluded_os' => {'type' => 'array', 'items' => string}, 'architecture' => string, 'evidence' => {'type' => 'array', 'items' => evidence}}, %w[kind message evidence])}})
       detail = fields.merge('schema_version' => {'const' => 1}, 'notes_markdown' => string, 'compatibility' => compatibility,
+                             'deployment' => DeploymentSchema.summary,
                             'links' => object({'repo' => nullable, 'site' => nullable}), 'execution_context' => {'const' => 'run as root on the Proxmox host'},
                             'variables' => {'type' => 'array', 'items' => variable},
                             'source' => object({'path' => string, 'artifact_path' => string, 'sha256' => digest}))
@@ -357,9 +404,9 @@ module AgentArtifacts
                          'artifacts' => {'type' => 'array', 'items' => object({'path' => string, 'sha256' => digest})},
                          'mirrors' => {'type' => 'object', 'additionalProperties' => object({'url' => string})}, 'site_url' => string})
       schemas = {'manifest' => manifest,
-                  'index' => object({'schema_version' => {'const' => 1}, 'tag_aliases' => {'type' => 'object', 'additionalProperties' => {'oneOf' => [string, {'type' => 'array', 'items' => string}]}}, 'scripts' => {'type' => 'array', 'items' => object(fields)}}),
+                 'index' => object({'schema_version' => {'const' => 1}, 'tag_aliases' => {'type' => 'object', 'additionalProperties' => {'oneOf' => [string, {'type' => 'array', 'items' => string}]}}, 'scripts' => {'type' => 'array', 'items' => object(fields)}}),
                  'tags' => {'type' => 'object', 'additionalProperties' => {'type' => 'integer', 'minimum' => 1}},
-                 'script' => object(detail)}
+                 'script' => object(detail)}.merge(DeploymentSchema.published)
       schemas.transform_values { |schema| {'$schema' => 'http://json-schema.org/draft-07/schema#'}.merge(schema) }
     end
   end
@@ -389,7 +436,10 @@ module AgentArtifacts
 
     def run
       descriptors = DescriptorBuilder.new(@loader)
+      deployments = DeploymentBuilder.new(@loader)
+      contracts = Schemas.all
       payload, tags, index = {}, Hash.new(0), []
+      payload['framework/lxc.json'] = deployment_json(deployments.framework, contracts.fetch('framework-lxc'), 'framework/lxc.json')
       @loader.scripts.each do |script|
         slug = script.fetch('slug')
         frontmatter, body = @loader.documents.fetch(slug)
@@ -408,28 +458,29 @@ module AgentArtifacts
         source = @loader.sources.fetch(slug)
         source_path = "source/lxc/#{slug}.sh"
         notes = [frontmatter['note'], body].compact.reject(&:empty?).join("\n\n")
-        detail = entry.merge('schema_version' => 1, 'notes_markdown' => notes,
+        variables = descriptors.build(script)
+        deployment, sections = deployments.build(script, variables)
+        sections.each { |path, document| payload[path] = deployment_json(document, contracts.fetch('deployment-section'), path) }
+        detail = entry.merge('schema_version' => 1, 'notes_markdown' => notes, 'deployment' => deployment,
                              'links' => {'repo' => frontmatter['repo'], 'site' => frontmatter['site']},
                              'execution_context' => 'run as root on the Proxmox host',
-                              'variables' => descriptors.build(script), 'compatibility' => descriptors.compatibility(script),
+                             'variables' => variables, 'compatibility' => descriptors.compatibility(script),
                              'source' => {'path' => "scripts/lxc/#{slug}.sh", 'artifact_path' => source_path,
                                           'sha256' => Digest::SHA256.hexdigest(source)})
-        payload["scripts/lxc/#{slug}.json"] = json(detail)
+        path = "scripts/lxc/#{slug}.json"
+        payload[path] = script_json(detail, contracts.fetch('script'), path)
         payload[source_path] = source
       end
       payload['index.json'] = json({'schema_version' => 1, 'tag_aliases' => @loader.tag_registry.aliases, 'scripts' => index})
       payload['tags.json'] = json(tags.sort.to_h)
-      schemas = Schemas.all.to_h { |name, schema| ["schema/#{name}.json", json(schema)] }
-      # Revision is a digest of sorted logical paths and hashes, before inserting
-      # the revision in public URLs. Details use revision-relative source paths,
-      # so there is no content-hash/URL circular dependency.
-      hashes = payload.merge(schemas).sort.to_h.transform_values { |bytes| Digest::SHA256.hexdigest(bytes) }
-      revision = Digest::SHA256.hexdigest(JSON.generate(hashes))[0, 16]
+      schemas = contracts.to_h { |name, schema| ["schema/#{name}.json", json(schema)] }
+      mirrors = @loader.mirrors.sort.to_h
+      revision = content_revision(payload.merge(schemas), mirrors)
       files = payload.merge(schemas).to_h { |path, bytes| ["#{revision}/#{path}", bytes] }
       manifest = {'schema_version' => 1, 'revision' => revision, 'generated_at' => Time.now.utc.iso8601,
                   'counts' => {'scripts' => index.size, 'lxc' => index.size, 'tags' => tags.size},
                   'artifacts' => files.sort.map { |path, bytes| {'path' => "agent/v1/#{path}", 'sha256' => Digest::SHA256.hexdigest(bytes)} },
-                  'mirrors' => @loader.mirrors.sort.to_h, 'site_url' => @site_url}
+                  'mirrors' => mirrors, 'site_url' => @site_url}
       # Complete validation and serialization before writing any published file.
       manifest_json = json(manifest)
       # Public schema aliases stay discoverable. Manifests only name the
@@ -437,6 +488,25 @@ module AgentArtifacts
       files.merge(schemas).sort.each { |path, bytes| publish_bytes(path, bytes) }
       publish_bytes('manifest.json', manifest_json)
       manifest
+    end
+
+    private
+
+    # Include the published mirror URLs because they select installer bytes.
+    # Exclude manifest timestamps and revision-dependent public paths.
+    def content_revision(documents, mirrors)
+      hashes = documents.sort.to_h.transform_values { |bytes| Digest::SHA256.hexdigest(bytes) }
+      Digest::SHA256.hexdigest(JSON.generate({'artifacts' => hashes, 'mirrors' => mirrors}))[0, 16]
+    end
+
+    def script_json(document, contract, path)
+      DeploymentSchema.validate!(document, contract, path)
+      json(document)
+    end
+
+    def deployment_json(document, contract, path)
+      DeploymentSchema.validate!(document, contract, path)
+      JSON.generate(document) + "\n"
     end
   end
 

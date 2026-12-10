@@ -1,0 +1,3 @@
+{
+  "template": "REPO_BASE=%{base} bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash %{path}"
+}

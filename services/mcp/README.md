@@ -27,12 +27,13 @@ This server has no authentication, rate limiting or approval workflow.
 
 | # | Tool | Use |
 |---|---|---|
-| 1 | `search_scripts` | All words AND canonicalized tags must match; default 10, max 25; items contain id/slug/title/tags/snippet, not page URLs |
+| 1 | `search_scripts` | All words AND canonicalized tags; default 10, max 25; compact id/slug/title/tags/snippet and `matched` field names |
 | 2 | `list_tags` | Case-insensitive prefix-filtered tags/counts; default 30, max 100 |
-| 3 | `get_script` | Metadata, complete notes, links, execution context and variable names; ranged prose recovery when needed |
+| 3 | `get_script` | Metadata/notes, variable names and compact deployment summary; `section` pages guidance, `field` recovers prose |
 | 4 | `get_script_variables` | Default script-declared descriptors and other accepted framework names; `scope`/`names` select descriptors; evidence/dynamic refs opt-in |
 | 5 | `build_install_command` | Validate every accepted input and return a quoted command; `include_details: true` adds the full effective-value/provenance audit |
 | 6 | `get_script_source` | Source chunks, max 8000 Unicode characters; follow `next_offset` |
+| 7 | `plan_deployment` | Shared command validation plus static input audit, supplied override descriptors, deployment summary and unchecked host-facts checklist; details opt-in |
 
 Only `type: "lxc"` is accepted (optional on search/tags). Unknown input
 properties are rejected. Every tool offers an optional `revision`; pin the
@@ -84,6 +85,10 @@ words of 5+ characters, only when the correction finds results with the same
 filters; no correction is applied silently. Tokens/vocabulary are prepared
 once per verified revision in memory. Cursors bind normalized words, canonical
 tags, search version and revision.
+`matched: ["title", "slug", "tags", "description"]` contains only fields
+with accepted text-token matches, in that order; it is not a confidence score.
+Empty text queries return `matched: []`, even with tag filters. Ranking and
+provenance use the same matching pass; full matched paragraphs are not repeated.
 
 Read the script and every page in the selected scope before building a command;
 read descriptors for every override, not every inherited input. Variable reads
@@ -101,15 +106,20 @@ echoing inputs. The command builder always accepts/validates the full set.
 `next_cursor` is null even if a page has no descriptors. Cursors bind slug,
 revision, scope, names, evidence and dynamic selectors; keep them unchanged.
 Variable pages omit null help, false sensitivity and redundant empty behavior:
-default operator `:-` restores the default on empty input; `-` permits empty.
-Without an operator, `default.empty_semantics` states that behavior explicitly.
+shell operator `:-` uses the default for empty or unset values; `-` uses it
+only for unset values. Without an operator, `default.empty_semantics` states
+the empty behavior explicitly. An empty value that does not trigger the default
+still has to pass the [variable domain](../../tools/agent/README.md#variable-contract).
 Variable `rules` IDs refer only to rules used on that page; unrelated rules
 are omitted. Compatibility
 facts appear once; evidence is opt-in. Dynamic tags/branches appear once in
 `dynamic`, not duplicated in each variable domain.
 
 Commands always include `mode='default'`, the selected mirror's `REPO_BASE`
-and only non-default overrides. Assignments use POSIX single quotes.
+and POSIX-quoted assignments for every accepted input the caller supplied,
+even when it matches the script default. Unrequested inputs stay omitted, so
+values already exported in the Proxmox shell can still take precedence for
+those inputs.
 Sensitive inputs such as `var_pw` must be configured locally on the Proxmox
 host; never send a real secret to an agent. `null` effective values mean
 unresolved expression/host-derived defaults, not empty strings. Domain
@@ -120,10 +130,12 @@ overrides return `cannot_clear_default`. Both report requested/effective
 selection, blocking variable, default and operator. Explicit higher-priority
 inputs produce structured `selection_shadowed` warnings for lower requested
 modes (a branch can still affect initial cloning).
+An explicit empty value is passed as `name=''`, overriding any inherited value.
 For any accepted variable with `uses_default` empty semantics, explicit empty
-input also produces an `empty_uses_default` warning with `variable`,
-`default_value` and the full `default` descriptor. Unresolved expression/host
-defaults have `default_value: null`; no shell expression is evaluated. Omitted
+input lets the script apply its default and produces an `empty_uses_default`
+warning with `variable`, `default_value` and the full `default` descriptor.
+Unresolved expression/host defaults have `default_value: null`; no shell
+expression is evaluated. Omitted
 inputs and `empty_allowed` inputs do not produce that warning. Sensitive inputs
 remain refused before default resolution. Warnings retain the string-or-object
 array contract, with a common extensible warning object in outputSchema.
@@ -152,10 +164,74 @@ remain in the compact result. Errors direct callers to the appropriate
 
 Every command result retains a moving-main warning: revision pins catalogue
 and validation only. The command downloads the mirror's current main when run,
-which may differ from inspected bytes; keeping REPO_BASE on main lets installed
-containers receive framework/update changes. Source `source_url` instead names
+which may differ from inspected bytes. Installed updater code/libraries are
+frozen in bundles; later base-relative fetches use the baked main REPO_BASE.
+Source `source_url` instead names
 exact revisioned bytes using public `manifest.site_url`, never the private fetch
 origin; absent public URL means null.
+
+### Deployment planning and guidance
+
+Both command tools accept only mirror names in the manifest. Disabled mirrors
+are absent from the enum and refused, without fallback. Registration reads the
+cached manifest to advertise that enum; it does not fetch script/index data.
+
+`plan_deployment` takes the same identity, mirror, values and revision as
+`build_install_command`. One `prepareCommand` owns validation, compatibility,
+Git precedence, quoting and emission for both tools. `valid` means static input
+validation, never approval to execute or proof of target-host readiness.
+
+Default plans return a short script summary, execution context, requested and
+effective value rows for supplied non-sensitive inputs, emitted flags,
+script-declared names, descriptors/rules
+only for supplied non-sensitive overrides, compatibility, compact deployment
+summary, unresolved inputs, warnings and command. Requested `""` stays distinct
+from omission. Effective values are static inputs, not observed CT settings;
+expression/host-derived values remain null. Empty auto-selected storage/ID
+inputs are explicitly unresolved. Unknown and sensitive inputs are refused;
+rejected secret values never enter the audit or descriptor output.
+
+`unresolved` groups names by default kind. Every plan has
+`host_facts: {status: "unchecked", items: [...]}` for the selected Linux/OVS bridge,
+active rootdir and vztmpl storage roles, free CTID/configs/backing volumes,
+OS/version/host-architecture template availability, free CPU/RAM/disk plus
+template staging space, and the selected onboot effect. IDs are not reserved;
+installer substitution/storage fallbacks remain possible. Architecture/libc
+requirements from reviewed compatibility facts are included when present.
+The MCP never queries the host or runs these checks.
+
+Host-check targets expose the relevant effective defaults without repeating them
+as value rows. `include_details: true` adds full effective-value/provenance audit and all
+non-sensitive descriptors with evidence. Descriptor lists shrink to fit the
+wire budget with `variables.total` and an exact-name `variables.follow_up`
+handle to `get_script_variables`; rules are page-local. Follow it to completion.
+Commands/defaults/domains/constraints are never shortened. Irreducibly oversized
+plans return `result_too_large`, not a partial command or input audit.
+
+Normal `get_script` and plan results carry the artifact's compact `deployment`:
+authored review status/runtime highlights/warnings, partial observed counts,
+framework reference and section names/counts (read with the `section` selector).
+Review identities and artifact paths stay in detailed reads. Missing guidance is
+`authored.status: "not_authored"`, not evidence of no effects, services or data.
+No effect inference or live upstream fetch is performed by handlers.
+
+Read full guidance with `get_script {type:"lxc", slug, section}` where section is
+`effects`, `verification`, `persistence` or `framework`. `limit` defaults to 100;
+actual pages shrink under the 24 KiB dual-channel budget. `items`, exact `total`
+and `next_cursor` preserve stored order losslessly. Cursors bind revision, slug,
+section and `include_evidence` (default false); keep selectors unchanged.
+Section paging and prose `field`/`offset`/`length` are mutually exclusive;
+`cursor`, `limit` and `include_evidence` require a section.
+
+Section `context` accompanies every page, retaining coverage/opacity, conditions,
+first-run state, backup consistency, cleanup/preservation boundaries and unknowns
+as applicable. `include_evidence: true` retains inline source references and
+returns only authored reference IDs used by page items/context. Framework pages
+contain shared effects followed by named `kind: "helper"` records; sequence,
+review status, source hashes and onboot semantics stay in context. All files use
+the same revision and hash-checked `Artifacts` read path. Absent authored sections
+return an empty page plus authored status, not a claim of empty deployment state.
+Reviewed GET/service probes are declarative guidance only, never executed.
 
 ## Build and verify (inside CT 811 only)
 
@@ -189,9 +265,10 @@ directory/config for verification.
 
 The integration uses the official SDK client plus raw legacy exchanges. It
 explicitly validates every structured result against the advertised output
-schema (including tool errors, which SDK clients otherwise skip), checks scopes,
-defaults and recovery, and prints logical payload sizes for seven context
-samples. `test/context-sizes.mjs <mcp-url>` captures the same sizes separately;
+schema (including handler errors, which SDK clients otherwise skip), checks scopes,
+defaults, planning parity, section reconstruction and recovery, and prints logical payload sizes for context
+samples. `test/context-sizes.mjs <mcp-url>` captures the same sizes separately,
+using the target worker's advertised mirror with no separate artifact URL;
 `--baseline` measures the old full-variable default for both variable samples.
 Sizes are UTF-8 JSON bytes, not token counts; result envelopes include both
 channels, whereas logical payload sizes count one copy. `tools/list` is measured
@@ -202,7 +279,9 @@ Stop the artifact server and celld by their recorded PIDs after each run.
 
 `cold-burst.mjs` owns/stops its fixture and single-isolate celld. It uses only
 test-process env controls (two-second handler budget), an external delayed
-hashed manifest and gated index replies, then asserts 12 cold calls, 12 warm
+hashed manifest and gated index replies. After SDK schema discovery, it restarts
+its own stateless worker so BOTH manifest and index caches are cold. It asserts
+12 concurrent cold calls with independently owned manifest misses, 12 warm
 calls and zero warm refetches. Pass an original bundle path and
 `--expect-failure` to require the exact original HTTP 500 ownership failure.
 Logs/results stay in an owned directory under disk-backed TMPDIR.

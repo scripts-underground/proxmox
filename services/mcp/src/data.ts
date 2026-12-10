@@ -1,7 +1,9 @@
 import type { ZodType } from 'zod';
 import { artifactSchemas, manifestSchema, type Detail, type Entry, type Manifest } from './artifact-schema';
+import { deploymentPath, deploymentSectionSchemas, frameworkPath, frameworkSchema, type DeploymentSection, type SectionDocument } from './deployment-artifact-schema';
 import { prepareSearch, type SearchIndex } from './search';
 export type { Compatibility, Descriptor, Detail, Domain, Entry, Evidence, Manifest } from './artifact-schema';
+export type { DeploymentSection, FrameworkDocument, JsonObject, SectionDocument } from './deployment-artifact-schema';
 export class ToolError extends Error {
   constructor(public code: string, message: string) { super(message); }
 }
@@ -38,18 +40,35 @@ export class Artifacts {
   constructor(public base: string, private fetcher: typeof fetch = fetch, private now = Date.now) {
     this.base = base.replace(/\/+$/, '');
   }
-  async manifest(): Promise<Manifest> {
+  private cachedManifest(): Manifest | undefined {
     if (this.cached && this.cached.expires > this.now()) return this.cached.manifest;
+  }
+  async manifest(timeoutMs?: number): Promise<Manifest> {
+    return this.cachedManifest() ?? this.refreshManifest(timeoutMs);
+  }
+  private async refreshManifest(timeoutMs?: number): Promise<Manifest> {
     // Pending I/O stays in this request. Only fully consumed plain values are
     // published across requests; a shared pending Promise loses celld ownership.
     const generation = ++this.startedGeneration;
+    const controller = timeoutMs === undefined ? undefined : new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const response = await this.fetcher(`${this.base}/agent/v1/manifest.json`);
-      if (!response.ok) throw new Error();
-      const manifest = manifestSchema.parse(await response.json());
+      const read = this.readManifest(controller?.signal);
+      const manifest = controller ? await Promise.race([read, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('Manifest discovery deadline exceeded'));
+          controller.abort();
+        }, timeoutMs);
+      })]) : await read;
       this.publishManifest(generation, manifest);
       return manifest;
     } catch { throw new ToolError('upstream_unavailable', 'Cannot load the artifact manifest. Retry later.'); }
+    finally { if (timer !== undefined) clearTimeout(timer); }
+  }
+  private async readManifest(signal?: AbortSignal): Promise<Manifest> {
+    const response = await this.fetcher(`${this.base}/agent/v1/manifest.json`, signal ? { signal } : undefined);
+    if (!response.ok) throw new Error();
+    return manifestSchema.parse(await response.json());
   }
   private publishManifest(generation: number, manifest: Manifest) {
     // Keep the watermark even when artifact eviction clears the cached value.
@@ -58,7 +77,9 @@ export class Artifacts {
     this.cached = { manifest, expires: this.now() + 300_000 };
   }
   async revision(requested?: string): Promise<Manifest> {
-    const manifest = await this.manifest();
+    const cached = this.cachedManifest();
+    // Revisions are hashes, so a mismatch can mean that the cache is behind.
+    const manifest = cached && (!requested || requested === cached.revision) ? cached : await this.refreshManifest();
     if (requested && requested !== manifest.revision) throw new ToolError('revision_unavailable', 'This revision is no longer published. Restart pagination.');
     return manifest;
   }
@@ -100,6 +121,12 @@ export class Artifacts {
   }
   async tags(manifest: Manifest): Promise<Record<string, number>> {
     return this.json(manifest, 'tags.json', artifactSchemas.tags);
+  }
+  async framework(manifest: Manifest) {
+    return this.json(manifest, frameworkPath, frameworkSchema);
+  }
+  async deploymentSection(manifest: Manifest, slug: string, section: Exclude<DeploymentSection, 'framework'>) {
+    return this.json<SectionDocument>(manifest, deploymentPath(slug, section), deploymentSectionSchemas[section]);
   }
   async searchIndex(manifest: Manifest): Promise<SearchIndex<Entry>> {
     const path = `agent/v1/${manifest.revision}/index.json`;

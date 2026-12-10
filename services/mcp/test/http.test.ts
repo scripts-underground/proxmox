@@ -6,7 +6,7 @@ import { RESULT_BUDGET } from '../src/results';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/client/validators/ajv';
 
-async function fixture(change: (detail: Detail) => void = () => {}) {
+async function fixture(change: (detail: Detail) => void = () => {}, fetchRefs: typeof fetch = async () => Response.json([{ name: 'v1' }])) {
   const revision = '1234567890abcdef';
   const prefix = `agent/v1/${revision}/`;
   const source = '\ufeff' + 'hello \u00e9 \ud83d\ude80 "\\\n'.repeat(3000);
@@ -22,9 +22,9 @@ async function fixture(change: (detail: Detail) => void = () => {}) {
     [`${prefix}index.json`, JSON.stringify({ schema_version: 1, scripts: [detail] })], [`${prefix}tags.json`, JSON.stringify({ media: 1 })]]);
   const artifacts = await Promise.all([...files].map(async ([path, body]) => ({ path, sha256: await sha256(new TextEncoder().encode(body)) })));
   let dynamicCalls = 0;
-  const fetcher: typeof fetch = async input => {
+  const fetcher: typeof fetch = async (input, init) => {
     const url = String(input);
-    if (url.startsWith('https://api.github.com')) { dynamicCalls++; return Response.json([{ name: 'v1' }]); }
+    if (url.startsWith('https://api.github.com')) { dynamicCalls++; return fetchRefs(input, init); }
     const path = new URL(url).pathname.slice(1);
     if (path.endsWith('manifest.json')) return Response.json({ schema_version: 1, revision, artifacts, mirrors: { github: { url: 'https://public.example/main' } },
       generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 1, lxc: 1, tags: 1 } });
@@ -49,8 +49,76 @@ test('shared GitHub cache survives fresh per-request MCP servers', async () => {
   }
   assert.equal(dynamicCalls(), 2, 'one tags and one branches fetch, shared across HTTP requests');
 });
-test('SDK client validates all six schemas on compact/detail/error/truncation paths', async () => {
+async function variablePage(app: ReturnType<typeof createApp>) {
+  const response = await app.fetch(rpc('tools/call', { name: 'get_script_variables', arguments: { type: 'lxc', slug: 'fixture', include_dynamic: true } }), env);
+  assert.equal(response.status, 200);
+  const { result } = await response.json();
+  assert.notEqual(result.isError, true);
+  assert.deepEqual(result.structuredContent.items.map((item: { name: string }) => item.name), ['var_lxc_git_repo', 'var_lxc_git_tag']);
+  return result.structuredContent;
+}
+function gitRefGate() {
+  let open!: () => void;
+  const wait = new Promise<void>(resolve => { open = resolve; });
+  return { wait, open };
+}
+test('optional GitHub deadline covers headers and body and preserves the variable page', async t => {
+  for (const stall of ['headers', 'body']) await t.test(stall, { timeout: 5000 }, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const started = gitRefGate(), headers = gitRefGate(), bodyStarted = gitRefGate(), bodyDone = gitRefGate();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    let cancelled = false;
+    const { app, dynamicCalls } = await fixture(undefined, async (input, init) => {
+      signals.push(init?.signal);
+      if (String(input).includes('/branches?')) return Response.json([{ name: 'main' }]);
+      started.open();
+      await headers.wait;
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          bodyStarted.open();
+          await bodyDone.wait;
+          if (!cancelled) { controller.enqueue(new TextEncoder().encode('[{"name":"v1"}]')); controller.close(); }
+        },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 }));
+    });
+    const page = variablePage(app);
+    try {
+      await started.wait;
+      assert.ok(signals[0], 'GitHub requests must receive an abort signal');
+      assert.equal(signals[0], signals[1], 'both lists share one deadline');
+      t.mock.timers.tick(1000);
+      assert.equal(signals[0].aborted, false);
+      if (stall === 'body') { headers.open(); await bodyStarted.wait; }
+      t.mock.timers.tick(500);
+      assert.deepEqual((await page).dynamic, { status: 'unavailable' });
+      assert.equal(signals[0].aborted, true);
+      if (stall === 'body') assert.equal(cancelled, true);
+      assert.deepEqual((await variablePage(app)).dynamic, { status: 'unavailable' });
+      assert.equal(dynamicCalls(), 2, 'no partial suggestions and no warm refetch');
+    } finally { headers.open(); bodyDone.open(); await page; }
+  });
+});
+test('optional GitHub body cap counts actual streamed bytes without dropping the variable page', async () => {
+  let reads = 0, cancelled = false;
+  const chunk = new TextEncoder().encode(' '.repeat(64 * 1024));
+  const { app } = await fixture(undefined, async input => String(input).includes('/branches?') ? Response.json([{ name: 'main' }]) :
+    new Response(new ReadableStream({
+      pull(controller) {
+        if (++reads < 7) controller.enqueue(chunk);
+        else { controller.enqueue(new TextEncoder().encode('[{"name":"v1"}]')); controller.close(); }
+      },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 }), { headers: { 'Content-Length': '20' } }));
+  assert.deepEqual((await variablePage(app)).dynamic, { status: 'unavailable' });
+  assert.equal(reads, 5, 'read stops as soon as the 256 KiB cap is crossed');
+  assert.equal(cancelled, true);
+});
+test('SDK client validates all schemas on compact/detail/error/truncation paths', async () => {
+  const deployment = { authored: { status: 'not_authored' }, observed: { status: 'partial', counts: {} }, conflicts: [],
+    framework: { artifact_path: 'framework/lxc.json' }, sections: { effects: { artifact_path: 'deployment/lxc/fixture/effects.json', total: 0 } } };
   const { app } = await fixture(detail => {
+    Object.assign(detail, { deployment });
     detail.notes_markdown = '\u00e9\ud83d\ude80\\"\n'.repeat(6000);
     detail.description = 'A media server. '.repeat(30);
     detail.variables[0].help = detail.notes_markdown;
@@ -78,6 +146,8 @@ test('SDK client validates all six schemas on compact/detail/error/truncation pa
     await call('search_scripts', { query: 'absent' });
     await call('list_tags', {});
     const script = await call('get_script', identity);
+    assert.deepEqual(script.structuredContent!.deployment, { authored: deployment.authored, observed: deployment.observed,
+      framework: deployment.framework, sections: { effects: { total: 0 } } }, 'compact deployment metadata survives the output schema');
     assert.ok(script.structuredContent!.truncated);
     const prose = await call('get_script', { ...identity, field: '/notes_markdown' });
     assert.ok(prose.structuredContent!.next_offset);
@@ -90,18 +160,22 @@ test('SDK client validates all six schemas on compact/detail/error/truncation pa
     for (const include_details of [false, true]) {
       await call('build_install_command', { ...identity, mirror: 'github', values: {}, include_details });
       await call('build_install_command', { ...identity, mirror: 'github', values: { unknown: 'NEVER_ECHO_THIS' }, include_details });
+      const unavailable = await client.callTool({ name: 'build_install_command', arguments: { ...identity, mirror: 'codeberg', values: {}, include_details } });
+      assert.equal(unavailable.isError, true);
+      assert.match(JSON.stringify(unavailable), /github/);
+      await call('plan_deployment', { ...identity, mirror: 'github', values: {}, include_details });
     }
     await call('get_script_source', identity);
     await call('get_script_source', { ...identity, offset: 999999 });
     for (const tool of tools) {
-      const args = tool.name === 'build_install_command' ? { ...identity, mirror: 'github', values: {} }
+      const args = ['build_install_command', 'plan_deployment'].includes(tool.name) ? { ...identity, mirror: 'github', values: {} }
         : ['search_scripts', 'list_tags'].includes(tool.name) ? {} : identity;
       const error = await call(tool.name, { ...args, revision: '0000000000000000' });
       assert.equal(error.isError, true); assert.equal((error.structuredContent!.error as { code: string }).code, 'revision_unavailable');
     }
     assert.equal((await call('get_script_variables', { ...identity, names: ['unknown'] })).isError, true);
     assert.equal((await call('get_script', { ...identity, field: '/variables/0/default' })).isError, true);
-    assert.equal(checked.size, 6);
+    assert.equal(checked.size, 7);
   } finally { await client.close(); }
 });
 test('source chunks obey byte budget and round-trip BOM, Unicode and escaped text', async () => {
@@ -192,5 +266,51 @@ test('request admission rejects an over-limit stream before remaining reads or t
   assert.equal(cancelled, true);
   assert.equal(dispatched, false);
   assert.equal((await app.fetch(rpc('subscriptions/listen', {}), env)).status, 404);
+  assert.equal(dispatched, false);
   assert.equal((await app.fetch(rpc('tools/list'), env)).status, 200);
+});
+
+test('manifest outages leave legacy tool discovery available without admitting commands', async () => {
+  const app = createApp(async () => new Response('', { status: 503 }));
+  const list = await app.fetch(rpc('tools/list'), env);
+  const tools = (await list.json()).result.tools;
+  assert.equal(tools.find((tool: { name: string }) => tool.name === 'plan_deployment').inputSchema.properties.mirror.type, 'string');
+  const plan = await app.fetch(rpc('tools/call', { name: 'plan_deployment', arguments: { type: 'lxc', slug: 'fixture', mirror: 'github', values: {} } }), env);
+  assert.equal((await plan.json()).result.structuredContent.error.code, 'upstream_unavailable');
+});
+
+test('tool discovery aborts a stalled manifest fetch or response body and uses the string schema', async t => {
+  for (const stall of ['fetch', 'body']) await t.test(stall, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let signal: AbortSignal | null | undefined;
+    let finish!: () => void;
+    let start!: () => void;
+    const started = new Promise<void>(resolve => { start = resolve; });
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    const app = createApp(async (_input, init) => {
+      signal = init?.signal;
+      if (stall === 'fetch') {
+        start();
+        await held;
+        return new Response('', { status: 503 });
+      }
+      return new Response(new ReadableStream({ async pull(controller) {
+        start();
+        await held;
+        controller.close();
+      } }));
+    });
+    const discovery = app.fetch(rpc('tools/list'), env);
+    try {
+      await started;
+      assert.ok(signal, 'discovery must pass a cancellation signal to the manifest fetch');
+      assert.equal(signal.aborted, false);
+      t.mock.timers.runAll();
+      const tools = (await (await discovery).json()).result.tools;
+      assert.equal(signal.aborted, true);
+      const mirror = tools.find((tool: { name: string }) => tool.name === 'plan_deployment').inputSchema.properties.mirror;
+      assert.equal(mirror.type, 'string');
+      assert.equal(mirror.enum, undefined);
+    } finally { finish(); await discovery; }
+  });
 });

@@ -27,7 +27,8 @@ assert.ok(!get('ebook library').some(s => ['kavita', 'calibre-web', 'komga'].inc
 assert.equal(get('password manager')[0], 'vaultwarden');
 includes('password manager', ['alpine-vaultwarden', 'aliasvault', 'passbolt']);
 includes('dns adblock', ['adguard', 'alpine-adguard', 'blocky', 'pihole']);
-assert.deepEqual(runSearch(index, '', ['dns', 'adblock']).items.map(e => e.slug).sort(), ['adguard', 'alpine-adguard', 'blocky', 'pihole']);
+assert.deepEqual(runSearch(index, '', ['dns', 'adblock']).items.map(e => e.slug).sort(),
+  catalogue.scripts.filter(e => ['dns', 'adblock'].every(tag => e.tags.includes(tag))).map(e => e.slug).sort());
 assert.deepEqual(get('media server').slice(0, 2), ['jellyfin', 'plex']); includes('media server', ['mediamtx', 'emby', 'komga']);
 includes('vpn', ['gluetun', 'headscale', 'netbird', 'wireguard', 'alpine-wireguard']);
 assert.deepEqual(get('wiki').slice(0, 2), ['leafwiki', 'wikijs']); includes('wiki', ['notediscovery', 'bookstack', 'docmost', 'outline']);

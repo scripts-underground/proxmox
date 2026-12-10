@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { buildCommand, quote } from '../src/command';
 import { checkCompatibility, domainReason, resolveValues, validDomain } from '../src/variables';
-import { type Descriptor, type Detail, type Manifest } from '../src/data';
+import { type Descriptor, type Detail, type Domain, type Manifest } from '../src/data';
 import { budget, resultSize, RESULT_BUDGET } from '../src/results';
 import { decodeCursor, page } from '../src/catalogue';
 import { checkRequest } from '../src/index';
@@ -12,6 +12,12 @@ export const descriptor = (name: string, overrides: Partial<Descriptor> = {}): D
   default: { kind: 'literal', value: '', operator: ':-' }, empty_semantics: 'uses_default', domain: { kind: 'string' }, evidence: [{ file: 'fixture', line: 1 }], ...overrides });
 const manifest: Manifest = { schema_version: 1, generated_at: '', counts: { scripts: 1, lxc: 1, tags: 0 }, artifacts: [], site_url: 'https://fixture', revision: '1234567890abcdef', mirrors: { github: { url: 'https://raw.githubusercontent.com/scripts-underground/proxmox/main' }, codeberg: { url: 'https://codeberg.org/scripts-underground/proxmox/raw/branch/main' } } };
 
+function runDownloadedStub(command: string, body: string, downloadStatus = 0) {
+  return spawnSync('bash', ['-c', `curl() { printf '%s' "$FIXTURE_BODY"; return "$FIXTURE_STATUS"; }; export -f curl; ${command}`], {
+    env: { ...process.env, FIXTURE_BODY: body, FIXTURE_STATUS: String(downloadStatus), var_cpu: '2' }, encoding: 'utf8', timeout: 5_000,
+  });
+}
+
 test('POSIX quoting preserves hostile bytes in the real shell without running an installer', () => {
   for (const value of ["a'b $(printf INJECTED)", '`printf INJECTED`', 'two words', 'line1\nline2', 'cafe \u00e9 \ud83d\ude80', '', '$HOME; echo bad']) {
     const captured = execFileSync('bash', ['-c', `var_fixture=${quote(value)} env -0`]);
@@ -19,17 +25,62 @@ test('POSIX quoting preserves hostile bytes in the real shell without running an
     assert.equal(entry, `var_fixture=${value}`);
   }
 });
-test('command has exact default mode, mirror and non-default overrides', () => {
+test('command has exact default mode, mirror and quoted overrides', () => {
   const detail = { variables: [descriptor('var_fixture')], source: { path: 'scripts/lxc/fixture.sh' }, execution_context: 'run as root on the Proxmox host' } as Detail;
   const built = buildCommand(detail, manifest, 'codeberg', { var_fixture: "quote' $(false)\nnext" });
   assert.equal(built.valid, true);
   assert.match(built.command!, /^mode='default'/);
-  const prefix = built.command!.slice(0, built.command!.lastIndexOf(' bash -c '));
-  const entries = execFileSync('bash', ['-c', `${prefix} env -0`]).toString().split('\0');
+  const entries = runDownloadedStub(built.command!, 'env -0').stdout.split('\0');
   assert.ok(entries.includes("var_fixture=quote' $(false)\nnext"));
   assert.ok(entries.includes('mode=default'));
   assert.ok(entries.includes(`REPO_BASE=${manifest.mirrors.codeberg.url}`));
-  assert.ok(!buildCommand(detail, manifest, 'github', {}).command!.includes('var_fixture='));
+});
+const copsCpuDetail = { variables: [descriptor('var_cpu', { domain: { kind: 'integer', min: 1 },
+  default: { kind: 'literal', value: '1', operator: ':-' } })],
+  source: { path: 'scripts/lxc/cops.sh' }, execution_context: 'run as root on the Proxmox host' } as Detail;
+
+function readCopsCpuInShell(command: string) {
+  const stub = 'var_cpu="${var_cpu:-1}"; printf "%s" "$var_cpu"';
+  const result = runDownloadedStub(command, stub);
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+test('install command returns the download failure and does not run partial input', () => {
+  const command = buildCommand(copsCpuDetail, manifest, 'github', {}).command!;
+  const result = runDownloadedStub(command, 'printf partial', 18);
+  assert.equal(result.stdout, '');
+  assert.equal(result.status, 18);
+});
+
+test('install command fails on empty input and preserves the installer exit status', () => {
+  const command = buildCommand(copsCpuDetail, manifest, 'github', {}).command!;
+  assert.doesNotMatch(command, /\n/);
+  assert.equal(runDownloadedStub(command, '\n').status, 1);
+  const result = runDownloadedStub(command, 'printf success; exit 23');
+  assert.equal(result.stdout, 'success');
+  assert.equal(result.status, 23);
+});
+
+test('explicit COPS CPU equal to its default overrides the inherited shell value', () => {
+  const built = buildCommand(copsCpuDetail, manifest, 'github', { var_cpu: '1' });
+  assert.ok(built.command);
+  assert.equal(readCopsCpuInShell(built.command), '1');
+  assert.match(built.command, / var_cpu='1' /);
+});
+
+test('omitted COPS CPU stays out of the command and leaves the inherited value alone', () => {
+  const built = buildCommand(copsCpuDetail, manifest, 'github', {});
+  assert.ok(built.command);
+  assert.doesNotMatch(built.command, / var_cpu=/);
+  assert.equal(readCopsCpuInShell(built.command), '2');
+});
+
+test('explicit empty COPS CPU resets the inherited value to the script default', () => {
+  const built = buildCommand(copsCpuDetail, manifest, 'github', { var_cpu: '' });
+  assert.ok(built.command);
+  assert.equal(readCopsCpuInShell(built.command), '1');
+  assert.match(built.command, / var_cpu='' /);
 });
 test('domains match the Phase B facets, not advisory suggestions', () => {
   assert.equal(validDomain('0', { kind: 'integer', min: 1 }), false);
@@ -52,10 +103,57 @@ test('domains match the Phase B facets, not advisory suggestions', () => {
   assert.equal(validDomain('/a/../b', { kind: 'string', format: 'absolute_path' }), false);
   assert.equal(validDomain('/data/app', { kind: 'string', format: 'absolute_path' }), true);
 });
+test('command validation rejects an oversized padded seed list without emitting a command', () => {
+  const name = 'var_lxc_kosmozoo_hosts';
+  const detail = { variables: [descriptor(name, { domain: { kind: 'string', format: 'named_source_list' } })],
+    source: { path: 'scripts/lxc/kosmozoo.sh' } } as Detail;
+  const built = buildCommand(detail, manifest, 'github', { [name]: 'a=host' + ' '.repeat(50_000) });
+  assert.equal(built.valid, false);
+  assert.equal(built.command, null);
+  assert.deepEqual(built.errors.map(({ code, variable }) => ({ code, variable })), [{ code: 'invalid_value', variable: name }]);
+});
+test('default domain limit counts code points and yields to an explicit limit', () => {
+  const value = '\u{1f680}'.repeat(4096);
+  assert.equal(validDomain(value, { kind: 'string' }), true);
+  assert.equal(validDomain(value + 'a', { kind: 'string' }), false);
+  assert.equal(validDomain(value + 'a', { kind: 'string', max_length: 4097 }), true);
+  assert.equal(validDomain(value, { kind: 'string', max_length: 4095 }), false);
+});
 test('unknown and sensitive values rejected without echoing secrets', () => {
   const r = resolveValues([descriptor('var_pw', { sensitive: true })], { var_pw: 'NEVER_ECHO_THIS', evil: 'NEVER_ECHO_THIS' });
   assert.deepEqual(r.errors.map(e => e.code), ['unknown_variable', 'sensitive_variable']);
+  assert.deepEqual(r.emitted, {});
   assert.ok(!JSON.stringify(r).includes('NEVER_ECHO_THIS'));
+});
+
+test('IPv4 ranges require a shared prefix and numeric ascending order', () => {
+  const domain: Domain = { kind: 'string', format: 'ipv4_network' };
+  for (const value of ['dhcp', '10.0.0.1/24', '10.0.0.9/24-10.0.0.10/24', '10.0.0.1/24-10.0.0.1/24']) {
+    assert.equal(validDomain(value, domain), true, value);
+  }
+  for (const value of ['10.0.0.1/24-10.0.0.9/25', '10.0.0.10/24-10.0.0.9/24', '10.0.0.08/24-10.0.0.10/24']) {
+    assert.equal(domainReason(value, domain), 'invalid_format', value);
+  }
+});
+
+test('canonical absolute paths reject trailing separators without changing the normalizing format', () => {
+  const domain: Domain = { kind: 'string', format: 'canonical_absolute_path' };
+  assert.equal(validDomain('/data/app', domain), true);
+  for (const value of ['/data/app/', '/data//app', '/', '/data/../app', '/data/./app', 'data/app']) {
+    assert.equal(domainReason(value, domain), 'invalid_format', value);
+  }
+  assert.equal(validDomain('/data/app/', { kind: 'string', format: 'absolute_path' }), true);
+});
+
+test('seed lists require unique names, supported addresses and bounded decimal ports', () => {
+  const domain: Domain = { kind: 'string', format: 'named_source_list', allow_empty: true };
+  for (const value of ['', ' ', 'one=localhost', ' One = host:00080 , one = folder:/disk/not-mounted here ', 'a=host:65535']) {
+    assert.equal(validDomain(value, domain), true, value);
+  }
+  for (const value of ['one', 'a=host,a=other', 'a=', 'a=b,', 'a=b,,c=d', 'a=b, ,c=d', 'a=http://host', 'a=two words', 'two names=host', '\u00a0a=host',
+    'a=folder:relative', 'a=b:0', 'a=b:65536', 'a=b:99999999999999999', 'a=folder:/b\nc']) {
+    assert.equal(domainReason(value, domain), 'invalid_format', value);
+  }
 });
 test(':- versus - semantics and commit > tag > branch', () => {
   const commit = descriptor('var_lxc_pinned_commit', { domain: { kind: 'commit', allow_empty: true }, default: { kind: 'literal', value: 'abc1234', operator: ':-' } });
@@ -105,13 +203,15 @@ test('explicit empty inputs diagnose default restoration for every accepted vari
     descriptor('var_host', { default: { kind: 'host_derived', value: 'NEXTID', operator: ':-' } })
   ];
   const result = resolveValues(inputs, Object.fromEntries(inputs.map(d => [d.name, ''])));
-  assert.deepEqual(result.errors, []); assert.deepEqual(result.emitted, {});
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.emitted, Object.fromEntries(inputs.map(d => [d.name, ''])));
   const warnings = result.warnings.filter(w => typeof w !== 'string' && w.code === 'empty_uses_default');
   assert.deepEqual(warnings.map(w => typeof w !== 'string' && [w.variable, w.default_value]), [
     ['var_lxc_pinned_commit', '93107c5'], ['var_cpu', '2'], ['var_optional', ''], ['var_expression', null], ['var_host', null]
   ]);
   assert.deepEqual(result.effective_values, { var_lxc_pinned_commit: '93107c5', var_cpu: '2', var_optional: '', var_expression: null, var_host: null });
-  const emptyAllowed = descriptor('var_clearable', { default: { kind: 'literal', value: 'default', operator: '-' }, empty_semantics: 'empty_allowed' });
+  const emptyAllowed = descriptor('var_clearable', { default: { kind: 'literal', value: '', operator: '-' }, empty_semantics: 'empty_allowed' });
+  assert.deepEqual(resolveValues([emptyAllowed], { var_clearable: '' }).emitted, { var_clearable: '' });
   for (const [descriptors, values] of [[inputs, {}], [inputs, { var_cpu: '3' }], [[emptyAllowed], { var_clearable: '' }]] as [Descriptor[], Record<string, string>][]) {
     assert.ok(!resolveValues(descriptors, values).warnings.some(w => typeof w !== 'string' && w.code === 'empty_uses_default'));
   }

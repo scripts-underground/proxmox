@@ -42,6 +42,12 @@ framework:
     default: {kind: literal, value: '1', operator: ':-'}
     domain: {kind: enum, values: ['0', '1']}
     evidence: [{file: misc/build.func, match: 'CT_TYPE=${var_unprivileged:-"1"}'}, {file: misc/build.func, match: 'if [[ "$var_val" != "0" && "$var_val" != "1" ]]; then', context: "var_unprivileged)\n            if [[ \"$var_val\" != \"0\" && \"$var_val\" != \"1\" ]]; then"}, {file: misc/build.func, match: '-unprivileged $CT_TYPE"'}]
+  - name: var_onboot
+    label: Autostart
+    help: '1 starts the container when the Proxmox host boots; 0 leaves it stopped at host boot. Both values still start the container immediately for installation. Applies to new LXC creation only, not VM creation or updates.'
+    default: {kind: literal, value: '1', operator: ':-'}
+    domain: {kind: enum, values: ['0', '1']}
+    evidence: [{file: misc/build.func, match: 'ONBOOT=${var_onboot:-"1"}'}, {file: misc/build.func, match: 'if ! validate_onboot "$ONBOOT"; then'}, {file: misc/build.func, match: 'if ! validate_onboot "${ONBOOT-}"; then'}, {file: misc/build.func, match: '-onboot $ONBOOT'}]
   - name: var_hostname
     label: Hostname
     help: Lowercase DNS hostname or FQDN, up to 253 characters and 63 per label. Defaults to the normalized application name.
@@ -146,13 +152,13 @@ framework:
     evidence: [{file: misc/build.func, match: 'ENABLE_GPU=${var_gpu:-"no"}'}, {file: misc/build.func, match: 'var_fuse | var_tun | var_gpu | var_ssh | var_verbose | var_protection)'}, {file: misc/build.func, match: 'export ENABLE_GPU="$ENABLE_GPU"'}, {file: misc/build.func, match: '[[ "${ENABLE_GPU:-${var_gpu:-no}}" == yes ]]'}]
   - name: var_ssh
     label: Root SSH
-    help: Yes requests SSH install if needed and root login setup. No does not disable SSH or close port 22.
+    help: With yes, request SSH server installation if needed and attempt root-login configuration. With no, skip this root setup. This does not disable SSH or close port 22. Key provisioning and opt-in app-account SSH setup are separate.
     default: {kind: literal, value: 'no', operator: ':-'}
     domain: {kind: enum, values: ['yes', 'no']}
     evidence: [{file: misc/build.func, match: 'SSH=${var_ssh:-"no"}'}, {file: misc/build.func, match: 'var_fuse | var_tun | var_gpu | var_ssh | var_verbose | var_protection)'}, {file: misc/build.func, match: 'export SSH_ROOT="${SSH}"'}, {file: misc/install.func, match: 'if [[ "${SSH_ROOT:-}" == "yes" ]]; then'}, {file: misc/build.func, match: '_apply_lxc_ssh_access || return $?'}]
   - name: var_ssh_authorized_key
     label: SSH public key
-    help: Root public key; guest setup can write it independently of var_ssh. Does not start SSH or guarantee login. Never use a private key.
+    help: Public authorized_keys entry that may be written independently of var_ssh; never supply a private key. Providing a key does not install or start an SSH server or prove that authentication succeeds.
     default: {kind: literal, value: '', operator: ':-'}
     domain: {kind: string, pattern: '^(ssh-|ecdsa-|sk-)[^\r\n]+$', allow_empty: true}
     evidence: [{file: misc/build.func, match: 'if [[ -z "$SSH_KEYS_FILE" || ! -s "$SSH_KEYS_FILE" ]] && [[ -n "${SSH_AUTHORIZED_KEY:-}" ]]; then'}, {file: misc/build.func, match: 'SSH_AUTHORIZED_KEY=${var_ssh_authorized_key:-""}'}, {file: misc/build.func, match: 'export SSH_AUTHORIZED_KEY'}, {file: misc/install.func, match: 'echo "${SSH_AUTHORIZED_KEY}" > /root/.ssh/authorized_keys'}]
@@ -301,7 +307,7 @@ scripts:
     - name: var_lxc_port
       label: HTTP port
       help: Port written to the Strata server configuration.
-      domain: {kind: integer, min: 1, max: 65535}
+      domain: {kind: integer, min: 1, max: 65535, pattern: '^[1-9][0-9]*$'}
       evidence: [{file: scripts/lxc/strata.sh, match: '"$var_lxc_port" =~ ^[0-9]+$ && "$var_lxc_memory_max_mib" =~ ^[1-9][0-9]*$ ]] || exit 65'}, {file: scripts/lxc/strata.sh, match: '"port": $var_lxc_port,'}]
     - name: var_lxc_memory_max_mib
       label: Service memory limit (MiB)
@@ -312,7 +318,7 @@ scripts:
     - name: var_lxc_tmpdir
       label: Container temporary directory
       help: Absolute normalized non-root receiver path, with no symlink components. The framework prepares it before guest package commands and also uses it for the install bundle.
-      domain: {kind: string, format: absolute_path}
+      domain: {kind: string, format: canonical_absolute_path}
       evidence: [{file: misc/build.func, match: '_prepare_receiving_context || _rc_status=$?'}, {file: misc/build.func, match: 'local install_tmpdir="${var_lxc_tmpdir:-/tmp}"'}, {file: misc/bundle.func, match: '_validate_lxc_tmpdir() ('}, {file: misc/bundle.func, match: 'if [ -L "$path" ]; then'}]
   globnotes:
     - name: var_lxc_globnotes_index_path
@@ -320,6 +326,11 @@ scripts:
       help: Legacy v2 state directory inside the container. This is not the v3 state setting.
       domain: {kind: string, format: absolute_path, allow_empty: true}
       evidence: [{file: scripts/lxc/globnotes.sh, match: '2) gn_path "${index_path:-$2/.globnotes}"'}, {file: scripts/lxc/globnotes.sh, match: 'state=$(gn_install_state "$major" "$notes" "${var_lxc_globnotes_index_path:-}" "${var_lxc_globnotes_metadata_path:-}") || return $?'}]
+    - name: var_lxc_globnotes_metadata_path
+      label: v3 state directory
+      help: Absolute directory inside the container for v3 account and vault state. Empty selects /var/lib/globnotes/state. Keep it separate from notes, code, configuration and cache.
+      domain: {kind: string, format: absolute_path, allow_empty: true}
+      evidence: [{file: scripts/lxc/globnotes.sh, match: '3) gn_path "${metadata_path:-/var/lib/globnotes/state}"'}, {file: scripts/lxc/globnotes.sh, match: 'state=$(gn_install_state "$major" "$notes" "${var_lxc_globnotes_index_path:-}" "${var_lxc_globnotes_metadata_path:-}") || return $?'}]
     - name: var_lxc_globnotes_initial_release
       label: Initial release
       help: Initial release tag or latest; the installer verifies its release manifest.
@@ -329,17 +340,17 @@ scripts:
     - name: var_lxc_kosmozoo_state
       label: State directory
       help: Absolute canonical non-root state directory. Must not overlap cache, plugins, temporary storage or code, or use protected system paths; receiver checks ownership and access.
-      domain: {kind: string, format: absolute_path}
+      domain: {kind: string, format: canonical_absolute_path}
       evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_path() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'local -a paths=("$var_lxc_kosmozoo_state" "$var_lxc_kosmozoo_cache" /data/plugins /data/tmp)'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$path/" != "$other/"* && "$other/" != "$path/"* ]] || {', occurrence: 1}]
     - name: var_lxc_kosmozoo_cache
       label: Cache directory
       help: Absolute canonical non-root cache directory, separate from all other persistent roles. Receiver checks protected paths, ownership and access.
-      domain: {kind: string, format: absolute_path}
+      domain: {kind: string, format: canonical_absolute_path}
       evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_path() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'local -a paths=("$var_lxc_kosmozoo_state" "$var_lxc_kosmozoo_cache" /data/plugins /data/tmp)'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$path/" != "$other/"* && "$other/" != "$path/"* ]] || {', occurrence: 1}]
     - name: var_lxc_kosmozoo_hosts
       label: Initial sources
       help: Comma-separated unique name=host[:port] or name=folder:/absolute/path entries; ports 1-65535, no controls or empty entries. Folder sources must already be accessible inside the container.
-      domain: {kind: string, pattern: '^[^\x00-\x1f\x7f]*$', allow_empty: true}
+      domain: {kind: string, format: named_source_list, allow_empty: true, example: 'local=localhost:80'}
       evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_seed_error() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'if [[ -n "$var_lxc_kosmozoo_hosts" ]]; then'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$name" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ && ! -v ''names[$name]'' ]] || {'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ ${#port} -le 5 ]] && ((10#$port >= 1 && 10#$port <= 65535)) || {'}]
     - name: var_lxc_kosmozoo_initial_release
       label: Initial release

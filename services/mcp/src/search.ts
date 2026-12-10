@@ -1,5 +1,6 @@
 // Pure browser-compatible search contract. No transport, storage or dependencies.
-export const SEARCH_VERSION = 1;
+export const SEARCH_VERSION = 2;
+export type MatchField = 'title' | 'slug' | 'tags' | 'description';
 export type TagAliases = Record<string, string | string[]>;
 export interface SearchEntry { id: string; slug: string; title: string; description: string; tags: string[] }
 const lexical: Record<string, string> = { ebooks: 'ebook', photos: 'photo', libraries: 'library' };
@@ -20,42 +21,45 @@ export function canonicalTags(tags: string[], aliases: TagAliases = {}): string[
     return Array.isArray(value) ? value : [value];
   }))].sort(compare);
 }
-function indexField(value: string, weight: number) {
+function indexField(name: MatchField, value: string, weight: number) {
   const tokens = words(value);
   // Keep whole spellings as exact-match alternatives, not phrase positions.
   const wholeWords = normalizeWords(value).filter(word => !tokens.includes(word));
-  return { tokens, wholeWords, weight };
+  return { name, tokens, wholeWords, weight };
 }
 interface Prepared<T> { entry: T; fields: ReturnType<typeof indexField>[]; title: string }
 export interface SearchIndex<T extends SearchEntry> { entries: Prepared<T>[]; vocabulary: string[]; aliases: TagAliases; tags: Set<string> }
 export function prepareSearch<T extends SearchEntry>(entries: T[], aliases: TagAliases = {}): SearchIndex<T> {
   const vocabulary = new Set<string>();
   return { aliases, tags: new Set(entries.flatMap(e => e.tags)), entries: entries.map(entry => {
-    const title = indexField(entry.title, 100), slug = indexField(entry.slug, 70), tags = entry.tags.map(tag => indexField(tag, 40));
+    const title = indexField('title', entry.title, 100), slug = indexField('slug', entry.slug, 70);
+    const tags = entry.tags.map(tag => indexField('tags', tag, 40));
     for (const { tokens, wholeWords } of [title, slug, ...tags]) [...tokens, ...wholeWords].forEach(w => vocabulary.add(w));
-    return { entry, title: title.tokens.join(' '), fields: [title, slug, ...tags, indexField(entry.description, 10)] };
+    return { entry, title: title.tokens.join(' '), fields: [title, slug, ...tags, indexField('description', entry.description, 10)] };
   }), vocabulary: [...vocabulary].sort(compare) };
 }
 function phrase(tokens: string[], query: string[]): boolean {
   return tokens.some((_, i) => query.every((word, j) => tokens[i + j] === word));
 }
-function ranked<T extends SearchEntry>(index: SearchIndex<T>, query: string[], tags: string[]): T[] {
+function ranked<T extends SearchEntry>(index: SearchIndex<T>, query: string[], tags: string[]) {
   return index.entries.flatMap(prepared => {
     if (!tags.every(t => prepared.entry.tags.includes(t))) return [];
     let score = 0;
+    const matched = new Set<MatchField>();
     for (const token of query) {
       let best = 0;
       for (const field of prepared.fields) {
         const factor = field.tokens.includes(token) || field.wholeWords.includes(token) ? 1 : token.length >= 3 && field.tokens.some(w => w.startsWith(token)) ? 0.6 : 0;
+        if (factor) matched.add(field.name);
         best = Math.max(best, field.weight * factor);
       }
       if (!best) return [];
       score += best;
     }
     if (query.length >= 2) score += Math.max(0, ...prepared.fields.filter(f => phrase(f.tokens, query)).map(f => f.weight));
-    return [{ ...prepared, score }];
+    return [{ ...prepared, score, matched: (['title', 'slug', 'tags', 'description'] as const).filter(name => matched.has(name)) }];
   }).sort((a, b) => b.score - a.score || compare(a.title, b.title) || compare(a.entry.slug, b.entry.slug) || compare(a.entry.id, b.entry.id))
-    .map(p => p.entry);
+    .map(p => ({ entry: p.entry, matched: p.matched }));
 }
 // Exactly one insertion, deletion or substitution. No fuzzy result substitution.
 function distanceOne(a: string, b: string): boolean {
@@ -71,7 +75,7 @@ function distanceOne(a: string, b: string): boolean {
 }
 export function runSearch<T extends SearchEntry>(index: SearchIndex<T>, query = '', requestedTags: string[] = []) {
   const tokens = queryWords(query), tags = canonicalTags(requestedTags, index.aliases);
-  const items = ranked(index, tokens, tags);
+  const hits = ranked(index, tokens, tags), items = hits.map(hit => hit.entry);
   const suggestions: { query: string; total: number }[] = [];
   if (!items.length) {
     const seen = new Set<string>();
@@ -89,7 +93,7 @@ export function runSearch<T extends SearchEntry>(index: SearchIndex<T>, query = 
     suggestions.sort((a, b) => b.total - a.total || compare(a.query, b.query));
   }
   const unknown = tags.filter(t => !index.tags.has(t));
-  return { items, tokens, tags, suggestions,
+  return { items, hits, tokens, tags, suggestions,
     ...(!items.length ? { guidance: unknown.length ? `Unknown tags: ${unknown.join(', ')}. Use list_tags for canonical IDs; all tags must match.`
       : suggestions.length ? 'Did you mean one of the suggested queries? No correction was applied.'
       : 'All query words and all tags must match. Try fewer keywords or use list_tags.' } : {}) };

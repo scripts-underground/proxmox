@@ -2,6 +2,15 @@ require 'json'
 require 'fileutils'
 require_relative '../tools/catalogue-tags'
 require_relative '../tools/agent-artifacts'
+require_relative '../tools/install-command'
+
+module InstallCommandFilter
+  def install_command(path, base)
+    InstallCommand.render(base, path)
+  end
+end
+
+Liquid::Template.register_filter(InstallCommandFilter)
 
 # Thin loader — reads the pre-committed scripts.json produced by
 # tools/regen-scripts-json.rb. No git, no frontmatter scanning,
