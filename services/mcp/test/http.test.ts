@@ -38,6 +38,33 @@ function rpc(method: string, args?: unknown) {
   return new Request('http://fixture/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: args }) });
 }
+test('allowed browser origin can preflight and read MCP POST responses', async () => {
+  const { app } = await fixture();
+  const origin = 'https://inspector.test';
+  const options = (headers: Record<string, string> = {}) => new Request('http://fixture/mcp', { method: 'OPTIONS', headers: {
+    Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,mcp-protocol-version,mcp-method,mcp-name', ...headers,
+  } });
+  const reply = await app.fetch(options(), env);
+  assert.equal(reply.status, 204);
+  assert.equal(reply.headers.get('access-control-allow-origin'), origin);
+  assert.equal(reply.headers.get('access-control-allow-methods'), 'POST');
+  for (const header of ['content-type', 'mcp-protocol-version', 'mcp-method', 'mcp-name']) {
+    assert.ok(reply.headers.get('access-control-allow-headers')?.toLowerCase().split(/,\s*/).includes(header));
+  }
+  assert.equal((await app.fetch(options({ Origin: 'https://other.test' }), env)).status, 403);
+  assert.equal((await app.fetch(options({ Host: 'other.test' }), env)).status, 421);
+
+  const post = rpc('tools/list');
+  post.headers.set('origin', origin);
+  const result = await app.fetch(post, env);
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get('access-control-allow-origin'), origin);
+  assert.match(result.headers.get('vary') ?? '', /\borigin\b/i);
+  assert.ok((await result.json()).result.tools.length);
+  assert.equal((await app.fetch(rpc('tools/list'), env)).headers.has('access-control-allow-origin'), false);
+  const malformed = new Request('http://fixture/mcp', { method: 'POST', headers: post.headers, body: '{' });
+  assert.equal((await app.fetch(malformed, env)).headers.get('access-control-allow-origin'), origin);
+});
 test('shared GitHub cache survives fresh per-request MCP servers', async () => {
   const { app, dynamicCalls } = await fixture();
   for (let i = 0; i < 2; i++) {

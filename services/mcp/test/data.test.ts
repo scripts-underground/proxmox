@@ -101,6 +101,69 @@ test('a failed manifest request does not poison a later request', async () => {
   assert.equal((await data.manifest()).revision, '1234567890abcdef');
 });
 
+test('ordinary manifest and artifact deadlines survive receipt of headers', async t => {
+  for (const target of ['manifest', 'artifact']) await t.test(target, { timeout: 5000 }, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const manifest = manifestFixture();
+    const path = `agent/v1/${manifest.revision}/tags.json`;
+    const text = JSON.stringify(target === 'manifest' ? manifest : { media: 1 });
+    const bytes = new TextEncoder().encode(text);
+    if (target === 'artifact') manifest.artifacts.push({ path, sha256: await sha256(bytes) });
+    let signal: AbortSignal | null | undefined, cancelled = false, hold = true;
+    let start!: () => void, finish!: () => void;
+    const started = new Promise<void>(resolve => { start = resolve; });
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    const data = new Artifacts('https://fixture', async (_input, init) => {
+      signal = init?.signal;
+      if (!hold) return new Response(bytes);
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          start();
+          await held;
+          if (!cancelled) { controller.enqueue(bytes); controller.close(); }
+        },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 }));
+    });
+    const read = () => target === 'manifest' ? data.revision() : data.tags(manifest);
+    const pending = read();
+    const outcome = pending.catch(error => error);
+    try {
+      await started;
+      assert.ok(signal, 'the fetch must already have an abort signal when the body starts');
+      t.mock.timers.runAll();
+      assert.equal((await outcome).code, 'upstream_unavailable');
+      assert.equal(signal.aborted, true);
+      assert.equal(cancelled, true);
+      hold = false;
+      assert.deepEqual(await read(), target === 'manifest' ? manifest : { media: 1 });
+    } finally { finish(); await outcome; }
+  });
+});
+
+test('ordinary manifest and artifact reads stop at the streamed byte cap', async t => {
+  for (const target of ['manifest', 'artifact']) await t.test(target, async () => {
+    const manifest = manifestFixture();
+    const path = `agent/v1/${manifest.revision}/tags.json`;
+    const valid = new TextEncoder().encode(JSON.stringify(target === 'manifest' ? manifest : { media: 1 }));
+    const chunk = new TextEncoder().encode(' '.repeat(1024 * 1024));
+    const combined = new Uint8Array(5 * chunk.byteLength + valid.byteLength);
+    combined.fill(32); combined.set(valid, 5 * chunk.byteLength);
+    if (target === 'artifact') manifest.artifacts.push({ path, sha256: await sha256(combined) });
+    let reads = 0, cancelled = false;
+    const data = new Artifacts('https://fixture', async () => new Response(new ReadableStream({
+      pull(controller) {
+        if (++reads <= 5) controller.enqueue(chunk);
+        else { controller.enqueue(valid); controller.close(); }
+      },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 })));
+    await assert.rejects(target === 'manifest' ? data.revision() : data.tags(manifest), { code: 'upstream_unavailable' });
+    assert.equal(cancelled, true);
+    assert.equal(reads, 5);
+  });
+});
+
 test('manifest accepts a published site base containing a plus in its path', async () => {
   const manifest = { ...manifestFixture(), site_url: 'https://example.test/proxmox+lab' };
   const data = new Artifacts('https://fixture', async () => Response.json(manifest));

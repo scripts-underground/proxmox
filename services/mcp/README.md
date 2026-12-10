@@ -21,6 +21,8 @@ plan and execution helpers for the delivery/access route.
 Host checks apply to every route, canonicalizing case, trailing dots and IP
 forms. Origin checks prevent ordinary cross-origin requests, not DNS
 rebinding. An explicit Host allowlist supplies the latter protection.
+Listed browser origins can preflight `/mcp` and make JSON POST requests;
+GET/DELETE are not supported on that endpoint.
 This server has no authentication, rate limiting or approval workflow.
 
 ## Tools
@@ -64,6 +66,8 @@ Dynamic git suggestions are advisory, tokenless GitHub tag/branch lists
 `dynamic.status: "unavailable"`, never an invalid-value verdict.
 The manifest is cached for five minutes; artifact bytes are SHA256-checked
 against it. Details/sources use a bounded in-memory LRU, not Cache API.
+Manifest and artifact downloads have a five-second deadline and a 4 MiB
+body cap. Mirror discovery uses a shorter one-second deadline.
 Only completed plain values are shared between requests. Cold overlapping
 misses can fetch more than once; no request shares another's pending I/O.
 Artifact configurations retain independent handlers/caches without closing

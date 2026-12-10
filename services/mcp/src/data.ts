@@ -2,6 +2,7 @@ import type { ZodType } from 'zod';
 import { artifactSchemas, manifestSchema, type Detail, type Entry, type Manifest } from './artifact-schema';
 import { deploymentPath, deploymentSectionSchemas, frameworkPath, frameworkSchema, type DeploymentSection, type SectionDocument } from './deployment-artifact-schema';
 import { prepareSearch, type SearchIndex } from './search';
+import { FetchStatusError, withBoundedFetch } from './bounded-fetch';
 export type { Compatibility, Descriptor, Detail, Domain, Entry, Evidence, Manifest } from './artifact-schema';
 export type { DeploymentSection, FrameworkDocument, JsonObject, SectionDocument } from './deployment-artifact-schema';
 export class ToolError extends Error {
@@ -31,6 +32,9 @@ export async function sha256(bytes: Uint8Array): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', bytes as BufferSource);
   return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
+const ARTIFACT_DEADLINE_MS = 5000;
+const MAX_ARTIFACT_BYTES = 4 * 1024 * 1024;
+
 export class Artifacts {
   private cached?: { manifest: Manifest; expires: number };
   private startedGeneration = 0;
@@ -46,29 +50,19 @@ export class Artifacts {
   async manifest(timeoutMs?: number): Promise<Manifest> {
     return this.cachedManifest() ?? this.refreshManifest(timeoutMs);
   }
-  private async refreshManifest(timeoutMs?: number): Promise<Manifest> {
+  private async refreshManifest(timeoutMs = ARTIFACT_DEADLINE_MS): Promise<Manifest> {
     // Pending I/O stays in this request. Only fully consumed plain values are
     // published across requests; a shared pending Promise loses celld ownership.
     const generation = ++this.startedGeneration;
-    const controller = timeoutMs === undefined ? undefined : new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const read = this.readManifest(controller?.signal);
-      const manifest = controller ? await Promise.race([read, new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error('Manifest discovery deadline exceeded'));
-          controller.abort();
-        }, timeoutMs);
-      })]) : await read;
+      const bytes = await this.download('agent/v1/manifest.json', timeoutMs);
+      const manifest = manifestSchema.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
       this.publishManifest(generation, manifest);
       return manifest;
     } catch { throw new ToolError('upstream_unavailable', 'Cannot load the artifact manifest. Retry later.'); }
-    finally { if (timer !== undefined) clearTimeout(timer); }
   }
-  private async readManifest(signal?: AbortSignal): Promise<Manifest> {
-    const response = await this.fetcher(`${this.base}/agent/v1/manifest.json`, signal ? { signal } : undefined);
-    if (!response.ok) throw new Error();
-    return manifestSchema.parse(await response.json());
+  private download(path: string, timeoutMs = ARTIFACT_DEADLINE_MS) {
+    return withBoundedFetch(this.fetcher, timeoutMs, MAX_ARTIFACT_BYTES, read => read(`${this.base}/${path}`));
   }
   private publishManifest(generation: number, manifest: Manifest) {
     // Keep the watermark even when artifact eviction clears the cached value.
@@ -90,21 +84,18 @@ export class Artifacts {
     const cached = this.files.get(key);
     if (cached !== undefined) return cached;
     try {
-      const response = await this.fetcher(`${this.base}/${path}`);
-      if (response.status === 404 || response.status === 410) {
+      const bytes = await this.download(path);
+      if (await sha256(bytes) !== record.sha256) throw new Error();
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      this.files.set(key, text, bytes.length); return text;
+    } catch (error) {
+      if (error instanceof FetchStatusError && (error.status === 404 || error.status === 410)) {
         // Overlapping cold reads can hold separate copies of one revision.
         // Evict only if the cached revision lists the same missing bytes.
         const current = this.cached?.manifest;
         if (current?.revision === manifest.revision && current.artifacts.some(a => a.path === path && a.sha256 === record.sha256)) this.cached = undefined;
         throw new ToolError('revision_unavailable', 'This revision is no longer published. Restart the request.');
       }
-      if (!response.ok) throw new Error();
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (await sha256(bytes) !== record.sha256) throw new Error();
-      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-      this.files.set(key, text, bytes.length); return text;
-    } catch (error) {
-      if (error instanceof ToolError) throw error;
       throw new ToolError('upstream_unavailable', 'Artifact download or SHA256 verification failed. Retry later.');
     }
   }

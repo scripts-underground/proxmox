@@ -18,6 +18,13 @@ export function checkRequest(request: Request, env: Env): Response | undefined {
   if (origin !== null && !split(env.ALLOWED_ORIGINS).includes(origin)) return new Response('Origin not allowed', { status: 403 });
 }
 
+function withCors(response: Response, origin: string | null): Response {
+  const headers = new Headers(response.headers);
+  headers.append('Vary', 'Origin');
+  if (origin !== null) headers.set('Access-Control-Allow-Origin', origin);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 async function admitMcpBody(request: Request, maxBytes: number): Promise<{ request: Request; parsedBody?: unknown } | Response> {
   const tooLarge = () => new Response('MCP request body too large', { status: 413 });
   if (Number(request.headers.get('content-length')) > maxBytes) return tooLarge();
@@ -49,13 +56,7 @@ async function admitMcpBody(request: Request, maxBytes: number): Promise<{ reque
 
 export function createApp(fetcher: typeof fetch = fetch, maxRequestBytes = DEFAULT_MAX_REQUEST_BODY_SIZE) {
   const configurations = new Map<string, { handler: ReturnType<typeof createMcpHandler>; data: Artifacts; git: GitRefs }>();
-  return { async fetch(request: Request, env: Env = {}): Promise<Response> {
-    const rejected = checkRequest(request, env);
-    if (rejected) return rejected;
-    const path = new URL(request.url).pathname;
-    if (path === '/' && request.method === 'GET') return new Response('proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).');
-    if (path !== '/mcp') return new Response('Not found', { status: 404 });
-    if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } });
+  async function postMcp(request: Request, env: Env): Promise<Response> {
     const admitted = await admitMcpBody(request, maxRequestBytes);
     if (admitted instanceof Response) return admitted;
     const { parsedBody } = admitted;
@@ -97,6 +98,22 @@ export function createApp(fetcher: typeof fetch = fetch, maxRequestBytes = DEFAU
       return new Response(text, { status: response.status, headers: response.headers });
     }
     return response;
+  }
+  return { async fetch(request: Request, env: Env = {}): Promise<Response> {
+    const rejected = checkRequest(request, env);
+    const path = new URL(request.url).pathname;
+    if (rejected) return path === '/mcp' ? withCors(rejected, null) : rejected;
+    if (path === '/' && request.method === 'GET') return new Response('proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).');
+    if (path !== '/mcp') return new Response('Not found', { status: 404 });
+    const origin = request.headers.get('origin');
+    if (request.method === 'OPTIONS' && origin !== null) {
+      return withCors(new Response(null, { status: 204, headers: {
+        'Access-Control-Allow-Methods': 'POST',
+        'Access-Control-Allow-Headers': 'Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name',
+      } }), origin);
+    }
+    if (request.method !== 'POST') return withCors(new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } }), origin);
+    return withCors(await postMcp(request, env), origin);
   } };
 }
 export default createApp();
