@@ -13,7 +13,7 @@ export function prepareCommand(detail: Detail, manifest: Manifest, mirror: strin
   const compatibility = checkCompatibility(detail.compatibility, resolved.effective_values);
   resolved.errors.push(...compatibility.errors); resolved.warnings.push(...compatibility.warnings, MOVING_MAIN_NOTICE);
   if (resolved.effective_selection) resolved.warnings.push(`Git checkout: ${resolved.effective_selection.mode} ${resolved.effective_selection.value}.`);
-  const base = manifest.mirrors[mirror]?.url;
+  const base = Object.hasOwn(manifest.mirrors, mirror) ? manifest.mirrors[mirror].url : undefined;
   if (!base || !/^https:\/\//.test(base)) throw new ToolError('upstream_unavailable', 'Mirror base is not available.');
   const assignments = Object.entries(resolved.emitted).sort(([a], [b]) => compare(a, b)).map(([k, v]) => `${k}=${quote(v)}`);
   const command = [`mode='default'`, ...assignments, renderInstallCommand(base, detail.source.path)].join(' ');

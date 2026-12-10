@@ -3,10 +3,11 @@ export const SEARCH_VERSION = 2;
 export type MatchField = 'title' | 'slug' | 'tags' | 'description';
 export type TagAliases = Record<string, string | string[]>;
 export interface SearchEntry { id: string; slug: string; title: string; description: string; tags: string[] }
-const lexical: Record<string, string> = { ebooks: 'ebook', photos: 'photo', libraries: 'library' };
+const lexical = new Map([['ebooks', 'ebook'], ['photos', 'photo'], ['libraries', 'library']]);
+const CORRECTION_LIMIT = 32;
 export const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 function normalizeWords(value: string): string[] {
-  return value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(w => lexical[w] ?? w);
+  return value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(w => lexical.get(w) ?? w);
 }
 export function words(value: string): string[] {
   return normalizeWords(value.replace(/\b(?:eBooks?|nosql)\b/gi, v => v.toLowerCase())
@@ -73,25 +74,34 @@ function distanceOne(a: string, b: string): boolean {
   }
   return edits + (a.length - i) + (b.length - j) === 1;
 }
+function suggestCorrections<T extends SearchEntry>(index: SearchIndex<T>, tokens: string[], tags: string[]) {
+  const matches: { position: number; replacement: string; total: number }[] = [];
+  const corrected = tokens.slice();
+  let remaining = CORRECTION_LIMIT;
+  // A correction differs at exactly one position, and the vocabulary is unique.
+  // Visit in query order, then vocabulary order, without keeping a set of queries.
+  positions: for (const [position, token] of tokens.entries()) {
+    if (token.length < 5) continue;
+    for (const replacement of index.vocabulary) {
+      if (!distanceOne(token, replacement)) continue;
+      corrected[position] = replacement;
+      const total = ranked(index, corrected, tags).length;
+      corrected[position] = token;
+      if (total) matches.push({ position, replacement, total });
+      if (--remaining === 0) break positions;
+    }
+  }
+  return matches.map(({ position, replacement, total }) => {
+    corrected[position] = replacement;
+    const query = corrected.join(' ');
+    corrected[position] = tokens[position];
+    return { query, total };
+  }).sort((a, b) => b.total - a.total || compare(a.query, b.query));
+}
 export function runSearch<T extends SearchEntry>(index: SearchIndex<T>, query = '', requestedTags: string[] = []) {
   const tokens = queryWords(query), tags = canonicalTags(requestedTags, index.aliases);
   const hits = ranked(index, tokens, tags), items = hits.map(hit => hit.entry);
-  const suggestions: { query: string; total: number }[] = [];
-  if (!items.length) {
-    const seen = new Set<string>();
-    tokens.forEach((token, i) => {
-      if (token.length < 5) return;
-      index.vocabulary.filter(candidate => distanceOne(token, candidate)).forEach(candidate => {
-        const corrected = tokens.map((t, j) => i === j ? candidate : t);
-        const query = corrected.join(' ');
-        if (seen.has(query)) return;
-        seen.add(query);
-        const total = ranked(index, corrected, tags).length;
-        if (total) suggestions.push({ query, total });
-      });
-    });
-    suggestions.sort((a, b) => b.total - a.total || compare(a.query, b.query));
-  }
+  const suggestions = items.length ? [] : suggestCorrections(index, tokens, tags);
   const unknown = tags.filter(t => !index.tags.has(t));
   return { items, hits, tokens, tags, suggestions,
     ...(!items.length ? { guidance: unknown.length ? `Unknown tags: ${unknown.join(', ')}. Use list_tags for canonical IDs; all tags must match.`

@@ -148,14 +148,15 @@ export function resolveGitSelection(descriptors: Descriptor[], values: Record<st
   return { errors, warnings, requested_selection, effective_selection };
 }
 
-function osFamily(os: string) {
-  return ({ rockylinux: 'rocky', alma: 'almalinux', arch: 'archlinux' } as Record<string, string>)[os] ?? os;
-}
+const osAliases = new Map([['rockylinux', 'rocky'], ['alma', 'almalinux'], ['arch', 'archlinux']]);
+const osManagers = new Map([['debian', 'apt'], ['ubuntu', 'apt'], ['devuan', 'apt'], ['alpine', 'apk'], ['fedora', 'dnf'],
+  ['rocky', 'dnf'], ['almalinux', 'dnf'], ['centos', 'dnf'], ['openeuler', 'dnf'], ['opensuse', 'zypper'], ['archlinux', 'pacman'], ['gentoo', 'emerge']]);
+const osFamily = (os: string) => osAliases.get(os) ?? os;
 export function checkCompatibility(facts: Compatibility | undefined, effective: Record<string, string | null>) {
   const errors: ValidationError[] = [], warnings: Warning[] = [];
   if (!facts || !effective.var_os || !effective.var_version) return { errors, warnings };
   const os = osFamily(effective.var_os), version = effective.var_version;
-  const manager = ({ debian: 'apt', ubuntu: 'apt', devuan: 'apt', alpine: 'apk', fedora: 'dnf', rocky: 'dnf', almalinux: 'dnf', centos: 'dnf', openeuler: 'dnf', opensuse: 'zypper', archlinux: 'pacman', gentoo: 'emerge' } as Record<string, string>)[os];
+  const manager = osManagers.get(os);
   const incompatible = (message: string, evidence: Evidence[]) => errors.push({ code: 'incompatible_os', variable: 'var_os', variables: ['var_os', 'var_version'], message, evidence, declared_target: facts.declared_target });
   for (const command of facts.package_managers) {
     if (manager && command.manager !== manager) incompatible(`install_script directly invokes ${command.command}; ${effective.var_os} uses ${manager}, not ${command.manager}. This is a necessary constraint, not a support list.`, command.evidence);
@@ -179,7 +180,7 @@ export function resolveValues(descriptors: Descriptor[], values: Record<string, 
       continue;
     }
     const supplied = Object.hasOwn(values, d.name);
-    const value = values[d.name];
+    const value = supplied ? values[d.name] : '';
     const fallback = d.default.kind === 'literal' ? d.default.value! : null;
     const usesDefault = !supplied || (value === '' && d.empty_semantics === 'uses_default');
     effective[d.name] = usesDefault ? fallback : value;

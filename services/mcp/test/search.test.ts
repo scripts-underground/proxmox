@@ -14,6 +14,15 @@ test('one lexical normalizer handles CamelCase, acronyms, mixed ebook spelling a
   assert.deepEqual(words('eBOOK EBOOK photos libraries dns rss nosql'), ['ebook', 'ebook', 'photo', 'library', 'dns', 'rss', 'nosql']);
   assert.deepEqual(queryWords('password-manager password'), ['password', 'manager']);
 });
+test('search treats built-in property names as literal query, catalogue and tag text', () => {
+  const names = ['constructor', '__proto__', 'toString'];
+  const literal = prepareSearch(names.map((name, i) => entry(`literal${i}`, name, [name.toLowerCase()])));
+  for (const [i, name] of names.entries()) {
+    const word = name.replaceAll('_', '').toLowerCase();
+    assert.deepEqual(queryWords(name), [word]);
+    assert.deepEqual(runSearch(literal, name, [name]).items.map(e => e.slug), [`literal${i}`]);
+  }
+});
 test('exact and prefix words, never interior substrings; short tokens require exact', () => {
   assert.deepEqual(slugs('ebook'), ['cops', 'bookorbit']);
   assert.deepEqual(slugs('password manager'), ['vaultwarden']);
@@ -56,4 +65,21 @@ test('typo suggestions preserve filters and other words; only useful distance-on
   assert.deepEqual(runSearch(index, 'wikii').suggestions, [{ query: 'wiki', total: 2 }]);
   assert.deepEqual(runSearch(index, 'wkii').suggestions, []);
   assert.deepEqual(runSearch(index, 'jellyfin').suggestions, []);
+});
+test('typo suggestions bound ranked candidates even on long queries and empty filtered results', () => {
+  const limit = 32;
+  const words = Array.from({ length: 128 }, (_, i) => `word${i}`).join(' ');
+  const variants = [...'bcdefghijklmnopqrstuvwxyz'].flatMap(c => [`${c}aaaa`, `a${c}aaa`]).sort();
+  const index = prepareSearch(variants.map(name => entry(name, name, ['sample'], words)));
+  const { entries } = index;
+  let rankings = 0;
+  const fixture = { ...index, get entries() { rankings++; return entries; } };
+  const result = runSearch(fixture, `aaaaa ${words}`, ['sample']);
+  assert.deepEqual(result.items, []);
+  assert.deepEqual(result.suggestions.map(s => s.query.split(' ')[0]), variants.slice(0, limit));
+  assert.ok(result.suggestions.every(s => s.total === 1 && s.query.endsWith(` ${words}`)));
+  assert.equal(rankings, 1 + limit);
+  rankings = 0;
+  assert.deepEqual(runSearch(fixture, `aaaaa ${words}`, ['other']).suggestions, []);
+  assert.equal(rankings, 1 + limit);
 });

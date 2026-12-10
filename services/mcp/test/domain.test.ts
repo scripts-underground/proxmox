@@ -226,6 +226,11 @@ test('compatibility rejects negative evidence but does not invent support lists'
   assert.equal(alpine.errors[0].code, 'incompatible_os'); assert.equal(alpine.errors[0].evidence?.[0].line, 41);
   const ubuntu = checkCompatibility(facts, { var_os: 'ubuntu', var_version: '24.04' });
   assert.equal(ubuntu.errors.length, 0); assert.match(ubuntu.warnings[0] as string, /not verified for this script/);
+  for (const os of ['constructor', '__proto__', 'toString']) {
+    const unknown = checkCompatibility(facts, { var_os: os, var_version: '1' });
+    assert.deepEqual(unknown.errors, []);
+    assert.match(unknown.warnings[0] as string, /not verified for this script/);
+  }
   assert.equal(checkCompatibility({ ...facts, package_managers: [] }, { var_os: 'alpine', var_version: '3.22' }).errors.length, 0);
   for (const requirement of [{ kind: 'target', os: 'ubuntu', version: '24.04', message: 'Strata guard', evidence: [] }, { kind: 'target', os: 'debian', version: '12', message: 'Frigate guard', evidence: [] }, { kind: 'libc', excluded_os: ['alpine'], message: 'glibc >=2.27', evidence: [] }]) {
     assert.equal(checkCompatibility({ ...facts, package_managers: [], requirements: [requirement] }, { var_os: 'alpine', var_version: '3.22' }).errors[0].code, 'incompatible_os');

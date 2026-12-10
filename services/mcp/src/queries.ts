@@ -60,7 +60,7 @@ export class Queries {
       // or arbitrary artifact internals are exposed through this selector.
       if (!/^\/(title|description|notes_markdown|variables\/\d+\/(label|help))$/.test(args.field)) throw new ToolError('invalid_value', 'field must name /title, /description, /notes_markdown or /variables/<index>/label or help.');
       let value: unknown = detail;
-      for (const key of args.field.slice(1).split('/')) value = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
+      for (const key of args.field.slice(1).split('/')) value = value && typeof value === 'object' && Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
       if (typeof value !== 'string') throw new ToolError('invalid_value', 'Requested prose field is absent or is not text.');
       const chars = Array.from(value), offset = args.offset ?? 0;
       let count = Math.min(args.length ?? 8000, Math.max(0, chars.length - offset));

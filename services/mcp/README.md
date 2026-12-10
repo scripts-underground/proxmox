@@ -85,8 +85,9 @@ normalized title then slug/id, without locale sorting. All distinct words AND
 every tag must match; no automatic OR. Tag aliases come from generated
 index.json (`_data/tags.yml` owns the map). Unknown tags remain filters
 and return guidance. Empty results can suggest distance-one corrections for
-words of 5+ characters, only when the correction finds results with the same
-filters; no correction is applied silently. Tokens/vocabulary are prepared
+words of 5+ characters. At most 32 candidates are checked in query-word order,
+then vocabulary order. Only corrections that find results with the same filters
+are suggested; no correction is applied silently. Tokens/vocabulary are prepared
 once per verified revision in memory. Cursors bind normalized words, canonical
 tags, search version and revision.
 `matched: ["title", "slug", "tags", "description"]` contains only fields
