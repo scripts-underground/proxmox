@@ -60,6 +60,38 @@ class Source(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class InstallerHelpersTest(unittest.TestCase):
+    def run_helper(self, helper, bind):
+        script = (REPO / 'scripts/pve/proxmox-mcp.sh').read_text().split('\n# framework bootstrap\n', 1)[0]
+        fixtures = '''
+ip() {
+  case "$2" in
+    -4) printf '2: eth0 inet 192.0.2.1/24 scope global\n' ;;
+    -6) printf '2: eth0 inet6 2001:db8::1/64 scope global\n' ;;
+  esac
+}
+"$@"
+'''
+        return subprocess.run(['bash', '-c', script + fixtures, 'fixture', helper, bind],
+                              capture_output=True, text=True, timeout=10)
+
+    def test_canonical_bind_parses_literals_without_dns(self):
+        for addr, canonical in [('127.0.0.42', '127.0.0.42'), ('0:0:0:0:0:0:0:1', '::1'),
+                                ('localhost', None), ('fe80::1%eth0', None), ('[::1]', None)]:
+            with self.subTest(addr=addr):
+                result = self.run_helper('canonical_bind', addr)
+                self.assertEqual(result.returncode, 1 if canonical is None else 0, result.stderr)
+                self.assertEqual(result.stdout, canonical or '')
+
+    def test_client_host_selects_global_address_only_for_wildcards(self):
+        for bind, expected in [('127.0.0.42', '127.0.0.42'), ('192.0.2.42', '192.0.2.42'),
+                               ('::1', '[::1]'), ('0.0.0.0', '192.0.2.1'), ('::', '[2001:db8::1]')]:
+            with self.subTest(bind=bind):
+                result = self.run_helper('client_host', bind)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
+
 class InstallerTest(unittest.TestCase):
     def server(self, handler, port=0):
         server = http.server.ThreadingHTTPServer(('127.0.0.1', port), handler)
@@ -216,6 +248,30 @@ exec /usr/bin/mv "$@"
 
     def test_wildcard_ipv6_uses_allowed_host_over_ipv6_loopback(self):
         self.assert_wildcard_lifecycle('::', f'http://[::1]:{self.port}', 'localhost')
+
+    def test_rejects_non_literal_binds_before_bundle_download(self):
+        for bind in ('localhost', '127.000.0.1', '999.1.2.3', '1::2::3', '[::1]'):
+            with self.subTest(bind=bind):
+                run = self.run_installer(var_mcp_bind=bind)
+                self.assert_failed(run)
+                self.assertIn('Invalid MCP bind: use an IPv4 or IPv6 literal.', run.stdout)
+                self.assertEqual(self.source.reads, [])
+
+    def test_prints_ipv4_loopback_client_url(self):
+        run = self.run_installer()
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn(f'MCP URL: {self.url}/mcp', run.stdout)
+        self.assertIn('Remote clients need a proxy or tunnel', run.stdout)
+        self.ready()
+
+    def test_prints_saved_ipv6_loopback_client_url_after_update(self):
+        for action in ('', 'update'):
+            run = self.run_installer(action, var_mcp_bind='0:0:0:0:0:0:0:1' if not action else '0.0.0.0')
+            self.assertEqual(run.returncode, 0, run.stdout)
+            url = f'http://[::1]:{self.port}'
+            self.assertIn(f'MCP URL: {url}/mcp', run.stdout)
+            with urlopen(url, timeout=2) as response:
+                self.assertEqual(response.read(), IDENTITY)
 
     def assert_restored_after(self, fault):
         self.install()
