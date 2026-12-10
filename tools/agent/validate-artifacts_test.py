@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regression checks using a generated site. Run beside validate-artifacts.py in the test guest."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,16 +21,39 @@ class InventoryTest(unittest.TestCase):
         self.manifest = json.loads(self.manifest_path.read_text())
         self.prefix = f"agent/v1/{self.manifest['revision']}/"
 
-    def validate(self):
+    def validate(self, *, optimize=False):
         return subprocess.run(
             [sys.executable, str(Path(__file__).with_name("validate-artifacts.py")), str(self.site)],
             text=True, capture_output=True, check=False,
+            env=dict(os.environ, PYTHONOPTIMIZE="1" if optimize else ""), timeout=30,
         )
 
     def test_valid_output(self):
-        result = self.validate()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("PASS:", result.stdout)
+        for optimize in (False, True):
+            with self.subTest(optimize=optimize):
+                result = self.validate(optimize=optimize)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("PASS:", result.stdout)
+
+    def test_optimized_validator_rejects_modified_source(self):
+        path = self.site / (self.prefix + "source/lxc/cops.sh")
+        with path.open("ab") as source:
+            source.write(b"\n# changed after publication\n")
+        result = self.validate(optimize=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"SHA256 mismatch: {path}", result.stderr)
+        self.assertNotIn("PASS:", result.stdout)
+
+    def test_optimized_validator_rejects_mismatched_schema_alias(self):
+        path = self.site / "agent/v1/schema/index.json"
+        schema = json.loads(path.read_text())
+        schema["description"] = "Modified alias, still a valid schema"
+        path.write_text(json.dumps(schema))
+        result = self.validate(optimize=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("schema alias mismatch:", result.stderr)
+        self.assertIn(self.prefix + "schema/index.json", result.stderr)
+        self.assertNotIn("PASS:", result.stdout)
 
     def test_missing_records_and_files_by_kind(self):
         inventory = self.manifest["artifacts"][:]

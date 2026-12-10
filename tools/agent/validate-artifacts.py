@@ -17,6 +17,10 @@ SCHEMA_NAMES = ("manifest", "index", "tags", "script", "framework-lxc",
                 "deployment-authored", "deployment-section")
 
 
+class ArtifactIntegrityError(ValueError):
+    """A listed artifact's bytes or schema do not match publication metadata."""
+
+
 def require_records(inventory, required):
     missing = sorted(set(required) - inventory.keys())
     if missing:
@@ -69,13 +73,15 @@ def main():
     for logical, artifact in inventory.items():
         path = site / artifact["path"]
         data = path.read_bytes()
-        assert hashlib.sha256(data).hexdigest() == artifact["sha256"], path
+        if hashlib.sha256(data).hexdigest() != artifact["sha256"]:
+            raise ArtifactIntegrityError(f"SHA256 mismatch: {path}")
         if re.fullmatch(r"source/lxc/[a-z0-9][a-z0-9._-]*\.sh", logical):
             sources += 1
             continue
         value = json.loads(data)
         if logical.startswith("schema/"):
-            assert value == schemas[Path(logical).stem], path
+            if value != schemas[Path(logical).stem]:
+                raise ArtifactIntegrityError(f"schema alias mismatch: {path}")
             continue
         if logical == "index.json":
             name = "index"
@@ -108,4 +114,8 @@ def require_deployment_sections(inventory, documents, scripts):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ArtifactIntegrityError as error:
+        print(f"validate-artifacts: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
