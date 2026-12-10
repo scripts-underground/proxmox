@@ -6,6 +6,7 @@ import hashlib
 import http.server
 import os
 from pathlib import Path
+import select
 import shutil
 import signal
 import socket
@@ -71,6 +72,63 @@ class InstallerHelpersTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 65, result.stdout + result.stderr)
         self.assertIn('CONTEXT_REFUSED: explicit SU_TEST_CONTEXT required', result.stderr)
+
+    def test_native_fixture_refuses_overlap_through_cleanup(self):
+        # Use the real fixture setup and cleanup stack, but no accounts, units,
+        # installer commands or real installation paths.
+        probe = r'''
+import runpy, sys
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+fixture_type = runpy.run_path(sys.argv[1])['InstallerTest']
+root = Path(sys.argv[2])
+fixture = fixture_type()
+def cleanup():
+    if sys.argv[3] == 'hold':
+        print('cleaning', flush=True)
+        sys.stdin.readline()
+
+with patch.dict(fixture_type.setUp.__globals__, REPO=root, **{
+        name: root / name for name in ('APP', 'STATE', 'CONF', 'UNIT', 'ENABLE')}), \
+        patch('subprocess.run', return_value=Mock(returncode=2)) as getent, \
+        patch.object(fixture, 'clean_install', side_effect=cleanup) as clean:
+    try:
+        fixture.prepare_install_fixture(root)
+    except RuntimeError as error:
+        print(error)
+        getent.assert_not_called()
+        fixture.doCleanups()
+        clean.assert_not_called()
+        sys.exit(75)
+    if not fixture.doCleanups():
+        sys.exit(1)
+    clean.assert_called_once()
+'''
+        with tempfile.TemporaryDirectory() as work:
+            manifest = Path(work, '_site/agent/v1/manifest.json')
+            manifest.parent.mkdir(parents=True)
+            manifest.touch()
+            argv = [sys.executable, '-B', '-c', probe, __file__, work]
+            with subprocess.Popen(argv + ['hold'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as first:
+                try:
+                    self.assertTrue(select.select([first.stdout], [], [], 10)[0], 'cleanup did not start')
+                    line = first.stdout.readline()
+                    self.assertEqual(line, 'cleaning\n', first.stderr.read() if not line else line)
+                    second = subprocess.run(argv + ['probe'], capture_output=True, text=True, timeout=10)
+                    self.assertEqual(second.returncode, 75, second.stdout + second.stderr)
+                    self.assertIn('native installer fixture is busy', second.stdout)
+                finally:
+                    try:
+                        stdout, stderr = first.communicate(input='\n', timeout=10)
+                    except subprocess.TimeoutExpired:
+                        first.kill()
+                        first.communicate()
+                        raise
+                self.assertEqual(first.returncode, 0, stdout + stderr)
+            next_run = subprocess.run(argv + ['probe'], capture_output=True, text=True, timeout=10)
+            self.assertEqual(next_run.returncode, 0, next_run.stdout + next_run.stderr)
 
     def run_fixture(self, directory, commands, *, dispatch=None, **settings):
         script = (REPO / 'scripts/pve/proxmox-mcp.sh').read_text()
@@ -264,7 +322,15 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn(server.server_port, (8000, 9876))
         return server
 
-    def setUp(self):
+    def prepare_install_fixture(self, workspace):
+        # Register the close first: unittest runs cleanups in reverse order,
+        # including when setUp fails. Never unlink a live lock inode.
+        fd = os.open(workspace / '.proxmox-mcp-installer.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        self.addCleanup(os.close, fd)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError('native installer fixture is busy') from error
         for path in (APP, STATE, CONF, UNIT, ENABLE):
             self.assertFalse(os.path.lexists(path), f'fixture would collide with {path}')
         for database in ('passwd', 'group'):
@@ -273,6 +339,11 @@ class InstallerTest(unittest.TestCase):
         work = self.enterContext(tempfile.TemporaryDirectory(prefix='mcp-installer-'))
         self.work = Path(work)
         self.addCleanup(self.clean_install)
+
+    def setUp(self):
+        # All admitted operation workspaces share this guest-wide workspace
+        # root; a lock under a checkout or per-run TMPDIR would not serialize them.
+        self.prepare_install_fixture(Path('/var/lib/scripts-underground/test-workflow-runs'))
         self.shim('pveversion', 'echo "fixture only, not Proxmox"\n')
         self.shim('systemctl', '''
 printf '%s\n' "$*" >> "$FIXTURE/systemctl.log"
