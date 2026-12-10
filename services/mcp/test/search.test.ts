@@ -25,6 +25,15 @@ test('exact and prefix words, never interior substrings; short tokens require ex
   assert.deepEqual(slugs('je'), []);
   assert.deepEqual(slugs('ebook nonexistent'), []);
 });
+test('query casing never adds required terms and indexed CamelCase still matches', () => {
+  for (const query of ['Jellyfin', 'JELLYFIN', 'JellyFin']) {
+    assert.deepEqual(queryWords(query), ['jellyfin']);
+    assert.deepEqual(slugs(query), ['jellyfin']);
+  }
+  for (const query of ['JupyterNotebook', 'jupyternotebook', 'JUPYTERNOTEBOOK', 'jupyter notebook']) {
+    assert.deepEqual(slugs(query), ['notebook']);
+  }
+});
 test('weights take per-token best field, phrase bonuses respect individual tag boundaries', () => {
   const fixture = prepareSearch([entry('a', 'Neutral A', ['password', 'manager']), entry('b', 'Neutral B', ['password-manager']), entry('c', 'Password Manager', [], 'password manager password manager')]);
   assert.deepEqual(runSearch(fixture, 'password manager').items.map(e => e.slug), ['c', 'b', 'a']);

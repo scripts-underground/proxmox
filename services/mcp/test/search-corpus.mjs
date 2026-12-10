@@ -37,24 +37,33 @@ assert.deepEqual(rows.find(r => r.query === 'jellyfinn').suggestions.filter(s =>
 assert.equal(get('jellyfinn').length, 0);
 assert.deepEqual(get('home assistant').slice(0, 2), ['homeassistant', 'podman-homeassistant']); includes('home assistant', ['matterjs-server', 'matterbridge', 'ps5-mqtt', 'zwave-js-ui']);
 console.log('PASS: ten corpus query expectations');
+async function compareLiveSearch(client, row) {
+  const slugs = [], seen = new Set();
+  let cursor;
+  do {
+    const result = await client.callTool({ name: 'search_scripts', arguments: {
+      query: row.query, revision: manifest.revision, ...(cursor ? { cursor } : {}),
+    } });
+    assert.ok(!result.isError, JSON.stringify(result));
+    const page = result.structuredContent;
+    assert.equal(page.revision, manifest.revision);
+    assert.equal(page.total, row.total);
+    if (row.suggestions.length) assert.deepEqual(page.suggestions, row.suggestions);
+    slugs.push(...page.items.map(e => e.slug));
+    cursor = page.next_cursor;
+    if (cursor !== null) {
+      assert.ok(typeof cursor === 'string' && cursor.length && !seen.has(cursor), `${row.query}: invalid or repeated cursor`);
+      seen.add(cursor);
+    }
+  } while (cursor !== null);
+  assert.deepEqual(slugs, row.slugs, row.query);
+}
 if (process.argv[3]) {
   const { Client, StreamableHTTPClientTransport, SUPPORTED_PROTOCOL_VERSIONS } = await import('@modelcontextprotocol/client');
   const client = new Client({ name: 'mcp-search-corpus', version: '1' }, { supportedProtocolVersions: ['2026-07-28', ...SUPPORTED_PROTOCOL_VERSIONS], versionNegotiation: { mode: { pin: '2026-07-28' } } });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(process.argv[3])));
-    for (const row of rows) {
-      const slugs = [], cursors = new Set(); let cursor;
-      do {
-        const result = await client.callTool({ name: 'search_scripts', arguments: { query: row.query, revision: manifest.revision, ...(cursor ? { cursor } : {}) } });
-        assert.ok(!result.isError, JSON.stringify(result));
-        assert.equal(result.structuredContent.total, row.total);
-        slugs.push(...result.structuredContent.items.map(e => e.slug));
-        if (row.suggestions.length) assert.deepEqual(result.structuredContent.suggestions, row.suggestions);
-        cursor = result.structuredContent.next_cursor;
-        if (cursor) { assert.ok(!cursors.has(cursor), 'repeated search cursor'); cursors.add(cursor); }
-      } while (cursor);
-      assert.deepEqual(slugs, row.slugs);
-    }
+    for (const row of rows) await compareLiveSearch(client, row);
     console.log('PASS: ten live MCP searches match the shared corpus owner');
   } finally { await client.close(); }
 }

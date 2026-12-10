@@ -70,14 +70,16 @@ Artifact configurations retain independent handlers/caches without closing
 another configuration's active requests.
 
 Search is owned by the dependency-free browser-compatible `src/search.ts`.
-It splits CamelCase, acronyms and separators, preserves reviewed spellings
-such as eBook/NoSQL, and normalizes ebooks/photos/libraries through reviewed
-lexical aliases. Each word's best field contributes title 100, slug 70, tags
-40, description 10; prefixes (3+ characters) contribute 60%. Exact contiguous
+Queries are case-insensitive and split on separators, never capitalization.
+Indexed text also splits CamelCase and acronyms, keeping whole spellings as
+exact alternatives. Reviewed spellings such as eBook/NoSQL stay intact, and
+lexical aliases normalize ebooks/photos/libraries. Each word's best field
+contributes title 100, slug 70, tags 40, description 10; prefixes (3+ characters)
+contribute 60%. Exact contiguous
 phrases add the best field bonus. Interior substrings never match. Ties use
 normalized title then slug/id, without locale sorting. All distinct words AND
 every tag must match; no automatic OR. Tag aliases come from generated
-index.json (`tools/agent/tags.yml` owns the map). Unknown tags remain filters
+index.json (`_data/tags.yml` owns the map). Unknown tags remain filters
 and return guidance. Empty results can suggest distance-one corrections for
 words of 5+ characters, only when the correction finds results with the same
 filters; no correction is applied silently. Tokens/vocabulary are prepared

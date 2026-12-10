@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -196,6 +196,26 @@ exec /usr/bin/mv "$@"
         self.assertEqual(rerun.returncode, 0, rerun.stdout)
         self.assertIn('Installed celld version:', rerun.stdout)
         self.assertIn('Aborted.', rerun.stdout)
+
+    def assert_wildcard_lifecycle(self, bind, url, allowed):
+        CONF.mkdir(mode=0o700)
+        (CONF / 'service.env').write_text(f'MCP_BIND={bind}\nMCP_PORT={self.port}\n')
+        (CONF / '.dev.vars').write_text(
+            f'ARTIFACTS_BASE_URL={self.artifacts}\nexport ALLOWED_HOSTS = "{allowed}"\n'
+        )
+        for action in ('', 'update'):
+            run = self.run_installer(action)
+            self.assertEqual(run.returncode, 0, run.stdout)
+            with urlopen(Request(url, headers={'Host': allowed}), timeout=2) as response:
+                self.assertEqual(response.read(), IDENTITY)
+
+    def test_wildcard_ipv4_with_lan_only_allowlist(self):
+        addresses = subprocess.check_output(['ip', '-o', '-4', 'addr', 'show', 'scope', 'global'], text=True)
+        lan = addresses.splitlines()[0].split()[3].split('/')[0]
+        self.assert_wildcard_lifecycle('0.0.0.0', self.url, lan)
+
+    def test_wildcard_ipv6_uses_allowed_host_over_ipv6_loopback(self):
+        self.assert_wildcard_lifecycle('::', f'http://[::1]:{self.port}', 'localhost')
 
     def assert_restored_after(self, fault):
         self.install()

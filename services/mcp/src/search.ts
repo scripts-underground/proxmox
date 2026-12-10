@@ -5,12 +5,14 @@ export type TagAliases = Record<string, string | string[]>;
 export interface SearchEntry { id: string; slug: string; title: string; description: string; tags: string[] }
 const lexical: Record<string, string> = { ebooks: 'ebook', photos: 'photo', libraries: 'library' };
 export const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-export function words(value: string): string[] {
-  return value.replace(/\b(?:eBooks?|nosql)\b/gi, v => v.toLowerCase())
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(w => lexical[w] ?? w);
+function normalizeWords(value: string): string[] {
+  return value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(w => lexical[w] ?? w);
 }
-export const queryWords = (query = '') => [...new Set(words(query))];
+export function words(value: string): string[] {
+  return normalizeWords(value.replace(/\b(?:eBooks?|nosql)\b/gi, v => v.toLowerCase())
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/([a-z0-9])([A-Z])/g, '$1 $2'));
+}
+export const queryWords = (query = '') => [...new Set(normalizeWords(query))];
 export function canonicalTags(tags: string[], aliases: TagAliases = {}): string[] {
   const normalized = new Map(Object.entries(aliases).map(([key, value]) => [key.trim().toLowerCase(), value]));
   return [...new Set(tags.flatMap(tag => {
@@ -19,17 +21,21 @@ export function canonicalTags(tags: string[], aliases: TagAliases = {}): string[
     return Array.isArray(value) ? value : [value];
   }))].sort(compare);
 }
-interface Prepared<T> { entry: T; fields: { name: MatchField; tokens: string[]; weight: number }[]; title: string }
+function indexField(name: MatchField, value: string, weight: number) {
+  const tokens = words(value);
+  // Keep whole spellings as exact-match alternatives, not phrase positions.
+  const wholeWords = normalizeWords(value).filter(word => !tokens.includes(word));
+  return { name, tokens, wholeWords, weight };
+}
+interface Prepared<T> { entry: T; fields: ReturnType<typeof indexField>[]; title: string }
 export interface SearchIndex<T extends SearchEntry> { entries: Prepared<T>[]; vocabulary: string[]; aliases: TagAliases; tags: Set<string> }
 export function prepareSearch<T extends SearchEntry>(entries: T[], aliases: TagAliases = {}): SearchIndex<T> {
   const vocabulary = new Set<string>();
   return { aliases, tags: new Set(entries.flatMap(e => e.tags)), entries: entries.map(entry => {
-    const title = words(entry.title), slug = words(entry.slug), tags = entry.tags.map(words);
-    [title, slug, ...tags].flat().forEach(w => vocabulary.add(w));
-    return { entry, title: title.join(' '), fields: [
-      { name: 'title', tokens: title, weight: 100 }, { name: 'slug', tokens: slug, weight: 70 },
-      ...tags.map(tokens => ({ name: 'tags' as const, tokens, weight: 40 })), { name: 'description', tokens: words(entry.description), weight: 10 }
-    ] };
+    const title = indexField('title', entry.title, 100), slug = indexField('slug', entry.slug, 70);
+    const tags = entry.tags.map(tag => indexField('tags', tag, 40));
+    for (const { tokens, wholeWords } of [title, slug, ...tags]) [...tokens, ...wholeWords].forEach(w => vocabulary.add(w));
+    return { entry, title: title.tokens.join(' '), fields: [title, slug, ...tags, indexField('description', entry.description, 10)] };
   }), vocabulary: [...vocabulary].sort(compare) };
 }
 function phrase(tokens: string[], query: string[]): boolean {
@@ -43,7 +49,7 @@ function ranked<T extends SearchEntry>(index: SearchIndex<T>, query: string[], t
     for (const token of query) {
       let best = 0;
       for (const field of prepared.fields) {
-        const factor = field.tokens.includes(token) ? 1 : token.length >= 3 && field.tokens.some(w => w.startsWith(token)) ? 0.6 : 0;
+        const factor = field.tokens.includes(token) || field.wholeWords.includes(token) ? 1 : token.length >= 3 && field.tokens.some(w => w.startsWith(token)) ? 0.6 : 0;
         if (factor) matched.add(field.name);
         best = Math.max(best, field.weight * factor);
       }
