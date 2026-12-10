@@ -5,4 +5,4 @@ if (($#)); then
   printf '%s\n' 'CONTEXT_REFUSED: unknown direct option' >&2
   exit 65
 fi
-exec python3 -B "$(dirname -- "${BASH_SOURCE[0]}")/proxmox-mcp.test.py" InstallerTest
+exec python3 -B "$(dirname -- "${BASH_SOURCE[0]}")/proxmox-mcp.test.py" InstallerAdmissionTest InstallerTest

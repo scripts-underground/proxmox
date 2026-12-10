@@ -363,7 +363,7 @@ fi
                 self.assertEqual(result.stdout.strip(), expected or '')
 
 
-class InstallerTest(unittest.TestCase):
+class NativeInstallerTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # Gate the effecting class itself, including direct unittest selection.
@@ -379,6 +379,24 @@ class InstallerTest(unittest.TestCase):
         if os.environ.get('SU_TEST_GUARD_ONLY') == '1':
             raise unittest.SkipTest('native installer admission only')
 
+
+class InstallerAdmissionTest(NativeInstallerTestCase):
+    def test_direct_entrypoint_requires_native_token(self):
+        # Use the independently admitted native context and TMPDIR of this suite.
+        argv = ['/bin/bash', str(REPO / 'tests/proxmox-mcp.test.sh')]
+        env = dict(os.environ, SU_TEST_GUARD_ONLY='1')
+        admitted = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(admitted.returncode, 0, admitted.stderr)
+        self.assertIn('ENTRYPOINT_ADMITTED proxmox-mcp native-unit', admitted.stdout)
+        self.assertIn('Ran 0 tests', admitted.stderr)
+
+        del env['L2_NATIVE_FIXTURES']
+        refused = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(refused.returncode, 65, refused.stderr)
+        self.assertIn('CONTEXT_REFUSED: native systemd fixture token required', refused.stderr)
+
+
+class InstallerTest(NativeInstallerTestCase):
     def server(self, handler, port=0):
         server = http.server.ThreadingHTTPServer(('127.0.0.1', port), handler)
         self.addCleanup(server.server_close)
