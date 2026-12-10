@@ -59,7 +59,8 @@ module AgentArtifacts
         'condition' => string
       ), %w[id protocol primary bind_default port_default condition evidence])
       probe_common = common.merge('context' => enum('guest'), 'intent' => enum('read_only'), 'condition' => string)
-      predicate_common = {'pointer' => string('^(/([^~]|~[01])*)*$')}
+      # RFC 6901 uses the empty pointer to select the whole document.
+      predicate_common = {'pointer' => {'type' => 'string', 'pattern' => '^(/([^~]|~[01])*)*$'}}
       scalar = {'type' => %w[string number boolean null]}
       predicate = {'oneOf' => [
         object(predicate_common.merge('op' => enum('equals_expected'), 'expected_from' => enum('selected_release.version', 'selected_release.commit'))),

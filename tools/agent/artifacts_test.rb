@@ -556,6 +556,23 @@ class AgentArtifactsTest < Minitest::Test
     deployment_builder.validate_authored!(value, globnotes, deployment_variables)
   end
 
+  def standalone_mirror_reader(source)
+    first = source.index("\ndef load_mirrors(root)\n")
+    raise ArgumentError, 'Standalone mirror fixture is missing def load_mirrors(root)' unless first
+    boundary = "\ndef build_git_index\n"
+    last = source.index(boundary, first)
+    raise ArgumentError, "Standalone mirror fixture is missing #{boundary.strip}" unless last
+    mirror_reader = Object.new
+    mirror_reader.instance_eval(source[first...last])
+    mirror_reader
+  end
+
+  def test_standalone_mirror_reader_rejects_missing_end_delimiter
+    source = "\ndef load_mirrors(root)\nend\n"
+    error = assert_raises(ArgumentError) { standalone_mirror_reader(source) }
+    assert_equal 'Standalone mirror fixture is missing def build_git_index', error.message
+  end
+
   def test_enabled_mirrors_filter_and_reenable_without_publishing_flag
     fixture_path = File.join(FIXTURES, 'mirrors.yml')
     mirrors = YAML.safe_load(File.read(fixture_path))
@@ -565,12 +582,9 @@ class AgentArtifactsTest < Minitest::Test
     assert_equal %w[github codeberg], enabled.keys
     assert_equal ['url'], enabled['codeberg'].keys
     assert_includes enabled['codeberg']['url'], 'scripts-underground/proxmox'
-    regen = @loader.read('tools/regen-scripts-json.rb')
     # Exercise the standalone generator's actual mirror owner without running
     # its catalogue-writing CLI a second time inside this fixture.
-    method = regen[regen.index('def load_mirrors(root)')...regen.index('def install_cmd')]
-    mirror_reader = Object.new
-    mirror_reader.instance_eval(method)
+    mirror_reader = standalone_mirror_reader(@loader.read('tools/regen-scripts-json.rb'))
     Dir.mktmpdir('agent-mirrors-', ENV.fetch('TMPDIR')) do |root|
       FileUtils.mkdir_p(File.join(root, '_data'))
       config = File.join(root, '_data/mirrors.yml')
@@ -595,6 +609,25 @@ class AgentArtifactsTest < Minitest::Test
     assert_equal 'not_authored', summary['authored']['status']
     assert_equal ['effects'], summary['sections'].keys
     refute sections.values[0].key?('verification')
+  end
+
+  def test_authored_http_predicate_accepts_whole_document_pointer
+    value = authored
+    probe = value.fetch('verification').find { |item| item['id'] == 'release-identity' }
+    predicate = {'op' => 'type', 'pointer' => '', 'value' => 'boolean'}
+    probe['json'] = [predicate]
+    validate_deployment(value)
+
+    set_authored_deployment('globnotes', value)
+    _, sections = deployment_builder.build(globnotes, deployment_variables)
+    document = sections.fetch('deployment/lxc/globnotes/verification.json')
+    published = document.fetch('items').find { |item| item['id'] == probe['id'] }
+    assert_equal [predicate], published.fetch('json')
+    assert AgentArtifacts::DeploymentSchema.validate!(document, AgentArtifacts::DeploymentSchema.published.fetch('deployment-section'))
+
+    assert_failure(%r{deployment/notes_ref: empty string}) { validate_deployment(value.merge('notes_ref' => '')) }
+    predicate['pointer'] = '/bad~2'
+    assert_failure(%r{deployment/verification/\d+: invalid variant}) { validate_deployment(value) }
   end
 
   def test_first_run_without_probes_publishes_verification
