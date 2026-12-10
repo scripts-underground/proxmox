@@ -307,7 +307,7 @@ scripts:
     - name: var_lxc_port
       label: HTTP port
       help: Port written to the Strata server configuration.
-      domain: {kind: integer, min: 1, max: 65535}
+      domain: {kind: integer, min: 1, max: 65535, pattern: '^[1-9][0-9]*$'}
       evidence: [{file: scripts/lxc/strata.sh, match: '"$var_lxc_port" =~ ^[0-9]+$ && "$var_lxc_memory_max_mib" =~ ^[1-9][0-9]*$ ]] || exit 65'}, {file: scripts/lxc/strata.sh, match: '"port": $var_lxc_port,'}]
     - name: var_lxc_memory_max_mib
       label: Service memory limit (MiB)
@@ -318,7 +318,7 @@ scripts:
     - name: var_lxc_tmpdir
       label: Container temporary directory
       help: Absolute normalized non-root receiver path, with no symlink components. The framework prepares it before guest package commands and also uses it for the install bundle.
-      domain: {kind: string, format: absolute_path}
+      domain: {kind: string, format: canonical_absolute_path}
       evidence: [{file: misc/build.func, match: '_prepare_receiving_context || _rc_status=$?'}, {file: misc/build.func, match: 'local install_tmpdir="${var_lxc_tmpdir:-/tmp}"'}, {file: misc/bundle.func, match: '_validate_lxc_tmpdir() ('}, {file: misc/bundle.func, match: 'if [ -L "$path" ]; then'}]
   globnotes:
     - name: var_lxc_globnotes_index_path
@@ -340,17 +340,17 @@ scripts:
     - name: var_lxc_kosmozoo_state
       label: State directory
       help: Absolute canonical non-root state directory. Must not overlap cache, plugins, temporary storage or code, or use protected system paths; receiver checks ownership and access.
-      domain: {kind: string, format: absolute_path}
+      domain: {kind: string, format: canonical_absolute_path}
       evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_path() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'local -a paths=("$var_lxc_kosmozoo_state" "$var_lxc_kosmozoo_cache" /data/plugins /data/tmp)'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$path/" != "$other/"* && "$other/" != "$path/"* ]] || {', occurrence: 1}]
     - name: var_lxc_kosmozoo_cache
       label: Cache directory
       help: Absolute canonical non-root cache directory, separate from all other persistent roles. Receiver checks protected paths, ownership and access.
-      domain: {kind: string, format: absolute_path}
+      domain: {kind: string, format: canonical_absolute_path}
       evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_path() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'local -a paths=("$var_lxc_kosmozoo_state" "$var_lxc_kosmozoo_cache" /data/plugins /data/tmp)'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$path/" != "$other/"* && "$other/" != "$path/"* ]] || {', occurrence: 1}]
     - name: var_lxc_kosmozoo_hosts
       label: Initial sources
       help: Comma-separated unique name=host[:port] or name=folder:/absolute/path entries; ports 1-65535, no controls or empty entries. Folder sources must already be accessible inside the container.
-      domain: {kind: string, pattern: '^[^\x00-\x1f\x7f]*$', allow_empty: true}
+      domain: {kind: string, format: named_source_list, allow_empty: true, example: 'local=localhost:80'}
       evidence: [{file: scripts/lxc/kosmozoo.sh, match: 'kz_seed_error() {'}, {file: scripts/lxc/kosmozoo.sh, match: 'if [[ -n "$var_lxc_kosmozoo_hosts" ]]; then'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ "$name" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ && ! -v ''names[$name]'' ]] || {'}, {file: scripts/lxc/kosmozoo.sh, match: '[[ ${#port} -le 5 ]] && ((10#$port >= 1 && 10#$port <= 65535)) || {'}]
     - name: var_lxc_kosmozoo_initial_release
       label: Initial release

@@ -62,7 +62,7 @@ module AgentArtifacts
   # Domain semantics are shared by every descriptor; values always remain strings.
   module Domain
     KINDS = %w[enum integer string git_ref git_repo commit].freeze
-    FORMATS = %w[ipv4 ipv4_network absolute_path].freeze
+    FORMATS = %w[ipv4 ipv4_network absolute_path canonical_absolute_path named_source_list].freeze
     KEYS = %w[kind values min max pattern suggestions allow_empty max_length format unit bounds_scope example].freeze
 
     def self.check!(domain, context)
@@ -98,6 +98,42 @@ module AgentArtifacts
       !cidr || (/\A[0-9]{1,2}\z/.match?(prefix) && prefix.to_i.between?(1, 32))
     end
 
+    def self.ipv4_network?(value)
+      return true if value == 'dhcp'
+      parts = value.split('-', -1)
+      return false unless parts.size.between?(1, 2) && parts.all? { |part| ipv4?(part, cidr: true) }
+      return true if parts.size == 1
+
+      first, last = parts.map { |part| part.split('/') }
+      start_octets, end_octets = [first, last].map { |address, _| address.split('.') }
+      # The installer iterates using Bash arithmetic, which treats leading zeros as octal.
+      return false if (start_octets + end_octets).any? { |o| o.length > 1 && o.start_with?('0') }
+      first[1].to_i == last[1].to_i && (start_octets.map(&:to_i) <=> end_octets.map(&:to_i)) <= 0
+    end
+
+    def self.absolute_path?(value, canonical:)
+      value.start_with?('/') && value != '/' && !/[\x00-\x1f\x7f]/.match?(value) && !value.include?('//') &&
+        (!canonical || !value.end_with?('/')) && value.split('/').none? { |part| ['.', '..'].include?(part) }
+    end
+
+    def self.named_source_list?(value)
+      return false if /[\u0000-\u001f\u007f-\u009f]/.match?(value)
+      return true if value.strip.empty?
+
+      names = {}
+      value.split(',', -1).all? do |pair|
+        name, address = pair.split('=', 2).map(&:strip)
+        next false unless /\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z/.match?(name) && address && !names.key?(name)
+        names[name] = true
+        next true if address.start_with?('folder:/') # Existence and permissions are runtime checks.
+
+        match = /\A[A-Za-z0-9_.-]+(?::([0-9]+))?\z/.match(address)
+        next false unless match
+        port = match[1]&.sub(/\A0+/, '')
+        port.nil? || (port.length <= 5 && port.to_i.between?(1, 65_535))
+      end
+    end
+
     def self.valid?(value, domain)
       return false unless value.is_a?(String)
       return true if value.empty? && domain['allow_empty']
@@ -127,12 +163,11 @@ module AgentArtifacts
       when 'ipv4'
         return false unless ipv4?(value)
       when 'ipv4_network'
-        return true if value == 'dhcp'
-        parts = value.split('-', -1)
-        return false unless parts.size.between?(1, 2) && parts.all? { |part| ipv4?(part, cidr: true) }
-      when 'absolute_path'
-        return false unless value.start_with?('/') && value != '/' && !/[\x00-\x1f\x7f]/.match?(value)
-        return false if value.include?('//') || value.split('/').any? { |part| ['.', '..'].include?(part) }
+        return false unless ipv4_network?(value)
+      when 'absolute_path', 'canonical_absolute_path'
+        return false unless absolute_path?(value, canonical: domain['format'] == 'canonical_absolute_path')
+      when 'named_source_list'
+        return false unless named_source_list?(value)
       end
       true
     end

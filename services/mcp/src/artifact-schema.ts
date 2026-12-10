@@ -15,7 +15,7 @@ const domain = z.object({
   values: z.array(text).min(1).optional(), min: bound.optional(), max: bound.optional(),
   pattern: text.refine(isRegex).optional(), suggestions: z.array(text).optional(),
   allow_empty: z.boolean().optional(), max_length: z.int().positive().optional(),
-  format: z.enum(['ipv4', 'ipv4_network', 'absolute_path']).optional(), unit: text.optional(),
+  format: z.enum(['ipv4', 'ipv4_network', 'absolute_path', 'canonical_absolute_path', 'named_source_list']).optional(), unit: text.optional(),
   bounds_scope: z.object({ min: text.optional(), max: text.optional() }).optional(), example: text.optional(),
 }).refine(value => value.kind !== 'enum' || value.values !== undefined);
 

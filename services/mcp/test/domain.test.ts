@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { buildCommand, quote } from '../src/command';
 import { checkCompatibility, domainReason, resolveValues, validDomain } from '../src/variables';
-import { type Descriptor, type Detail, type Manifest } from '../src/data';
+import { type Descriptor, type Detail, type Domain, type Manifest } from '../src/data';
 import { budget, resultSize, RESULT_BUDGET } from '../src/results';
 import { decodeCursor, page } from '../src/catalogue';
 import { checkRequest } from '../src/index';
@@ -88,6 +88,36 @@ test('unknown and sensitive values rejected without echoing secrets', () => {
   assert.deepEqual(r.errors.map(e => e.code), ['unknown_variable', 'sensitive_variable']);
   assert.deepEqual(r.emitted, {});
   assert.ok(!JSON.stringify(r).includes('NEVER_ECHO_THIS'));
+});
+
+test('IPv4 ranges require a shared prefix and numeric ascending order', () => {
+  const domain: Domain = { kind: 'string', format: 'ipv4_network' };
+  for (const value of ['dhcp', '10.0.0.1/24', '10.0.0.9/24-10.0.0.10/24', '10.0.0.1/24-10.0.0.1/24']) {
+    assert.equal(validDomain(value, domain), true, value);
+  }
+  for (const value of ['10.0.0.1/24-10.0.0.9/25', '10.0.0.10/24-10.0.0.9/24', '10.0.0.08/24-10.0.0.10/24']) {
+    assert.equal(domainReason(value, domain), 'invalid_format', value);
+  }
+});
+
+test('canonical absolute paths reject trailing separators without changing the normalizing format', () => {
+  const domain: Domain = { kind: 'string', format: 'canonical_absolute_path' };
+  assert.equal(validDomain('/data/app', domain), true);
+  for (const value of ['/data/app/', '/data//app', '/', '/data/../app', '/data/./app', 'data/app']) {
+    assert.equal(domainReason(value, domain), 'invalid_format', value);
+  }
+  assert.equal(validDomain('/data/app/', { kind: 'string', format: 'absolute_path' }), true);
+});
+
+test('seed lists require unique names, supported addresses and bounded decimal ports', () => {
+  const domain: Domain = { kind: 'string', format: 'named_source_list', allow_empty: true };
+  for (const value of ['', ' ', 'one=localhost', ' One = host:00080 , one = folder:/disk/not-mounted here ', 'a=host:65535']) {
+    assert.equal(validDomain(value, domain), true, value);
+  }
+  for (const value of ['one', 'a=host,a=other', 'a=', 'a=b,', 'a=b,,c=d', 'a=b, ,c=d', 'a=http://host',
+    'a=folder:relative', 'a=b:0', 'a=b:65536', 'a=b:99999999999999999', 'a=folder:/b\nc']) {
+    assert.equal(domainReason(value, domain), 'invalid_format', value);
+  }
 });
 test(':- versus - semantics and commit > tag > branch', () => {
   const commit = descriptor('var_lxc_pinned_commit', { domain: { kind: 'commit', allow_empty: true }, default: { kind: 'literal', value: 'abc1234', operator: ':-' } });

@@ -279,6 +279,41 @@ class AgentArtifactsTest < Minitest::Test
     ['/', 'relative', '/a//b', '/a/../b', '/a/./b', "/a\nb"].each { |v| refute AgentArtifacts::Domain.valid?(v, paths) }
   end
 
+  def registry_domain(name, slug = nil)
+    rows = slug ? @registry.fetch('scripts').fetch(slug) : @registry.fetch('framework')
+    rows.find { |row| row['name'] == name }.fetch('domain')
+  end
+
+  def assert_domain_cases(domain, good, bad)
+    good.each { |v| assert AgentArtifacts::Domain.valid?(v, domain), v.inspect }
+    bad.each { |v| refute AgentArtifacts::Domain.valid?(v, domain), v.inspect }
+  end
+
+  def test_network_range_has_one_prefix_and_ascending_addresses
+    assert_domain_cases(registry_domain('var_net'), %w[dhcp 10.0.0.1/24 10.0.0.9/24-10.0.0.10/24 10.0.0.1/24-10.0.0.1/24],
+                        %w[10.0.0.1/24-10.0.0.9/25 10.0.0.10/24-10.0.0.9/24 10.0.0.08/24-10.0.0.10/24])
+  end
+
+  def test_receivers_require_canonical_paths_but_globnotes_normalizes
+    {'readarr' => %w[var_lxc_tmpdir], 'kosmozoo' => %w[var_lxc_kosmozoo_state var_lxc_kosmozoo_cache]}.each do |slug, names|
+      names.each { |name| assert_domain_cases(registry_domain(name, slug), ['/data/app'], %w[/data/app/ /data//app /]) }
+    end
+    %w[var_lxc_globnotes_index_path var_lxc_globnotes_metadata_path].each do |name|
+      assert_domain_cases(registry_domain(name, 'globnotes'), ['/data/app/', ''], [])
+    end
+  end
+
+  def test_strata_port_is_a_json_integer_literal
+    assert_domain_cases(registry_domain('var_lxc_port', 'strata'), %w[1 80 65535], %w[080 0 65536 +80])
+  end
+
+  def test_seed_list_matches_installer_syntax_not_folder_access
+    assert_domain_cases(registry_domain('var_lxc_kosmozoo_hosts', 'kosmozoo'),
+                        ['', ' ', 'one=localhost', ' One = host:00080 , one = folder:/disk/not-mounted here ', 'a=host:65535'],
+                        ['one', 'a=host,a=other', 'a=', 'a=b,', 'a=b,,c=d', 'a=b, ,c=d', 'a=http://host',
+                         'a=folder:relative', 'a=b:0', 'a=b:65536', 'a=b:99999999999999999', "a=folder:/b\nc"])
+  end
+
   def test_tag_registry_fixture_and_source_boundary
     tags = %w[ebook dns 3d-printing finance expense-sharing]
     registry = CatalogueTags.new('canonical' => tags, 'aliases' => {'eBook' => 'ebook', 'finance;expense-sharing' => %w[finance expense-sharing]})

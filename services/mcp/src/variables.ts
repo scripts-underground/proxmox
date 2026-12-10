@@ -14,6 +14,46 @@ function ipv4(value: string, cidr = false): boolean {
   return extra === undefined && /^\d{1,3}(\.\d{1,3}){3}$/.test(address) && address.split('.').every(n => +n <= 255)
     && (cidr ? prefix !== undefined && /^\d{1,2}$/.test(prefix) && +prefix >= 1 && +prefix <= 32 : prefix === undefined);
 }
+function ipv4Network(value: string): boolean {
+  if (value === 'dhcp') return true;
+  const parts = value.split('-');
+  if (parts.length > 2 || !parts.every(part => ipv4(part, true))) return false;
+  if (parts.length === 1) return true;
+
+  const [[start, prefix], [end, endPrefix]] = parts.map(part => part.split('/'));
+  const startOctets = start.split('.'), endOctets = end.split('.');
+  // The installer iterates using Bash arithmetic, which treats leading zeros as octal.
+  if (+prefix !== +endPrefix || [...startOctets, ...endOctets].some(o => /^0[0-9]/.test(o))) return false;
+  for (let i = 0; i < startOctets.length; i++) {
+    if (startOctets[i] !== endOctets[i]) return +startOctets[i] < +endOctets[i];
+  }
+  return true;
+}
+function absolutePath(value: string, canonical: boolean): boolean {
+  return value.startsWith('/') && value !== '/' && !/[\x00-\x1f\x7f]/.test(value) && !value.includes('//')
+    && (!canonical || !value.endsWith('/')) && !value.split('/').some(s => s === '.' || s === '..');
+}
+function namedSourceList(value: string): boolean {
+  if (/[\x00-\x1f\x7f-\x9f]/.test(value)) return false;
+  if (/^ *$/.test(value)) return true;
+
+  const names = new Set<string>();
+  for (const pair of value.split(',')) {
+    const separator = pair.indexOf('=');
+    if (separator < 0) return false;
+    const name = pair.slice(0, separator).replace(/^ +| +$/g, '');
+    const address = pair.slice(separator + 1).replace(/^ +| +$/g, '');
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name) || names.has(name)) return false;
+    names.add(name);
+    if (address.startsWith('folder:/')) continue; // Existence and permissions are runtime checks.
+
+    const match = /^[A-Za-z0-9_.-]+(?::([0-9]+))?$/.exec(address);
+    if (!match || match[0] !== address) return false;
+    const port = match[1]?.replace(/^0+/, '');
+    if (port !== undefined && (port.length > 5 || +port < 1 || +port > 65_535)) return false;
+  }
+  return true;
+}
 export function domainReason(value: string, domain: Domain): string | undefined {
   if (value.includes('\0')) return 'invalid_format'; // Environment variables cannot contain NUL.
   if (value === '' && domain.allow_empty) return;
@@ -36,25 +76,33 @@ export function domainReason(value: string, domain: Domain): string | undefined 
   }
   switch (domain.format) {
     case 'ipv4': if (!ipv4(value)) return 'invalid_format'; break;
-    case 'ipv4_network': if (!(value === 'dhcp' || (value.split('-').length <= 2 && value.split('-').every(s => ipv4(s, true))))) return 'invalid_format'; break;
-    case 'absolute_path': if (!(value.startsWith('/') && value !== '/' && !/[\x00-\x1f\x7f]/.test(value) && !value.includes('//') && !value.split('/').some(s => s === '.' || s === '..'))) return 'invalid_format'; break;
+    case 'ipv4_network': if (!ipv4Network(value)) return 'invalid_format'; break;
+    case 'absolute_path':
+    case 'canonical_absolute_path': if (!absolutePath(value, domain.format === 'canonical_absolute_path')) return 'invalid_format'; break;
+    case 'named_source_list': if (!namedSourceList(value)) return 'invalid_format'; break;
   }
 }
 export const validDomain = (value: string, domain: Domain) => domainReason(value, domain) === undefined;
 
 export function formatDomain(domain: Domain, fallback?: string) {
   const bound = (key: 'min' | 'max') => domain[key] === undefined ? '' : ` ${key === 'min' ? '>=' : '<='} ${domain[key]}${domain.unit ? ` ${domain.unit}` : ''}${domain.bounds_scope?.[key] ? ` (${domain.bounds_scope[key]})` : ''}`;
-  const formats = { ipv4: 'IPv4 address without CIDR', ipv4_network: 'dhcp, IPv4/CIDR or start/end CIDR range', absolute_path: 'normalized absolute non-root path' };
+  const formats = {
+    ipv4: ['IPv4 address without CIDR', '192.168.1.1'],
+    ipv4_network: ['dhcp, IPv4/CIDR or ascending CIDR range with matching prefixes and no zero-padded octets', '192.168.1.50/24-192.168.1.60/24'],
+    absolute_path: ['normalized absolute non-root path', '/var/lib/app'],
+    canonical_absolute_path: ['normalized absolute non-root path without a trailing slash', '/var/lib/app'],
+    named_source_list: ['comma-separated unique name=host[:port] or name=folder:/absolute/path entries (port 1-65535)', 'local=localhost:80'],
+  };
   let text = domain.kind === 'integer' ? `an integer${bound('min')}${bound('max')}`
     : domain.kind === 'enum' ? `one of ${domain.values!.map(v => JSON.stringify(v)).join(', ')}`
-    : domain.format ? formats[domain.format] : domain.kind === 'git_ref' ? 'a Git ref (no whitespace, .., @{, .lock components or leading -)'
+    : domain.format ? formats[domain.format][0] : domain.kind === 'git_ref' ? 'a Git ref (no whitespace, .., @{, .lock components or leading -)'
     : domain.kind === 'git_repo' ? 'a GitHub owner/repository' : domain.kind === 'commit' ? 'a 7-40 hexadecimal commit hash' : 'a string';
   if (domain.pattern) text += ` matching ${domain.pattern}`;
   if (domain.max_length) text += ` (at most ${domain.max_length} characters)`;
   if (domain.allow_empty) text += '; empty is allowed';
   const generic = domain.kind === 'integer' ? String(domain.min ?? 1) : domain.kind === 'enum' ? domain.values![0]
     : domain.kind === 'git_ref' ? 'main' : domain.kind === 'git_repo' ? 'owner/repository' : domain.kind === 'commit' ? 'abc1234'
-    : domain.format === 'ipv4' ? '192.168.1.1' : domain.format === 'ipv4_network' ? '192.168.1.50/24-192.168.1.60/24' : domain.format === 'absolute_path' ? '/var/lib/app' : 'value';
+    : domain.format ? formats[domain.format][1] : 'value';
   const example = domain.example ?? (fallback !== undefined && validDomain(fallback, domain) ? fallback : generic);
   return { text, example };
 }

@@ -50,8 +50,11 @@ bounds never round in JavaScript. Resource bounds distinguish current framework
 config-file policy from consumer arithmetic representation, not host capacity.
 Patterns use portable anchored
 regular expressions. `format` can be `ipv4`, `ipv4_network` (dhcp, CIDR or
-start/end CIDR range), or `absolute_path` (normalized, absolute, non-root,
-no controls). Physical path access, host inventories, hardware, available
+ascending CIDR range with matching prefixes and no zero-padded octets),
+`absolute_path` (normalized, absolute, non-root, no controls),
+`canonical_absolute_path` (also disallows a trailing slash), or
+`named_source_list` (unique `name=host[:port]` or `name=folder:/path` entries).
+Physical path access, host inventories, hardware, available
 OS/version templates and application-specific cross-field constraints still
 require the target host/installer; a syntactic domain check does not prove
 that an installation will succeed.
