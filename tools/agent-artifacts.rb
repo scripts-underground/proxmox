@@ -9,6 +9,7 @@ require 'time'
 require 'optparse'
 require 'uri'
 require 'ipaddr'
+require 'strscan'
 require_relative 'catalogue-tags'
 require_relative 'agent/evidence'
 require_relative 'agent/deployment'
@@ -76,24 +77,32 @@ module AgentArtifacts
     error = "mirror #{name.inspect}: expected an absolute HTTPS base URL without credentials, query or fragment"
     raise Error, error unless value.is_a?(String)
     base = value.gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox')
-    # Match the MCP consumer's base alphabet, before URI can repair input.
-    raise Error, error unless %r{\Ahttps://(?:[a-z0-9._-]+|\[[a-f0-9:.]+\])(?::[0-9]+)?(?:/[a-z0-9._~/%-]*)?\z}i.match?(base)
-    uri = URI.parse(base)
-    host = uri.host.downcase
-    path = uri.path
+    uri, path = http_base(base, error, https_only: true)
+    # Mirror URLs select shell bytes and have a narrower path alphabet.
+    raise Error, error unless %r{\A[a-z0-9._~/%-]*\z}i.match?(path)
     # Avoid browser/client normalization changing which script bytes are selected.
     if /%(?![a-f0-9]{2})/i.match?(path) || path.split('/').any? { |p| %w[. ..].include?(p.gsub(/%2e/i, '.')) }
       raise Error, "mirror #{name.inspect}: expected a normalized URL path"
     end
+    port = uri.port == 443 ? '' : ":#{uri.port}"
+    "https://#{uri.host.downcase}#{port}#{path.sub(%r{/+\z}, '')}"
+  end
+
+  def self.http_base(value, error, https_only: false)
+    # Require a literal authority before URI can normalize malformed input.
+    match = %r{\A(https?)://((?:[a-z0-9._-]+|\[[a-f0-9:.]+\])(?::[0-9]+)?)(/[^?#\\[:space:]\x00-\x1f\x7f\uFEFF]*)?\z}i.match(value) if value.is_a?(String)
+    raise Error, error unless match && (!https_only || match[1].casecmp?('https'))
+
+    uri = URI.parse("#{match[1]}://#{match[2]}")
     raise Error, error unless uri.port.between?(1, 65_535)
+    host = uri.host.downcase
     if host.start_with?('[')
       raise Error, error unless IPAddr.new(uri.hostname).ipv6?
     elsif /\A(?:[0-9]+|0x[0-9a-f]*)\z/i.match?(host.delete_suffix('.').split('.').last)
       # WHATWG interprets DNS names ending in a number as IPv4 literals.
       raise Error, error unless IPAddr.new(host).ipv4?
     end
-    port = uri.port == 443 ? '' : ":#{uri.port}"
-    "https://#{host}#{port}#{path.sub(%r{/+\z}, '')}"
+    [uri, match[3].to_s]
   rescue URI::Error, IPAddr::Error
     raise Error, error
   end
@@ -103,6 +112,42 @@ module AgentArtifacts
     KINDS = %w[enum integer string git_ref git_repo commit].freeze
     FORMATS = %w[ipv4 ipv4_network absolute_path canonical_absolute_path named_source_list].freeze
     KEYS = %w[kind values min max pattern suggestions allow_empty max_length format unit bounds_scope example].freeze
+    PATTERN_ESCAPE = /\\[dDwWnrtfv\\.*+?^$(){}\[\]|\/-]/
+    PATTERN_CLASS = /\[\^?(?:#{PATTERN_ESCAPE}|(?!&&)[^\[\]\\])+\]/
+    PATTERN_ATOM = /#{PATTERN_CLASS}|#{PATTERN_ESCAPE}|[^(){}\[\]\\^$|?*+]/
+    PATTERN_QUANTIFIER = /(?:[*+?]|\{[0-9]+(?:,[0-9]*)?\})\??/
+
+    def self.check_portable_pattern!(pattern, context)
+      error = "#{context}: invalid domain pattern"
+      raise Error, "#{error}: expected a string" unless pattern.is_a?(String)
+
+      # Whitelist ordinary atoms, groups and quantifiers. Tokenize escapes and
+      # simple classes as units so their literal punctuation is not syntax.
+      # Ruby's compiler checks range ordering and other remaining syntax.
+      tokens = StringScanner.new(pattern)
+      groups = []
+      can_repeat = false
+      until tokens.eos?
+        if (opener = tokens.scan(/\((?:\?(?::|[=!]|<[=!]))?/))
+          groups << (opener == '(' || opener == '(?:')
+          can_repeat = false
+        elsif tokens.scan(/\)/)
+          raise Error, "#{error}: unmatched closing parenthesis" if groups.empty?
+          can_repeat = groups.pop
+        elsif tokens.scan(/[\^$|]/)
+          can_repeat = false
+        elsif can_repeat && tokens.scan(PATTERN_QUANTIFIER)
+          can_repeat = false
+        elsif tokens.scan(PATTERN_ATOM)
+          can_repeat = true
+        else
+          raise Error, "#{error}: expected portable Ruby/JavaScript syntax"
+        end
+      end
+      Regexp.new(pattern)
+    rescue RegexpError => e
+      raise Error, "#{error}: #{e.message}"
+    end
 
     def self.check!(domain, context)
       raise Error, "#{context}: descriptor without a domain" unless domain.is_a?(Hash) && KINDS.include?(domain['kind'])
@@ -124,9 +169,7 @@ module AgentArtifacts
         raise Error, "#{context}: invalid bounds_scope"
       end
       raise Error, "#{context}: allow_empty must be boolean" if domain.key?('allow_empty') && ![true, false].include?(domain['allow_empty'])
-      Regexp.new(domain['pattern']) if domain['pattern']
-    rescue RegexpError => e
-      raise Error, "#{context}: invalid domain pattern: #{e.message}"
+      check_portable_pattern!(domain['pattern'], context) if domain.key?('pattern')
     end
 
     def self.ipv4?(value, cidr: false)
@@ -441,8 +484,8 @@ module AgentArtifacts
 
   class Writer
     def initialize(loader, out_dir, site_url)
+      AgentArtifacts.http_base(site_url, 'site URL must be an absolute http(s) URL with a valid port and without credentials, query or fragment')
       @loader, @out_dir, @site_url = loader, File.expand_path(out_dir), site_url.sub(%r{/+\z}, '')
-      raise Error, 'site URL must be an absolute http(s) URL without query/fragment' unless %r{\Ahttps?://[^/?#\s]+(?:/[^?#\s]*)?\z}.match?(@site_url)
     end
 
     def json(value)

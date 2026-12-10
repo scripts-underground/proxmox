@@ -108,8 +108,15 @@ Commands are negative constraints, not inferred support lists. Explicit Strata,
 Frigate and Kosmozoo guards are reviewed registry annotations. MCP rejects
 proved conflicts and warns on other nondefault, unverified targets.
 
+Domain patterns use a portable Ruby/JavaScript subset: ordinary literals,
+simple classes, groups, assertions and greedy or lazy quantifiers. Avoid
+engine-specific escapes, flags, class intersections and atomic or possessive
+constructs. Generator tests compile each emitted domain pattern with Node
+using the MCP runtime's no-flags RegExp settings.
+
 Generator tests: `ruby tools/agent/artifacts_test.rb`, inside the project's
-authorized execution guest/container with disk-backed `TMPDIR` set.
+authorized execution guest/container with Node installed and disk-backed
+`TMPDIR` set.
 
 ## Deployment contract
 

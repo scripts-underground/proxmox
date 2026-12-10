@@ -447,16 +447,66 @@ class AgentArtifactsTest < Minitest::Test
       end
       index = JSON.parse(File.read("#{out}/agent/v1/#{first['revision']}/index.json"))
       assert index['scripts'].all? { |s| s['url'].start_with?('https://example.test/') }
+      patterns = []
       index['scripts'].each do |s|
         assert_equal @loader.scripts.find { |original| original['slug'] == s['slug'] }['description'], s['description']
         refute s.key?('search'), 'tokens are prepared only by the ESM search owner'
         detail = JSON.parse(File.read("#{out}/agent/v1/#{first['revision']}/scripts/lxc/#{s['slug']}.json"))
+        detail['variables'].each do |variable|
+          pattern = variable.fetch('domain')['pattern']
+          patterns << [s['slug'], variable['name'], pattern] unless pattern.nil?
+        end
         %w[cpu ram disk].each do |resource|
           variable = detail['variables'].find { |v| v['name'] == "var_#{resource}" }
           assert_equal s[resource].to_s, variable['default']['value'], "#{s['slug']}/#{resource}"
         end
       end
+      assert_mcp_patterns_compile(patterns)
       assert_equal CatalogueTags.load(ROOT).aliases, index['tag_aliases']
+    end
+  end
+
+  def assert_mcp_patterns_compile(patterns)
+    refute_empty patterns
+    # Both the MCP schema and value validator compile with no RegExp flags.
+    check = <<~JS
+      const fs = require('node:fs');
+      for (const [slug, name, pattern] of JSON.parse(fs.readFileSync(0, 'utf8'))) {
+        try { new RegExp(pattern); }
+        catch (error) { throw new Error(`${slug}/${name}: ${JSON.stringify(pattern)}`, { cause: error }); }
+      }
+    JS
+    stdout, stderr, status = Open3.capture3('node', '-e', check, stdin_data: JSON.generate(patterns))
+    assert status.success?, stdout + stderr
+  end
+
+  def test_domain_rejects_nonportable_patterns
+    row = @registry['framework'].find { |entry| entry['name'] == 'var_ctid' }
+    ['^[0-9]++$', '^[0-9]{3,5}+$', '^(?>[0-9]+)$', '\\A[0-9]+\\z', '^[[:digit:]]+$',
+     '^[0-9&&[^0]]+$', '^(?i:[a-z]+)$', nil].each do |pattern|
+      row.fetch('domain')['pattern'] = pattern
+      assert_failure(%r{framework/var_ctid: invalid domain pattern}) { builder }
+    end
+    ['^[0-9]+$', '^(?:[0-9]+?)$', '^(?<!a)[0-9]+$'].each do |pattern|
+      row.fetch('domain')['pattern'] = pattern
+      assert_equal pattern, variables.fetch('var_ctid').fetch('domain').fetch('pattern')
+    end
+    assert_mcp_patterns_compile([['fixture', 'var_ctid', '^(?<!a)[0-9]+$']])
+  end
+
+  def test_writer_rejects_unloadable_site_urls
+    invalid = ['https://example.test:65536', 'https://example.test:0', 'file://example.test',
+               'https:///path', 'https://:4000', 'https://[::g]/path', 'https://999.1.1.1',
+               'https://example.test:/path', 'https://user@example.test', 'https://example.test/path?',
+               'https://example.test/path#', 'https://example.test/path\\part']
+    Dir.mktmpdir('agent-site-url-', ENV.fetch('TMPDIR')) do |out|
+      invalid.each do |url|
+        error = assert_raises(AgentArtifacts::Error, url) { AgentArtifacts::Writer.new(@loader, out, url) }
+        assert_match(/site URL/, error.message)
+      end
+      assert_empty Dir.children(out)
+      manifest = AgentArtifacts::Writer.new(@loader, out, 'http://localhost:4000/site_(dev)/').run
+      assert_equal 'http://localhost:4000/site_(dev)', manifest.fetch('site_url')
     end
   end
 
