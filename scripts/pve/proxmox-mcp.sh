@@ -173,8 +173,54 @@ function restore_update() {
   fi
 }
 
+function select_probe_target() {
+  local bind=$1 host
+  case "$bind" in
+    0.0.0.0) bind=127.0.0.1 ;;
+    ::) bind='[::1]' ;;
+    *:*) bind="[$bind]" ;;
+  esac
+  host=$bind
+  if [[ "$1" == 0.0.0.0 || "$1" == :: ]]; then
+    # Read dotenv as data. Match celld 0.6.3's last assignment, optional
+    # export, and single/double-quoted values (including continued lines).
+    host=$(awk '
+      function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+      { lines[NR] = $0 }
+      END {
+        for (i = 1; i <= NR; i++) {
+          line = trim(lines[i]); sub(/^export /, "", line)
+          eq = index(line, "=")
+          if (!eq || line ~ /^#/ || trim(substr(line, 1, eq - 1)) == "") continue
+          key = trim(substr(line, 1, eq - 1)); value = trim(substr(line, eq + 1))
+          q = substr(value, 1, 1)
+          if (q == "\047" || q == "\042") {
+            if (length(value) > 1 && substr(value, length(value)) == q) value = substr(value, 2, length(value) - 2)
+            else for (j = i + 1; j <= NR; j++) {
+              close_line = lines[j]; sub(/[[:space:]]+$/, "", close_line)
+              if (close_line != "" && substr(close_line, length(close_line)) == q) {
+                value = substr(value, 2)
+                for (k = i + 1; k < j; k++) value = value "\n" lines[k]
+                value = value "\n" substr(close_line, 1, length(close_line) - 1); i = j; break
+              }
+            }
+          }
+          if (key == "ALLOWED_HOSTS") hosts = value
+        }
+        n = split(hosts, entries, ",")
+        for (i = 1; i <= n; i++) if ((host = trim(entries[i])) != "") { print host; break }
+      }
+    ' "$MCP_CONFIG/.dev.vars") || return
+    host=${host:-$bind}
+  fi
+  # Never pass whitespace/control bytes from configuration to curl as a header.
+  [[ "$host" != *[[:space:][:cntrl:]]* ]] || fail "Invalid Host for the MCP readiness probe. Check ALLOWED_HOSTS."
+  MCP_PROBE_HOST=$host
+  MCP_PROBE_URL="http://$bind:$MCP_PORT/"
+}
+
 function read_saved_listener() {
-  local saved bind
+  local saved
   local -a settings
   # Use systemd's EnvironmentFile parser, not shell evaluation or inherited
   # installer defaults. Allow the same quoting as the installed unit.
@@ -182,21 +228,15 @@ function read_saved_listener() {
   mapfile -t settings <<< "$saved"
   [[ ${#settings[@]} == 2 ]] || fail "Cannot read saved MCP bind and port."
   validate_listener "${settings[0]}" "${settings[1]}"
-  bind=${settings[0]}
   MCP_PORT=$((10#${settings[1]}))
-  case "$bind" in
-    0.0.0.0) bind=127.0.0.1 ;;
-    ::) bind='[::1]' ;;
-    *:*) bind="[$bind]" ;;
-  esac
-  MCP_PROBE_URL="http://$bind:$MCP_PORT/"
+  select_probe_target "${settings[0]}"
 }
 
 function wait_for_service() {
   local attempt response
   for ((attempt = 0; attempt < 20; attempt++)); do
     if systemctl is-active --quiet "$APP" &&
-      response=$(curl -fsS --noproxy '*' --max-time 1 --max-filesize 256 "$MCP_PROBE_URL" 2> /dev/null) &&
+      response=$(curl -fsS --noproxy '*' --max-time 1 --max-filesize 256 --header "Host: $MCP_PROBE_HOST" "$MCP_PROBE_URL" 2> /dev/null) &&
       [[ "$response" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]; then
       return 0
     fi
