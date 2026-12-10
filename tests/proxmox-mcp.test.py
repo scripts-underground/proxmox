@@ -61,7 +61,7 @@ class Source(http.server.SimpleHTTPRequestHandler):
 
 
 class InstallerHelpersTest(unittest.TestCase):
-    def run_helper(self, helper, bind):
+    def run_helper(self, helper, bind, allowed=''):
         script = (REPO / 'scripts/pve/proxmox-mcp.sh').read_text().split('\n# framework bootstrap\n', 1)[0]
         fixtures = '''
 ip() {
@@ -70,9 +70,27 @@ ip() {
     -6) printf '2: eth0 inet6 2001:db8::1/64 scope global\n' ;;
   esac
 }
-"$@"
+if [[ "$1" == client_host ]]; then
+  MCP_BIND=$2
+  MCP_PORT=9000
+  case "$MCP_BIND" in
+    0.0.0.0) MCP_PROBE_ADDRESS=127.0.0.1 ;;
+    ::) MCP_PROBE_ADDRESS='[::1]' ;;
+    *:*) MCP_PROBE_ADDRESS="[$MCP_BIND]" ;;
+    *) MCP_PROBE_ADDRESS=$MCP_BIND ;;
+  esac
+  allowed=$3
+  curl() {
+    [[ "${@: -1}" == "http://$MCP_PROBE_ADDRESS:$MCP_PORT/" ]] || return 1
+    [[ -z "$allowed" || "${@: -2:1}" == "Host: $allowed:$MCP_PORT" ]] || return 1
+    printf '%s' 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).'
+  }
+  client_host
+else
+  "$1" "$2"
+fi
 '''
-        return subprocess.run(['bash', '-c', script + fixtures, 'fixture', helper, bind],
+        return subprocess.run(['bash', '-c', script + fixtures, 'fixture', helper, bind, allowed],
                               capture_output=True, text=True, timeout=10)
 
     def test_canonical_bind_parses_literals_without_dns(self):
@@ -90,6 +108,13 @@ ip() {
                 result = self.run_helper('client_host', bind)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), expected)
+
+    def test_client_host_falls_back_only_to_an_accepted_local_address(self):
+        for allowed, expected in [('[::1]', '[::1]'), ('localhost', 'localhost'), ('mcp.example', None)]:
+            with self.subTest(allowed=allowed):
+                result = self.run_helper('client_host', '::', allowed)
+                self.assertEqual(result.returncode, 1 if expected is None else 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected or '')
 
 
 class InstallerTest(unittest.TestCase):
@@ -229,25 +254,47 @@ exec /usr/bin/mv "$@"
         self.assertIn('Installed celld version:', rerun.stdout)
         self.assertIn('Aborted.', rerun.stdout)
 
-    def assert_wildcard_lifecycle(self, bind, url, allowed):
+    def assert_wildcard_lifecycle(self, bind, client_host, allowed):
         CONF.mkdir(mode=0o700)
         (CONF / 'service.env').write_text(f'MCP_BIND={bind}\nMCP_PORT={self.port}\n')
-        (CONF / '.dev.vars').write_text(
-            f'ARTIFACTS_BASE_URL={self.artifacts}\nexport ALLOWED_HOSTS = "{allowed}"\n'
-        )
+        config = CONF / '.dev.vars'
+        saved = f'ARTIFACTS_BASE_URL={self.artifacts}\nexport ALLOWED_HOSTS = "{allowed}"\n'
+        config.write_text(saved)
+        url = f'http://{client_host}:{self.port}'
         for action in ('', 'update'):
             run = self.run_installer(action)
             self.assertEqual(run.returncode, 0, run.stdout)
-            with urlopen(Request(url, headers={'Host': allowed}), timeout=2) as response:
+            self.assertIn(f'MCP URL: {url}/mcp', run.stdout)
+            self.assertEqual(config.read_text(), saved)
+            with urlopen(url, timeout=2) as response:
                 self.assertEqual(response.read(), IDENTITY)
 
     def test_wildcard_ipv4_with_lan_only_allowlist(self):
         addresses = subprocess.check_output(['ip', '-o', '-4', 'addr', 'show', 'scope', 'global'], text=True)
         lan = addresses.splitlines()[0].split()[3].split('/')[0]
-        self.assert_wildcard_lifecycle('0.0.0.0', self.url, lan)
+        self.assert_wildcard_lifecycle('0.0.0.0', lan, lan)
 
     def test_wildcard_ipv6_uses_allowed_host_over_ipv6_loopback(self):
-        self.assert_wildcard_lifecycle('::', f'http://[::1]:{self.port}', 'localhost')
+        self.shim('ip', '''
+if [[ "$*" == '-o -6 addr show scope global' ]]; then
+  printf '2: eth0 inet6 2001:db8::1/64 scope global\n'
+  exit 0
+fi
+exec /usr/sbin/ip "$@"
+''')
+        self.assert_wildcard_lifecycle('::', '[::1]', '[::1],192.0.2.1')
+
+    def test_wildcard_proxy_alias_does_not_print_unusable_client_commands(self):
+        CONF.mkdir(mode=0o700)
+        (CONF / 'service.env').write_text(f'MCP_BIND=0.0.0.0\nMCP_PORT={self.port}\n')
+        (CONF / '.dev.vars').write_text(f'ARTIFACTS_BASE_URL={self.artifacts}\nALLOWED_HOSTS=mcp.example\n')
+        run = self.run_installer()
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn('Use the configured endpoint for mcp.example.', run.stdout)
+        for command in ('MCP URL:', 'Claude Code:', 'OpenCode V2'):
+            self.assertNotIn(command, run.stdout)
+        with urlopen(Request(self.url, headers={'Host': 'mcp.example'}), timeout=2) as response:
+            self.assertEqual(response.read(), IDENTITY)
 
     def test_rejects_non_literal_binds_before_bundle_download(self):
         for bind in ('localhost', '127.000.0.1', '999.1.2.3', '1::2::3', '[::1]'):

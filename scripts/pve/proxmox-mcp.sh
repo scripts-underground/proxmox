@@ -228,7 +228,7 @@ function select_probe_target() {
   # Never pass whitespace/control bytes from configuration to curl as a header.
   [[ "$host" != *[[:space:][:cntrl:]]* ]] || fail "Invalid Host for the MCP readiness probe. Check ALLOWED_HOSTS."
   MCP_PROBE_HOST=$host
-  MCP_PROBE_URL="http://$bind:$MCP_PORT/"
+  MCP_PROBE_ADDRESS=$bind
 }
 
 function read_saved_listener() {
@@ -245,34 +245,45 @@ function read_saved_listener() {
 }
 
 function client_host() {
-  local host=$1
-  case "$host" in
-    0.0.0.0)
-      host=$(ip -o -4 addr show scope global | awk 'NR==1 {split($4, address, "/"); print address[1]}')
-      host=${host:-127.0.0.1}
-      ;;
-    ::)
-      host=$(ip -o -6 addr show scope global | awk 'NR==1 {split($4, address, "/"); print address[1]}')
-      host=${host:-::1}
+  local family host addresses
+  case "$MCP_BIND" in
+    0.0.0.0) family=-4 ;;
+    ::) family=-6 ;;
+    *)
+      printf '%s\n' "$MCP_PROBE_ADDRESS"
+      return
       ;;
   esac
-  case "$host" in
-    *:*) printf '[%s]\n' "$host" ;;
-    *) printf '%s\n' "$host" ;;
-  esac
+  # Prefer a reachable interface address, but ask the same Worker as the
+  # readiness probe whether it accepts that Host. Do not resolve arbitrary
+  # saved Host aliases or reimplement the Worker's host normalization.
+  addresses=$(ip -o "$family" addr show scope global | awk '{split($4, address, "/"); print address[1]}') || addresses=''
+  while IFS= read -r host; do
+    [[ -n "$host" ]] || continue
+    if [[ "$host" == *:* && "$host" != \[*\] ]]; then host="[$host]"; fi
+    if probe_mcp_host "$host:$MCP_PORT"; then
+      printf '%s\n' "$host"
+      return
+    fi
+  done <<< "${addresses}"$'\n'"${MCP_PROBE_ADDRESS}"$'\nlocalhost'
+  return 1
+}
+
+function probe_mcp_host() {
+  local response
+  response=$(curl -fsS --noproxy '*' --max-time 1 --max-filesize 256 --header "Host: $1" "http://$MCP_PROBE_ADDRESS:$MCP_PORT/" 2> /dev/null) &&
+    [[ "$response" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]
 }
 
 function wait_for_service() {
-  local attempt response
+  local attempt
   for ((attempt = 0; attempt < 20; attempt++)); do
-    if systemctl is-active --quiet "$APP" &&
-      response=$(curl -fsS --noproxy '*' --max-time 1 --max-filesize 256 --header "Host: $MCP_PROBE_HOST" "$MCP_PROBE_URL" 2> /dev/null) &&
-      [[ "$response" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]; then
+    if systemctl is-active --quiet "$APP" && probe_mcp_host "$MCP_PROBE_HOST"; then
       return 0
     fi
     sleep 0.5
   done
-  printf 'proxmox-mcp did not become ready at %s; see journalctl -u %s.\n' "$MCP_PROBE_URL" "$APP" >&2
+  printf 'proxmox-mcp did not become ready at http://%s:%s/; see journalctl -u %s.\n' "$MCP_PROBE_ADDRESS" "$MCP_PORT" "$APP" >&2
   return 1
 }
 
@@ -382,12 +393,12 @@ function install_script() {
 
 function post_install_script() {
   local host url loopback_notice=''
-  host=$(client_host "$MCP_BIND")
-  url="http://${host}:${MCP_PORT}/mcp"
-  case "$host" in
-    127.* | '[::1]' | '[::ffff:127.'*) loopback_notice=$'\nRemote clients need a proxy or tunnel to reach this local URL.' ;;
-  esac
-  cat << EOF
+  if host=$(client_host); then
+    url="http://${host}:${MCP_PORT}/mcp"
+    case "$host" in
+      localhost | 127.* | '[::1]' | '[::ffff:127.'*) loopback_notice=$'\nRemote clients need a proxy or tunnel to reach this local URL.' ;;
+    esac
+    cat << EOF
 
 MCP URL: $url
 Read-only public LXC catalogue; no Proxmox API or guest access.
@@ -398,6 +409,11 @@ Claude Code:
 
 OpenCode V2 (merge into opencode.json):
   {"mcp":{"servers":{"proxmox-mcp":{"type":"remote","url":"$url"}}}}
+EOF
+  else
+    printf '\nNo direct client URL matched the saved ALLOWED_HOSTS. Use the configured endpoint for %s.\n' "$MCP_PROBE_HOST"
+  fi
+  cat << EOF
 
 Config: $MCP_CONFIG/.dev.vars (Worker), $MCP_CONFIG/service.env (bind/port)
 After edits: systemctl restart proxmox-mcp
