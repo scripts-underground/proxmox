@@ -4,6 +4,17 @@
 contract under `OUT/agent/v1/`. The Jekyll post_write hook uses the same entry
 point, with `site.dest` and Jekyll's public URL (including `baseurl`). No shell defaults are evaluated.
 
+After editing an LXC script, regenerate the AST and then the catalogue before
+generating artifacts, building the site, or running the generator tests. Run
+both commands from the repository root in the authorized execution guest:
+
+```sh
+go run -C tools/ast .
+ruby tools/regen-scripts-json.rb
+```
+
+The GitHub Pages workflow already runs both steps in this order.
+
 ## Wire format
 
 | # | File | Shape |
@@ -62,10 +73,13 @@ that an installation will succeed.
 
 Defaults are `literal`, `expression`, `host_derived` or `none`. An expression's
 value preserves the original unevaluated assignment; it is not a resolved
-effective value. `operator: ":-"` means empty input uses the default;
-`operator: "-"` permits empty input. A sensitive input such as `var_pw` must
-be rejected by command builders, never echoed into a command. Configure it
-locally on the Proxmox host rather than supplying a real secret to an agent.
+effective value. In shell expansion, `operator: ":-"` uses the default when
+the variable is unset or empty; `operator: "-"` uses it only when unset.
+An explicitly empty value that does not trigger the default must still pass
+domain validation. For example, MCP rejects an empty integer unless the
+descriptor sets `allow_empty`. A sensitive input such as `var_pw` must be
+rejected by command builders, never echoed into a command. Configure it locally
+on the Proxmox host rather than supplying a real secret to an agent.
 
 Git convention rules describe commit > tag > branch selection; only declared
 convention variables are exposed for a given script. OS version availability

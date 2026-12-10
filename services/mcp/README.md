@@ -106,8 +106,10 @@ echoing inputs. The command builder always accepts/validates the full set.
 `next_cursor` is null even if a page has no descriptors. Cursors bind slug,
 revision, scope, names, evidence and dynamic selectors; keep them unchanged.
 Variable pages omit null help, false sensitivity and redundant empty behavior:
-default operator `:-` restores the default on empty input; `-` permits empty.
-Without an operator, `default.empty_semantics` states that behavior explicitly.
+shell operator `:-` uses the default for empty or unset values; `-` uses it
+only for unset values. Without an operator, `default.empty_semantics` states
+the empty behavior explicitly. An empty value that does not trigger the default
+still has to pass the [variable domain](../../tools/agent/README.md#variable-contract).
 Variable `rules` IDs refer only to rules used on that page; unrelated rules
 are omitted. Compatibility
 facts appear once; evidence is opt-in. Dynamic tags/branches appear once in
