@@ -1,6 +1,6 @@
 // Plain read workflows, independent of MCP/Worker transport and schemas.
 import { Artifacts, ToolError, type DeploymentSection } from './data';
-import { decodeCursor, page, summary, windowPage } from './catalogue';
+import { assertCursorScope, decodeCursor, page, summary, windowPage } from './catalogue';
 import { canonicalTags, compare, queryWords, runSearch, SEARCH_VERSION } from './search';
 import { buildCommand } from './command';
 import { GitRefs } from './git-refs';
@@ -13,19 +13,17 @@ interface PageInput { revision?: string; cursor?: string; limit: number }
 interface Identity { slug: string; revision?: string }
 export class Queries {
   constructor(private data: Artifacts, private git: GitRefs) {}
-  private async window(args: Pick<PageInput, 'cursor' | 'revision'>, scope: string) {
+  private async window(args: Pick<PageInput, 'cursor' | 'revision'>, scope?: string) {
     const cursor = decodeCursor(args.cursor, scope);
     const manifest = await this.data.revision(args.revision ?? cursor?.revision);
     if (cursor && cursor.revision !== manifest.revision) throw new ToolError('revision_unavailable', 'Cursor revision no longer matches. Restart pagination.');
-    return { manifest, offset: cursor?.offset ?? 0 };
+    return { manifest, cursor, offset: cursor?.offset ?? 0 };
   }
   async search(args: PageInput & { query?: string; tags?: string[] }) {
-    const manifest = await this.data.revision(args.revision);
+    const { manifest, cursor, offset } = await this.window(args);
     const index = await this.data.searchIndex(manifest);
     const scope = JSON.stringify(['search', SEARCH_VERSION, queryWords(args.query), canonicalTags(args.tags ?? [], index.aliases)]);
-    const cursor = decodeCursor(args.cursor, scope);
-    if (cursor && cursor.revision !== manifest.revision) throw new ToolError('revision_unavailable', 'Cursor revision no longer matches. Restart pagination.');
-    const offset = cursor?.offset ?? 0;
+    assertCursorScope(cursor, scope);
     const found = runSearch(index, args.query, args.tags);
     const extra: { suggestions?: typeof found.suggestions; guidance?: string } = found.items.length ? {} : { suggestions: found.suggestions, guidance: found.guidance };
     const items = found.hits.map(({ entry, matched }) => ({ ...summary(entry, manifest.revision), matched }));

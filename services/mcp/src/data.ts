@@ -40,8 +40,13 @@ export class Artifacts {
   constructor(public base: string, private fetcher: typeof fetch = fetch, private now = Date.now) {
     this.base = base.replace(/\/+$/, '');
   }
-  async manifest(timeoutMs?: number): Promise<Manifest> {
+  private cachedManifest(): Manifest | undefined {
     if (this.cached && this.cached.expires > this.now()) return this.cached.manifest;
+  }
+  async manifest(timeoutMs?: number): Promise<Manifest> {
+    return this.cachedManifest() ?? this.refreshManifest(timeoutMs);
+  }
+  private async refreshManifest(timeoutMs?: number): Promise<Manifest> {
     // Pending I/O stays in this request. Only fully consumed plain values are
     // published across requests; a shared pending Promise loses celld ownership.
     const generation = ++this.startedGeneration;
@@ -72,7 +77,9 @@ export class Artifacts {
     this.cached = { manifest, expires: this.now() + 300_000 };
   }
   async revision(requested?: string): Promise<Manifest> {
-    const manifest = await this.manifest();
+    const cached = this.cachedManifest();
+    // Revisions are hashes, so a mismatch can mean that the cache is behind.
+    const manifest = cached && (!requested || requested === cached.revision) ? cached : await this.refreshManifest();
     if (requested && requested !== manifest.revision) throw new ToolError('revision_unavailable', 'This revision is no longer published. Restart pagination.');
     return manifest;
   }

@@ -6,7 +6,7 @@ import { GitRefs } from '../src/git-refs';
 import { resultSize, RESULT_BUDGET } from '../src/results';
 
 async function fixture(site_url?: string, change: (detail: Detail) => void = () => {}) {
-  const revision = '1234567890abcdef';
+  let revision = '1234567890abcdef';
   const entry = { id: 'lxc/fixture', slug: 'fixture', type: 'lxc', title: 'Fixture', description: 'DNS', tags: ['ebook'], cpu: 1, ram: 512, disk: 4, port: 80, flags: {}, url: 'https://public.example/lxc/fixture' };
   const rule = { kind: 'git_precedence', message: 'commit > tag > branch' };
   const source = '#!/bin/bash\ntrue\n';
@@ -16,17 +16,18 @@ async function fixture(site_url?: string, change: (detail: Detail) => void = () 
   change(detail);
   const index = JSON.stringify({ schema_version: 1, scripts: [{ ...entry, title: detail.title, description: detail.description }, { ...entry, slug: 'second', id: 'lxc/second' }], tag_aliases: { ebooks: 'ebook', eBook: 'ebook' } });
   const files = new Map([['index.json', index], ['scripts/lxc/fixture.json', JSON.stringify(detail)], ['source/lxc/fixture.sh', source]]);
-  const artifacts = await Promise.all([...files].map(async ([path, text]) => ({ path: `agent/v1/${revision}/${path}`, sha256: await sha256(new TextEncoder().encode(text)) })));
+  const hashes = await Promise.all([...files].map(async ([path, text]) => ({ path, sha256: await sha256(new TextEncoder().encode(text)) })));
   let indexCalls = 0;
   const data = new Artifacts('http://private.example', async input => {
     const path = new URL(String(input)).pathname;
-    if (path.endsWith('/manifest.json')) return Response.json({ schema_version: 1, revision, site_url, artifacts, mirrors: { github: { url: 'https://example/main' } },
+    if (path.endsWith('/manifest.json')) return Response.json({ schema_version: 1, revision, site_url,
+      artifacts: hashes.map(a => ({ ...a, path: `agent/v1/${revision}/${a.path}` })), mirrors: { github: { url: 'https://example/main' } },
       generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 2, lxc: 2, tags: 1 } });
     const relative = path.slice(`/agent/v1/${revision}/`.length);
     if (relative === 'index.json') indexCalls++;
     return new Response(files.get(relative), { status: files.has(relative) ? 200 : 404 });
   });
-  return { data, queries: new Queries(data, new GitRefs()), indexCalls: () => indexCalls };
+  return { data, queries: new Queries(data, new GitRefs()), indexCalls: () => indexCalls, publish: (next: string) => { revision = next; } };
 }
 test('search prepares completed values once and binds cursors to normalized semantics and revision', async () => {
   const { data, queries, indexCalls } = await fixture();
@@ -43,6 +44,20 @@ test('search prepares completed values once and binds cursors to normalized sema
   await assert.rejects(queries.search({ ...args, revision: '0000000000000000' }), { code: 'revision_unavailable' });
   const empty = await queries.search({ query: 'fixxturing', limit: 25 });
   assert.equal(empty.total, 0); assert.ok(empty.guidance); assert.ok(resultSize(empty) <= RESULT_BUDGET);
+});
+test('search resolves a cursor pin before reading that revision\'s alias index', async () => {
+  const older = await fixture(), newer = await fixture();
+  const args = { tags: ['eBooks'], limit: 1 };
+  const stale = await older.data.manifest();
+  newer.publish('fedcba0987654321');
+  const first = await newer.queries.search(args);
+  older.publish(first.revision);
+  assert.notEqual(stale.revision, first.revision);
+  assert.ok(first.next_cursor);
+  const second = await older.queries.search({ ...args, cursor: first.next_cursor });
+  assert.equal(second.revision, first.revision);
+  assert.notEqual(second.items[0].slug, first.items[0].slug);
+  assert.equal(older.indexCalls(), 1);
 });
 test('rule references are shared once; evidence remains available without changing meaning', async () => {
   const { queries } = await fixture();

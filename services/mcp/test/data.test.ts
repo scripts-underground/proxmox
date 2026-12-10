@@ -37,6 +37,24 @@ test('manifest TTL, revision pinning, exact-byte digest verification and cache',
   await assert.rejects(missing.text(m, m.artifacts[0].path), { code: 'revision_unavailable' });
   await assert.rejects(missing.detail(m, 'absent'), { code: 'script_not_found' });
 });
+test('a pinned revision refreshes a cached mismatch once, but never accepts the wrong revision', async () => {
+  const older = manifestFixture(), newer = manifestFixture('fedcba0987654321');
+  let published = older, reads = 0, now = 0;
+  const data = new Artifacts('https://fixture', async () => { reads++; return Response.json(published); }, () => now);
+  assert.deepEqual(await data.revision(older.revision), older);
+  published = newer;
+  assert.deepEqual(await data.revision(older.revision), older);
+  assert.equal(reads, 1, 'matching pin reuses the cache');
+  assert.deepEqual(await data.revision(newer.revision), newer);
+  assert.equal(reads, 2, 'cached mismatch refreshes once');
+  assert.deepEqual(await data.manifest(), newer);
+  assert.equal(reads, 2, 'refresh replaced the cached manifest');
+  await assert.rejects(data.revision(older.revision), { code: 'revision_unavailable' });
+  assert.equal(reads, 3, 'a fresh mismatch is final');
+  now = 300_001;
+  await assert.rejects(data.revision(older.revision), { code: 'revision_unavailable' });
+  assert.equal(reads, 4, 'an expired entry needs one fresh read, not two');
+});
 test('GitHub failure is advisory and cached for fifteen minutes', async () => {
   let calls = 0, now = 0;
   const refs = new GitRefs(async () => { calls++; throw new Error('fixture'); }, () => now);
@@ -129,7 +147,6 @@ test('listed 404 or 410 invalidates only the matching cached manifest', async t 
       manifest = b;
       await assert.rejects(data.text(snapshot, path), { code: 'revision_unavailable' });
       assert.equal((await data.revision()).revision, b.revision);
-      await assert.rejects(data.revision(a.revision), { code: 'revision_unavailable' });
     } finally { release(); await lateError; }
     assert.equal((await data.revision()).revision, b.revision);
     assert.equal(manifestReads, 2);
