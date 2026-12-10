@@ -161,13 +161,18 @@ class AgentArtifactsTest < Minitest::Test
   end
 
   def test_expression_default_is_not_evaluated
+    expression = "var_cpu=\"\${var_cpu:-$(\n  printf '\u00e9\u{1f33f}'\n)}\""
+    prefix = "  other='\u00e9\u{1f33f}'; "
     change_assignment('var_cpu') do |assignment, ast|
       assignment['default_is_literal'] = false
-      ast['source_lines'][assignment['line'] - 1] = 'var_cpu="${var_cpu:-$(exit 99)}"'
+      lines = expression.split("\n")
+      assignment.merge!('start_col' => prefix.bytesize + 1, 'end_col' => lines.last.bytesize + 1,
+                        'end_line' => assignment['line'] + lines.size - 1)
+      ast['source_lines'][assignment['line'] - 1, lines.size] = (prefix + expression + '; echo next').split("\n")
     end
     default = variables.fetch('var_cpu')['default']
     assert_equal 'expression', default['kind']
-    assert_equal 'var_cpu="${var_cpu:-$(exit 99)}"', default['value']
+    assert_equal expression, default['value']
   end
 
   def test_catalogue_ast_disagreement_fails
@@ -452,6 +457,43 @@ class AgentArtifactsTest < Minitest::Test
         end
       end
       assert_equal CatalogueTags.load(ROOT).aliases, index['tag_aliases']
+    end
+  end
+
+  def test_writer_rejects_malformed_descriptors_before_publication
+    invalid_fields = {'help' => false, 'sensitive' => 'false', 'domain/suggestions' => [1],
+                      'default' => {'kind' => 'expression'}}
+    row = @registry['framework'].find { |entry| entry['name'] == 'var_ctid' }
+    invalid_fields.each do |field, value|
+      parent, key = field.include?('/') ? [row.fetch(field.split('/').first), field.split('/').last] : [row, field]
+      before = parent.dup
+      parent[key] = value
+      Dir.mktmpdir('agent-invalid-descriptor-', ENV.fetch('TMPDIR')) do |out|
+        assert_failure(%r{scripts/lxc/[^/]+\.json/variables/\d+/(?:#{field})(?:/0)?:}) do
+          AgentArtifacts::Writer.new(@loader, out, 'https://public.example').run
+        end
+        assert_empty Dir.children(out)
+      end
+      parent.replace(before)
+    end
+  end
+
+  def test_revision_includes_only_published_mirror_urls
+    config = YAML.safe_load(File.read(File.join(FIXTURES, 'mirrors.yml')))
+    Dir.mktmpdir('agent-mirror-revision-', ENV.fetch('TMPDIR')) do |out|
+      publish = lambda do |mirrors|
+        @loader.instance_variable_set(:@mirrors, AgentArtifacts.enabled_mirrors(mirrors))
+        AgentArtifacts::Writer.new(@loader, out, 'https://public.example').run.fetch('revision')
+      end
+      first = publish.call(config)
+      config['codeberg']['url'] = 'https://new-mirror.example/main'
+      assert_equal first, publish.call(config)
+      config['codeberg']['enabled'] = true
+      enabled = publish.call(config)
+      refute_equal first, enabled
+      assert_equal enabled, publish.call(config.to_a.reverse.to_h)
+      config['github']['url'] = 'https://new-primary.example/main'
+      refute_equal enabled, publish.call(config)
     end
   end
 

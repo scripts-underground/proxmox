@@ -25,7 +25,8 @@ and hash are covered by the detail schema and manifest.
 
 The revision is the first 16 hexadecimal characters of SHA256 over compact
 JSON containing sorted logical artifact paths and their hashes, including
-schemas. Logical paths do not include the revision. No generated timestamp
+schemas, plus the sorted map of enabled mirror URLs. Logical paths do not
+include the revision. No generated timestamp
 enters that calculation. Identical inputs produce identical artifacts except
 the manifest's protocol timestamp, `generated_at`.
 The writer skips byte-identical files and atomically replaces changed files,

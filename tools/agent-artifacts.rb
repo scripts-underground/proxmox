@@ -51,6 +51,17 @@ module AgentArtifacts
     def overrides(slug)
       asts.fetch(slug).fetch('assigns').select { |a| a['name'].start_with?('var_') && a['value_is_param_default'] }
     end
+
+    # Top-level assignment columns are one-based byte positions from the shell
+    # parser, with an exclusive end. Recipe token coordinates are separate.
+    def assignment_source(slug, assignment)
+      first, last, start_col, end_col = assignment.values_at('line', 'end_line', 'start_col', 'end_col')
+      lines = asts.fetch(slug).fetch('source_lines')
+      return lines.fetch(first - 1).byteslice(start_col - 1, end_col - start_col) if first == last
+
+      [lines.fetch(first - 1).byteslice(start_col - 1..), *lines[first...(last - 1)],
+       lines.fetch(last - 1).byteslice(0, end_col - 1)].join("\n")
+    end
   end
 
   def self.enabled_mirrors(mirrors)
@@ -293,7 +304,7 @@ module AgentArtifacts
             assignment.fetch('default_value')
           else
             # Preserve the exact unevaluated assignment, not an invented value.
-            @loader.asts.fetch(slug).fetch('source_lines').fetch(assignment.fetch('line') - 1).strip
+            @loader.assignment_source(slug, assignment)
           end
           citations << {'file' => "scripts/lxc/#{slug}.sh", 'line' => assignment.fetch('line')}
         end
@@ -449,7 +460,6 @@ module AgentArtifacts
         notes = [frontmatter['note'], body].compact.reject(&:empty?).join("\n\n")
         variables = descriptors.build(script)
         deployment, sections = deployments.build(script, variables)
-        DeploymentSchema.validate!(deployment, DeploymentSchema.summary, "#{slug}/deployment")
         sections.each { |path, document| payload[path] = deployment_json(document, contracts.fetch('deployment-section'), path) }
         detail = entry.merge('schema_version' => 1, 'notes_markdown' => notes, 'deployment' => deployment,
                              'links' => {'repo' => frontmatter['repo'], 'site' => frontmatter['site']},
@@ -457,22 +467,20 @@ module AgentArtifacts
                              'variables' => variables, 'compatibility' => descriptors.compatibility(script),
                              'source' => {'path' => "scripts/lxc/#{slug}.sh", 'artifact_path' => source_path,
                                           'sha256' => Digest::SHA256.hexdigest(source)})
-        payload["scripts/lxc/#{slug}.json"] = json(detail)
+        path = "scripts/lxc/#{slug}.json"
+        payload[path] = script_json(detail, contracts.fetch('script'), path)
         payload[source_path] = source
       end
       payload['index.json'] = json({'schema_version' => 1, 'tag_aliases' => @loader.tag_registry.aliases, 'scripts' => index})
       payload['tags.json'] = json(tags.sort.to_h)
       schemas = contracts.to_h { |name, schema| ["schema/#{name}.json", json(schema)] }
-      # Revision is a digest of sorted logical paths and hashes, before inserting
-      # the revision in public URLs. Details use revision-relative source paths,
-      # so there is no content-hash/URL circular dependency.
-      hashes = payload.merge(schemas).sort.to_h.transform_values { |bytes| Digest::SHA256.hexdigest(bytes) }
-      revision = Digest::SHA256.hexdigest(JSON.generate(hashes))[0, 16]
+      mirrors = @loader.mirrors.sort.to_h
+      revision = content_revision(payload.merge(schemas), mirrors)
       files = payload.merge(schemas).to_h { |path, bytes| ["#{revision}/#{path}", bytes] }
       manifest = {'schema_version' => 1, 'revision' => revision, 'generated_at' => Time.now.utc.iso8601,
                   'counts' => {'scripts' => index.size, 'lxc' => index.size, 'tags' => tags.size},
                   'artifacts' => files.sort.map { |path, bytes| {'path' => "agent/v1/#{path}", 'sha256' => Digest::SHA256.hexdigest(bytes)} },
-                  'mirrors' => @loader.mirrors.sort.to_h, 'site_url' => @site_url}
+                  'mirrors' => mirrors, 'site_url' => @site_url}
       # Complete validation and serialization before writing any published file.
       manifest_json = json(manifest)
       # Public schema aliases stay discoverable. Manifests only name the
@@ -483,6 +491,18 @@ module AgentArtifacts
     end
 
     private
+
+    # Include the published mirror URLs because they select installer bytes.
+    # Exclude manifest timestamps and revision-dependent public paths.
+    def content_revision(documents, mirrors)
+      hashes = documents.sort.to_h.transform_values { |bytes| Digest::SHA256.hexdigest(bytes) }
+      Digest::SHA256.hexdigest(JSON.generate({'artifacts' => hashes, 'mirrors' => mirrors}))[0, 16]
+    end
+
+    def script_json(document, contract, path)
+      DeploymentSchema.validate!(document, contract, path)
+      json(document)
+    end
 
     def deployment_json(document, contract, path)
       DeploymentSchema.validate!(document, contract, path)

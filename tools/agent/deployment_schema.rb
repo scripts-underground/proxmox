@@ -174,15 +174,12 @@ module AgentArtifacts
     # Error messages deliberately do not echo authored values (no secret channel).
     def self.validate!(value, schema, at = 'deployment')
       if schema['oneOf']
-        matches = schema['oneOf'].count do |choice|
-          begin
-            validate!(value, choice, at)
-            true
-          rescue Error
-            false
-          end
-        end
+        matches = schema['oneOf'].count { |choice| matches?(value, choice) }
         raise Error, "#{at}: invalid variant (unknown fields or malformed record)" unless matches == 1
+      end
+      schema.fetch('allOf', []).each { |contract| validate!(value, contract, at) }
+      if schema['if'] && schema['then'] && matches?(value, schema['if'])
+        validate!(value, schema['then'], at)
       end
       types = {'object' => Hash, 'array' => Array, 'string' => String, 'integer' => Integer,
                'number' => Numeric, 'boolean' => [TrueClass, FalseClass], 'null' => NilClass}
@@ -190,6 +187,7 @@ module AgentArtifacts
         raise Error, "#{at}: wrong type"
       end
       raise Error, "#{at}: invalid enum" if schema['enum'] && !schema['enum'].include?(value)
+      raise Error, "#{at}: unexpected constant" if schema.key?('const') && schema['const'] != value
       if value.is_a?(Hash)
         properties = schema.fetch('properties', {})
         missing = schema.fetch('required', []) - value.keys
@@ -203,6 +201,7 @@ module AgentArtifacts
         end
       elsif value.is_a?(Array)
         raise Error, "#{at}: empty array" if schema['minItems'] && value.size < schema['minItems']
+        raise Error, "#{at}: duplicate items" if schema['uniqueItems'] && value.uniq.size != value.size
         value.each_with_index { |item, i| validate!(item, schema['items'], "#{at}/#{i}") } if schema['items']
       elsif value.is_a?(String)
         raise Error, "#{at}: empty string" if schema['minLength'] && value.size < schema['minLength']
@@ -215,6 +214,12 @@ module AgentArtifacts
         raise Error, "#{at}: above maximum" if schema['maximum'] && value > schema['maximum']
       end
       true
+    end
+
+    def self.matches?(value, schema)
+      validate!(value, schema)
+    rescue Error
+      false
     end
   end
 end
