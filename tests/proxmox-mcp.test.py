@@ -1,7 +1,4 @@
-"""Run with CT 811's env.sh, built _site, and services/mcp/node_modules.
-
-Uses the real installer, celld and systemd. pveversion is a fixture only.
-"""
+"""Installer helpers and admitted native lifecycle tests; see tests/README.md."""
 
 import fcntl
 import functools
@@ -13,6 +10,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -63,6 +61,17 @@ class Source(http.server.SimpleHTTPRequestHandler):
 
 
 class InstallerHelpersTest(unittest.TestCase):
+    def test_native_class_refuses_without_admission(self):
+        # Invoke only the class gate, never the effecting test setup or body.
+        result = subprocess.run(
+            [sys.executable, '-B', '-c',
+             'import runpy, sys; runpy.run_path(sys.argv[1])["InstallerTest"].setUpClass()', __file__],
+            env={key: value for key, value in os.environ.items() if key != 'SU_TEST_CONTEXT'},
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 65, result.stdout + result.stderr)
+        self.assertIn('CONTEXT_REFUSED: explicit SU_TEST_CONTEXT required', result.stderr)
+
     def run_fixture(self, directory, commands, *, dispatch=None, **settings):
         script = (REPO / 'scripts/pve/proxmox-mcp.sh').read_text()
         helpers, bootstrap = script.split('\n# framework bootstrap\n', 1)
@@ -232,6 +241,21 @@ fi
 
 
 class InstallerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Gate the effecting class itself, including direct unittest selection.
+        result = subprocess.run(
+            [sys.executable, '-B', str(REPO / 'tests/lib/entrypoint.py'), 'proxmox-mcp'],
+            timeout=40,
+        )
+        if result.returncode:
+            raise SystemExit(result.returncode)
+        if subprocess.run(['/usr/bin/systemd-detect-virt', '--vm', '--quiet'], timeout=10).returncode:
+            print('CONTEXT_REFUSED: native installer fixtures require a VM', file=sys.stderr)
+            raise SystemExit(65)
+        if os.environ.get('SU_TEST_GUARD_ONLY') == '1':
+            raise unittest.SkipTest('native installer admission only')
+
     def server(self, handler, port=0):
         server = http.server.ThreadingHTTPServer(('127.0.0.1', port), handler)
         self.addCleanup(server.server_close)
@@ -241,8 +265,6 @@ class InstallerTest(unittest.TestCase):
         return server
 
     def setUp(self):
-        self.assertEqual(socket.gethostname(), 'scripts-underground-mcp')
-        self.assertTrue(os.environ['TMPDIR'].startswith('/root/scripts-underground/'))
         for path in (APP, STATE, CONF, UNIT, ENABLE):
             self.assertFalse(os.path.lexists(path), f'fixture would collide with {path}')
         for database in ('passwd', 'group'):
@@ -286,7 +308,7 @@ exec /usr/bin/mv "$@"
         file.chmod(0o755)
 
     def clean_install(self):
-        # Only armed after proving every resource absent, and only in CT 811.
+        # Only armed after admission and proving every resource absent.
         if UNIT.exists() or ENABLE.is_symlink():
             subprocess.run(['systemctl', 'disable', '--now', 'proxmox-mcp'], check=True, capture_output=True)
             UNIT.unlink(missing_ok=True)

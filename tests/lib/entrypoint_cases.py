@@ -33,6 +33,7 @@ DIRECT = {
     'github-force-deploy': [[]],
     'maintenance-service-systemd': [[]],
     'maintenance-service-edge-native': [[]],
+    'proxmox-mcp': [[]],
     'maintenance-globnotes-lxc': [['--stage', 'guard']],
     'calibre-web-automated': [[]],
     'odysseus': [[]],
@@ -481,18 +482,21 @@ else:raise AssertionError('changed nested graph admitted')
                 effects.assert_not_called()
 
     def test_direct_valid_fixture_and_native_token(self):
-        for suite in ('codeberg-release', 'maintenance-service-systemd', 'maintenance-service-edge-native'):
+        for suite in ('codeberg-release', 'maintenance-service-systemd', 'maintenance-service-edge-native', 'proxmox-mcp'):
             result, effects = self.direct(suite, [], self.context.path)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(effects, '')
             self.assertIn('ENTRYPOINT_ADMITTED', result.stdout)
+            if suite == 'proxmox-mcp':
+                self.assertIn('ENTRYPOINT_ADMITTED proxmox-mcp native-unit', result.stdout)
+                self.assertIn('Ran 0 tests', result.stderr)
         # App create admission's positive uses explicitly recording observations:
         # a real preserved CT must never be made to look absent for this test.
         from entrypoint import admit_direct
         with patch.dict(os.environ,SU_TEST_CONTEXT=str(self.context.path)),patch('test_pve.NativePVE.observe_static',return_value=None),patch('test_pve.admit_resources'):
             for suite in ('calibre-web-automated','odysseus'):
                 self.assertEqual(admit_direct(suite,[]).operation['suite'],suite)
-        print('DIRECT_GUARD_ONLY admitted=5 actual_direct=3 app_native_observation=recording consumer_body=0 native_effects=0', flush=True)
+        print('DIRECT_GUARD_ONLY admitted=6 actual_direct=4 app_native_observation=recording consumer_body=0 native_effects=0', flush=True)
 
     def native_fixture(self):
         from test_context import Resource
@@ -929,6 +933,7 @@ for i in range(2):
                ('romm-live-verification','installed-probe','installed'),
                ('calibre-web-automated','nested-install','local'),('odysseus','nested-install','local'),
                ('maintenance-service-systemd','native-unit','local'),('maintenance-service-edge-native','native-unit','local'),
+               ('proxmox-mcp','native-unit','local'),
                ('maintenance-globnotes-lxc','native-app','local'),('maintenance-globnotes-lxc','guard','local'),
                ('globnotes-browser','installed-probe','local')]
         real_process=subprocess.run
@@ -948,7 +953,7 @@ for i in range(2):
                 with patch('entrypoint.command_for',return_value=['/bin/bash',str(self.source/REGISTRY[suite].path)]),patch('test_pve.admit_scope'),patch('test_pve.runtime_dispatch',side_effect=runtime),patch('test_pve.installed_dispatch',side_effect=installed),patch('subprocess.run',side_effect=process),patch.object(Context,'validate',return_value=c):
                     self.assertEqual(self.public_main(c),0)
                 self.assertEqual(events,[expected], 'public route escaped the source-owned effect owner')
-        print('PUBLIC_EXECUTION_ROUTES cases=16 codeberg_live=owned-runtime kosmozoo_native=owned-runtime dragonfly_native=owned-runtime effects=recording',flush=True)
+        print('PUBLIC_EXECUTION_ROUTES cases=17 codeberg_live=owned-runtime kosmozoo_native=owned-runtime dragonfly_native=owned-runtime effects=recording',flush=True)
 
     def test_review_preflight_precedes_run_and_public_check(self):
         from test_context import Resource
