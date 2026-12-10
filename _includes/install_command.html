@@ -1,9 +1,8 @@
 {% if site.scripts_base_url %}
   {% assign base = site.scripts_base_url %}
-  {% assign prefix = "REPO_BASE=" | append: base | append: " " %}
 {% else %}
   {% assign repo = site.github.repository_nwo | default: "scripts-underground/proxmox" %}
   {% assign base = "https://raw.githubusercontent.com/" | append: repo | append: "/main" %}
-  {% assign prefix = "" %}
 {% endif %}
-<code class="install-code">bash -c "$(curl -fsSL {{ base }}/scripts/{{ page.collection_label }}/{{ page.slug }}.sh)"</code>
+{% assign path = "scripts/" | append: page.collection_label | append: "/" | append: page.slug | append: ".sh" %}
+<code class="install-code">{{ path | install_command: base | escape }}</code>

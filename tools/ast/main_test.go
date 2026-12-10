@@ -12,6 +12,33 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+func TestTopLevelAssignmentSpan(t *testing.T) {
+	first := `prefix='é🌿'; `
+	last := `  )}"`
+	source := first + `var_cpu="${var_cpu:-$(printf 'é🌿'` + "\n" + last + "; echo next\n"
+	var violations []string
+	output := analyzeScript(source, TypeLXC, "fixture", &violations)
+	for _, assignment := range output.Assigns {
+		if assignment.Name != "var_cpu" {
+			continue
+		}
+		bytes, err := json.Marshal(assignment)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var span map[string]any
+		if err := json.Unmarshal(bytes, &span); err != nil {
+			t.Fatal(err)
+		}
+		if span["line"] != float64(1) || span["end_line"] != float64(2) ||
+			span["start_col"] != float64(len(first)+1) || span["end_col"] != float64(len(last)+1) {
+			t.Fatalf("unexpected assignment span: %s", bytes)
+		}
+		return
+	}
+	t.Fatalf("no var_cpu assignment: %v", violations)
+}
+
 func TestCallExprCommandName(t *testing.T) {
 	for _, tc := range []struct{ source, want string }{
 		{`cat`, "cat"},

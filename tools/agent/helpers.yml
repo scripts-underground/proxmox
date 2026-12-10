@@ -1,0 +1,69 @@
+# Reviewed helper meanings, not executable expansion rules or runtime guarantees.
+# Calls bind only simple same-line input assignments; other values stay unknown.
+# No setup_deno definition exists in misc/*.func at review time.
+reviewed_sources:
+  misc/tools.func: 11cd2971f4d7c665ef7ae1b3d719503343502cb468b789b76dd78607188b166c
+  misc/github.func: f6d7c8a8f6333865de1bf1cc2c348a7a3ce8f64d8955914bfe142737d1728126
+helpers:
+  setup_nodejs:
+    summary: NodeSource Node.js setup/upgrade; current fallback major 24, npm management and possible legacy package removal. Ambient or script inputs can override it.
+    inputs: [NODE_VERSION, NODE_MODULE]
+    evidence:
+      - {file: misc/tools.func, match: 'setup_nodejs() {'}
+      - {file: misc/tools.func, match: 'local NODE_VERSION="${NODE_VERSION:-24}"'}
+      - {file: misc/tools.func, match: 'cleanup_legacy_install "nodejs"', context: "  # ALWAYS clean up legacy installations first (nvm, etc.) to prevent conflicts\n  cleanup_legacy_install \"nodejs\""}
+      - {file: misc/tools.func, match: '$STD npm install -g npm@11.11.0 2> /dev/null || true'}
+      - {file: misc/tools.func, match: 'install_packages_with_retry "nodejs" || {'}
+  setup_go:
+    summary: Explicit GO_VERSION wins; GO_PROJECT_DIR can select a satisfying toolchain from go.mod; otherwise latest. Final version is not known from the call alone.
+    inputs: [GO_VERSION, GO_PROJECT_DIR]
+    evidence:
+      - {file: misc/tools.func, match: 'setup_go() {'}
+      - {file: misc/tools.func, match: 'local GO_VERSION="${GO_VERSION:-}"'}
+      - {file: misc/tools.func, match: '[[ -r "$GO_PROJECT_DIR/go.mod" ]] || return 65'}
+      - {file: misc/tools.func, match: 'GO_VERSION="${GO_VERSION:-latest}"'}
+  setup_uv:
+    summary: Installs uv using explicit version, project requirement or latest; PYTHON_VERSION separately requests Python. A uv call alone proves no particular Python runtime.
+    inputs: [UV_VERSION, UV_PROJECT_DIR, PYTHON_VERSION, USE_UVX]
+    evidence:
+      - {file: misc/tools.func, match: 'setup_uv() {'}
+      - {file: misc/tools.func, match: 'local TARGET_VERSION="${UV_VERSION:-}"'}
+      - {file: misc/tools.func, match: 'required_spec=$(_uv_required_spec "$PROJECT_DIR") || spec_rc=$?'}
+      - {file: misc/tools.func, match: '$STD uv python install "$PYTHON_VERSION" || {', occurrence: 1}
+  setup_docker:
+    summary: Distro packages by default or official Docker repository on request; configures/starts daemon. Portainer is separately conditional.
+    inputs: [USE_DOCKER_REPO, DOCKER_PORTAINER, DOCKER_LOG_DRIVER]
+    evidence:
+      - {file: misc/tools.func, match: 'setup_docker() {'}
+      - {file: misc/tools.func, match: 'local USE_DOCKER_REPO="${USE_DOCKER_REPO:-false}"'}
+      - {file: misc/tools.func, match: 'systemctl enable -q --now docker', occurrence: 1}
+      - {file: misc/tools.func, match: 'if [[ "${DOCKER_PORTAINER:-}" == "true" ]]; then'}
+  setup_rust:
+    summary: Installs/updates Rust through rustup; stable is the fallback, not an immutable version. Fresh setup downloads the installer before executing it and retries that checked step.
+    inputs: [RUST_TOOLCHAIN, RUST_PROFILE, RUST_CRATES]
+    evidence:
+      - {file: misc/tools.func, match: 'setup_rust() {'}
+      - {file: misc/tools.func, match: 'local RUST_TOOLCHAIN="${RUST_TOOLCHAIN:-stable}"'}
+      - {file: misc/tools.func, match: 'curl -fsSL -o "$rust_stage/rustup.sh" https://sh.rustup.rs || rust_rc=$?'}
+      - {file: misc/tools.func, match: '$STD sh "$rust_stage/rustup.sh" -y --profile "$RUST_PROFILE" --default-toolchain "$RUST_TOOLCHAIN" || rust_rc=$?'}
+  fetch_and_deploy_gh_release:
+    summary: Fetches and deploys a release. An explicit version wins; only a latest request for the exact normalized app identity can inherit var_appversion. Mode, target, HOME-based version marker and optional release metadata depend on the call. Extracting a tarball is not a build.
+    inputs: [var_appversion, HOME, FORCE_DEPLOY]
+    evidence:
+      - {file: misc/tools.func, match: 'fetch_and_deploy_gh_release() {'}
+      - {file: misc/tools.func, match: 'version=$(_app_release_version "$app" "${4:-latest}") || return $?', context: "fetch_and_deploy_gh_release() {\n  local app=\"${1:-${2##*/}}\"\n  local repo=\"$2\"\n  local mode=\"${3:-tarball}\" # tarball | binary | prebuild | singlefile\n  local version\n  version=$(_app_release_version \"$app\" \"${4:-latest}\") || return $?"}
+      - {file: misc/tools.func, match: 'if [[ "$requested" == latest && -n "${var_appversion:-}" ]]; then'}
+      - {file: misc/tools.func, match: 'if [[ -n "$identity" && "$selected_app" == "$identity" ]]; then'}
+      - {file: misc/tools.func, match: 'local version_file="$HOME/.${app_lc}"', occurrence: 1}
+      - {file: misc/tools.func, match: 'local direct_tarball_url="https://github.com/$repo/archive/refs/tags/$tag_name.tar.gz"'}
+  clone_and_deploy_gh_commit:
+    summary: Checks out a Git commit, tag or branch in that precedence order. Commit mode first clones the named branch. The helper stages and checks the checkout before persistence-aware publication, then records the selection under HOME on success.
+    inputs: [HOME]
+    evidence:
+      - {file: misc/github.func, match: 'clone_and_deploy_gh_commit() {'}
+      - {file: misc/github.func, match: 'local track_file="$HOME/.${app_lc}"'}
+      - {file: misc/github.func, match: 'local -a args=(--depth 1 --branch "${tag:-$branch}")'}
+      - {file: misc/github.func, match: '[[ -z "$commit" ]] || args=(--branch "$branch")'}
+      - {file: misc/github.func, match: '$STD git -C "$stage/repo" checkout "$commit" || rc=$?'}
+      - {file: misc/github.func, match: '_deploy_replace_contents "$stage/repo" "$target" "${CLEAN_INSTALL:-0}" || rc=$?'}
+      - {file: misc/github.func, match: 'printf ''%s\n'' "$selected" > "$track_file"'}

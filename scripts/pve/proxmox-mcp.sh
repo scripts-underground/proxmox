@@ -1,0 +1,507 @@
+#!/usr/bin/env bash
+REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}"
+
+# Copyright (c) 2026 scripts-underground.org
+# Author: Alex Indigo (alexindigo)
+# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE
+# Source: https://github.com/scripts-underground/proxmox
+
+set -euo pipefail
+
+APP="proxmox-mcp"
+var_mcp_bind="${var_mcp_bind:-0.0.0.0}"
+var_mcp_port="${var_mcp_port:-9876}"
+var_mcp_artifacts="${var_mcp_artifacts:-https://scripts-underground.org}"
+CELLD_VERSION="0.6.3"
+# SHA256 of the compressed upstream release asset, not the extracted executable.
+CELLD_SHA256="5084a083472cf036551a7eac63fa24d22bb9a56323c517f63205724c12783047"
+MCP_ROOT="/opt/proxmox-mcp"
+MCP_STATE="/var/lib/proxmox-mcp"
+MCP_CONFIG="/etc/proxmox-mcp"
+MCP_UNIT="/etc/systemd/system/proxmox-mcp.service"
+MCP_STAGE=""
+MCP_UNIT_STAGE=""
+MCP_INSTALL_PENDING=0
+MCP_UPDATE_PENDING=0
+MCP_WAS_ACTIVE=0
+MCP_OWNED_ACCOUNT=0
+MCP_OWNED_STATE=0
+MCP_OWNED_CONFIG=0
+MCP_OWNED_UNIT=0
+MCP_PAYLOAD=(celld/celld app/worker.js app/wrangler.json celld/version)
+MCP_CONFIG_FILES=()
+declare -A MCP_CONFIG_METADATA=()
+
+function header_info() {
+  printf '\nproxmox-mcp - read-only scripts-underground LXC catalogue\n\n'
+}
+
+function fail() {
+  msg_error "$1"
+  exit 1
+}
+
+function rollback_install() {
+  local path metadata owner mode status=0
+  if ((MCP_OWNED_UNIT)); then
+    systemctl disable --now "$APP" || status=1
+    rm -f -- "$MCP_UNIT" || status=1
+    systemctl daemon-reload || status=1
+    systemctl reset-failed "$APP" 2> /dev/null || true
+  fi
+  for path in "${MCP_CONFIG_FILES[@]}"; do rm -f -- "$path" || status=1; done
+  if ((MCP_OWNED_CONFIG)); then rmdir -- "$MCP_CONFIG" || status=1; fi
+  for path in "${!MCP_CONFIG_METADATA[@]}"; do
+    metadata=${MCP_CONFIG_METADATA[$path]}
+    read -r owner mode <<< "$metadata"
+    chown -- "$owner" "$path" || status=1
+    chmod -- "$mode" "$path" || status=1
+  done
+  if ((MCP_OWNED_STATE)); then rm -rf -- "$MCP_STATE" || status=1; fi
+  if ((MCP_OWNED_ACCOUNT)); then
+    userdel "$APP" || status=1
+    if getent group "$APP" > /dev/null; then groupdel "$APP" || status=1; fi
+  fi
+  rm -rf -- "$MCP_ROOT" || status=1
+  return "$status"
+}
+
+function cleanup_installation() {
+  local status=$? keep_stage=0
+  trap - EXIT
+  if ((MCP_INSTALL_PENDING)); then
+    rollback_install || printf 'Incomplete proxmox-mcp install rollback; inspect remaining resources.\n' >&2
+  elif ((MCP_UPDATE_PENDING)); then
+    if restore_update; then
+      printf 'Update failed; previous proxmox-mcp payload and service restored.\n' >&2
+    else
+      keep_stage=1
+      printf 'Update rollback incomplete; inspect recovery stages %s and %s.\n' "$MCP_STAGE" "$MCP_UNIT_STAGE" >&2
+    fi
+  fi
+  if ((!keep_stage)); then
+    if [[ -n "$MCP_STAGE" ]]; then rm -rf -- "$MCP_STAGE"; fi
+    if [[ -n "$MCP_UNIT_STAGE" ]]; then rm -rf -- "$MCP_UNIT_STAGE"; fi
+  fi
+  stop_spinner
+  exit "$status"
+}
+
+function default_hosts() {
+  {
+    printf '%s\n' localhost 127.0.0.1 '[::1]'
+    hostname
+    hostname -f 2> /dev/null || true
+    ip -o -4 addr show | awk '{split($4, address, "/"); print address[1]}'
+    ip -o -6 addr show scope global | awk '{split($4, address, "/"); print "[" address[1] "]"}'
+  } | awk 'NF && !seen[tolower($0)]++ {print tolower($0)}' | paste -sd, -
+}
+
+function canonical_bind() {
+  # Proxmox ships Perl; its core Socket parser checks literals without DNS.
+  LC_ALL=C perl -MSocket=AF_INET,AF_INET6,inet_pton,inet_ntop -e '
+    for my $family (AF_INET, AF_INET6) {
+      my $bytes = inet_pton($family, $ARGV[0]);
+      if (defined $bytes) { print inet_ntop($family, $bytes); exit 0; }
+    }
+    exit 1;
+  ' -- "$1"
+}
+
+function validate_listener() {
+  local bind=$1 port=$2
+  MCP_BIND=$(canonical_bind "$bind") || fail "Invalid MCP bind: use an IPv4 or IPv6 literal."
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1 && 10#$port <= 65535)) || fail "MCP port must be an integer from 1 to 65535."
+}
+
+function validate_settings() {
+  validate_listener "$var_mcp_bind" "$var_mcp_port"
+  var_mcp_port=$((10#$var_mcp_port))
+  [[ "$var_mcp_artifacts" =~ ^https?://[^[:space:]\"\'\\]+$ ]] || fail "var_mcp_artifacts must be a single HTTP(S) URL without quotes or whitespace."
+}
+
+function download_bundle() {
+  local base="${REPO_BASE%/}/services/mcp/dist" digest file
+  local -A hashes=()
+  # Resolve main's pair once per run. The two files must match this completed
+  # snapshot even if the mirror advances before either subsequent GET.
+  curl -fsSL --retry 3 -o "$MCP_STAGE/SHA256SUMS" "$base/SHA256SUMS"
+  while read -r digest file; do
+    [[ "$digest" =~ ^[a-f0-9]{64}$ && ("$file" == worker.js || "$file" == wrangler.json) ]] || fail "Invalid MCP bundle SHA256SUMS."
+    [[ ! ${hashes[$file]+present} ]] || fail "Duplicate MCP bundle checksum: $file."
+    hashes[$file]=$digest
+  done < "$MCP_STAGE/SHA256SUMS"
+  for file in worker.js wrangler.json; do
+    [[ ${hashes[$file]+present} ]] || fail "Missing MCP bundle checksum: $file."
+    curl -fsSL --retry 3 -o "$MCP_STAGE/next/app/$file" "$base/$file"
+    test -s "$MCP_STAGE/next/app/$file"
+    printf '%s  %s\n' "${hashes[$file]}" "$MCP_STAGE/next/app/$file" | sha256sum -c -
+  done
+}
+
+function download_payload() {
+  msg_info "Downloading celld ${CELLD_VERSION} and the prebuilt MCP bundle"
+  MCP_STAGE=$(mktemp -d "$MCP_ROOT/.download.XXXXXX")
+  mkdir -p "$MCP_STAGE/next/celld" "$MCP_STAGE/next/app"
+  # The PVE bootstrap does not load github.func. Download the exact pinned
+  # asset and verify its compressed bytes before extracting or executing it.
+  curl -fsSL --retry 3 -o "$MCP_STAGE/celld.gz" "https://github.com/denoland/celld/releases/download/v${CELLD_VERSION}/celld-x86_64-unknown-linux-gnu.gz"
+  printf '%s  %s\n' "$CELLD_SHA256" "$MCP_STAGE/celld.gz" | sha256sum -c -
+  gzip -dc "$MCP_STAGE/celld.gz" > "$MCP_STAGE/next/celld/celld"
+  printf '%s\n' "$CELLD_VERSION" > "$MCP_STAGE/next/celld/version"
+  download_bundle
+  chmod 0755 "$MCP_STAGE/next/celld/celld"
+  chmod 0644 "$MCP_STAGE/next/celld/version" "$MCP_STAGE/next/app/worker.js" "$MCP_STAGE/next/app/wrangler.json"
+  MCP_UNIT_STAGE=$(mktemp -d "${MCP_UNIT%/*}/.proxmox-mcp.XXXXXX")
+  write_unit "$MCP_UNIT_STAGE/next.service"
+  msg_ok "Verified celld ${CELLD_VERSION} and MCP bundle SHA256"
+}
+
+function promote_generation() {
+  local generation=$1 path
+  for path in "${MCP_PAYLOAD[@]}"; do
+    mv -fT -- "$MCP_STAGE/$generation/$path" "$MCP_ROOT/$path" || return
+  done
+  mv -fT -- "$MCP_UNIT_STAGE/$generation.service" "$MCP_UNIT" || return
+  systemctl daemon-reload
+}
+
+function stage_previous_generation() {
+  local path
+  mkdir -p "$MCP_STAGE/previous/celld" "$MCP_STAGE/previous/app"
+  for path in "${MCP_PAYLOAD[@]}"; do
+    cp -p -- "$MCP_ROOT/$path" "$MCP_STAGE/previous/$path"
+  done
+  cp -p -- "$MCP_UNIT" "$MCP_UNIT_STAGE/previous.service"
+}
+
+function restore_update() {
+  systemctl stop "$APP" || return
+  promote_generation previous || return
+  if ((MCP_WAS_ACTIVE)); then
+    systemctl reset-failed "$APP" || return
+    systemctl restart "$APP" || return
+    wait_for_service || return
+  fi
+}
+
+function select_probe_target() {
+  local bind=$1 host
+  case "$bind" in
+    0.0.0.0) bind=127.0.0.1 ;;
+    ::) bind='[::1]' ;;
+    *:*) bind="[$bind]" ;;
+  esac
+  host=$bind
+  if [[ "$1" == 0.0.0.0 || "$1" == :: ]]; then
+    # Read dotenv as data. Match celld 0.6.3's last assignment, optional
+    # export, and single/double-quoted values (including continued lines).
+    host=$(awk '
+      function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+      { lines[NR] = $0 }
+      END {
+        for (i = 1; i <= NR; i++) {
+          line = trim(lines[i]); sub(/^export /, "", line)
+          eq = index(line, "=")
+          if (!eq || line ~ /^#/ || trim(substr(line, 1, eq - 1)) == "") continue
+          key = trim(substr(line, 1, eq - 1)); value = trim(substr(line, eq + 1))
+          q = substr(value, 1, 1)
+          if (q == "\047" || q == "\042") {
+            if (length(value) > 1 && substr(value, length(value)) == q) value = substr(value, 2, length(value) - 2)
+            else for (j = i + 1; j <= NR; j++) {
+              close_line = lines[j]; sub(/[[:space:]]+$/, "", close_line)
+              if (close_line != "" && substr(close_line, length(close_line)) == q) {
+                value = substr(value, 2)
+                for (k = i + 1; k < j; k++) value = value "\n" lines[k]
+                value = value "\n" substr(close_line, 1, length(close_line) - 1); i = j; break
+              }
+            }
+          }
+          if (key == "ALLOWED_HOSTS") hosts = value
+        }
+        n = split(hosts, entries, ",")
+        for (i = 1; i <= n; i++) if ((host = trim(entries[i])) != "") { print host; break }
+      }
+    ' "$MCP_CONFIG/.dev.vars") || return
+    host=${host:-$bind}
+  fi
+  # Never pass whitespace/control bytes from configuration to curl as a header.
+  [[ "$host" != *[[:space:][:cntrl:]]* ]] || fail "Invalid Host for the MCP readiness probe. Check ALLOWED_HOSTS."
+  MCP_PROBE_HOST=$host
+  MCP_PROBE_ADDRESS=$bind
+}
+
+function read_saved_listener() {
+  local saved
+  local -a settings
+  # Use systemd's EnvironmentFile parser, not shell evaluation or inherited
+  # installer defaults. Allow the same quoting as the installed unit.
+  saved=$(systemd-run --quiet --wait --pipe --collect --property="EnvironmentFile=$MCP_CONFIG/service.env" /usr/bin/printenv MCP_BIND MCP_PORT)
+  mapfile -t settings <<< "$saved"
+  [[ ${#settings[@]} == 2 ]] || fail "Cannot read saved MCP bind and port."
+  validate_listener "${settings[0]}" "${settings[1]}"
+  MCP_PORT=$((10#${settings[1]}))
+  select_probe_target "$MCP_BIND"
+}
+
+function client_host() {
+  local family host addresses
+  case "$MCP_BIND" in
+    0.0.0.0) family=-4 ;;
+    ::) family=-6 ;;
+    *)
+      printf '%s\n' "$MCP_PROBE_ADDRESS"
+      return
+      ;;
+  esac
+  # Prefer a reachable interface address, but ask the same Worker as the
+  # readiness probe whether it accepts that Host. Do not resolve arbitrary
+  # saved Host aliases or reimplement the Worker's host normalization.
+  addresses=$(ip -o "$family" addr show scope global | awk '{split($4, address, "/"); print address[1]}') || addresses=''
+  while IFS= read -r host; do
+    [[ -n "$host" ]] || continue
+    if [[ "$host" == *:* && "$host" != \[*\] ]]; then host="[$host]"; fi
+    if probe_mcp_host "$host:$MCP_PORT"; then
+      printf '%s\n' "$host"
+      return
+    fi
+  done <<< "${addresses}"$'\n'"${MCP_PROBE_ADDRESS}"$'\nlocalhost'
+  return 1
+}
+
+function probe_mcp_host() {
+  local response
+  response=$(curl -fsS --noproxy '*' --max-time 1 --max-filesize 256 --header "Host: $1" "http://$MCP_PROBE_ADDRESS:$MCP_PORT/" 2> /dev/null) &&
+    [[ "$response" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]
+}
+
+function wait_for_service() {
+  local attempt
+  for ((attempt = 0; attempt < 20; attempt++)); do
+    if systemctl is-active --quiet "$APP" && probe_mcp_host "$MCP_PROBE_HOST"; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  printf 'proxmox-mcp did not become ready at http://%s:%s/; see journalctl -u %s.\n' "$MCP_PROBE_ADDRESS" "$MCP_PORT" "$APP" >&2
+  return 1
+}
+
+function write_unit() {
+  cat > "$1" << 'EOF'
+[Unit]
+Description=Read-only scripts-underground MCP catalogue
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=proxmox-mcp
+Group=proxmox-mcp
+WorkingDirectory=/opt/proxmox-mcp/app
+Environment=HOME=/var/lib/proxmox-mcp
+Environment=TMPDIR=/var/lib/proxmox-mcp/tmp
+EnvironmentFile=/etc/proxmox-mcp/service.env
+ExecStart=/opt/proxmox-mcp/celld/celld dev . --no-watch --host ${MCP_BIND} --port ${MCP_PORT}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/proxmox-mcp
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 0644 "$1"
+}
+
+function prepare_config() {
+  local path
+  [[ ! -L "$MCP_CONFIG" ]] || fail "$MCP_CONFIG must not be a symlink."
+  if [[ -e "$MCP_CONFIG" ]]; then
+    [[ -d "$MCP_CONFIG" ]] || fail "$MCP_CONFIG is not a directory."
+    MCP_CONFIG_METADATA[$MCP_CONFIG]=$(stat -c '%u:%g %a' -- "$MCP_CONFIG")
+  else
+    mkdir -- "$MCP_CONFIG"
+    MCP_OWNED_CONFIG=1
+  fi
+  for path in "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"; do
+    [[ ! -L "$path" ]] || fail "$path must not be a symlink."
+    if [[ -e "$path" ]]; then
+      [[ -f "$path" ]] || fail "$path is not a regular file."
+      MCP_CONFIG_METADATA[$path]=$(stat -c '%u:%g %a' -- "$path")
+    else
+      MCP_CONFIG_FILES+=("$path")
+    fi
+  done
+  install -d -o root -g "$APP" -m 0750 "$MCP_CONFIG"
+  if [[ ! -e "$MCP_CONFIG/.dev.vars" ]]; then
+    cat > "$MCP_CONFIG/.dev.vars" << EOF
+# Worker variables (dotenv, not shell). Restart proxmox-mcp after editing.
+ARTIFACTS_BASE_URL=$var_mcp_artifacts
+# Hostnames or IPs (IPv6 in brackets), comma separated. Add proxy aliases here.
+ALLOWED_HOSTS=$(default_hosts)
+# Empty rejects any request carrying Origin. Add exact origins if needed.
+ALLOWED_ORIGINS=
+EOF
+  fi
+  if [[ ! -e "$MCP_CONFIG/service.env" ]]; then
+    printf 'MCP_BIND=%s\nMCP_PORT=%s\n' "$var_mcp_bind" "$var_mcp_port" > "$MCP_CONFIG/service.env"
+  fi
+  chown root:"$APP" "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"
+  chmod 0640 "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"
+}
+
+function install_script() {
+  validate_settings
+  # Never adopt an unrelated account, unit or directory and later delete it.
+  [[ ! -e "$MCP_ROOT" && ! -L "$MCP_ROOT" ]] || fail "$MCP_ROOT already exists but is not a managed installation."
+  [[ ! -e "$MCP_STATE" && ! -L "$MCP_STATE" ]] || fail "$MCP_STATE already exists."
+  [[ ! -e "$MCP_UNIT" && ! -L "$MCP_UNIT" ]] || fail "$MCP_UNIT already exists."
+  if getent passwd "$APP" > /dev/null || getent group "$APP" > /dev/null; then fail "The proxmox-mcp account/group already exists. Refusing to adopt it."; fi
+  mkdir -m 0755 -- "$MCP_ROOT"
+  MCP_INSTALL_PENDING=1
+  download_payload
+  install -d -m 0755 "$MCP_ROOT/celld" "$MCP_ROOT/app"
+  msg_info "Creating dedicated user, configuration and hardened service"
+  useradd --system --user-group --home-dir "$MCP_STATE" --no-create-home --shell /usr/sbin/nologin "$APP"
+  MCP_OWNED_ACCOUNT=1
+  mkdir -- "$MCP_STATE"
+  MCP_OWNED_STATE=1
+  install -d -o "$APP" -g "$APP" -m 0750 "$MCP_STATE" "$MCP_STATE/.celld" "$MCP_STATE/tmp"
+  prepare_config
+  read_saved_listener
+  ln -s "$MCP_CONFIG/.dev.vars" "$MCP_ROOT/app/.dev.vars"
+  ln -s "$MCP_STATE/.celld" "$MCP_ROOT/app/.celld"
+  MCP_OWNED_UNIT=1
+  promote_generation next
+  systemctl enable --now "$APP"
+  wait_for_service
+  printf '%s\n' 'scripts-underground/proxmox-mcp' > "$MCP_ROOT/.managed"
+  MCP_INSTALL_PENDING=0
+  msg_ok "Installed proxmox-mcp (celld ${CELLD_VERSION})"
+}
+
+function post_install_script() {
+  local host url loopback_notice=''
+  if host=$(client_host); then
+    url="http://${host}:${MCP_PORT}/mcp"
+    case "$host" in
+      localhost | 127.* | '[::1]' | '[::ffff:127.'*) loopback_notice=$'\nRemote clients need a proxy or tunnel to reach this local URL.' ;;
+    esac
+    cat << EOF
+
+MCP URL: $url
+Read-only public LXC catalogue; no Proxmox API or guest access.
+Plain HTTP without authentication: use a trusted network or an HTTPS proxy.$loopback_notice
+
+Claude Code:
+  claude mcp add --transport http proxmox-mcp $url
+
+OpenCode V2 (merge into opencode.json):
+  {"mcp":{"servers":{"proxmox-mcp":{"type":"remote","url":"$url"}}}}
+EOF
+  else
+    printf '\nNo direct client URL matched the saved ALLOWED_HOSTS. Use the configured endpoint for %s.\n' "$MCP_PROBE_HOST"
+  fi
+  cat << EOF
+
+Config: $MCP_CONFIG/.dev.vars (Worker), $MCP_CONFIG/service.env (bind/port)
+After edits: systemctl restart proxmox-mcp
+Logs: journalctl -u proxmox-mcp
+Re-run this script to update or uninstall; updates preserve configuration.
+EOF
+}
+
+function update_script() {
+  download_payload
+  stage_previous_generation
+  read_saved_listener
+  if systemctl is-active --quiet "$APP"; then MCP_WAS_ACTIVE=1; fi
+  msg_info "Updating binary and bundle; preserving /etc/proxmox-mcp"
+  systemctl stop "$APP"
+  MCP_UPDATE_PENDING=1
+  promote_generation next
+  systemctl restart "$APP"
+  wait_for_service
+  MCP_UPDATE_PENDING=0
+  msg_ok "Updated proxmox-mcp (celld ${CELLD_VERSION}); configuration kept"
+}
+
+function uninstall_script() {
+  local remove_config=""
+  if [[ -z "${PROXMOX_MCP_ACTION:-}" && -t 0 ]]; then
+    read -rp "Also remove the generated config files in $MCP_CONFIG? [y/N]: " remove_config || true
+  fi
+  msg_info "Removing proxmox-mcp service, account, application and state"
+  systemctl disable --now "$APP"
+  rm -f "$MCP_UNIT"
+  systemctl daemon-reload
+  systemctl reset-failed "$APP" 2> /dev/null || true
+  if getent passwd "$APP" > /dev/null; then userdel "$APP"; fi
+  if getent group "$APP" > /dev/null; then groupdel "$APP"; fi
+  rm -rf -- "$MCP_ROOT" "$MCP_STATE"
+  # Kept config remains readable by root only, without an orphaned group ID.
+  if [[ -d "$MCP_CONFIG" ]]; then
+    chown root:root "$MCP_CONFIG" "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"
+  fi
+  case "$remove_config" in
+    [Yy] | [Yy][Ee][Ss])
+      rm -f "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"
+      rmdir "$MCP_CONFIG" 2> /dev/null || true
+      ;;
+    *) printf 'Configuration kept in %s.\n' "$MCP_CONFIG" ;;
+  esac
+  msg_ok "Uninstalled proxmox-mcp"
+}
+
+# framework bootstrap
+# shellcheck disable=SC1090
+# Dynamic URL resolved at runtime - shellcheck cannot follow
+source <(curl -fsSL "$REPO_BASE/misc/bootstrap/pve") 2> /dev/null
+
+load_functions
+trap cleanup_installation EXIT
+header_info
+[[ "$EUID" -eq 0 ]] || fail "Run this script as root on a Proxmox host."
+[[ "$(dpkg --print-architecture)" == amd64 ]] || fail "proxmox-mcp supports amd64 only (pinned celld x86_64 Linux build)."
+
+ACTION="${PROXMOX_MCP_ACTION:-}"
+case "$ACTION" in
+  '' | update | uninstall) ;;
+  abort)
+    printf 'Aborted.\n'
+    exit 0
+    ;;
+  *) fail "PROXMOX_MCP_ACTION must be update, uninstall or abort." ;;
+esac
+
+if [[ -f "$MCP_ROOT/.managed" ]] && [[ "$(cat "$MCP_ROOT/.managed")" == scripts-underground/proxmox-mcp ]]; then
+  printf 'Installed celld version: %s\n' "$(cat "$MCP_ROOT/celld/version" 2> /dev/null || printf unknown)"
+  if [[ -z "$ACTION" ]]; then
+    read -rp 'Already installed: update / uninstall / abort [abort]: ' ACTION || true
+    ACTION="${ACTION:-abort}"
+  fi
+  case "$ACTION" in
+    update)
+      update_script
+      post_install_script
+      ;;
+    uninstall) uninstall_script ;;
+    abort) printf 'Aborted.\n' ;;
+    *) fail "Choose update, uninstall or abort." ;;
+  esac
+else
+  [[ -z "$ACTION" ]] || fail "No managed proxmox-mcp installation found."
+  install_script
+  post_install_script
+fi
