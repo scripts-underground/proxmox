@@ -199,6 +199,71 @@ post_install_script
         app.mkdir()
         (app / '.managed').write_text('scripts-underground/proxmox-mcp\n')
 
+    def test_stalled_bundle_download_is_aborted_by_curl(self):
+        stalled = threading.Event()
+        release = threading.Event()
+
+        class StalledSource(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', '100000')
+                self.end_headers()
+                self.wfile.write(b'x')
+                stalled.set()
+                release.wait(10)
+
+            def log_message(self, *_args):
+                pass
+
+        with tempfile.TemporaryDirectory() as work, http.server.ThreadingHTTPServer(
+            ('127.0.0.1', 0), StalledSource,
+        ) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                result = self.run_fixture(work, r'''
+MCP_STAGE=$FIXTURE
+curl() {
+  local -a args=()
+  while (($#)); do
+    if [[ "$1" == --speed-time ]]; then
+      # Shorten the real curl low-speed window, without adding it if absent.
+      args+=("$1" 1)
+      shift 2
+    else
+      args+=("$1")
+      shift
+    fi
+  done
+  timeout --kill-after=1 5 curl "${args[@]}" --retry 0 --noproxy '*'
+}
+download_bundle
+''', REPO_BASE=f'http://127.0.0.1:{server.server_port}')
+            finally:
+                release.set()
+                server.shutdown()
+                thread.join()
+        self.assertTrue(stalled.is_set(), result.stderr)
+        self.assertEqual(result.returncode, 28, result.stderr)
+        self.assertIn('Operation too slow', result.stderr)
+
+    def test_term_after_first_mkdir_rolls_back(self):
+        with tempfile.TemporaryDirectory() as work:
+            result = self.run_fixture(work, r'''
+getent() { return 2; }
+mkdir() {
+  command mkdir "$@" || return
+  [[ "${*: -1}" == "$MCP_ROOT" ]] || return 1
+  kill -TERM "$BASHPID"
+}
+download_payload() { echo unexpected-download; }
+''', dispatch='')
+            self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
+            self.assertIn('spinner-stopped', result.stdout)
+            self.assertNotIn('unexpected-download', result.stdout)
+            self.assertNotIn('Incomplete', result.stderr)
+            self.assertFalse((Path(work) / 'app').exists(), 'interrupted install left its root behind')
+
     def test_signal_exits_through_rollback_before_continuing_update(self):
         with tempfile.TemporaryDirectory() as work:
             self.fixture_managed(work)

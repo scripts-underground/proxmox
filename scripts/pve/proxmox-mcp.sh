@@ -43,14 +43,14 @@ function fail() {
 
 function rollback_install() {
   local path metadata owner mode status=0
-  if ((MCP_OWNED_UNIT)); then
+  if ((MCP_OWNED_UNIT)) && [[ -f "$MCP_UNIT" ]]; then
     systemctl disable --now "$APP" || status=1
     rm -f -- "$MCP_UNIT" || status=1
     systemctl daemon-reload || status=1
     systemctl reset-failed "$APP" 2> /dev/null || true
   fi
   for path in "${MCP_CONFIG_FILES[@]}"; do rm -f -- "$path" || status=1; done
-  if ((MCP_OWNED_CONFIG)); then rmdir -- "$MCP_CONFIG" || status=1; fi
+  if ((MCP_OWNED_CONFIG)) && [[ -d "$MCP_CONFIG" ]]; then rmdir -- "$MCP_CONFIG" || status=1; fi
   for path in "${!MCP_CONFIG_METADATA[@]}"; do
     metadata=${MCP_CONFIG_METADATA[$path]}
     read -r owner mode <<< "$metadata"
@@ -59,7 +59,7 @@ function rollback_install() {
   done
   if ((MCP_OWNED_STATE)); then rm -rf -- "$MCP_STATE" || status=1; fi
   if ((MCP_OWNED_ACCOUNT)); then
-    userdel "$APP" || status=1
+    if getent passwd "$APP" > /dev/null; then userdel "$APP" || status=1; fi
     if getent group "$APP" > /dev/null; then groupdel "$APP" || status=1; fi
   fi
   rm -rf -- "$MCP_ROOT" || status=1
@@ -138,12 +138,17 @@ function validate_settings() {
   validate_artifacts_base "$var_mcp_artifacts" var_mcp_artifacts
 }
 
+function curl_download() {
+  # Bound connection setup, each attempt, and a stalled response body.
+  curl -fsS --connect-timeout 10 --max-time 120 --speed-limit 1024 --speed-time 15 "$@"
+}
+
 function download_bundle() {
   local base="${REPO_BASE%/}/services/mcp/dist" digest file
   local -A hashes=()
   # Resolve main's pair once per run. The two files must match this completed
   # snapshot even if the mirror advances before either subsequent GET.
-  curl -fsSL --retry 3 -o "$MCP_STAGE/SHA256SUMS" "$base/SHA256SUMS"
+  curl_download --location --retry 3 -o "$MCP_STAGE/SHA256SUMS" "$base/SHA256SUMS"
   while read -r digest file; do
     [[ "$digest" =~ ^[a-f0-9]{64}$ && ("$file" == worker.js || "$file" == wrangler.json) ]] || fail "Invalid MCP bundle SHA256SUMS."
     [[ ! ${hashes[$file]+present} ]] || fail "Duplicate MCP bundle checksum: $file."
@@ -151,7 +156,7 @@ function download_bundle() {
   done < "$MCP_STAGE/SHA256SUMS"
   for file in worker.js wrangler.json; do
     [[ ${hashes[$file]+present} ]] || fail "Missing MCP bundle checksum: $file."
-    curl -fsSL --retry 3 -o "$MCP_STAGE/next/app/$file" "$base/$file"
+    curl_download --location --retry 3 -o "$MCP_STAGE/next/app/$file" "$base/$file"
     test -s "$MCP_STAGE/next/app/$file"
     printf '%s  %s\n' "${hashes[$file]}" "$MCP_STAGE/next/app/$file" | sha256sum -c -
   done
@@ -163,7 +168,7 @@ function download_payload() {
   mkdir -p "$MCP_STAGE/next/celld" "$MCP_STAGE/next/app"
   # The PVE bootstrap does not load github.func. Download the exact pinned
   # asset and verify its compressed bytes before extracting or executing it.
-  curl -fsSL --retry 3 -o "$MCP_STAGE/celld.gz" "https://github.com/denoland/celld/releases/download/v${CELLD_VERSION}/celld-x86_64-unknown-linux-gnu.gz"
+  curl_download --location --retry 3 -o "$MCP_STAGE/celld.gz" "https://github.com/denoland/celld/releases/download/v${CELLD_VERSION}/celld-x86_64-unknown-linux-gnu.gz"
   printf '%s  %s\n' "$CELLD_SHA256" "$MCP_STAGE/celld.gz" | sha256sum -c -
   gzip -dc "$MCP_STAGE/celld.gz" > "$MCP_STAGE/next/celld/celld"
   printf '%s\n' "$CELLD_VERSION" > "$MCP_STAGE/next/celld/version"
@@ -289,7 +294,7 @@ function select_mcp_host() {
 
 function probe_mcp_host() {
   local response
-  response=$(curl -fsS --noproxy '*' --max-time 1 --max-filesize 256 --header "Host: $1" "http://$MCP_PROBE_ADDRESS:$MCP_PORT/" 2> /dev/null) &&
+  response=$(curl_download --noproxy '*' --max-time 1 --max-filesize 256 --header "Host: $1" "http://$MCP_PROBE_ADDRESS:$MCP_PORT/" 2> /dev/null) &&
     [[ "$response" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]
 }
 
@@ -349,8 +354,8 @@ function prepare_config() {
     [[ -d "$MCP_CONFIG" ]] || fail "$MCP_CONFIG is not a directory."
     MCP_CONFIG_METADATA[$MCP_CONFIG]=$(stat -c '%u:%g %a' -- "$MCP_CONFIG")
   else
-    mkdir -- "$MCP_CONFIG"
     MCP_OWNED_CONFIG=1
+    mkdir -- "$MCP_CONFIG"
   fi
   for path in "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"; do
     [[ ! -L "$path" ]] || fail "$path must not be a symlink."
@@ -386,15 +391,17 @@ function install_script() {
   [[ ! -e "$MCP_STATE" && ! -L "$MCP_STATE" ]] || fail "$MCP_STATE already exists."
   [[ ! -e "$MCP_UNIT" && ! -L "$MCP_UNIT" ]] || fail "$MCP_UNIT already exists."
   if getent passwd "$APP" > /dev/null || getent group "$APP" > /dev/null; then fail "The proxmox-mcp account/group already exists. Refusing to adopt it."; fi
-  mkdir -m 0755 -- "$MCP_ROOT"
+  # Claim each absent resource before creation so EXIT can recover from a
+  # signal delivered as the creating command returns.
   MCP_INSTALL_PENDING=1
+  mkdir -m 0755 -- "$MCP_ROOT"
   download_payload
   install -d -m 0755 "$MCP_ROOT/celld" "$MCP_ROOT/app"
   msg_info "Creating dedicated user, configuration and hardened service"
-  useradd --system --user-group --home-dir "$MCP_STATE" --no-create-home --shell /usr/sbin/nologin "$APP"
   MCP_OWNED_ACCOUNT=1
-  mkdir -- "$MCP_STATE"
+  useradd --system --user-group --home-dir "$MCP_STATE" --no-create-home --shell /usr/sbin/nologin "$APP"
   MCP_OWNED_STATE=1
+  mkdir -- "$MCP_STATE"
   install -d -o "$APP" -g "$APP" -m 0750 "$MCP_STATE" "$MCP_STATE/.celld" "$MCP_STATE/tmp"
   prepare_config
   read_saved_listener
@@ -485,7 +492,7 @@ function uninstall_script() {
 # framework bootstrap
 # shellcheck disable=SC1090
 # Dynamic URL resolved at runtime - shellcheck cannot follow
-source <(curl -fsSL "$REPO_BASE/misc/bootstrap/pve") 2> /dev/null
+source <(curl_download --location "$REPO_BASE/misc/bootstrap/pve") 2> /dev/null
 
 load_functions
 trap cleanup_installation EXIT
