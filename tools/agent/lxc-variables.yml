@@ -118,13 +118,13 @@ framework:
     label: Container storage
     help: Target-host storage ID supporting rootdir with enough free space. Empty invokes host storage selection.
     default: {kind: host_derived, value: host storage selection, operator: ':-'}
-    domain: {kind: string, pattern: '^[A-Za-z][A-Za-z0-9_-]*$', allow_empty: true}
+    domain: {kind: string, pattern: '^[A-Za-z]([A-Za-z0-9_.-]*[A-Za-z0-9])?$', allow_empty: true}
     evidence: [{file: misc/build.func, match: 'export CONTAINER_STORAGE="${var_container_storage:-}"'}, {file: misc/build.func, match: 'if ! validate_storage_space "$CONTAINER_STORAGE" "$DISK_SIZE" "no"; then'}, {file: misc/build.func, match: 'storage_row rootdir "$CONTAINER_STORAGE" > /dev/null 2>&1 || exit 213'}]
   - name: var_template_storage
     label: Template storage
     help: Target-host storage ID supporting vztmpl. Empty invokes host storage selection.
     default: {kind: host_derived, value: host storage selection, operator: ':-'}
-    domain: {kind: string, pattern: '^[A-Za-z][A-Za-z0-9_-]*$', allow_empty: true}
+    domain: {kind: string, pattern: '^[A-Za-z]([A-Za-z0-9_.-]*[A-Za-z0-9])?$', allow_empty: true}
     evidence: [{file: misc/build.func, match: 'export TEMPLATE_STORAGE="${var_template_storage:-}"'}, {file: misc/build.func, match: 'if ! storage_row vztmpl "$TEMPLATE_STORAGE" > /dev/null 2>&1; then'}, {file: misc/build.func, match: 'if ! pct create "$CTID" "${TEMPLATE_STORAGE}:vztmpl/${TEMPLATE}" $PCT_OPTIONS > "$LOGFILE" 2>&1; then'}]
   - name: var_nesting
     label: Nesting

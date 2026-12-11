@@ -299,6 +299,13 @@ class AgentArtifactsTest < Minitest::Test
     bad.each { |v| refute AgentArtifacts::Domain.valid?(v, domain), v.inspect }
   end
 
+  def test_storage_id_domains
+    descriptors = variables
+    %w[var_container_storage var_template_storage].each do |name|
+      assert_domain_cases(descriptors.fetch(name).fetch('domain'), %w[ssd-1 a local.ssd], ['1abc', 'abc.', 'a b'])
+    end
+  end
+
   def test_network_range_has_one_prefix_and_ascending_addresses
     assert_domain_cases(registry_domain('var_net'), %w[dhcp 10.0.0.1/24 10.0.0.9/24-10.0.0.10/24 10.0.0.1/24-10.0.0.1/24],
                         %w[10.0.0.1/24-10.0.0.9/25 10.0.0.10/24-10.0.0.9/24 10.0.0.08/24-10.0.0.10/24])

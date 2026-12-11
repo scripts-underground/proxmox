@@ -260,6 +260,10 @@ try {
   const explicitDefault = await ok('build_install_command', { ...identity, mirror, values: { var_cpu: cpu.default.value } });
   assert.ok(explicitDefault.command.includes(` var_cpu='${cpu.default.value}' `));
   assert.equal((await ok('build_install_command', { ...identity, mirror, values: { var_brg: 'vmbr1' } })).valid, true);
+  const storage = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror, values: { var_container_storage: 'local.ssd' } });
+  assert.equal(storage.valid, true, JSON.stringify(storage.errors));
+  assert.match(storage.command, /(?:^| )var_container_storage='local\.ssd'(?: |$)/);
+  console.log(JSON.stringify({ dotted_storage: storage.command }));
   const sensitiveName = published.variables.find(v => v.sensitive).name;
   for (const [values, code] of [[{ not_a_variable: 'x' }, 'unknown_variable'], [{ [sensitiveName]: 'NEVER_ECHO_THIS' }, 'sensitive_variable'], [{ var_cpu: String(BigInt(cpu.domain.min) - 1n) }, 'invalid_value']]) {
     const invalid = await ok('build_install_command', { ...identity, mirror, values });
