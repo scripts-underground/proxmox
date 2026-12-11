@@ -337,7 +337,7 @@ fi
 python3 - "$SUBJECT_BUILD" "$SUBJECT/functions.sh" << 'PY'
 import pathlib,re,sys
 s=pathlib.Path(sys.argv[1]).read_text()
-functions=re.findall(r'^(?:_template_[a-z_]+|create_lxc_container)\(\) \{\n.*?^}',s,re.M|re.S)
+functions=re.findall(r'^(?:_template_[a-z_]+|storage_row|create_lxc_container)\(\) \{\n.*?^}',s,re.M|re.S)
 assert functions and functions[-1].startswith('create_lxc_container()')
 if '_template_lock_acquire()' not in s:
  start=s.index('  lockfile="${LEGACY_LOCK_ROOT}/template.')
