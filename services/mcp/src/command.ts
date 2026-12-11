@@ -8,12 +8,17 @@ export function quote(value: string): string { return `'${value.replace(/'/g, "'
 export function renderInstallCommand(base: string, path: string): string {
   return installCommand.template.replace(/%\{(base|path)\}/g, (_, field) => quote(field === 'base' ? base : path));
 }
-export function prepareCommand(detail: Detail, manifest: Manifest, mirror: string, values: Record<string, string>) {
+export function prepareCommand(detail: Detail, manifest: Manifest, mirror: string | undefined, values: Record<string, string>) {
   const resolved = resolveValues(detail.variables, values);
   const compatibility = checkCompatibility(detail.compatibility, resolved.effective_values);
   resolved.errors.push(...compatibility.errors); resolved.warnings.push(...compatibility.warnings, MOVING_MAIN_NOTICE);
   if (resolved.effective_selection) resolved.warnings.push(`Git checkout: ${resolved.effective_selection.mode} ${resolved.effective_selection.value}.`);
-  const base = Object.hasOwn(manifest.mirrors, mirror) ? manifest.mirrors[mirror].url : undefined;
+  const name = mirror ?? 'github';
+  if (!Object.hasOwn(manifest.mirrors, name)) {
+    const validNames = Object.keys(manifest.mirrors).sort().join(', ');
+    throw new ToolError('invalid_value', `Unknown mirror. Valid mirrors: ${validNames}.`);
+  }
+  const base = manifest.mirrors[name].url;
   if (!base || !/^https:\/\//.test(base)) throw new ToolError('upstream_unavailable', 'Mirror base is not available.');
   const assignments = Object.entries(resolved.emitted).sort(([a], [b]) => compare(a, b)).map(([k, v]) => `${k}=${quote(v)}`);
   const command = [`mode='default'`, ...assignments, renderInstallCommand(base, detail.source.path)].join(' ');
@@ -29,6 +34,6 @@ export function commandProjection(prepared: ReturnType<typeof prepareCommand>, i
   const { effective_values, emitted, requested_selection, effective_selection, installer_tracking_ref, installer_pinned, ...compact } = prepared;
   return { ...compact, ...(includeDetails ? { effective_values, requested_selection, effective_selection, installer_tracking_ref, installer_pinned } : {}) };
 }
-export function buildCommand(detail: Detail, manifest: Manifest, mirror: string, values: Record<string, string>, includeDetails = false) {
+export function buildCommand(detail: Detail, manifest: Manifest, mirror: string | undefined, values: Record<string, string>, includeDetails = false) {
   return commandProjection(prepareCommand(detail, manifest, mirror, values), includeDetails);
 }

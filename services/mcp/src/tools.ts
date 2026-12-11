@@ -15,21 +15,10 @@ const warningOutput = z.union([
 const errorOutput = { error: z.strictObject({ code: z.string(), message: z.string() }).optional() };
 const truncationOutput = { truncated: z.array(jsonObject).optional() };
 const pageOutput = { items: z.array(jsonObject).optional(), total: z.number().optional(), next_cursor: z.string().nullable().optional(), revision: z.string().optional(), ...errorOutput };
-const MIRROR_DISCOVERY_TIMEOUT_MS = 1000;
-async function mirrorInput(data: Artifacts) {
-  try {
-    const mirrors = Object.keys((await data.manifest(MIRROR_DISCOVERY_TIMEOUT_MS)).mirrors).sort();
-    if (mirrors.length) return z.enum(mirrors as [string, ...string[]]);
-  } catch (error) {
-    if (!(error instanceof ToolError) || error.code !== 'upstream_unavailable') throw error;
-  }
-  // Discovery stays available. Command preparation still checks the mirror
-  // against a validated manifest before returning any install command.
-  return z.string().describe('Mirror choices unavailable; retry after the artifact manifest is available.');
-}
 export async function createServer(data: Artifacts, git = new GitRefs()) {
   const queries = new Queries(data, git);
-  const deploymentInput = { ...identity, mirror: await mirrorInput(data), values: z.record(z.string(), z.string()), include_details: z.boolean().default(false), ...revisionInput };
+  const deploymentInput = { ...identity, mirror: z.string().min(1).max(64).optional().describe('mirror name from the manifest, default github'),
+    values: z.record(z.string(), z.string()), include_details: z.boolean().default(false), ...revisionInput };
   const server = new McpServer(SERVER_INFO, {
     supportedProtocolVersions: ['2026-07-28', ...SUPPORTED_PROTOCOL_VERSIONS],
     capabilities: { tools: { listChanged: false } },

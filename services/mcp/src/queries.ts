@@ -107,11 +107,11 @@ export class Queries {
       return fitProse(output, recover ? prose : []);
     });
   }
-  async command(args: Identity & { mirror: string; values: Record<string, string>; include_details?: boolean }) {
+  async command(args: Identity & { mirror?: string; values: Record<string, string>; include_details?: boolean }) {
     const manifest = await this.data.revision(args.revision);
     return buildCommand(await this.data.detail(manifest, args.slug), manifest, args.mirror, args.values, args.include_details);
   }
-  async plan(args: Identity & { mirror: string; values: Record<string, string>; include_details?: boolean }) {
+  async plan(args: Identity & { mirror?: string; values: Record<string, string>; include_details?: boolean }) {
     const manifest = await this.data.revision(args.revision);
     return deploymentPlan(await this.data.detail(manifest, args.slug), manifest, args.mirror, args.values, args.include_details);
   }

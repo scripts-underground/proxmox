@@ -103,6 +103,15 @@ test('domains match the Phase B facets, not advisory suggestions', () => {
   assert.equal(validDomain('/a/../b', { kind: 'string', format: 'absolute_path' }), false);
   assert.equal(validDomain('/data/app', { kind: 'string', format: 'absolute_path' }), true);
 });
+test('integer domains require unpadded decimal values', async t => {
+  for (const value of ['0', '8', '100']) await t.test(`accept ${value}`, () => {
+    assert.equal(domainReason(value, { kind: 'integer' }), undefined);
+  });
+  for (const value of ['08', '007', '+8', '8.0', '']) await t.test(`reject ${JSON.stringify(value)}`, () => {
+    assert.equal(domainReason(value, { kind: 'integer' }), 'not_integer');
+  });
+  assert.equal(domainReason('', { kind: 'integer', allow_empty: true }), undefined);
+});
 test('command validation rejects an oversized padded seed list without emitting a command', () => {
   const name = 'var_lxc_kosmozoo_hosts';
   const detail = { variables: [descriptor(name, { domain: { kind: 'string', format: 'named_source_list' } })],

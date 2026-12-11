@@ -8,6 +8,7 @@ import { AjvJsonSchemaValidator } from '@modelcontextprotocol/client/validators/
 
 async function fixture(change: (detail: Detail) => void = () => {}, fetchRefs: typeof fetch = async () => Response.json([{ name: 'v1' }])) {
   const revision = '1234567890abcdef';
+  const newerRevision = 'abcdef1234567890';
   const prefix = `agent/v1/${revision}/`;
   const source = '\ufeff' + 'hello \u00e9 \ud83d\ude80 "\\\n'.repeat(3000);
   const sourceBytes = new TextEncoder().encode(source);
@@ -22,16 +23,24 @@ async function fixture(change: (detail: Detail) => void = () => {}, fetchRefs: t
     [`${prefix}index.json`, JSON.stringify({ schema_version: 1, scripts: [detail] })], [`${prefix}tags.json`, JSON.stringify({ media: 1 })]]);
   const artifacts = await Promise.all([...files].map(async ([path, body]) => ({ path, sha256: await sha256(new TextEncoder().encode(body)) })));
   let dynamicCalls = 0;
+  let manifestCalls = 0, publishedRevision = revision;
+  function publishCodeberg() { publishedRevision = newerRevision; }
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input);
     if (url.startsWith('https://api.github.com')) { dynamicCalls++; return fetchRefs(input, init); }
     const path = new URL(url).pathname.slice(1);
-    if (path.endsWith('manifest.json')) return Response.json({ schema_version: 1, revision, artifacts, mirrors: { github: { url: 'https://public.example/main' } },
-      generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 1, lxc: 1, tags: 1 } });
-    const bytes = files.get(path);
+    if (path.endsWith('manifest.json')) {
+      manifestCalls++;
+      const mirrors = { github: { url: 'https://public.example/main' },
+        ...(publishedRevision === newerRevision ? { codeberg: { url: 'https://codeberg.example/main' } } : {}) };
+      return Response.json({ schema_version: 1, revision: publishedRevision, mirrors,
+        artifacts: artifacts.map(a => ({ ...a, path: a.path.replace(revision, publishedRevision) })),
+        generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 1, lxc: 1, tags: 1 } });
+    }
+    const bytes = files.get(path.replace(`agent/v1/${newerRevision}/`, prefix));
     return bytes === undefined ? new Response('', { status: 404 }) : new Response(bytes);
   };
-  return { app: createApp(fetcher), source, dynamicCalls: () => dynamicCalls };
+  return { app: createApp(fetcher), source, dynamicCalls: () => dynamicCalls, manifestCalls: () => manifestCalls, revision, newerRevision, publishCodeberg };
 }
 const env = { ARTIFACTS_BASE_URL: 'https://fixture', ALLOWED_HOSTS: 'fixture', ALLOWED_ORIGINS: 'https://inspector.test' };
 function rpc(method: string, args?: unknown) {
@@ -187,9 +196,9 @@ test('SDK client validates all schemas on compact/detail/error/truncation paths'
     for (const include_details of [false, true]) {
       await call('build_install_command', { ...identity, mirror: 'github', values: {}, include_details });
       await call('build_install_command', { ...identity, mirror: 'github', values: { unknown: 'NEVER_ECHO_THIS' }, include_details });
-      const unavailable = await client.callTool({ name: 'build_install_command', arguments: { ...identity, mirror: 'codeberg', values: {}, include_details } });
+      const unavailable = await call('build_install_command', { ...identity, mirror: 'codeberg', values: {}, include_details });
       assert.equal(unavailable.isError, true);
-      assert.match(JSON.stringify(unavailable), /github/);
+      assert.deepEqual(unavailable.structuredContent!.error, { code: 'invalid_value', message: 'Unknown mirror. Valid mirrors: github.' });
       await call('plan_deployment', { ...identity, mirror: 'github', values: {}, include_details });
     }
     await call('get_script_source', identity);
@@ -254,6 +263,21 @@ test('all routing checks apply before MCP, and SDK validation cannot exceed budg
   assert.equal((await app.fetch(malformed, env)).status, 400);
 });
 
+test('build_install_command rejects a zero-padded integer without emitting a command', async () => {
+  const { app } = await fixture(detail => detail.variables.push({
+    ...detail.variables[0], name: 'var_cpu', origin: 'framework',
+    default: { kind: 'literal', value: '1', operator: ':-' }, domain: { kind: 'integer', min: 1 },
+  }));
+  const response = await app.fetch(rpc('tools/call', { name: 'build_install_command', arguments: {
+    type: 'lxc', slug: 'fixture', values: { var_cpu: '08' }, mirror: 'github',
+  } }), env);
+  const { result } = await response.json();
+  assert.equal(result.structuredContent.valid, false);
+  assert.equal(result.structuredContent.command, null);
+  const [{ code, variable, reason }] = result.structuredContent.errors;
+  assert.deepEqual({ code, variable, reason }, { code: 'invalid_value', variable: 'var_cpu', reason: 'not_integer' });
+});
+
 test('digest-matching invalid descriptors cannot produce an install command', async t => {
   for (const [name, change] of Object.entries({
     nonArray: (detail: Detail) => { Object.assign(detail, { variables: {} }); },
@@ -306,38 +330,53 @@ test('manifest outages leave legacy tool discovery available without admitting c
   assert.equal((await plan.json()).result.structuredContent.error.code, 'upstream_unavailable');
 });
 
-test('tool discovery aborts a stalled manifest fetch or response body and uses the string schema', async t => {
-  for (const stall of ['fetch', 'body']) await t.test(stall, async t => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    let signal: AbortSignal | null | undefined;
-    let finish!: () => void;
-    let start!: () => void;
-    const started = new Promise<void>(resolve => { start = resolve; });
-    const held = new Promise<void>(resolve => { finish = resolve; });
-    const app = createApp(async (_input, init) => {
-      signal = init?.signal;
-      if (stall === 'fetch') {
-        start();
-        await held;
-        return new Response('', { status: 503 });
-      }
-      return new Response(new ReadableStream({ async pull(controller) {
-        start();
-        await held;
-        controller.close();
-      } }));
-    });
-    const discovery = app.fetch(rpc('tools/list'), env);
-    try {
-      await started;
-      assert.ok(signal, 'discovery must pass a cancellation signal to the manifest fetch');
-      assert.equal(signal.aborted, false);
-      t.mock.timers.runAll();
-      const tools = (await (await discovery).json()).result.tools;
-      assert.equal(signal.aborted, true);
-      const mirror = tools.find((tool: { name: string }) => tool.name === 'plan_deployment').inputSchema.properties.mirror;
-      assert.equal(mirror.type, 'string');
-      assert.equal(mirror.enum, undefined);
-    } finally { finish(); await discovery; }
+test('tool discovery advertises a bounded optional mirror without fetching a manifest', async () => {
+  const { app, manifestCalls } = await fixture();
+  const discovery = await app.fetch(rpc('tools/list'), env);
+  const tools = (await discovery.json()).result.tools;
+  assert.equal(manifestCalls(), 0);
+  for (const name of ['build_install_command', 'plan_deployment']) {
+    const { inputSchema } = tools.find((tool: { name: string }) => tool.name === name);
+    assert.equal(inputSchema.properties.mirror.type, 'string');
+    assert.equal(inputSchema.properties.mirror.minLength, 1);
+    assert.equal(inputSchema.properties.mirror.maxLength, 64);
+    assert.equal(inputSchema.properties.mirror.enum, undefined);
+    assert.ok(!inputSchema.required.includes('mirror'));
+  }
+});
+
+test('build_install_command validates mirrors against the requested revision', async t => {
+  const { app, manifestCalls, revision, newerRevision, publishCodeberg } = await fixture();
+  const cached = await app.fetch(rpc('tools/call', { name: 'list_tags', arguments: { revision } }), env);
+  assert.equal((await cached.json()).result.structuredContent.revision, revision);
+  assert.equal(manifestCalls(), 1);
+  publishCodeberg();
+
+  async function build(revision: string, mirror?: string) {
+    const response = await app.fetch(rpc('tools/call', { name: 'build_install_command', arguments: {
+      type: 'lxc', slug: 'fixture', values: {}, revision, mirror,
+    } }), env);
+    return (await response.json()).result;
+  }
+  await t.test('cached revision A rejects codeberg and lists github', async () => {
+    const result = await build(revision, 'codeberg');
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent?.error?.code, 'invalid_value');
+    assert.match(result.structuredContent.error.message, /github/);
+    assert.equal(result.structuredContent.command, undefined);
+    assert.equal(manifestCalls(), 1);
+  });
+  await t.test('pinned revision B accepts codeberg despite the cached revision A', async () => {
+    const result = await build(newerRevision, 'codeberg');
+    assert.notEqual(result.isError, true, JSON.stringify(result));
+    assert.equal(result.structuredContent.valid, true);
+    assert.equal(result.structuredContent.revision, newerRevision);
+    assert.match(result.structuredContent.command, /https:\/\/codeberg\.example\/main/);
+    assert.equal(manifestCalls(), 2);
+  });
+  await t.test('omitting mirror uses github', async () => {
+    const result = await build(newerRevision);
+    assert.equal(result.structuredContent?.valid, true);
+    assert.match(result.structuredContent.command, /https:\/\/public\.example\/main/);
   });
 });

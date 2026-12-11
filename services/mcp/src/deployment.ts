@@ -18,7 +18,7 @@ export function deploymentSummary(detail: Detail, includeDetails = false) {
     ...(detail.deployment.conflicts?.length ? { conflicts: detail.deployment.conflicts } : {}) };
 }
 
-export function deploymentPlan(detail: Detail, manifest: Manifest, mirror: string, values: Record<string, string>, includeDetails = false) {
+export function deploymentPlan(detail: Detail, manifest: Manifest, mirror: string | undefined, values: Record<string, string>, includeDetails = false) {
   const prepared = prepareCommand(detail, manifest, mirror, values);
   const accepted = detail.variables.filter(v => !v.sensitive);
   const supplied = accepted.filter(v => Object.hasOwn(values, v.name));

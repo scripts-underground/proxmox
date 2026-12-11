@@ -80,10 +80,9 @@ try {
     return response;
   } }));
   await client.listTools();
-  assert.deepEqual(counts, { manifest: expectedFailure ? 0 : 1, index: 0 }, 'mirror enum reads the manifest only');
-  // Retain SDK-advertised schemas, but discard the registration-warmed server
-  // isolate. Stateless transport can call the fresh process without a session.
-  // This keeps BOTH manifest and index cold for the original ownership proof.
+  assert.deepEqual(counts, { manifest: 0, index: 0 }, 'tool discovery does not fetch artifacts');
+  // Retain SDK-advertised schemas, but run the burst in a fresh server process
+  // for the original ownership proof. Stateless calls do not need a session.
   await stopWorker();
   counts.manifest = 0; counts.index = 0;
   worker = startWorker();

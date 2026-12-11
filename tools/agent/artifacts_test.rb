@@ -145,6 +145,11 @@ class AgentArtifactsTest < Minitest::Test
     assert_failure(/cops\/var_cpu: literal default "0" outside domain/) { variables }
   end
 
+  def test_zero_padded_integer_literal_script_default_fails
+    change_assignment('var_cpu') { |a, _| a['default_value'] = '08' }
+    assert_failure(/cops\/var_cpu: literal default "08" outside domain/) { variables }
+  end
+
   def test_bad_framework_default_fails
     @registry['framework'][0]['default']['value'] = '0'
     assert_failure(/framework\/var_cpu: literal default "0" outside domain/) { builder }

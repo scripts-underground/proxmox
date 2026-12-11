@@ -22,3 +22,21 @@ test('context sizes use the target worker mirror without a separate artifact URL
     ]);
   }
 });
+
+test('context sizes use the current worker default when no mirror enum is advertised', async () => {
+  const samples: { name: string; arguments: { mirror?: string } }[] = [];
+  const client = {
+    async listTools() {
+      return { tools: [{ name: 'build_install_command', inputSchema: {
+        properties: { mirror: { type: 'string', minLength: 1, maxLength: 64 } }, required: ['type', 'slug', 'values'],
+      } }] };
+    },
+    async callTool(call: typeof samples[number]) {
+      if (['build_install_command', 'plan_deployment'].includes(call.name)) samples.push(call);
+      return { structuredContent: {} };
+    }
+  };
+  await contextSizes(client);
+  assert.deepEqual(samples.map(call => call.name), ['build_install_command', 'plan_deployment', 'plan_deployment']);
+  assert.ok(samples.every(call => !Object.hasOwn(call.arguments, 'mirror')));
+});

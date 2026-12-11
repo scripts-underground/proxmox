@@ -115,11 +115,14 @@ try {
     return details.get(slug);
   }
   const published = await detail(identity.slug);
-  const mirrorChoices = list.tools.find(t => t.name === 'build_install_command').inputSchema.properties.mirror.enum;
+  for (const name of ['build_install_command', 'plan_deployment']) {
+    const { properties, required } = list.tools.find(t => t.name === name).inputSchema;
+    assert.equal(properties.mirror.type, 'string');
+    assert.equal(properties.mirror.enum, undefined);
+    assert.ok(!required.includes('mirror'));
+  }
   const mirrors = Object.keys(manifest.mirrors);
   assert.ok(mirrors.length, 'Published manifest must offer an install mirror');
-  assert.deepEqual([...mirrorChoices].sort(), [...mirrors].sort(), 'Only manifest-enabled mirrors advertised');
-  assert.deepEqual(list.tools.find(t => t.name === 'plan_deployment').inputSchema.properties.mirror.enum, mirrorChoices);
   const mirror = mirrors[0];
   async function variables(args) {
     const original = await detail(args.slug);
@@ -307,16 +310,11 @@ try {
     assert.ok(environment.includes('mode=default'));
     assert.ok(environment.includes(`REPO_BASE=${manifest.mirrors[mirror].url}`));
   }
-  for (const mirror of mirrorChoices.filter(name => !mirrors.includes(name))) {
-    const unavailable = await call('build_install_command', { ...identity, mirror, values: {} });
-    assert.equal(unavailable.isError, true);
-    assert.deepEqual(unavailable.structuredContent, { error: { code: 'upstream_unavailable', message: 'Mirror base is not available.' } });
-    console.log(JSON.stringify({ unavailable_mirror: mirror, error: unavailable.structuredContent.error }));
-  }
   const disabledMirror = ['codeberg', 'disabled_fixture'].find(name => !mirrors.includes(name));
   for (const name of ['build_install_command', 'plan_deployment']) {
-    const rejected = await call(name, { ...identity, mirror: disabledMirror, values: {} });
-    assert.equal(rejected.isError, true, 'Disabled/unknown mirrors fail schema validation');
+    const rejected = await call(name, { ...identity, mirror: disabledMirror, values: {}, revision: manifest.revision });
+    assert.equal(rejected.isError, true, 'Disabled/unknown mirrors fail command validation');
+    assert.deepEqual(rejected.structuredContent, { error: { code: 'invalid_value', message: `Unknown mirror. Valid mirrors: ${mirrors.toSorted().join(', ')}.` } });
   }
   function withoutEvidence(value) {
     if (Array.isArray(value)) return value.map(withoutEvidence);

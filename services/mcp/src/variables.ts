@@ -72,7 +72,7 @@ export function domainReason(value: string, domain: Domain): string | undefined 
   if (value.includes('\0')) return 'invalid_format'; // Environment variables cannot contain NUL.
   if (value === '' && domain.allow_empty) return;
   if (domain.kind === 'integer') {
-    if (!/^\d+$/.test(value)) return 'not_integer';
+    if (!/^(0|[1-9][0-9]*)$/.test(value)) return 'not_integer';
     if (domain.min !== undefined && BigInt(value) < BigInt(domain.min)) return 'below_minimum';
     if (domain.max !== undefined && BigInt(value) > BigInt(domain.max)) return 'above_maximum';
   }

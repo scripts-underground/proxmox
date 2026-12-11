@@ -86,7 +86,7 @@ test('plan and command share all validation; no secret value can enter any plan 
   assert.ok(!plan.script_variable_names.includes('var_onboot'));
   delete detail.deployment;
   assert.deepEqual(deploymentPlan(detail, manifest, 'enabled_fixture', {}).deployment, { authored: { status: 'not_authored' } });
-  assert.throws(() => deploymentPlan(detail, manifest, 'codeberg', {}), { code: 'upstream_unavailable' });
+  assert.throws(() => deploymentPlan(detail, manifest, 'codeberg', {}), { code: 'invalid_value', message: /enabled_fixture/ });
 });
 test('plan emits explicit default-equal values and marks unrequested defaults as not emitted', async () => {
   const { detail, manifest } = await fixture();
@@ -122,14 +122,13 @@ test('plan descriptors have exact lossless continuation and page-local rules und
   }
   assert.deepEqual(names, Object.keys(values));
 });
-test('SDK validates every deployment section, evidence path, continuation and mirror enum', async () => {
+test('SDK validates every deployment section, evidence path, continuation and mirror error', async () => {
   const { app, sections, framework, manifest } = await fixture();
   const client = new Client({ name: 'deployment-fixture', version: '1' });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL('https://fixture/mcp'), { fetch: (input, init) => app.fetch(new Request(input, init), { ARTIFACTS_BASE_URL: 'https://fixture' }) }));
     const tools = (await client.listTools()).tools;
     const validators = new Map(tools.map(t => [t.name, new AjvJsonSchemaValidator().getValidator(t.outputSchema!)]));
-    for (const tool of tools.filter(t => ['plan_deployment', 'build_install_command'].includes(t.name))) assert.deepEqual((tool.inputSchema.properties!.mirror as { enum: string[] }).enum, Object.keys(manifest.mirrors));
     const identity = { type: 'lxc', slug: 'fixture' };
     async function call(name: string, args: JsonObject) {
       const result = await client.callTool({ name, arguments: args });
@@ -164,7 +163,7 @@ test('SDK validates every deployment section, evidence path, continuation and mi
       }
     }
     for (const invalid of [{ section: 'effects', field: '/title' }, { cursor: 'x' }, { include_evidence: true }, { section: 'effects', offset: 0 }]) assert.ok((await call('get_script', { ...identity, ...invalid })).error);
-    const missing = await client.callTool({ name: 'plan_deployment', arguments: { ...identity, mirror: 'codeberg', values: {} } });
-    assert.equal(missing.isError, true); assert.match(JSON.stringify(missing), /enabled_fixture/);
+    const missing = await call('plan_deployment', { ...identity, mirror: 'codeberg', values: {}, revision: manifest.revision });
+    assert.deepEqual(missing.error, { code: 'invalid_value', message: 'Unknown mirror. Valid mirrors: enabled_fixture.' });
   } finally { await client.close(); }
 });

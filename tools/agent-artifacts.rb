@@ -228,7 +228,7 @@ module AgentArtifacts
       when 'enum'
         return false unless domain.fetch('values').include?(value)
       when 'integer'
-        return false unless /\A[0-9]+\z/.match?(value)
+        return false unless /\A(0|[1-9][0-9]*)\z/.match?(value)
         return false if domain['min'] && value.to_i < domain['min'].to_i
         return false if domain['max'] && value.to_i > domain['max'].to_i
       when 'git_ref'
