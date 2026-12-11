@@ -35,9 +35,11 @@ class FrameworkDeploy(unittest.TestCase):
                  'echo_default', 'setup_script', '_sanitize_value',
                  '_is_whitelisted_key', '_load_vars_file_to_map', '_build_vars_diff',
                  '_build_current_app_vars_tmp', 'validate_hostname', 'validate_timezone',
-                 'validate_mtu', 'validate_mac_address', 'validate_vlan_tag', 'validate_tags']
+                 'validate_mtu', 'validate_mac_address', 'validate_vlan_tag', 'validate_tags',
+                 'check_storage_support', 'resolve_storage_preselect', 'preflight_template_available']
         # Optional on old source so negative controls reach the actual old owner.
-        names += [n for n in ['network_bridge_inventory', 'validate_onboot']
+        names += [n for n in ['network_bridge_inventory', 'validate_onboot',
+                              'storage_row', 'template_volume_matches']
                   if re.search(r'^' + n + r'\(\)', BUILD, re.M)]
         whitelist = re.search(r'^if ! declare -p VAR_WHITELIST.*?^fi', BUILD, re.M | re.S)[0]
         # Stop at the real create call: all production admission and serialization
@@ -50,6 +52,41 @@ class FrameworkDeploy(unittest.TestCase):
         (self.path / 'owners.sh').write_text(source)
         (self.path / 'default.vars').write_text('var_onboot=0\nvar_brg=backbone\n')
         (self.path / 'app.vars').write_text('var_onboot=0\nvar_brg=backbone\n')
+        self.set_storage_inventory([('local', 'dir'), ('rootdir', 'dir')], [('archives', 'dir')])
+
+    def set_storage_inventory(self, rootdir, vztmpl):
+        for name, rows in [('rootdir', rootdir), ('vztmpl', vztmpl),
+                           ('all', rootdir + vztmpl)]:
+            (self.path / f'status-{name}').write_text(
+                'Name Type Status Total Used Available %\n' + ''.join(
+                    f'{storage} {kind} active 16777216 0 16777216 0%\n'
+                    for storage, kind in rows))
+        (self.path / 'storage.cfg').write_text(''.join(
+            f'{kind}: {storage}\n' for storage, kind in rootdir + vztmpl))
+
+    def run_storage_case(self, body, expected=0):
+        # Real build-to-create call; stop after storage validation, before
+        # cluster and archive work. Map only the native config file for main.
+        creator = function('create_lxc_container').split('  # Cluster quorum (if cluster)', 1)[0]
+        (self.path / 'storage-owner.sh').write_text(
+            creator.replace('/etc/pve/storage.cfg', '"$CASE_ROOT/storage.cfg"') + '\n}\n')
+        (self.path / 'storage-space.sh').write_text(function('validate_storage_space'))
+        return self.run_case(r'''
+source storage-owner.sh
+source storage-space.sh
+var_brg=backbone
+msg_debug() { :; }
+qm() { return 1; }; pct() { return 1; }
+select_storage() {
+  printf '%s\n' "$1" >> "$CASE_ROOT/prompts"
+  case "$1" in
+    template) STORAGE_RESULT=archives ;;
+    container) STORAGE_RESULT=local ;;
+    *) return 97 ;;
+  esac
+  STORAGE_INFO=fixture
+}
+''' + body, expected)
 
     def run_case(self, body, expected=0):
         (self.path / 'confirm').unlink(missing_ok=True)
@@ -81,6 +118,16 @@ ensure_global_default_vars_file() { printf '%s/default.vars\n' "$CASE_ROOT"; }
 choose_and_set_storage_for_file() { :; }
 ensure_storage_selection_for_vars_file() { :; }; maybe_offer_save_app_defaults() { :; }
 validate_storage_space() { printf '%s\n' "$*" > "$CASE_ROOT/storage-check"; }
+pvesm() {
+  printf '%s\n' "$*" >> "$CASE_ROOT/pvesm-calls"
+  case "$*" in
+    status) cat "$CASE_ROOT/status-all" ;;
+    'status -content rootdir') cat "$CASE_ROOT/status-rootdir" ;;
+    'status -content vztmpl') cat "$CASE_ROOT/status-vztmpl" ;;
+    'status -storage '*) return 0 ;;
+    *) return 97 ;;
+  esac
+}
 ip() {
   local b
   case "$*" in
@@ -179,6 +226,67 @@ bash "$1"
         self.assertEqual((self.path / 'storage-check').read_text().strip(), 'rootdir 4 no')
         self.assertEqual((self.path / 'storage').read_text().strip(), 'rootdir:archives')
         self.assert_options('0')
+
+    def test_literal_storage_id_selects_its_own_type(self):
+        for storage, decoy in [('local.ssd', 'localXssd'), ('a+b', 'aab')]:
+            with self.subTest(storage=storage):
+                self.set_storage_inventory([(decoy, 'iscsi'), (storage, 'nfs')],
+                                           [('archives', 'dir')])
+                calls = self.path / 'pvesm-calls'
+                calls.unlink(missing_ok=True)
+                output = self.run_storage_case(
+                    f'var_container_storage={shlex.quote(storage)}; var_template_storage=archives; '
+                    'base_settings; build_container')
+                self.assertIn(f"Storage '{storage}' (nfs) validated", output)
+                self.assertIn(f'status -storage {storage}', calls.read_text().splitlines())
+                self.assertFalse((self.path / 'prompts').exists())
+
+    def test_missing_explicit_storage_reports_only_eligible_ids(self):
+        for kind, content, storage, available in [
+            ('container', 'rootdir', 'local.ssd', 'localXssd'),
+            ('container', 'rootdir', 'nope', 'local'),
+            ('template', 'vztmpl', 'nope', 'local'),
+        ]:
+            with self.subTest(kind=kind, storage=storage):
+                self.set_storage_inventory(
+                    [(available if kind == 'container' else 'rootdir', 'dir')],
+                    [(available if kind == 'template' else 'archives', 'dir')])
+                output = self.run_storage_case(
+                    f'var_{kind}_storage={shlex.quote(storage)}; base_settings; build_container', 1)
+                error, = [line for line in output.splitlines() if line.startswith('ERROR ')]
+                self.assertIn(f"'{storage}'", error)
+                self.assertIn(f"'{content}'", error)
+                self.assertTrue(error.endswith(': ' + available), error)
+                self.assertFalse((self.path / 'prompts').exists())
+
+    def test_empty_storage_requests_still_prompt(self):
+        self.run_storage_case('var_container_storage=; var_template_storage=; base_settings; build_container')
+        self.assertEqual((self.path / 'prompts').read_text().splitlines(), ['template', 'container'])
+
+    def test_preflight_matches_template_storage_and_version_literally(self):
+        self.set_storage_inventory([('local', 'dir')], [('tpl.a', 'dir'), ('tplXa', 'dir')])
+        model = r'''
+_template_catalog_names() { :; }; _template_catalog_versions() { :; }
+pveam() {
+  [[ "$1" == list ]] || return 97
+  printf '%s\n' "$2" >> "$CASE_ROOT/template-queries"
+  cat "$CASE_ROOT/volumes-$2"
+}
+'''
+        (self.path / 'volumes-tpl.a').write_text(
+            'tpl.a:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst 2M\n'
+            'tpl.a:vztmpl/debian-1x3-standard_1_amd64.tar.zst 2M\n')
+        (self.path / 'volumes-tplXa').write_text('tplXa:vztmpl/debian-12-standard_12_amd64.tar.zst 2M\n')
+        output = self.run_case(model + 'var_version=13; preflight_template_available')
+        self.assertIn('Template available locally for debian 13', output)
+        self.assertEqual((self.path / 'template-queries').read_text().splitlines(), ['tpl.a'])
+        with self.subTest(mismatch='version'):
+            output = self.run_case(model + 'var_version=1.3; preflight_template_available')
+            self.assertIn('FAIL No template found', output)
+        with self.subTest(mismatch='storage'):
+            (self.path / 'volumes-tpl.a').write_text('tplXa:vztmpl/debian-13-standard_13_amd64.tar.zst 2M\n')
+            output = self.run_case(model + 'var_version=13; preflight_template_available')
+            self.assertIn('FAIL No template found', output)
 
     def test_default_empty_and_explicit(self):
         for assignment, expected in [('', '1'), ('var_onboot=""', '1'),
