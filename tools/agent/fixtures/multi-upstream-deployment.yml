@@ -1,0 +1,31 @@
+# Source identities from the Jellyfin author's research. This fixture exercises
+# offline citation resolution, not agreement of the cited upstream content.
+schema_version: 1
+reviewed_against:
+  installer_commit: ed0615fbb7eb7a3427c75602666be773c2de2a15
+  upstreams:
+    - name: core
+      repo: https://github.com/jellyfin/jellyfin
+      commit: 83d0d0e7f76e23e2e085c8ff67d28b772d35967d
+      version: 10.11.3
+      tag: v10.11.3
+    - name: packaging
+      repo: https://github.com/jellyfin/jellyfin-packaging
+      commit: 12a5fb713de032ee311b5ec9c2639293aa329665
+    - name: docs
+      repo: https://github.com/jellyfin/jellyfin.org
+      commit: 28eaf163249143caf7045b44235f342591edc2da
+evidence:
+  shared-path:
+    - {repository: core, file: README.md, start_line: 1, end_line: 10}
+    - {repository: packaging, file: README.md, start_line: 1, end_line: 10}
+    - {repository: docs, file: README.md, start_line: 1, end_line: 10}
+effects:
+  - id: upstream-review
+    kind: install
+    context: guest
+    phase: install
+    hook: install_script
+    condition: source_review_only
+    summary: Independently pinned core, packaging and documentation sources.
+    evidence: [shared-path]

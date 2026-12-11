@@ -1,0 +1,89 @@
+# Shared source-reviewed framework effects; not target-host observations.
+reviewed_sources:
+  misc/build.func: 313020369445747aa3de8e4c41c074ecebecfa4f3cc295f6c88622b69e8b1160
+  misc/install.func: cceaab28c9ed3a0485eb8a30463c78ae1ed7be0bc04dadc9f4320682c9b14636
+  misc/bundle.func: 778842765a53e563e730961ea07c09e7dae5d3567b37dbbc149e9b3206f05116
+schema_version: 1
+type: lxc
+execution_context: run as root on the Proxmox host
+coverage:
+  status: partial
+  opacity:
+    - Settings, template contents, optional features and arbitrary app hooks can change effects; this is not an exhaustive host/guest inventory.
+    - No template listener or mail-service policy is established. Observe the selected template and effective guest configuration locally.
+    - Source fingerprints describe inspected inputs, not enforced execution pins; installer downloads still follow the selected mirror main.
+install_sequence: [setting_up_container, network_check, update_os, install_script, motd_ssh, setup_lxc, cleanup_lxc]
+effects:
+  - id: create-container
+    context: host
+    phase: install
+    condition: settings_and_creation_admitted
+    summary: Creates/configures a CT with resource, network, feature and onboot settings; explicitly starts it for installation independently of autostart. App pre/post-build hooks are host code, not necessarily print-only.
+    evidence:
+      - {file: misc/build.func, match: 'execute_optional_hook pre_build_script'}
+      - {file: misc/build.func, match: 'if ! validate_bridge "${BRG-}"; then'}
+      - {file: misc/build.func, match: 'export CONTAINER_STORAGE="${var_container_storage:-}"'}
+      - {file: misc/build.func, match: '-onboot $ONBOOT'}
+      - {file: misc/build.func, match: 'pct start "$CTID"', context: "  msg_info \"Starting LXC Container\"\n  pct start \"$CTID\"\n"}
+  - id: template-cache
+    context: host
+    phase: install
+    condition: matching_template_not_locally_usable_or_repair_required
+    summary: May refresh the pveam catalog, filter it by host architecture when listed, download into selected storage, and use conditional repair/fallback or LXC-stack upgrade paths. Missing versions are not replaced without a terminal. Host effects are not limited to CT configuration.
+    evidence:
+      - {file: misc/build.func, match: 'if pveam download "$TEMPLATE_STORAGE" "$TEMPLATE" > /dev/null 2>&1; then'}
+      - {file: misc/build.func, match: 'if ! timeout 30 pveam update > /dev/null 2>&1; then'}
+      - {file: misc/build.func, match: '_template_catalog_names() {'}
+      - {file: misc/build.func, match: 'not found; not switching version without a terminal'}
+      - {file: misc/build.func, match: 'if $STD apt-get update && $STD apt-get install -y --only-upgrade pve-container lxc-pve; then'}
+  - id: guest-pipeline
+    context: guest
+    phase: install
+    condition: container_started_and_bundle_delivered
+    summary: The framework prepares the guest temporary context before installing base packages. The ordered install bundle then handles guest setup, network checks, OS updates, app install, MOTD/SSH, customization and cleanup. Persistent update/uninstall bundles retain their installed code generation.
+    evidence:
+      - {file: misc/build.func, match: '_prepare_receiving_context || _rc_status=$?'}
+      - {file: misc/build.func, match: 'setting_up_container network_check update_os install_script motd_ssh setup_lxc cleanup_lxc "${_pcb_access[@]}" || return $?'}
+      - {file: misc/build.func, match: 'build_bundle update update_script /usr/local/sbin/update 0700'}
+      - {file: misc/bundle.func, match: 'for _v in "${!var_lxc_@}"; do'}
+  - id: root-ssh
+    context: guest
+    phase: install
+    condition: var_ssh_yes
+    summary: With yes, request SSH server installation if needed and attempt to enable root login in the main sshd config. With no, skip this root setup. This does not disable SSH or close port 22; actual login depends on effective sshd policy.
+    evidence:
+      - {file: misc/install.func, match: 'if [[ "${SSH_ROOT:-}" == "yes" ]]; then'}
+      - {file: misc/install.func, match: 'sed -i "s/#PermitRootLogin prohibit-password/PermitRootLogin yes/g" "$sshd_config"'}
+      - {file: misc/install.func, match: 'svc_restart sshd 2> /dev/null || svc_restart ssh 2> /dev/null || true'}
+  - id: ssh-public-key
+    context: guest
+    phase: install
+    condition: public_key_supplied
+    summary: Guest setup may write root authorized_keys independently of var_ssh. This does not install/start a server or prove authentication succeeds. Existing keys are not revoked by var_ssh=no.
+    evidence:
+      - {file: misc/install.func, match: 'if [[ -n "${SSH_AUTHORIZED_KEY:-}" ]]; then'}
+      - {file: misc/install.func, match: 'echo "${SSH_AUTHORIZED_KEY}" > /root/.ssh/authorized_keys'}
+      - {file: misc/build.func, match: 'install_ssh_keys_into_ct() {'}
+  - id: guest-customization
+    context: guest
+    phase: install
+    condition: pipeline_reaches_customization
+    summary: Writes MOTD/profile details; empty root password input separately enables console autologin and attempts root password removal. No assertion about SSH empty-password authentication or template-provided mail services.
+    evidence:
+      - {file: misc/install.func, match: 'local PROFILE_FILE="/etc/profile.d/00_lxc-details.sh"'}
+      - {file: misc/install.func, match: 'cat > /etc/motd << EOF'}
+      - {file: misc/install.func, match: 'if [[ "${PASSWORD:-}" == "" ]]; then'}
+      - {file: misc/install.func, match: 'passwd -d root &> /dev/null || true'}
+  - id: host-finalization
+    context: host
+    phase: install
+    condition: installation_completed
+    summary: After a successful install or in-place repair, applies or defers opted-in app-account SSH access separately from root SSH and runs the host post-build hook. Waits for guest address readiness again before the PVE description and post-install hook, and starts ping-instances.service if present.
+    evidence:
+      - {file: misc/build.func, match: 'systemctl -q stop ping-instances.service'}
+      - {file: misc/build.func, match: '_apply_lxc_ssh_access || return $?'}
+      - {file: misc/build.func, match: 'execute_optional_hook post_build_script'}
+      - {file: misc/build.func, match: '_wait_for_container_network IP'}
+      - {file: misc/build.func, match: 'pct set "$CTID" -description "$DESCRIPTION"'}
+      - {file: misc/build.func, match: 'systemctl start ping-instances.service'}
+      - {file: misc/build.func, match: 'execute_optional_hook post_install_script'}

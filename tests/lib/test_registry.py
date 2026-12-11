@@ -42,6 +42,7 @@ REGISTRY.update({
     'maintenance-service-systemd': Suite('tests/maintenance-service-systemd.test.sh', ('native-unit',), 'native-unit'),
     'maintenance-service-edge-native': Suite('tests/maintenance-service-edge-native.test.sh', ('native-unit',), 'native-unit'),
     'maintenance-tubearchivist': Suite('tests/maintenance-tubearchivist.test.sh', ('native-unit',), 'native-unit'),
+    'proxmox-mcp': Suite('tests/proxmox-mcp.test.sh', ('native-unit',), 'native-unit'),
     'lxc-update-publication': Suite('tests/lxc-update-publication.test.sh', ('native-fixture',), 'native-root'),
     'maintenance-cleanup': Suite('tests/maintenance-cleanup.test.sh', ('fixture', 'native-fixture'), 'mode-specific', (('native-fixture', '--native'),)),
     'maintenance-temp-root': Suite('tests/maintenance-temp-root.test.sh', ('fixture', 'native-fixture'), 'mode-specific', (('native-fixture', '--native'),)),

@@ -200,6 +200,14 @@ including scope prerequisites, never full application acceptance. Runtime setup
 and installed probes require checked outer delegation; an inside-CT flag is
 insufficient. Native Globnotes retains its strong manifest/protection/floors.
 
+For Proxmox MCP, run the fixture helpers in CT 811 with disk-backed `TMPDIR`:
+`python3 -B tests/proxmox-mcp.test.py InstallerHelpersTest`. The native installer
+lifecycle runs only in a disposable admitted VM with built `_site/agent/v1`
+artifacts, Node with `services/mcp` dependencies installed, and systemd:
+`python3 -B tests/run --run --context "$CONTEXT" --suite proxmox-mcp --mode native-unit`.
+It uses real systemd and celld with a `pveversion` fixture; direct Python use
+of the native class requires the same context and native authorization token.
+
 `test_context.py` owns admission/locks/receipts; `test_pve.py` supplies typed local
 native effects and a private command-shadow namespace around the unchanged
 framework. IDs/storage fallback outside scope refuse before native mutation.

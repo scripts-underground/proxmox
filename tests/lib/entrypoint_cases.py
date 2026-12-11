@@ -33,6 +33,7 @@ DIRECT = {
     'github-force-deploy': [[]],
     'maintenance-service-systemd': [[]],
     'maintenance-service-edge-native': [[]],
+    'proxmox-mcp': [[]],
     'maintenance-globnotes-lxc': [['--stage', 'guard']],
     'calibre-web-automated': [[]],
     'odysseus': [[]],
@@ -117,7 +118,7 @@ class Entrypoints(unittest.TestCase):
         self.assertCountEqual(dispatched, registered)
         print(f'REGISTERED_SOURCE_ARGV cases={len(dispatched)} public_native_routes=separate_actual_main_test', flush=True)
 
-    def direct(self, suite, args, context):
+    def direct(self, suite, args, context, *, native_token=False):
         # All potential effects stop at a recording executable. No legacy app
         # driver is run in the old-source control; its helpers include root SSH.
         root = self.run_owner.directory / ('direct-' + suite + '-' + str(len(list(self.run_owner.directory.iterdir()))))
@@ -130,7 +131,10 @@ class Entrypoints(unittest.TestCase):
             p.write_text('#!/bin/bash\nprintf "%s\\n" "${0##*/} $*" >> "$EFFECT_LOG"\nexit 86\n')
             p.chmod(0o755)
         env = dict(os.environ, PATH=str(binpath) + ':' + os.environ['PATH'], SU_TEST_CONTEXT=str(context),
-                   SU_TEST_GUARD_ONLY='1', EFFECT_LOG=str(effects), L2_NATIVE_FIXTURES='owned-maintenance-vm')
+                   SU_TEST_GUARD_ONLY='1', EFFECT_LOG=str(effects))
+        env.pop('L2_NATIVE_FIXTURES', None)
+        if native_token:
+            env['L2_NATIVE_FIXTURES'] = 'owned-maintenance-vm'
         result = subprocess.run(['/bin/bash', str(self.source / REGISTRY[suite].path), *args],
                                 env=env, cwd=self.source, capture_output=True, text=True, timeout=40)
         (root / 'result.json').write_text(json.dumps(dict(status=result.returncode, out=result.stdout, err=result.stderr)))
@@ -153,7 +157,7 @@ class Entrypoints(unittest.TestCase):
             for args in modes:
                 for context in contexts:
                     with self.subTest(suite=suite, args=args, context=context.name):
-                        result, effects = self.direct(suite, args, context)
+                        result, effects = self.direct(suite, args, context, native_token=True)
                         self.assertEqual(effects, '', 'bad context reached effect before admission')
                         self.assertEqual(result.returncode, 65, result.stderr)
                         self.assertIn('CONTEXT_REFUSED', result.stderr)
@@ -480,19 +484,33 @@ else:raise AssertionError('changed nested graph admitted')
                 with self.assertRaisesRegex(AdmissionError,'not registered'):cli['main']()
                 effects.assert_not_called()
 
-    def test_direct_valid_fixture_and_native_token(self):
-        for suite in ('codeberg-release', 'maintenance-service-systemd', 'maintenance-service-edge-native'):
-            result, effects = self.direct(suite, [], self.context.path)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(effects, '')
-            self.assertIn('ENTRYPOINT_ADMITTED', result.stdout)
+    def test_direct_valid_fixture_without_native_authorization(self):
+        _, fixture, _ = self.input_context('codeberg-release', 'fixture', {})
+        result, effects = self.direct('codeberg-release', [], fixture)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(effects, '')
+        self.assertIn('ENTRYPOINT_ADMITTED codeberg-release fixture', result.stdout)
+        print('DIRECT_FIXTURE_GUARD admitted=1 native_token=absent effects=0', flush=True)
+
+    def test_direct_native_unit_guard_refuses_fixture_scope(self):
+        _, fixture, _ = self.input_context('workflow-entrypoints', 'fixture', {})
+        for suite in ('maintenance-service-systemd', 'maintenance-service-edge-native', 'proxmox-mcp'):
+            with self.subTest(suite=suite):
+                result, effects = self.direct(suite, [], fixture, native_token=True)
+                self.assertEqual(effects, '')
+                self.assertEqual(result.returncode, 65, result.stderr)
+                self.assertIn('selected operation scope absent', result.stderr)
+
+        print('DIRECT_NATIVE_UNIT_GUARD scope_refused=3 effects=0', flush=True)
+
+    def test_direct_nested_install_guard_with_recording_observations(self):
         # App create admission's positive uses explicitly recording observations:
         # a real preserved CT must never be made to look absent for this test.
         from entrypoint import admit_direct
         with patch.dict(os.environ,SU_TEST_CONTEXT=str(self.context.path)),patch('test_pve.NativePVE.observe_static',return_value=None),patch('test_pve.admit_resources'):
             for suite in ('calibre-web-automated','odysseus'):
                 self.assertEqual(admit_direct(suite,[]).operation['suite'],suite)
-        print('DIRECT_GUARD_ONLY admitted=5 actual_direct=3 app_native_observation=recording consumer_body=0 native_effects=0', flush=True)
+        print('DIRECT_NESTED_INSTALL_GUARD admitted=2 app_native_observation=recording effects=0', flush=True)
 
     def native_fixture(self):
         from test_context import Resource
@@ -929,6 +947,7 @@ for i in range(2):
                ('romm-live-verification','installed-probe','installed'),
                ('calibre-web-automated','nested-install','local'),('odysseus','nested-install','local'),
                ('maintenance-service-systemd','native-unit','local'),('maintenance-service-edge-native','native-unit','local'),
+               ('proxmox-mcp','native-unit','local'),
                ('maintenance-globnotes-lxc','native-app','local'),('maintenance-globnotes-lxc','guard','local'),
                ('globnotes-browser','installed-probe','local')]
         real_process=subprocess.run
@@ -948,7 +967,7 @@ for i in range(2):
                 with patch('entrypoint.command_for',return_value=['/bin/bash',str(self.source/REGISTRY[suite].path)]),patch('test_pve.admit_scope'),patch('test_pve.runtime_dispatch',side_effect=runtime),patch('test_pve.installed_dispatch',side_effect=installed),patch('subprocess.run',side_effect=process),patch.object(Context,'validate',return_value=c):
                     self.assertEqual(self.public_main(c),0)
                 self.assertEqual(events,[expected], 'public route escaped the source-owned effect owner')
-        print('PUBLIC_EXECUTION_ROUTES cases=16 codeberg_live=owned-runtime kosmozoo_native=owned-runtime dragonfly_native=owned-runtime effects=recording',flush=True)
+        print('PUBLIC_EXECUTION_ROUTES cases=17 codeberg_live=owned-runtime kosmozoo_native=owned-runtime dragonfly_native=owned-runtime effects=recording',flush=True)
 
     def test_review_preflight_precedes_run_and_public_check(self):
         from test_context import Resource
