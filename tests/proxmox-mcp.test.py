@@ -199,6 +199,14 @@ post_install_script
         app.mkdir()
         (app / '.managed').write_text('scripts-underground/proxmox-mcp\n')
 
+    def test_curl_download_bounds_stalls_without_a_total_timeout(self):
+        script = (REPO / 'scripts/pve/proxmox-mcp.sh').read_text()
+        body = script.split('function curl_download() {\n', 1)[1].split('\n}', 1)[0]
+        self.assertIn('--connect-timeout 10', body)
+        self.assertIn('--speed-limit 1024', body)
+        self.assertIn('--speed-time 15', body)
+        self.assertNotIn('--max-time', body)
+
     def test_stalled_bundle_download_is_aborted_by_curl(self):
         stalled = threading.Event()
         release = threading.Event()

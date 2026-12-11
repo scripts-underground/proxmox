@@ -139,8 +139,8 @@ function validate_settings() {
 }
 
 function curl_download() {
-  # Bound connection setup, each attempt, and a stalled response body.
-  curl -fsS --connect-timeout 10 --max-time 120 --speed-limit 1024 --speed-time 15 "$@"
+  # Bound connection setup and stalled responses without capping the total download time.
+  curl -fsS --connect-timeout 10 --speed-limit 1024 --speed-time 15 "$@"
 }
 
 function download_bundle() {
