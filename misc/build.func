@@ -529,7 +529,7 @@ preflight_template_available() {
   local local_match=0
   while read -r storage_name _; do
     [[ -z "$storage_name" ]] && continue
-    if pveam list "$storage_name" 2> /dev/null | awk '{print $1}' | grep -qE "^${storage_name}:vztmpl/${search_pattern}[._-]"; then
+    if template_volume_matches "$storage_name" "$search_pattern" > /dev/null; then
       local_match=1
       break
     fi
@@ -4129,10 +4129,11 @@ $PCT_OPTIONS_STRING"
   # Validate storage space only if CONTAINER_STORAGE is already set
   # (Storage selection happens in create_lxc_container for some modes)
   if [[ -n "$CONTAINER_STORAGE" ]]; then
+    resolve_storage_preselect container "$CONTAINER_STORAGE" "$var_container_storage"
     msg_info "Validating storage space"
     if ! validate_storage_space "$CONTAINER_STORAGE" "$DISK_SIZE" "no"; then
       local free_space
-      free_space=$(pvesm status 2> /dev/null | awk -v s="$CONTAINER_STORAGE" '$1 == s { print $6 }')
+      free_space=$(storage_row '' "$CONTAINER_STORAGE" 2> /dev/null | awk '{print $6}' || true)
       local free_fmt
       free_fmt=$(numfmt --to=iec --from-unit=1024 --suffix=B --format %.1f "$free_space" 2> /dev/null || echo "${free_space}KB")
       msg_error "Not enough space on '$CONTAINER_STORAGE'. Required: ${DISK_SIZE}GB, Available: ${free_fmt}"
@@ -5194,35 +5195,59 @@ destroy_lxc() {
 # ------------------------------------------------------------------------------
 # Storage discovery / selection helpers
 # ------------------------------------------------------------------------------
+# An empty content selects unfiltered status. A supplied snapshot lets the
+# caller report eligible IDs from the same read that rejected a preselection.
+storage_row() {
+  local content="$1" id="$2" rows
+  if (($# > 2)); then
+    rows="$3"
+  elif [[ -n "$content" ]]; then
+    rows=$(pvesm status -content "$content") || return $?
+  else
+    rows=$(pvesm status) || return $?
+  fi
+  awk -v id="${id//\\/\\\\}" 'NR > 1 && NF && $1 == (id "") { print; found=1 } END { exit !found }' <<< "$rows"
+}
+
+template_volume_matches() {
+  local prefix="$1:vztmpl/$2" volumes
+  volumes=$(pveam list "$1" 2> /dev/null) || return $?
+  awk -v prefix="${prefix//\\/\\\\}" '
+    index($1, prefix) == 1 {
+      sep = substr($1, length(prefix) + 1, 1)
+      if (sep == "." || sep == "_" || sep == "-") { print $1; found=1 }
+    }
+    END { exit !found }
+  ' <<< "$volumes"
+}
+
 resolve_storage_preselect() {
-  local class="$1" preselect="$2" required_content=""
+  local class="$1" requested="${3:-}" preselect="${3:-$2}" required_content=""
   case "$class" in
     template) required_content="vztmpl" ;;
     container) required_content="rootdir" ;;
     *) return 1 ;;
   esac
   [[ -z "$preselect" ]] && return 1
-  if ! pvesm status -content "$required_content" | awk 'NR>1{print $1}' | grep -qx -- "$preselect"; then
+  local rows line available used free used_h free_h
+  rows=$(pvesm status -content "$required_content") || rows=""
+  if ! line=$(storage_row "$required_content" "$preselect" "$rows"); then
+    if [[ -n "$requested" ]]; then
+      available=$(awk 'NR > 1 && NF { printf "%s%s", sep, $1; sep=", " }' <<< "$rows")
+      msg_error "Requested storage '$requested' does not support '$required_content' (or was not found). Available '$required_content' storage: ${available:-none}"
+      exit 1
+    fi
     msg_warn "Preselected storage '${preselect}' does not support content '${required_content}' (or not found)"
     return 1
   fi
 
-  local line total used free
-  line="$(pvesm status | awk -v s="$preselect" 'NR>1 && $1==s {print $0}')"
-  if [[ -z "$line" ]]; then
-    STORAGE_INFO="n/a"
+  read -r _ _ _ _ used free _ <<< "$line"
+  if command -v numfmt > /dev/null 2>&1; then
+    used_h="$(numfmt --to=iec --from-unit=1024 --suffix=B --format %.1f "$used" 2> /dev/null || echo "$used")"
+    free_h="$(numfmt --to=iec --from-unit=1024 --suffix=B --format %.1f "$free" 2> /dev/null || echo "$free")"
+    STORAGE_INFO="Free: ${free_h}  Used: ${used_h}"
   else
-    total="$(awk '{print $4}' <<< "$line")"
-    used="$(awk '{print $5}' <<< "$line")"
-    free="$(awk '{print $6}' <<< "$line")"
-    local used_h free_h
-    if command -v numfmt > /dev/null 2>&1; then
-      used_h="$(numfmt --to=iec --from-unit=1024 --suffix=B --format %.1f "$used" 2> /dev/null || echo "$used")"
-      free_h="$(numfmt --to=iec --from-unit=1024 --suffix=B --format %.1f "$free" 2> /dev/null || echo "$free")"
-      STORAGE_INFO="Free: ${free_h}  Used: ${used_h}"
-    else
-      STORAGE_INFO="Free: ${free}  Used: ${used}"
-    fi
+    STORAGE_INFO="Free: ${free}  Used: ${used}"
   fi
   STORAGE_RESULT="$preselect"
   return 0
@@ -5415,7 +5440,7 @@ validate_storage_space() {
 
   # Get full storage line from pvesm status
   local storage_line
-  storage_line=$(pvesm status 2> /dev/null | awk -v s="$storage" '$1 == s {print $0}')
+  storage_line=$(storage_row '' "$storage" 2> /dev/null) || storage_line=""
 
   # Check if storage exists and is active
   if [[ -z "$storage_line" ]]; then
@@ -5829,50 +5854,44 @@ create_lxc_container() {
 
   # Transition to 'validation' — Proxmox-internal checks (storage, template, cluster)
   # Storage capability check
-  check_storage_support "rootdir" || {
+  [[ -n "${var_container_storage:-}" ]] || check_storage_support "rootdir" || {
     msg_error "No valid storage found for 'rootdir' [Container]"
     exit 1
   }
-  check_storage_support "vztmpl" || {
+  [[ -n "${var_template_storage:-}" ]] || check_storage_support "vztmpl" || {
     msg_error "No valid storage found for 'vztmpl' [Template]"
     exit 1
   }
 
   # Template storage selection
-  if resolve_storage_preselect template "${TEMPLATE_STORAGE:-}"; then
+  if resolve_storage_preselect template "${TEMPLATE_STORAGE:-}" "${var_template_storage:-}"; then
     TEMPLATE_STORAGE="$STORAGE_RESULT"
     TEMPLATE_STORAGE_INFO="$STORAGE_INFO"
     msg_ok "Storage ${BL}${TEMPLATE_STORAGE}${CL} (${TEMPLATE_STORAGE_INFO}) [Template]"
   else
     while true; do
-      if [[ -z "${var_template_storage:-}" ]]; then
-        if select_storage template; then
-          TEMPLATE_STORAGE="$STORAGE_RESULT"
-          TEMPLATE_STORAGE_INFO="$STORAGE_INFO"
-          msg_ok "Storage ${BL}${TEMPLATE_STORAGE}${CL} (${TEMPLATE_STORAGE_INFO}) [Template]"
-          break
-        fi
+      if select_storage template; then
+        TEMPLATE_STORAGE="$STORAGE_RESULT"
+        TEMPLATE_STORAGE_INFO="$STORAGE_INFO"
+        msg_ok "Storage ${BL}${TEMPLATE_STORAGE}${CL} (${TEMPLATE_STORAGE_INFO}) [Template]"
+        break
       fi
     done
   fi
 
   # Container storage selection
-  if resolve_storage_preselect container "${CONTAINER_STORAGE:-}"; then
+  if resolve_storage_preselect container "${CONTAINER_STORAGE:-}" "${var_container_storage:-}"; then
     CONTAINER_STORAGE="$STORAGE_RESULT"
     CONTAINER_STORAGE_INFO="$STORAGE_INFO"
     msg_ok "Storage ${BL}${CONTAINER_STORAGE}${CL} (${CONTAINER_STORAGE_INFO}) [Container]"
-  else
-    if [[ -z "${var_container_storage:-}" ]]; then
-      if select_storage container; then
-        CONTAINER_STORAGE="$STORAGE_RESULT"
-        CONTAINER_STORAGE_INFO="$STORAGE_INFO"
-        msg_ok "Storage ${BL}${CONTAINER_STORAGE}${CL} (${CONTAINER_STORAGE_INFO}) [Container]"
-      fi
-    fi
+  elif select_storage container; then
+    CONTAINER_STORAGE="$STORAGE_RESULT"
+    CONTAINER_STORAGE_INFO="$STORAGE_INFO"
+    msg_ok "Storage ${BL}${CONTAINER_STORAGE}${CL} (${CONTAINER_STORAGE_INFO}) [Container]"
   fi
 
   msg_info "Validating storage '$CONTAINER_STORAGE'"
-  STORAGE_TYPE=$(grep -E "^[^:]+: $CONTAINER_STORAGE$" /etc/pve/storage.cfg | cut -d: -f1 | head -1)
+  STORAGE_TYPE=$(storage_row '' "$CONTAINER_STORAGE" | awk '{print $2}')
 
   case "$STORAGE_TYPE" in
     iscsidirect) exit 212 ;;
@@ -5884,14 +5903,14 @@ create_lxc_container() {
       ;;
   esac
 
-  pvesm status -content rootdir 2> /dev/null | awk 'NR>1{print $1}' | grep -qx "$CONTAINER_STORAGE" || exit 213
+  storage_row rootdir "$CONTAINER_STORAGE" > /dev/null 2>&1 || exit 213
   msg_ok "Storage '$CONTAINER_STORAGE' ($STORAGE_TYPE) validated"
 
   msg_info "Validating template storage '$TEMPLATE_STORAGE'"
   # shellcheck disable=SC2034  # value not read; a no-match exit status aborts under set -e (pipefail), so the line stays
-  TEMPLATE_TYPE=$(grep -E "^[^:]+: $TEMPLATE_STORAGE$" /etc/pve/storage.cfg | cut -d: -f1)
+  TEMPLATE_TYPE=$(storage_row '' "$TEMPLATE_STORAGE" | awk '{print $2}')
 
-  if ! pvesm status -content vztmpl 2> /dev/null | awk 'NR>1{print $1}' | grep -qx "$TEMPLATE_STORAGE"; then
+  if ! storage_row vztmpl "$TEMPLATE_STORAGE" > /dev/null 2>&1; then
     msg_warn "Template storage '$TEMPLATE_STORAGE' may not support 'vztmpl'"
   fi
   msg_ok "Template storage '$TEMPLATE_STORAGE' validated"
@@ -5925,8 +5944,8 @@ create_lxc_container() {
   # Step 1: Check local templates first (instant)
   mapfile -t LOCAL_TEMPLATES < <(
     pveam list "$TEMPLATE_STORAGE" 2> /dev/null |
-      awk -v search="${TEMPLATE_SEARCH}" -v pattern="${TEMPLATE_PATTERN}" '$1 ~ search && $1 ~ pattern {print $1}' |
-      sed 's|.*/||' | sort -t - -k 2 -V
+      awk '{print $1}' | sed 's|.*/||' |
+      grep -F -- "$TEMPLATE_SEARCH" | grep -F -- "$TEMPLATE_PATTERN" | sort -t - -k 2 -V
   )
 
   # Step 2: If local template found, use it immediately (skip pveam update)
@@ -6042,8 +6061,8 @@ create_lxc_container() {
 
         mapfile -t LOCAL_TEMPLATES < <(
           pveam list "$TEMPLATE_STORAGE" 2> /dev/null |
-            awk -v search="${TEMPLATE_SEARCH}-" -v pattern="${TEMPLATE_PATTERN}" '$1 ~ search && $1 ~ pattern {print $1}' |
-            sed 's|.*/||' | sort -t - -k 2 -V
+            awk '{print $1}' | sed 's|.*/||' |
+            grep -F -- "$TEMPLATE_SEARCH-" | grep -F -- "$TEMPLATE_PATTERN" | sort -t - -k 2 -V
         )
         mapfile -t ONLINE_TEMPLATES < <(_template_catalog_names "$TEMPLATE_SEARCH" "$TEMPLATE_PATTERN")
         ONLINE_TEMPLATE=""
