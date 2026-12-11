@@ -202,8 +202,9 @@ function restore_update() {
   systemctl stop "$APP" || return
   promote_generation previous || return
   if ((MCP_WAS_ACTIVE)); then
-    systemctl reset-failed "$APP" || return
-    systemctl restart "$APP" || return
+    # An inactive unit can be unloaded after daemon-reload; reset only a failure.
+    if systemctl is-failed --quiet "$APP"; then systemctl reset-failed "$APP" || return; fi
+    systemctl start "$APP" || return
     wait_for_service || return
   fi
 }
@@ -463,29 +464,62 @@ function update_script() {
 }
 
 function uninstall_script() {
-  local remove_config=""
+  local remove_config="" loaded path
+  local -a failures=()
   if [[ -z "${PROXMOX_MCP_ACTION:-}" && -t 0 ]]; then
     read -rp "Also remove the generated config files in $MCP_CONFIG? [y/N]: " remove_config || true
   fi
   msg_info "Removing proxmox-mcp service, account, application and state"
-  systemctl disable --now "$APP"
-  rm -f "$MCP_UNIT"
-  systemctl daemon-reload
-  systemctl reset-failed "$APP" 2> /dev/null || true
-  if getent passwd "$APP" > /dev/null; then userdel "$APP"; fi
-  if getent group "$APP" > /dev/null; then groupdel "$APP"; fi
-  rm -rf -- "$MCP_ROOT" "$MCP_STATE"
-  # Kept config remains readable by root only, without an orphaned group ID.
-  if [[ -d "$MCP_CONFIG" ]]; then
-    chown root:root "$MCP_CONFIG" "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"
+  if [[ -e "$MCP_UNIT" || -L "$MCP_UNIT" ]]; then
+    if ! systemctl disable --now "$APP"; then
+      failures+=("systemctl disable --now")
+      systemctl stop "$APP" || failures+=("systemctl stop")
+    fi
+    rm -f -- "$MCP_UNIT" || failures+=("remove $MCP_UNIT")
+  elif loaded=$(systemctl list-units --all --no-legend --plain -- "$APP.service"); then
+    # disable --now fails before stopping a loaded unit whose file is gone.
+    if [[ -n "$loaded" ]]; then systemctl stop "$APP" || failures+=("systemctl stop"); fi
+  else
+    failures+=("systemctl list-units")
   fi
-  case "$remove_config" in
-    [Yy] | [Yy][Ee][Ss])
-      rm -f "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"
-      rmdir "$MCP_CONFIG" 2> /dev/null || true
-      ;;
-    *) printf 'Configuration kept in %s.\n' "$MCP_CONFIG" ;;
-  esac
+  systemctl daemon-reload || failures+=("systemctl daemon-reload")
+  if getent passwd "$APP" > /dev/null; then
+    userdel "$APP" || failures+=("userdel")
+  elif [[ $? != 2 ]]; then
+    failures+=("getent passwd")
+  fi
+  if getent group "$APP" > /dev/null; then
+    groupdel "$APP" || failures+=("groupdel")
+  elif [[ $? != 2 ]]; then
+    failures+=("getent group")
+  fi
+  if [[ -e "$MCP_STATE" || -L "$MCP_STATE" ]]; then
+    rm -rf -- "$MCP_STATE" || failures+=("remove $MCP_STATE")
+  fi
+  # Kept config remains readable by root only, without an orphaned group ID.
+  if [[ -d "$MCP_CONFIG" && ! -L "$MCP_CONFIG" ]]; then
+    for path in "$MCP_CONFIG/.dev.vars" "$MCP_CONFIG/service.env"; do
+      [[ -e "$path" || -L "$path" ]] || continue
+      case "$remove_config" in
+        [Yy] | [Yy][Ee][Ss]) rm -f -- "$path" || failures+=("remove $path") ;;
+        *) chown -h -- root:root "$path" || failures+=("chown $path") ;;
+      esac
+    done
+    chown -h -- root:root "$MCP_CONFIG" || failures+=("chown $MCP_CONFIG")
+    case "$remove_config" in
+      [Yy] | [Yy][Ee][Ss]) rmdir --ignore-fail-on-non-empty -- "$MCP_CONFIG" || failures+=("rmdir $MCP_CONFIG") ;;
+      *) printf 'Configuration kept in %s.\n' "$MCP_CONFIG" ;;
+    esac
+  fi
+  # Keep proof of ownership until all cleanup succeeds, even after partial removal.
+  find "$MCP_ROOT" -mindepth 1 -maxdepth 1 ! -name .managed -exec rm -rf -- {} + || failures+=("remove payload in $MCP_ROOT")
+  if ((${#failures[@]} == 0)); then
+    rm -rf -- "$MCP_ROOT" || failures+=("remove $MCP_ROOT")
+  fi
+  if ((${#failures[@]})); then
+    printf 'Uninstall failed: %s\n' "${failures[@]}" >&2
+    return 1
+  fi
   msg_ok "Uninstalled proxmox-mcp"
 }
 
@@ -516,6 +550,7 @@ esac
 # Framework-owned per-app flock is outside the removable payload and stays
 # held until this shell and its productive children finish, including EXIT.
 app_maintenance_begin "$APP"
+# The marker, not the unit file, authorizes retries after partial uninstall.
 if [[ -f "$MCP_ROOT/.managed" ]] && [[ "$(cat "$MCP_ROOT/.managed")" == scripts-underground/proxmox-mcp ]]; then
   printf 'Installed celld version: %s\n' "$(cat "$MCP_ROOT/celld/version" 2> /dev/null || printf unknown)"
   if [[ -z "$ACTION" ]]; then

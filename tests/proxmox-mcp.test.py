@@ -290,6 +290,101 @@ post_install_script() { :; }
                     self.assertIn('restored\nspinner-stopped\n', result.stdout)
                     self.assertNotIn('unexpected continuation', result.stdout)
 
+    def test_update_rollback_starts_active_disabled_service(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.fixture_managed(work)
+            result = self.run_fixture(work, r'''
+touch "$FIXTURE/active" "$FIXTURE/disabled"
+systemctl() {
+  case "$1" in
+    is-active) [[ -e "$FIXTURE/active" ]] ;;
+    is-failed) return 1 ;;
+    stop) rm -f "$FIXTURE/active" ;;
+    reset-failed) echo 'inactive unit not loaded' >&2; return 1 ;;
+    start | restart)
+      [[ -e "$FIXTURE/restored" ]] || return 1
+      touch "$FIXTURE/active"
+      ;;
+    *) return 2 ;;
+  esac
+}
+download_payload() { :; }
+stage_previous_generation() { :; }
+read_saved_listener() { :; }
+promote_generation() {
+  [[ ! -e "$FIXTURE/active" ]] || return 2
+  if [[ "$1" == next ]]; then return 77; fi
+  touch "$FIXTURE/restored"
+}
+wait_for_service() { systemctl is-active --quiet "$APP"; }
+''', dispatch='update')
+            self.assertEqual(result.returncode, 77, result.stdout + result.stderr)
+            self.assertTrue((Path(work) / 'restored').exists())
+            self.assertTrue((Path(work) / 'active').exists(), result.stderr)
+            self.assertTrue((Path(work) / 'disabled').exists())
+            self.assertIn('previous proxmox-mcp payload and service restored', result.stderr)
+
+    def uninstall_fixture(self, work):
+        self.fixture_managed(work)
+        root = Path(work)
+        for dirname in ('app/app', 'state', 'config'):
+            (root / dirname).mkdir()
+        for filename in ('app/app/worker.js', 'config/service.env', 'group'):
+            (root / filename).touch()
+        return r'''
+systemctl() {
+  case "$1" in
+    list-units) if [[ -e "$FIXTURE/loaded" ]]; then echo 'proxmox-mcp.service loaded active'; fi ;;
+    disable) [[ -e "$MCP_UNIT" ]] && rm -f "$FIXTURE/loaded" ;;
+    stop) rm -f "$FIXTURE/loaded" ;;
+    daemon-reload) : ;;
+    is-failed | reset-failed) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+getent() {
+  case "$1" in
+    passwd) [[ -f "$FIXTURE/user" ]] || return 2 ;;
+    group) [[ -f "$FIXTURE/group" ]] || return 2 ;;
+  esac
+}
+userdel() { [[ "${FAIL_USERDEL:-}" != 1 ]] && rm "$FIXTURE/user"; }
+groupdel() { rm "$FIXTURE/group"; }
+chown() { [[ -e "${@: -1}" ]]; }
+'''
+
+    def test_uninstall_resumes_after_unit_and_user_removed(self):
+        for loaded in (False, True):
+            with self.subTest(loaded=loaded), tempfile.TemporaryDirectory() as work:
+                commands = self.uninstall_fixture(work)
+                root = Path(work)
+                if loaded:
+                    (root / 'loaded').touch()
+                result = self.run_fixture(work, commands, dispatch='uninstall')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                for path in ('app', 'state', 'unit', 'group', 'loaded', 'user', 'config/.dev.vars'):
+                    self.assertFalse((root / path).exists(), path)
+                self.assertTrue((root / 'config/service.env').exists())
+
+    def test_uninstall_collects_userdel_failure_and_can_retry(self):
+        with tempfile.TemporaryDirectory() as work:
+            commands = self.uninstall_fixture(work)
+            root = Path(work)
+            for path in ('unit', 'user', 'loaded'):
+                (root / path).touch()
+            result = self.run_fixture(work, commands, dispatch='uninstall', FAIL_USERDEL='1')
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn('userdel', result.stderr)
+            self.assertNotIn('Uninstalled proxmox-mcp', result.stdout)
+            for path in ('app/app', 'state', 'unit', 'group', 'loaded'):
+                self.assertFalse((root / path).exists(), path)
+            self.assertTrue((root / 'user').exists())
+            self.assertTrue((root / 'app/.managed').exists())
+            retry = self.run_fixture(work, commands, dispatch='uninstall')
+            self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+            self.assertFalse((root / 'app').exists())
+            self.assertFalse((root / 'user').exists())
+
     def test_lifecycle_lock_is_taken_before_marker_lookup(self):
         with tempfile.TemporaryDirectory() as work, (Path(work) / 'lock').open('w') as lock:
             commands = '''
