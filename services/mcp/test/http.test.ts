@@ -47,6 +47,31 @@ function rpc(method: string, args?: unknown) {
   return new Request('http://fixture/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: args }) });
 }
+test('tool input caps reject an oversized query and override record', async t => {
+  const { app, manifestCalls } = await fixture();
+  const identity = { type: 'lxc', slug: 'fixture' };
+  const values = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`var_${i}`, 'value']));
+  for (const [name, args] of [
+    ['search_scripts', { query: 'x'.repeat(300) }],
+    ['build_install_command', { ...identity, values }],
+    ['plan_deployment', { ...identity, values }],
+  ] as const) await t.test(name, async () => {
+    const response = await app.fetch(rpc('tools/call', { name, arguments: args }), env);
+    const { result } = await response.json();
+    assert.equal(result?.structuredContent?.error?.code, 'invalid_value');
+    assert.equal(result.isError, true);
+  });
+  assert.equal(manifestCalls(), 0, 'size checks run before artifact lookup');
+});
+test('search_scripts returns a warning and matches the first 16 distinct words', async () => {
+  const tokens = Array.from({ length: 40 }, (_, i) => `w${i}`);
+  const { app } = await fixture(detail => { detail.description = tokens.slice(0, 16).join(' '); });
+  const response = await app.fetch(rpc('tools/call', { name: 'search_scripts', arguments: { query: tokens.join(' ') } }), env);
+  const { result } = await response.json();
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  assert.equal(result.structuredContent.total, 1);
+  assert.match(result.structuredContent.warnings?.[0] ?? '', /first 16 distinct words/i);
+});
 test('allowed browser origin can preflight and read MCP POST responses', async () => {
   const { app } = await fixture();
   const origin = 'https://inspector.test';

@@ -28,7 +28,7 @@ export class Queries {
     const extra: { suggestions?: typeof found.suggestions; guidance?: string } = found.items.length ? {} : { suggestions: found.suggestions, guidance: found.guidance };
     const items = found.hits.map(({ entry, matched }) => ({ ...summary(entry, manifest.revision), matched }));
     return windowPage(items, offset, args.limit, manifest.revision, scope, (rows, pagination, recover) => {
-      const output = { ...extra, items: rows.map(row => ({ ...row })), total: items.length, ...pagination };
+      const output = { ...extra, ...(found.warnings.length ? { warnings: found.warnings } : {}), items: rows.map(row => ({ ...row })), total: items.length, ...pagination };
       return fitProse(output, recover ? output.items.map((row, i) => ({ object: row, key: 'title', field: `items/${i}/title`,
         follow_up: { tool: 'get_script', args: { type: 'lxc', slug: row.slug, revision: manifest.revision, field: '/title' } } })) : []);
     });

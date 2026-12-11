@@ -293,9 +293,9 @@ try {
   const commandError = await call('build_install_command', { type: 'lxc', slug: 'not-a-real-script', mirror, values: {} });
   assert.equal(commandError.structuredContent.error.code, 'script_not_found');
   assert.ok((await call('build_install_command', { ...identity, mirror, values: {}, revision: '0000000000000000' })).isError);
-  const oversizedCommand = measured('build_install_command', { probe: 'unknown variable of 30000 characters' },
-    await client.callTool({ name: 'build_install_command', arguments: { ...identity, mirror, values: { ['x'.repeat(30000)]: 'value' } } }));
-  assert.equal(oversizedCommand.structuredContent.error.code, 'result_too_large');
+  const oversizedCommand = measured('build_install_command', { probe: 'oversized override key' },
+    await client.callTool({ name: 'build_install_command', arguments: { ...identity, mirror, values: { ['x'.repeat(129)]: 'value' } } }));
+  assert.equal(oversizedCommand.structuredContent.error.code, 'invalid_value');
   const incompatible = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror, values: { var_os: 'alpine', var_version: '3.22' } });
   assert.equal(incompatible.command, null);
   assert.ok(incompatible.errors.some(e => e.code === 'incompatible_os' && e.evidence.length));

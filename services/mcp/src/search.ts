@@ -5,6 +5,7 @@ export type TagAliases = Record<string, string | string[]>;
 export interface SearchEntry { id: string; slug: string; title: string; description: string; tags: string[] }
 const lexical = new Map([['ebooks', 'ebook'], ['photos', 'photo'], ['libraries', 'library']]);
 const CORRECTION_LIMIT = 32;
+const QUERY_WORD_LIMIT = 16;
 export const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 function normalizeWords(value: string): string[] {
   return value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(w => lexical.get(w) ?? w);
@@ -13,7 +14,14 @@ export function words(value: string): string[] {
   return normalizeWords(value.replace(/\b(?:eBooks?|nosql)\b/gi, v => v.toLowerCase())
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/([a-z0-9])([A-Z])/g, '$1 $2'));
 }
-export const queryWords = (query = '') => [...new Set(normalizeWords(query))];
+export function queryWords(query = '', warnings?: string[]) {
+  const tokens = [...new Set(normalizeWords(query))];
+  if (tokens.length > QUERY_WORD_LIMIT) {
+    warnings?.push(`Only the first ${QUERY_WORD_LIMIT} distinct words were searched; extra words were dropped.`);
+    tokens.length = QUERY_WORD_LIMIT;
+  }
+  return tokens;
+}
 export function canonicalTags(tags: string[], aliases: TagAliases = {}): string[] {
   const normalized = new Map(Object.entries(aliases).map(([key, value]) => [key.trim().toLowerCase(), value]));
   return [...new Set(tags.flatMap(tag => {
@@ -99,11 +107,12 @@ function suggestCorrections<T extends SearchEntry>(index: SearchIndex<T>, tokens
   }).sort((a, b) => b.total - a.total || compare(a.query, b.query));
 }
 export function runSearch<T extends SearchEntry>(index: SearchIndex<T>, query = '', requestedTags: string[] = []) {
-  const tokens = queryWords(query), tags = canonicalTags(requestedTags, index.aliases);
+  const warnings: string[] = [];
+  const tokens = queryWords(query, warnings), tags = canonicalTags(requestedTags, index.aliases);
   const hits = ranked(index, tokens, tags), items = hits.map(hit => hit.entry);
   const suggestions = items.length ? [] : suggestCorrections(index, tokens, tags);
   const unknown = tags.filter(t => !index.tags.has(t));
-  return { items, hits, tokens, tags, suggestions,
+  return { items, hits, tokens, tags, suggestions, warnings,
     ...(!items.length ? { guidance: unknown.length ? `Unknown tags: ${unknown.join(', ')}. Use list_tags for canonical IDs; all tags must match.`
       : suggestions.length ? 'Did you mean one of the suggested queries? No correction was applied.'
       : 'All query words and all tags must match. Try fewer keywords or use list_tags.' } : {}) };

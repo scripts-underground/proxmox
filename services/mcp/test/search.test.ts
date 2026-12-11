@@ -43,6 +43,12 @@ test('query casing never adds required terms and indexed CamelCase still matches
     assert.deepEqual(slugs(query), ['notebook']);
   }
 });
+test('query normalization keeps only the first 16 distinct normalized words', () => {
+  const tokens = Array.from({ length: 40 }, (_, i) => `w${i}`);
+  const normalized = queryWords(`W0 ${tokens.join(' ')}`);
+  assert.equal(normalized.length, 16);
+  assert.deepEqual(normalized, tokens.slice(0, 16));
+});
 test('weights take per-token best field, phrase bonuses respect individual tag boundaries', () => {
   const fixture = prepareSearch([entry('a', 'Neutral A', ['password', 'manager']), entry('b', 'Neutral B', ['password-manager']), entry('c', 'Password Manager', [], 'password manager password manager')]);
   assert.deepEqual(runSearch(fixture, 'password manager').items.map(e => e.slug), ['c', 'b', 'a']);
@@ -68,7 +74,8 @@ test('typo suggestions preserve filters and other words; only useful distance-on
 });
 test('typo suggestions bound ranked candidates even on long queries and empty filtered results', () => {
   const limit = 32;
-  const words = Array.from({ length: 128 }, (_, i) => `word${i}`).join(' ');
+  const tokens = Array.from({ length: 128 }, (_, i) => `word${i}`);
+  const words = tokens.join(' ');
   const variants = [...'bcdefghijklmnopqrstuvwxyz'].flatMap(c => [`${c}aaaa`, `a${c}aaa`]).sort();
   const index = prepareSearch(variants.map(name => entry(name, name, ['sample'], words)));
   const { entries } = index;
@@ -77,7 +84,7 @@ test('typo suggestions bound ranked candidates even on long queries and empty fi
   const result = runSearch(fixture, `aaaaa ${words}`, ['sample']);
   assert.deepEqual(result.items, []);
   assert.deepEqual(result.suggestions.map(s => s.query.split(' ')[0]), variants.slice(0, limit));
-  assert.ok(result.suggestions.every(s => s.total === 1 && s.query.endsWith(` ${words}`)));
+  assert.ok(result.suggestions.every(s => s.total === 1 && s.query.endsWith(` ${tokens.slice(0, 15).join(' ')}`)));
   assert.equal(rankings, 1 + limit);
   rankings = 0;
   assert.deepEqual(runSearch(fixture, `aaaaa ${words}`, ['other']).suggestions, []);
