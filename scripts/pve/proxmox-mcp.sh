@@ -22,7 +22,9 @@ MCP_UNIT="/etc/systemd/system/proxmox-mcp.service"
 MCP_STAGE=""
 MCP_ROOT_STAGE=""
 MCP_CONFIG_STAGE=""
+MCP_UNIT_STAGE=""
 MCP_PREVIOUS=""
+MCP_REMOVING=0
 MCP_MARKER="scripts-underground/proxmox-mcp"
 MCP_PAYLOAD=(celld/celld app/worker.js app/wrangler.json celld/version)
 
@@ -39,12 +41,16 @@ function cleanup_installation() {
   local status=$? stage
   trap - EXIT
   trap '' HUP INT TERM
-  for stage in "$MCP_STAGE" "$MCP_ROOT_STAGE" "$MCP_CONFIG_STAGE"; do
+  for stage in "$MCP_STAGE" "$MCP_ROOT_STAGE" "$MCP_CONFIG_STAGE" "$MCP_UNIT_STAGE"; do
     if [[ -n "$stage" ]]; then rm -rf -- "$stage" || status=1; fi
   done
   if ((status)); then
-    printf '%s\n' 'proxmox-mcp setup did not complete. Re-run the script to finish or repair it, or run it with PROXMOX_MCP_ACTION=uninstall to remove it.' >&2
-    if [[ -n "$MCP_PREVIOUS" ]]; then printf 'Previous payload: %s\n' "$MCP_PREVIOUS" >&2; fi
+    if ((MCP_REMOVING)); then
+      printf '%s\n' 'proxmox-mcp uninstall did not complete. Re-run the script to finish removing it.' >&2
+    else
+      printf '%s\n' 'proxmox-mcp setup did not complete. Re-run the script to finish or repair it, or run it with PROXMOX_MCP_ACTION=uninstall to remove it.' >&2
+      if [[ -n "$MCP_PREVIOUS" ]]; then printf 'Previous payload: %s\n' "$MCP_PREVIOUS" >&2; fi
+    fi
   fi
   stop_spinner
   exit "$status"
@@ -94,9 +100,13 @@ function validate_artifacts_base() {
 }
 
 function validate_settings() {
-  validate_listener "$var_mcp_bind" "$var_mcp_port"
-  var_mcp_port=$((10#$var_mcp_port))
-  validate_artifacts_base "$var_mcp_artifacts" var_mcp_artifacts
+  if [[ ! -e "$MCP_CONFIG/service.env" ]]; then
+    validate_listener "$var_mcp_bind" "$var_mcp_port"
+    var_mcp_port=$((10#$var_mcp_port))
+  fi
+  if [[ ! -e "$MCP_CONFIG/.dev.vars" ]]; then
+    validate_artifacts_base "$var_mcp_artifacts" var_mcp_artifacts
+  fi
 }
 
 function curl_download() {
@@ -175,7 +185,7 @@ function read_saved_listener() {
   local -a settings
   # Use systemd's EnvironmentFile parser, not shell evaluation or inherited
   # installer defaults. Allow the same quoting as the installed unit.
-  saved=$(systemd-run --quiet --wait --pipe --collect --property="EnvironmentFile=$MCP_CONFIG/service.env" /usr/bin/printenv MCP_BIND MCP_PORT)
+  saved=$(systemd-run --quiet --wait --pipe --collect --property="EnvironmentFile=$MCP_CONFIG/service.env" /usr/bin/printenv MCP_BIND MCP_PORT) || fail "Cannot read saved MCP bind and port. Check $MCP_CONFIG/service.env."
   mapfile -t settings <<< "$saved"
   [[ ${#settings[@]} == 2 ]] || fail "Cannot read saved MCP bind and port."
   validate_listener "${settings[0]}" "${settings[1]}"
@@ -242,7 +252,9 @@ function wait_for_service() {
 }
 
 function write_unit() {
-  cat > "$1" << 'EOF'
+  local unit="$1"
+  MCP_UNIT_STAGE=$(mktemp -- "${unit%/*}/.proxmox-mcp.XXXXXX")
+  cat > "$MCP_UNIT_STAGE" << 'EOF'
 [Unit]
 Description=Read-only scripts-underground MCP catalogue
 Wants=network-online.target
@@ -275,7 +287,9 @@ ReadWritePaths=/var/lib/proxmox-mcp
 [Install]
 WantedBy=multi-user.target
 EOF
-  chmod 0644 "$1"
+  chmod 0644 "$MCP_UNIT_STAGE"
+  mv -fT -- "$MCP_UNIT_STAGE" "$unit"
+  MCP_UNIT_STAGE=""
 }
 
 function prepare_config() {
@@ -286,6 +300,7 @@ function prepare_config() {
     [[ ! -L "$path" ]] || fail "$path must not be a symlink."
     [[ ! -e "$path" || -f "$path" ]] || fail "$path is not a regular file."
   done
+  validate_settings
   install -d -o root -g "$APP" -m 0750 "$MCP_CONFIG"
   # Stage on the same filesystem so a partial write never becomes saved config.
   if [[ ! -e "$MCP_CONFIG/.dev.vars" || ! -e "$MCP_CONFIG/service.env" ]]; then
@@ -319,6 +334,22 @@ function ensure_owner() {
   if ! has_marker .owner; then printf '%s\n' "$MCP_MARKER" > "$MCP_ROOT/.owner"; fi
 }
 
+function has_legacy_marker() {
+  has_marker .managed && ! has_marker .owner
+}
+
+function ensure_account() {
+  local group=0 user=0
+  if getent group "$APP" > /dev/null; then group=1; elif [[ $? != 2 ]]; then fail "Cannot look up group $APP."; fi
+  if getent passwd "$APP" > /dev/null; then user=1; elif [[ $? != 2 ]]; then fail "Cannot look up user $APP."; fi
+  if ((group || user)) && ! has_marker .account && ! has_legacy_marker; then
+    fail "The proxmox-mcp account/group already exists without an .account marker. Refusing to adopt it."
+  fi
+  if ((!group)); then groupadd --system "$APP"; fi
+  if ((!user)); then useradd --system --gid "$APP" --home-dir "$MCP_STATE" --no-create-home --shell /usr/sbin/nologin "$APP"; fi
+  if ! has_marker .account; then printf '%s\n' "$MCP_MARKER" > "$MCP_ROOT/.account"; fi
+}
+
 function claim_root() {
   # Never adopt an unrelated account, unit or directory and later delete it.
   [[ ! -e "$MCP_ROOT" && ! -L "$MCP_ROOT" ]] || fail "$MCP_ROOT already exists but is not a managed installation."
@@ -334,26 +365,26 @@ function claim_root() {
 }
 
 function converge() {
-  local path
-  validate_settings
-  download_payload
+  local path ready=0
+  if has_marker .managed; then ready=1; fi
+  if [[ -d "$MCP_ROOT/.previous" ]]; then MCP_PREVIOUS="$MCP_ROOT/.previous"; fi
+  ensure_account
   ensure_owner
-  if ! getent group "$APP" > /dev/null; then groupadd --system "$APP"; fi
-  if ! getent passwd "$APP" > /dev/null; then
-    useradd --system --gid "$APP" --home-dir "$MCP_STATE" --no-create-home --shell /usr/sbin/nologin "$APP"
-  fi
-  install -d -o "$APP" -g "$APP" -m 0750 "$MCP_STATE" "$MCP_STATE/.celld" "$MCP_STATE/tmp"
   prepare_config
-  install -d -m 0755 "$MCP_ROOT/celld" "$MCP_ROOT/app"
-  for path in "${MCP_PAYLOAD[@]}"; do
-    [[ -e "$MCP_ROOT/$path" ]] || continue
+  read_saved_listener
+  download_payload
+  if ((ready)); then
     mkdir "$MCP_STAGE/previous"
-    cp -a -- "$MCP_ROOT/celld" "$MCP_ROOT/app" "$MCP_STAGE/previous/"
+    for path in celld app; do
+      if [[ -d "$MCP_ROOT/$path" ]]; then cp -a -- "$MCP_ROOT/$path" "$MCP_STAGE/previous/"; fi
+    done
     rm -rf -- "$MCP_ROOT/.previous"
     mv -T -- "$MCP_STAGE/previous" "$MCP_ROOT/.previous"
     MCP_PREVIOUS="$MCP_ROOT/.previous"
-    break
-  done
+    mv -T -- "$MCP_ROOT/.managed" "$MCP_STAGE/was-managed"
+  fi
+  install -d -o "$APP" -g "$APP" -m 0750 "$MCP_STATE" "$MCP_STATE/.celld" "$MCP_STATE/tmp"
+  install -d -m 0755 "$MCP_ROOT/celld" "$MCP_ROOT/app"
   for path in "${MCP_PAYLOAD[@]}"; do
     mv -fT -- "$MCP_STAGE/next/$path" "$MCP_ROOT/$path"
   done
@@ -361,9 +392,9 @@ function converge() {
   if [[ ! -L "$MCP_ROOT/app/.dev.vars" ]]; then ln -sT "$MCP_CONFIG/.dev.vars" "$MCP_ROOT/app/.dev.vars"; fi
   if [[ ! -L "$MCP_ROOT/app/.celld" ]]; then ln -sT "$MCP_STATE/.celld" "$MCP_ROOT/app/.celld"; fi
   systemctl daemon-reload
-  systemctl enable "$APP"
+  # A saved previous generation also identifies a resumed update.
+  if [[ -z "$MCP_PREVIOUS" ]]; then systemctl enable "$APP"; fi
   systemctl restart "$APP"
-  read_saved_listener
   wait_for_service
   printf '%s\n' "$MCP_MARKER" > "$MCP_STAGE/managed"
   mv -fT -- "$MCP_STAGE/managed" "$MCP_ROOT/.managed"
@@ -407,6 +438,9 @@ function uninstall_script() {
   if [[ -z "${PROXMOX_MCP_ACTION:-}" && -t 0 ]]; then
     read -rp "Also remove the generated config files in $MCP_CONFIG? [y/N]: " remove_config || true
   fi
+  MCP_REMOVING=1
+  if ! has_marker .uninstalling; then printf '%s\n' "$MCP_MARKER" > "$MCP_ROOT/.uninstalling"; fi
+  if has_legacy_marker; then printf '%s\n' "$MCP_MARKER" > "$MCP_ROOT/.account"; fi
   ensure_owner
   rm -f -- "$MCP_ROOT/.managed"
   msg_info "Removing proxmox-mcp service, account, application and state"
@@ -431,7 +465,7 @@ function uninstall_script() {
       # Read the literal target, even if dangling or ending in a newline.
       if ! IFS= read -r -d '' target < <(readlink -z -- "$path"); then
         failures+=("readlink $path")
-      elif [[ "$target" == "$MCP_UNIT" ]]; then
+      elif [[ "$target" == "$MCP_UNIT" || "$target" == "../$APP.service" ]]; then
         rm -f -- "$path" || failures+=("remove $path")
       fi
     done
@@ -444,15 +478,17 @@ function uninstall_script() {
   else
     failures+=("systemctl show ActiveState")
   fi
-  if getent passwd "$APP" > /dev/null; then
-    userdel "$APP" || failures+=("userdel")
-  elif [[ $? != 2 ]]; then
-    failures+=("getent passwd")
-  fi
-  if getent group "$APP" > /dev/null; then
-    groupdel "$APP" || failures+=("groupdel")
-  elif [[ $? != 2 ]]; then
-    failures+=("getent group")
+  if has_marker .account; then
+    if getent passwd "$APP" > /dev/null; then
+      userdel "$APP" || failures+=("userdel")
+    elif [[ $? != 2 ]]; then
+      failures+=("getent passwd")
+    fi
+    if getent group "$APP" > /dev/null; then
+      groupdel "$APP" || failures+=("groupdel")
+    elif [[ $? != 2 ]]; then
+      failures+=("getent group")
+    fi
   fi
   if [[ -e "$MCP_STATE" || -L "$MCP_STATE" ]]; then
     rm -rf -- "$MCP_STATE" || failures+=("remove $MCP_STATE")
@@ -473,7 +509,7 @@ function uninstall_script() {
     esac
   fi
   # Keep proof of ownership until all cleanup succeeds, even after partial removal.
-  find "$MCP_ROOT" -mindepth 1 -maxdepth 1 ! -name .owner -exec rm -rf -- {} + || failures+=("remove payload in $MCP_ROOT")
+  find "$MCP_ROOT" -mindepth 1 -maxdepth 1 ! -name .owner ! -name .uninstalling ! -name .account -exec rm -rf -- {} + || failures+=("remove payload in $MCP_ROOT")
   if ((${#failures[@]} == 0)); then
     rm -rf -- "$MCP_ROOT" || failures+=("remove $MCP_ROOT")
   fi
@@ -512,7 +548,10 @@ esac
 # held until this shell and its productive children finish, including EXIT.
 app_maintenance_begin "$APP"
 # A complete legacy install has only .managed. Never infer ownership from the unit.
-if has_marker .managed; then
+if has_marker .uninstalling; then
+  ACTION=uninstall
+  printf 'Previous uninstall did not finish; completing it.\n'
+elif has_marker .managed; then
   printf 'Installed celld version: %s\n' "$(cat "$MCP_ROOT/celld/version" 2> /dev/null || printf unknown)"
   if [[ -z "$ACTION" ]]; then
     read -rp 'Already installed: update / uninstall / abort [abort]: ' ACTION || true

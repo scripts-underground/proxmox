@@ -267,11 +267,15 @@ install() {
   command install "$@"
 }
 default_hosts() { echo localhost; }
-read_saved_listener() { :; }
+systemd-run() {
+  awk -F= '$1 == "MCP_BIND" { bind=$2 } $1 == "MCP_PORT" { port=$2 } END { print bind; print port }' "$MCP_CONFIG/service.env"
+}
 systemctl() {
   case "$1" in
-    daemon-reload | enable) : ;;
+    daemon-reload) : ;;
+    enable) touch "$FIXTURE/enabled" ;;
     restart)
+      echo restart >> "$FIXTURE/restarts"
       rm -f "$FIXTURE/active"
       [[ "${FAULT:-}" != start ]] || return 76
       touch "$FIXTURE/active"
@@ -323,7 +327,7 @@ download_payload() { echo unexpected-download; return 1; }
     def test_failed_download_resumes_without_menu(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            result = self.run_fixture(work, self.converge_fixture(), dispatch='', FAULT='download')
+            result = self.run_fixture(work, self.converge_fixture(), dispatch='', FAULT='download', var_mcp_bind='127.0.0.1')
             self.assertEqual(result.returncode, 74, result.stdout + result.stderr)
             self.assertIn('proxmox-mcp setup did not complete.', result.stderr)
             self.assertTrue((root / 'app/.owner').exists())
@@ -333,6 +337,7 @@ download_payload() { echo unexpected-download; return 1; }
             self.assert_complete(retry, root)
             self.assertIn('Previous install did not finish; completing it.', retry.stdout)
             self.assertNotIn('Installed celld version:', retry.stdout)
+            self.assertIn('MCP_BIND=127.0.0.1\n', (root / 'config/service.env').read_text())
 
     def test_failed_update_leaves_previous_payload_and_can_retry(self):
         with tempfile.TemporaryDirectory() as work:
@@ -340,18 +345,102 @@ download_payload() { echo unexpected-download; return 1; }
             commands = self.converge_fixture()
             self.assert_complete(self.run_fixture(work, commands, dispatch='', FRESH='1'), root)
             config = root / 'config/service.env'
-            config.write_text('saved config\n')
+            saved = config.read_text() + '# saved config\n'
+            config.write_text(saved)
             failed = self.run_fixture(work, commands, dispatch='update', FAULT='start', GENERATION='second')
             self.assertEqual(failed.returncode, 76, failed.stdout + failed.stderr)
             self.assertIn('proxmox-mcp setup did not complete.', failed.stderr)
             self.assertIn(str(root / 'app/.previous'), failed.stderr)
             self.assertFalse((root / 'active').exists())
             self.assertFalse(list((root / 'app').glob('.download.*')))
+            self.assertFalse((root / 'app/.managed').exists())
             for path in ('celld/celld', 'celld/version', 'app/worker.js', 'app/wrangler.json'):
                 self.assertEqual((root / 'app' / path).read_text(), 'second\n')
                 self.assertEqual((root / 'app/.previous' / path).read_text(), 'first\n')
-            self.assert_complete(self.run_fixture(work, commands, dispatch='update', GENERATION='second'), root)
-            self.assertEqual(config.read_text(), 'saved config\n')
+            failed_again = self.run_fixture(work, commands, dispatch='', FAULT='start', GENERATION='second')
+            self.assertEqual(failed_again.returncode, 76, failed_again.stdout + failed_again.stderr)
+            self.assertEqual((root / 'app/.previous/celld/version').read_text(), 'first\n')
+            retry = self.run_fixture(work, commands, dispatch='', GENERATION='second')
+            self.assert_complete(retry, root)
+            self.assertNotIn('Installed celld version:', retry.stdout)
+            self.assertEqual((root / 'app/.previous/celld/version').read_text(), 'first\n')
+            self.assertEqual(config.read_text(), saved)
+
+    def test_update_validates_saved_config_before_service_changes(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            commands = self.converge_fixture()
+            self.assert_complete(self.run_fixture(work, commands, dispatch='', FRESH='1'), root)
+            (root / 'config/service.env').write_text('MCP_BIND=127.0.0.1\nMCP_PORT=broken\n')
+            result = self.run_fixture(work, commands, dispatch='update', GENERATION='second')
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn('MCP port must be an integer', result.stderr)
+            self.assertTrue((root / 'app/.managed').is_file())
+            self.assertTrue((root / 'active').exists())
+            self.assertEqual((root / 'restarts').read_text(), 'restart\n')
+            self.assertEqual((root / 'app/celld/version').read_text(), 'first\n')
+
+    def test_update_ignores_unused_environment_settings(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            commands = self.converge_fixture()
+            self.assert_complete(self.run_fixture(work, commands, dispatch='', FRESH='1'), root)
+            config = root / 'config/service.env'
+            saved = config.read_text()
+            result = self.run_fixture(work, commands, dispatch='update', var_mcp_port='invalid')
+            self.assert_complete(result, root)
+            self.assertEqual(config.read_text(), saved)
+
+    def test_update_replaces_symlinked_unit_without_touching_its_target(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            commands = self.converge_fixture()
+            self.assert_complete(self.run_fixture(work, commands, dispatch=''), root)
+            unit = root / 'unit'
+            original = unit.rename(root / 'external.service')
+            original.write_text('external unit\n')
+            original.chmod(0o600)
+            unit.symlink_to(original)
+            self.assert_complete(self.run_fixture(work, commands, dispatch='update'), root)
+            self.assertEqual(original.read_text(), 'external unit\n')
+            self.assertEqual(original.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(unit.is_symlink())
+            self.assertTrue(unit.is_file())
+
+    def test_update_and_retry_preserve_disabled_unit(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            commands = self.converge_fixture()
+            self.assert_complete(self.run_fixture(work, commands, dispatch=''), root)
+            (root / 'enabled').unlink()
+            self.assert_complete(self.run_fixture(work, commands, dispatch='update'), root)
+            self.assertFalse((root / 'enabled').exists())
+            result = self.run_fixture(work, commands, dispatch='update', FAULT='start')
+            self.assertEqual(result.returncode, 76, result.stdout + result.stderr)
+            self.assert_complete(self.run_fixture(work, commands, dispatch=''), root)
+            self.assertFalse((root / 'enabled').exists())
+
+    def test_resume_refuses_foreign_account_and_uninstall_preserves_it(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            commands = self.converge_fixture()
+            result = self.run_fixture(work, commands + '\ngroupadd() { return 73; }\n', dispatch='')
+            self.assertEqual(result.returncode, 73, result.stdout + result.stderr)
+            self.assertTrue((root / 'app/.owner').is_file())
+            self.assertFalse((root / 'app/.account').exists())
+            for path in ('user', 'group'):
+                (root / path).write_text('foreign\n')
+            retry = self.run_fixture(work, commands, dispatch='')
+            with self.subTest(action='resume'):
+                self.assertNotEqual(retry.returncode, 0, retry.stdout)
+                self.assertIn('Refusing to adopt', retry.stderr)
+            result = self.run_fixture(work, self.account_fixture() + '\nsystemctl() {\n'
+                                      '  case "$1" in show) echo inactive ;; daemon-reload) : ;; *) return 2 ;; esac\n'
+                                      '}\n', dispatch='uninstall')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse((root / 'app').exists())
+            for path in ('user', 'group'):
+                self.assertEqual((root / path).read_text(), 'foreign\n')
 
     def test_legacy_install_remains_installed_and_update_adds_owner(self):
         with tempfile.TemporaryDirectory() as work:
@@ -409,6 +498,7 @@ chown() { [[ -e "${@: -1}" ]]; }
                 (root / filename).touch()
         if state in ('user', 'full'):
             (root / 'user').touch()
+            (root / 'app/.account').write_text('scripts-underground/proxmox-mcp\n')
         if state == 'full':
             (root / 'app/.managed').write_text('scripts-underground/proxmox-mcp\n')
             for path in ('unit', 'active'):
@@ -509,6 +599,7 @@ systemctl() {
                 for target, destination in (
                     ('multi-user', root / 'unit'),
                     ('another', root / 'unit'),
+                    ('relative', '../proxmox-mcp.service'),
                     ('foreign', root / 'foreign.service'),
                     ('newline', str(root / 'unit') + '\n'),
                 ):
@@ -530,7 +621,7 @@ systemctl() {
                     self.assertFalse((root / 'failed').exists())
                 for link, destination in links.items():
                     with self.subTest(link=link.parent.name):
-                        if destination == root / 'unit':
+                        if destination in (root / 'unit', Path('../proxmox-mcp.service')):
                             self.assertFalse(os.path.lexists(link), f'leftover: {link}')
                         else:
                             self.assertEqual(link.readlink(), destination)
@@ -575,6 +666,28 @@ rm() {
             self.assertIn('Uninstall failed: systemctl show', result.stderr)
             self.assertTrue((Path(work) / 'app/.owner').is_file())
 
+    def test_pending_uninstall_honors_abort_and_rejects_invalid_action(self):
+        for action in ('abort', 'invalid'):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                commands = self.uninstall_fixture(work, 'full')
+                marker = root / 'app/.uninstalling'
+                marker.write_text('scripts-underground/proxmox-mcp\n')
+
+                def snapshot():
+                    return {path.relative_to(root): (path.stat().st_mode, path.read_bytes() if path.is_file() else None)
+                            for path in root.rglob('*')}
+
+                before = snapshot()
+                result = self.run_fixture(work, commands, dispatch=action)
+                if action == 'abort':
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn('Aborted.', result.stdout.splitlines())
+                else:
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn('PROXMOX_MCP_ACTION must be update, uninstall or abort.', result.stderr)
+                self.assertEqual(snapshot(), before)
+
     def test_uninstall_collects_userdel_failure_and_can_retry(self):
         with tempfile.TemporaryDirectory() as work:
             commands = self.uninstall_fixture(work)
@@ -585,12 +698,15 @@ rm() {
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn('userdel', result.stderr)
             self.assertNotIn('Uninstalled proxmox-mcp', result.stdout)
+            with self.subTest(stage='pending uninstall'):
+                self.assertTrue((root / 'app/.uninstalling').is_file())
+                self.assertIn('Re-run the script to finish removing', result.stderr)
             for path in ('app/app', 'state', 'unit', 'group', 'active'):
                 self.assertFalse((root / path).exists(), path)
             self.assertTrue((root / 'user').exists())
             self.assertFalse((root / 'app/.managed').exists())
             self.assertTrue((root / 'app/.owner').exists())
-            retry = self.run_fixture(work, commands, dispatch='uninstall')
+            retry = self.run_fixture(work, commands, dispatch='')
             self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
             self.assertFalse((root / 'app').exists())
             self.assertFalse((root / 'user').exists())
