@@ -55,6 +55,15 @@ run_subject() {
       producer
       printf 'unexpected continuation\n'
       ;;
+    cleanup)
+      CTID=123
+      pct() {
+        [[ $# == 2 && $1 == status && $2 == "$CTID" ]] && return 0
+        printf '%s\n' "$*" >> "$HOME/pct-unexpected"
+        return 1
+      }
+      producer
+      ;;
     guarded) producer || true ;;
   esac
 }
@@ -94,6 +103,41 @@ check() {
   printf 'PASS %s/%s/%s\n' "$helpers" "$capture" "$failure"
 }
 
+check_cleanup_prompt() {
+  local mode=$1 rc=0 ok=0
+  local prompt='Remove broken container 123? (Y/n) [auto-remove in 60s]: '
+  local subject='exec bash "$SUBJECT" --subject fallback cleanup false < "$HOME/answer" > "$HOME/stdout" 2> "$HOME/stderr"'
+  local -a runner
+  case "$mode" in
+    tty) runner=(script -q -e -c "$subject" /dev/null) ;;
+    no-tty) runner=(setsid -w bash -c "$subject") ;;
+  esac
+  printf 'n\n' > "$work/answer"
+  printf '%s' "$prompt" > "$work/prompt"
+  # A separate stdin proves the handler still reads the answer from stdin, not /dev/tty.
+  env -i PATH="$PATH" HOME="$work" TMPDIR="$work" SUBJECT="$(realpath "$0")" "${runner[@]}" \
+    < /dev/null > "$work/terminal" || rc=$?
+  [[ $rc == 1 && ! -e $work/pct-unexpected ]] || ok=1
+  cmp -s "$work/expected" "$work/stdout" || ok=1
+  grep -Fq 'exit code 1 (' "$work/stderr" || ok=1
+  grep -Fq 'Container 123 kept for debugging' "$work/stderr" || ok=1
+  if [[ $mode == tty ]]; then
+    cmp -s "$work/prompt" "$work/terminal" || ok=1
+    ! grep -Fq "$prompt" "$work/stderr" || ok=1
+  else
+    [[ ! -s $work/terminal ]] || ok=1
+    grep -Fq "$prompt" "$work/stderr" || ok=1
+    ! grep -Fq '/dev/tty' "$work/stderr" || ok=1
+  fi
+  if ((ok)); then
+    printf 'FAIL cleanup/%s: exit %s (expected 1)\n' "$mode" "$rc" >&2
+    printf 'Terminal: %q\n' "$(cat "$work/terminal")" >&2
+    cat "$work/stderr" >&2
+    return 1
+  fi
+  printf 'PASS cleanup/%s\n' "$mode"
+}
+
 failed=0
 for helpers in core fallback; do
   for failure in grep false exit-2; do
@@ -108,4 +152,6 @@ for helpers in core fallback; do
     check "$helpers" guarded "$failure" 0 0 || failed=1
   done
 done
+check_cleanup_prompt tty || failed=1
+check_cleanup_prompt no-tty || failed=1
 exit "$failed"

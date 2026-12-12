@@ -198,6 +198,18 @@ explain_exit_code() {
 # SECTION 2: ERROR HANDLERS
 # ==============================================================================
 
+_show_container_cleanup_prompt() {
+  local prompt="${YW}Remove broken container ${CTID}? (Y/n) [auto-remove in 60s]: ${CL}"
+  if declare -f msg_custom > /dev/null 2>&1; then
+    prompt="${TAB}❓${TAB}${prompt}"
+  fi
+
+  # /dev/tty can be writable by mode but fail to open without a controlling terminal.
+  if [[ ! -w /dev/tty ]] || ! { printf '%b' "$prompt" > /dev/tty; } 2> /dev/null; then
+    printf '%b' "$prompt" >&2
+  fi
+}
+
 # ------------------------------------------------------------------------------
 # error_handler()
 #
@@ -295,11 +307,7 @@ error_handler() {
       if [[ "${_lxc_install_complete:-false}" != true && "${DEV_MODE_KEEP:-false}" != true && -n "${CTID:-}" ]] &&
         command -v pct &> /dev/null && pct status "$CTID" &> /dev/null; then
         echo ""
-        if declare -f msg_custom > /dev/null 2>&1; then
-          echo -en "${TAB}❓${TAB}${YW}Remove broken container ${CTID}? (Y/n) [auto-remove in 60s]: ${CL}"
-        else
-          echo -en "${YW}Remove broken container ${CTID}? (Y/n) [auto-remove in 60s]: ${CL}"
-        fi
+        _show_container_cleanup_prompt
 
         if read -t 60 -r response; then
           if [[ -z "$response" || "$response" =~ ^[Yy]$ ]]; then
