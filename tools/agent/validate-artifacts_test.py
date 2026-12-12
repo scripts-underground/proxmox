@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression checks using a generated site. Run beside validate-artifacts.py in the test guest."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -34,6 +35,27 @@ class InventoryTest(unittest.TestCase):
                 result = self.validate(optimize=optimize)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("PASS:", result.stdout)
+
+    def test_deployment_section_total_matches_published_items(self):
+        path = self.prefix + "scripts/lxc/cops.json"
+        detail = json.loads((self.site / path).read_text())
+        descriptor = detail["deployment"]["sections"]["effects"]
+        section_path = descriptor["artifact_path"]
+        section = json.loads((self.site / (self.prefix + section_path)).read_text())
+        actual = len(section["items"])
+        descriptor["total"] = actual + 1
+        data = json.dumps(detail).encode()
+        (self.site / path).write_bytes(data)
+        next(row for row in self.manifest["artifacts"] if row["path"] == path)["sha256"] = hashlib.sha256(data).hexdigest()
+        self.manifest_path.write_text(json.dumps(self.manifest))
+
+        for optimize in (False, True):
+            with self.subTest(optimize=optimize):
+                result = self.validate(optimize=optimize)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"deployment section total mismatch: {section_path}", result.stderr)
+                self.assertIn(f"descriptor has {actual + 1}, section has {actual}", result.stderr)
+                self.assertNotIn("PASS:", result.stdout)
 
     def test_optimized_validator_rejects_modified_source(self):
         path = self.site / (self.prefix + "source/lxc/cops.sh")

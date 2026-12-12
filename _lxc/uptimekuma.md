@@ -198,7 +198,7 @@ deployment:
       evidence: [uk-install, uk-update, uk-release]
   backup:
     include: [app-data, service-config, optional-dotenv]
-    consistency: SQLite uses WAL. Require quiesced writers and a consistent copy of the complete effective data directory, not a live copy of kuma.db alone. A separately authorized, completed graceful service shutdown closes the database and checkpoints WAL in the reviewed source; verify shutdown completed before copying. No online-backup command or restore recipe is asserted here.
+    consistency: SQLite uses WAL. Require quiesced writers and a consistent copy of the complete effective data directory, including any remaining WAL files, not a live copy of kuma.db alone. The reviewed graceful shutdown path attempts a WAL checkpoint but does not check its result. Verify that the separately authorized shutdown completed before copying. No online-backup command or restore recipe is asserted here.
     additional: Preserve operator-created service drop-ins and external secret/certificate files if used. A selected external MariaDB needs its own separately verified consistent backup; local data/config alone is insufficient. The reviewed release README documents non-Docker installation but no backup procedure; it does not establish a live-copy method.
     evidence: [uk-unit, uk2511-data, uk2511-db-config, uk2511-db-setup, uk2511-sqlite, uk2511-readme]
   cleanup:

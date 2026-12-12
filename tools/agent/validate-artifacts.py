@@ -110,7 +110,15 @@ def require_deployment_sections(inventory, documents, scripts):
     for script in scripts:
         slug = script["slug"]
         sections = documents[f"scripts/lxc/{slug}.json"]["deployment"]["sections"]
-        require_records(inventory, (f"deployment/lxc/{slug}/{name}.json" for name in sections))
+        paths = {name: f"deployment/lxc/{slug}/{name}.json" for name in sections}
+        require_records(inventory, paths.values())
+        for name, path in paths.items():
+            total = sections[name]["total"]
+            actual = len(documents[path]["items"])
+            if total != actual:
+                raise ArtifactIntegrityError(
+                    f"deployment section total mismatch: {path} (descriptor has {total}, section has {actual})"
+                )
 
 
 if __name__ == "__main__":

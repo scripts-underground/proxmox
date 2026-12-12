@@ -304,16 +304,41 @@ module AgentArtifacts
                                                'sha256' => Digest::SHA256.hexdigest(@loader.lines("scripts/lxc/#{slug}.sh")[(line - 1)..(last - 1)].join)}]}
     end
 
+    def heredoc_destination(ast, heredoc, tokens)
+      line, column, op = heredoc.fetch('op').values_at('line', 'col', 'kind')
+      return if heredoc['code'] || tokens.any? { |t| %w[cmd-subst proc-subst keyword].include?(t['kind']) }
+
+      # Only associate an unambiguous same-line output redirect with this
+      # heredoc. Other shell forms keep script-inventory precision.
+      operators = tokens.select { |t| t['kind'] == 'operator' }
+      boundary = operators.index { |t| t['start_col'] > column && %w[; && || & &!].include?(t['op']) }
+      operators = operators.take(boundary) if boundary
+      return unless operators.size == 2
+      redirect = operators.find { |t| %w[> >> >| &> &>>].include?(t['op']) }
+      return unless redirect && operators.any? { |t| t['start_col'] == column && t['op'] == op }
+
+      source = ast.fetch('source_lines').fetch(line - 1)
+      prefix = source.byteslice(0, redirect.fetch('start_col') - 1)
+      return if prefix.match?(/(?:\A|[ \t])(?:0|[2-9]|[0-9]{2,})\z/) # Not stdout.
+
+      word = HookCommands.arguments(source.byteslice(redirect.fetch('end_col') - 1..)).first
+      return unless word && !word['opaque']
+
+      # The inventory's symbolic paths are unevaluated, without outer quotes.
+      value = word.fetch('value')
+      word['kind'] == 'literal' ? value : value.sub(/\A"([^"\\]+)"\z/, '\1')
+    end
+
     def observed_services(slug)
       ast = @loader.asts.fetch(slug)
+      tokens_by_line = ast.fetch('tokens').group_by { |t| t['start_line'] }
       %w[systemd openrc].flat_map do |manager|
         ast.fetch("#{manager}_services", []).map do |service|
-          # AST currently has no service span. Associate only a recorded heredoc
-          # whose redirect line mentions its exact path, else cite whole script
-          # with unknown context. Never copy the heuristic required boolean.
+          # Without an exact destination match, cite the whole script with
+          # unknown context. Never copy the heuristic required boolean.
           heredoc = ast.fetch('heredocs', []).find do |h|
-            line = ast['source_lines'][h.fetch('op').fetch('line') - 1].to_s
-            line.include?(service['path'].to_s) && !service['path'].to_s.empty?
+            tokens = tokens_by_line.fetch(h.fetch('op').fetch('line'), [])
+            heredoc_destination(ast, h, tokens) == service.fetch('path')
           end
           first, last = heredoc ? [heredoc['op']['line'], heredoc['marker_end']['line']] : [1, ast['source_lines'].size]
           fact_base(slug, first, last).merge('kind' => 'service_definition', 'manager' => manager,
