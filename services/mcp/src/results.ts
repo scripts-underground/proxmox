@@ -1,5 +1,5 @@
 import { ToolError } from './data';
-export const SERVER_INFO = { name: 'proxmox-mcp', version: '1.0.0' };
+export const SERVER_INFO = { name: 'proxmox-mcp', version: '0.1.0' };
 export const RESULT_BUDGET = 24 * 1024;
 export function result(data: Record<string, unknown>, isError = false) {
   return { structuredContent: data, content: [{ type: 'text' as const, text: JSON.stringify(data) }], ...(isError ? { isError: true } : {}) };
