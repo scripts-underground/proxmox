@@ -411,14 +411,28 @@ chown() { [[ -e "${@: -1}" ]]; }
             (root / 'user').touch()
         if state == 'full':
             (root / 'app/.managed').write_text('scripts-underground/proxmox-mcp\n')
-            for path in ('unit', 'loaded'):
+            for path in ('unit', 'active'):
                 (root / path).touch()
         return self.account_fixture() + r'''
 systemctl() {
+  local load_state=not-found active_state=inactive sub_state=dead
+  if [[ -e "$MCP_UNIT" ]]; then load_state=loaded; fi
+  if [[ -e "$FIXTURE/active" ]]; then active_state=active; sub_state=running; fi
   case "$1" in
-    list-units) if [[ -e "$FIXTURE/loaded" ]]; then echo 'proxmox-mcp.service loaded active'; fi ;;
-    disable) [[ -e "$MCP_UNIT" ]] && rm -f "$FIXTURE/loaded" ;;
-    stop) rm -f "$FIXTURE/loaded" ;;
+    list-units) printf 'proxmox-mcp.service %s %s %s\n' "$load_state" "$active_state" "$sub_state" ;;
+    show)
+      [[ "$*" == 'show -p LoadState -p ActiveState --value proxmox-mcp.service' ]] || return 2
+      [[ "${FAIL_SHOW:-}" != 1 ]] || return 1
+      printf '%s\n' "$load_state" "$active_state"
+      ;;
+    disable) [[ -e "$MCP_UNIT" ]] && rm -f "$FIXTURE/active" ;;
+    stop)
+      if [[ "$load_state" == not-found && "$active_state" == inactive ]]; then
+        printf 'Failed to stop proxmox-mcp.service: Unit proxmox-mcp.service not loaded.\n' >&2
+        return 5
+      fi
+      rm -f "$FIXTURE/active"
+      ;;
     daemon-reload) : ;;
     is-failed | reset-failed) return 1 ;;
     *) return 2 ;;
@@ -432,34 +446,56 @@ systemctl() {
                 root = Path(work)
                 result = self.run_fixture(work, self.uninstall_fixture(work, state), dispatch='uninstall')
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                for path in ('app', 'user', 'group', 'state', 'unit', 'loaded'):
+                for path in ('app', 'user', 'group', 'state', 'unit', 'active'):
                     self.assertFalse((root / path).exists(), path)
                 self.assertEqual((root / 'config/service.env').exists(), state == 'full')
 
     def test_uninstall_resumes_after_unit_and_user_removed(self):
-        for loaded in (False, True):
-            with self.subTest(loaded=loaded), tempfile.TemporaryDirectory() as work:
-                commands = self.uninstall_fixture(work)
+        with tempfile.TemporaryDirectory() as work:
+            commands = self.uninstall_fixture(work)
+            root = Path(work)
+            result = self.run_fixture(work, commands, dispatch='uninstall')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for path in ('app', 'state', 'unit', 'group', 'active', 'user', 'config/.dev.vars'):
+                self.assertFalse((root / path).exists(), path)
+            self.assertTrue((root / 'config/service.env').exists())
+
+    def test_uninstall_with_removed_unit_file(self):
+        for active in (False, True):
+            with self.subTest(active=active), tempfile.TemporaryDirectory() as work:
                 root = Path(work)
-                if loaded:
-                    (root / 'loaded').touch()
-                result = self.run_fixture(work, commands, dispatch='uninstall')
+                commands = self.uninstall_fixture(work, 'full')
+                prepare = '' if active else 'systemctl stop proxmox-mcp.service || exit $?\n'
+                prepare += 'rm -- "$MCP_UNIT" && systemctl daemon-reload || exit $?\n'
+                result = self.run_fixture(work, commands + prepare, dispatch='uninstall')
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                for path in ('app', 'state', 'unit', 'group', 'loaded', 'user', 'config/.dev.vars'):
+                self.assertIn('Uninstalled proxmox-mcp', result.stdout)
+                for path in ('app', 'state', 'unit', 'group', 'active', 'user'):
                     self.assertFalse((root / path).exists(), path)
                 self.assertTrue((root / 'config/service.env').exists())
+                repeat = self.run_fixture(work, commands, dispatch='uninstall')
+                self.assertNotEqual(repeat.returncode, 0, repeat.stdout + repeat.stderr)
+                self.assertIn('No managed proxmox-mcp installation found.', repeat.stderr)
+
+    def test_uninstall_records_unit_state_query_failure(self):
+        with tempfile.TemporaryDirectory() as work:
+            commands = self.uninstall_fixture(work)
+            result = self.run_fixture(work, commands, dispatch='uninstall', FAIL_SHOW='1')
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn('Uninstall failed: systemctl show', result.stderr)
+            self.assertTrue((Path(work) / 'app/.owner').is_file())
 
     def test_uninstall_collects_userdel_failure_and_can_retry(self):
         with tempfile.TemporaryDirectory() as work:
             commands = self.uninstall_fixture(work)
             root = Path(work)
-            for path in ('unit', 'user', 'loaded'):
+            for path in ('unit', 'user', 'active'):
                 (root / path).touch()
             result = self.run_fixture(work, commands, dispatch='uninstall', FAIL_USERDEL='1')
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn('userdel', result.stderr)
             self.assertNotIn('Uninstalled proxmox-mcp', result.stdout)
-            for path in ('app/app', 'state', 'unit', 'group', 'loaded'):
+            for path in ('app/app', 'state', 'unit', 'group', 'active'):
                 self.assertFalse((root / path).exists(), path)
             self.assertTrue((root / 'user').exists())
             self.assertFalse((root / 'app/.managed').exists())

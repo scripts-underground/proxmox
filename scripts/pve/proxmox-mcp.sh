@@ -402,7 +402,7 @@ EOF
 }
 
 function uninstall_script() {
-  local remove_config="" loaded path
+  local remove_config="" unit_state path
   local -a failures=()
   if [[ -z "${PROXMOX_MCP_ACTION:-}" && -t 0 ]]; then
     read -rp "Also remove the generated config files in $MCP_CONFIG? [y/N]: " remove_config || true
@@ -416,11 +416,14 @@ function uninstall_script() {
       systemctl stop "$APP" || failures+=("systemctl stop")
     fi
     rm -f -- "$MCP_UNIT" || failures+=("remove $MCP_UNIT")
-  elif loaded=$(systemctl list-units --all --no-legend --plain -- "$APP.service"); then
-    # disable --now fails before stopping a loaded unit whose file is gone.
-    if [[ -n "$loaded" ]]; then systemctl stop "$APP" || failures+=("systemctl stop"); fi
+  elif unit_state=$(systemctl show -p LoadState -p ActiveState --value "$APP.service"); then
+    # Only ActiveState can be inactive or failed; a not-found unit may still be running.
+    case $'\n'"$unit_state"$'\n' in
+      *$'\ninactive\n'* | *$'\nfailed\n'*) ;;
+      *) systemctl stop "$APP" || failures+=("systemctl stop") ;;
+    esac
   else
-    failures+=("systemctl list-units")
+    failures+=("systemctl show")
   fi
   systemctl daemon-reload || failures+=("systemctl daemon-reload")
   if getent passwd "$APP" > /dev/null; then
