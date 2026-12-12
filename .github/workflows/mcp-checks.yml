@@ -1,0 +1,88 @@
+name: MCP checks
+
+on:
+  pull_request:
+    paths:
+      - 'services/mcp/**'
+      - 'tools/agent/**'
+      - 'tools/agent-artifacts.rb'
+      - '_lxc/**'
+      - 'tools/ast/**'
+      - 'misc/*.func'
+      - 'scripts/pve/proxmox-mcp.sh'
+      - 'tests/proxmox-mcp.test.py'
+      - '.github/workflows/mcp-checks.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'services/mcp/**'
+      - 'tools/agent/**'
+      - 'tools/agent-artifacts.rb'
+      - '_lxc/**'
+      - 'tools/ast/**'
+      - 'misc/*.func'
+      - 'scripts/pve/proxmox-mcp.sh'
+      - 'tests/proxmox-mcp.test.py'
+      - '.github/workflows/mcp-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/mcp
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          # Match the project verification container (CT 811).
+          node-version: '20.19.2'
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run check-dist
+
+  artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '20.19.2'
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25'
+          cache-dependency-path: tools/ast/go.sum
+      - name: Install JSON Schema validator dependency
+        run: sudo apt-get update && sudo apt-get install -y python3-jsonschema
+      - name: Generate AST files
+        run: go run -C tools/ast .
+      - name: Regenerate scripts.json
+        run: ruby tools/regen-scripts-json.rb
+      - name: Test the artifact generator
+        run: ruby tools/agent/artifacts_test.rb
+        env:
+          TMPDIR: ${{ runner.temp }}
+          PAGES_REPO_NWO: ${{ github.repository }}
+      - name: Generate agent artifacts
+        run: ruby tools/agent-artifacts.rb "$RUNNER_TEMP/agent-artifacts"
+      - name: Validate agent artifacts
+        run: /usr/bin/python3 tools/agent/validate-artifacts.py "$RUNNER_TEMP/agent-artifacts"
+      - name: Test artifact validation
+        run: /usr/bin/python3 tools/agent/validate-artifacts_test.py "$RUNNER_TEMP/agent-artifacts"
+
+  installer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test installer helper fixtures
+        run: python3 -B tests/proxmox-mcp.test.py InstallerHelpersTest
