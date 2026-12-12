@@ -416,25 +416,40 @@ chown() { [[ -e "${@: -1}" ]]; }
         return self.account_fixture() + r'''
 systemctl() {
   local load_state=not-found active_state=inactive sub_state=dead
+  printf '%s\n' "$*" >> "$FIXTURE/systemctl.log"
   if [[ -e "$MCP_UNIT" ]]; then load_state=loaded; fi
   if [[ -e "$FIXTURE/active" ]]; then active_state=active; sub_state=running; fi
+  if [[ -e "$FIXTURE/failed" ]]; then active_state=failed; sub_state=failed; fi
   case "$1" in
     list-units) printf 'proxmox-mcp.service %s %s %s\n' "$load_state" "$active_state" "$sub_state" ;;
     show)
-      [[ "$*" == 'show -p LoadState -p ActiveState --value proxmox-mcp.service' ]] || return 2
       [[ "${FAIL_SHOW:-}" != 1 ]] || return 1
-      printf '%s\n' "$load_state" "$active_state"
+      case "$*" in
+        'show -p LoadState -p ActiveState --value proxmox-mcp.service') printf '%s\n' "$load_state" "$active_state" ;;
+        'show -p ActiveState --value proxmox-mcp.service') printf '%s\n' "$active_state" ;;
+        *) return 2 ;;
+      esac
       ;;
-    disable) [[ -e "$MCP_UNIT" ]] && rm -f "$FIXTURE/active" ;;
+    disable)
+      [[ -e "$MCP_UNIT" ]] || return 1
+      rm -f -- "$FIXTURE/active" "$FIXTURE"/*.wants/proxmox-mcp.service
+      ;;
     stop)
       if [[ "$load_state" == not-found && "$active_state" == inactive ]]; then
         printf 'Failed to stop proxmox-mcp.service: Unit proxmox-mcp.service not loaded.\n' >&2
         return 5
       fi
       rm -f "$FIXTURE/active"
+      if [[ "${FAIL_ON_STOP:-}" == 1 ]]; then touch "$FIXTURE/failed"; fi
       ;;
     daemon-reload) : ;;
-    is-failed | reset-failed) return 1 ;;
+    reset-failed)
+      [[ "$2" == proxmox-mcp.service && "$active_state" == failed ]] || return 1
+      case "${RESET_RC:-0}" in
+        0 | 5) rm -f "$FIXTURE/failed" ;;
+      esac
+      return "${RESET_RC:-0}"
+      ;;
     *) return 2 ;;
   esac
 }
@@ -444,11 +459,19 @@ systemctl() {
         for state in ('owner', 'user', 'full'):
             with self.subTest(state=state), tempfile.TemporaryDirectory() as work:
                 root = Path(work)
-                result = self.run_fixture(work, self.uninstall_fixture(work, state), dispatch='uninstall')
+                commands = self.uninstall_fixture(work, state)
+                link = root / 'multi-user.target.wants/proxmox-mcp.service'
+                if state == 'full':
+                    link.parent.mkdir()
+                    link.symlink_to(root / 'unit')
+                result = self.run_fixture(work, commands, dispatch='uninstall')
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 for path in ('app', 'user', 'group', 'state', 'unit', 'active'):
                     self.assertFalse((root / path).exists(), path)
                 self.assertEqual((root / 'config/service.env').exists(), state == 'full')
+                self.assertFalse(os.path.lexists(link))
+                log = (root / 'systemctl.log').read_text().splitlines()
+                self.assertEqual('disable --now proxmox-mcp' in log, state == 'full')
 
     def test_uninstall_resumes_after_unit_and_user_removed(self):
         with tempfile.TemporaryDirectory() as work:
@@ -476,6 +499,73 @@ systemctl() {
                 repeat = self.run_fixture(work, commands, dispatch='uninstall')
                 self.assertNotEqual(repeat.returncode, 0, repeat.stdout + repeat.stderr)
                 self.assertIn('No managed proxmox-mcp installation found.', repeat.stderr)
+
+    def test_uninstall_cleans_enablement_and_failed_state_with_missing_unit(self):
+        for active in (False, True):
+            with self.subTest(active=active), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                commands = self.uninstall_fixture(work, 'full')
+                links = {}
+                for target, destination in (
+                    ('multi-user', root / 'unit'),
+                    ('another', root / 'unit'),
+                    ('foreign', root / 'foreign.service'),
+                    ('newline', str(root / 'unit') + '\n'),
+                ):
+                    link = root / f'{target}.target.wants/proxmox-mcp.service'
+                    link.parent.mkdir()
+                    link.symlink_to(destination)
+                    links[link] = Path(destination)
+                if not active:
+                    (root / 'active').unlink()
+                result = self.run_fixture(work, commands + 'rm -- "$MCP_UNIT"\nsystemctl daemon-reload\n',
+                                          dispatch='uninstall', FAIL_ON_STOP='1')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                log = (root / 'systemctl.log').read_text().splitlines()
+                reset = 'reset-failed proxmox-mcp.service'
+                with self.subTest(check='failed state'):
+                    self.assertEqual(log.count(reset), int(active), log)
+                    if active:
+                        self.assertGreater(log.index(reset), log.index('daemon-reload', 1), log)
+                    self.assertFalse((root / 'failed').exists())
+                for link, destination in links.items():
+                    with self.subTest(link=link.parent.name):
+                        if destination == root / 'unit':
+                            self.assertFalse(os.path.lexists(link), f'leftover: {link}')
+                        else:
+                            self.assertEqual(link.readlink(), destination)
+                self.assertFalse((root / 'app').exists())
+
+    def test_uninstall_records_enablement_link_removal_failure(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            commands = self.uninstall_fixture(work)
+            link = root / 'multi-user.target.wants/proxmox-mcp.service'
+            link.parent.mkdir()
+            link.symlink_to(root / 'unit')
+            result = self.run_fixture(work, commands + r'''
+rm() {
+  [[ "${*: -1}" != "$FIXTURE/multi-user.target.wants/proxmox-mcp.service" ]] || return 1
+  command rm "$@"
+}
+''', dispatch='uninstall')
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn(f'Uninstall failed: remove {link}', result.stderr)
+            self.assertTrue(link.is_symlink())
+            self.assertTrue((root / 'app/.owner').is_file())
+
+    def test_uninstall_reset_failed_records_only_unexpected_errors(self):
+        for rc in (5, 42):
+            with self.subTest(rc=rc), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                commands = self.uninstall_fixture(work)
+                (root / 'failed').touch()
+                result = self.run_fixture(work, commands, dispatch='uninstall', RESET_RC=str(rc))
+                self.assertEqual(result.returncode, int(rc != 5), result.stdout + result.stderr)
+                self.assertIn('reset-failed proxmox-mcp.service', (root / 'systemctl.log').read_text())
+                self.assertEqual((root / 'app/.owner').is_file(), rc != 5)
+                if rc != 5:
+                    self.assertIn('Uninstall failed: systemctl reset-failed', result.stderr)
 
     def test_uninstall_records_unit_state_query_failure(self):
         with tempfile.TemporaryDirectory() as work:

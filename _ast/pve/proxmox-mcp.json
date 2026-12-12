@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "proxmox-mcp",
   "type": "pve",
-  "total_lines": 518,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/scripts-underground/proxmox\n\nset -euo pipefail\n\nAPP=\"proxmox-mcp\"\nvar_mcp_bind=\"${var_mcp_bind:-0.0.0.0}\"\nvar_mcp_port=\"${var_mcp_port:-9876}\"\nvar_mcp_artifacts=\"${var_mcp_artifacts:-https://scripts-underground.org}\"\nCELLD_VERSION=\"0.6.3\"\n# SHA256 of the compressed upstream release asset, not the extracted executable.\nCELLD_SHA256=\"5084a083472cf036551a7eac63fa24d22bb9a56323c517f63205724c12783047\"\nMCP_ROOT=\"/opt/proxmox-mcp\"\nMCP_STATE=\"/var/lib/proxmox-mcp\"\nMCP_CONFIG=\"/etc/proxmox-mcp\"\nMCP_UNIT=\"/etc/systemd/system/proxmox-mcp.service\"\nMCP_STAGE=\"\"\nMCP_ROOT_STAGE=\"\"\nMCP_CONFIG_STAGE=\"\"\nMCP_PREVIOUS=\"\"\nMCP_MARKER=\"scripts-underground/proxmox-mcp\"\nMCP_PAYLOAD=(celld/celld app/worker.js app/wrangler.json celld/version)\n\nfunction header_info() {\n  printf '\\nproxmox-mcp - read-only scripts-underground LXC catalogue\\n\\n'\n}\n\nfunction fail() {\n  msg_error \"$1\"\n  exit 1\n}\n\nfunction cleanup_installation() {\n  local status=$? stage\n  trap - EXIT\n  trap '' HUP INT TERM\n  for stage in \"$MCP_STAGE\" \"$MCP_ROOT_STAGE\" \"$MCP_CONFIG_STAGE\"; do\n    if [[ -n \"$stage\" ]]; then rm -rf -- \"$stage\" || status=1; fi\n  done\n  if ((status)); then\n    printf '%s\\n' 'proxmox-mcp setup did not complete. Re-run the script to finish or repair it, or run it with PROXMOX_MCP_ACTION=uninstall to remove it.' \u003e\u00262\n    if [[ -n \"$MCP_PREVIOUS\" ]]; then printf 'Previous payload: %s\\n' \"$MCP_PREVIOUS\" \u003e\u00262; fi\n  fi\n  stop_spinner\n  exit \"$status\"\n}\n\nfunction default_hosts() {\n  {\n    printf '%s\\n' localhost 127.0.0.1 '[::1]'\n    hostname\n    hostname -f 2\u003e /dev/null || true\n    ip -o -4 addr show | awk '{split($4, address, \"/\"); print address[1]}'\n    ip -o -6 addr show scope global | awk '{split($4, address, \"/\"); print \"[\" address[1] \"]\"}'\n  } | awk 'NF \u0026\u0026 !seen[tolower($0)]++ {print tolower($0)}' | paste -sd, -\n}\n\nfunction canonical_bind() {\n  # Proxmox ships Perl; its core Socket parser checks literals without DNS.\n  LC_ALL=C perl -MSocket=AF_INET,AF_INET6,inet_pton,inet_ntop -e '\n    for my $family (AF_INET, AF_INET6) {\n      my $bytes = inet_pton($family, $ARGV[0]);\n      if (defined $bytes) { print inet_ntop($family, $bytes); exit 0; }\n    }\n    exit 1;\n  ' -- \"$1\"\n}\n\nfunction validate_listener() {\n  local bind=$1 port=$2\n  MCP_BIND=$(canonical_bind \"$bind\") || fail \"Invalid MCP bind: use an IPv4 or IPv6 literal.\"\n  [[ \"$port\" =~ ^[0-9]{1,5}$ ]] \u0026\u0026 ((10#$port \u003e= 1 \u0026\u0026 10#$port \u003c= 65535)) || fail \"MCP port must be an integer from 1 to 65535.\"\n}\n\nfunction validate_artifacts_base() {\n  local url=$1 setting=$2\n  # The Worker appends /agent/v1/... to this base. A query or fragment\n  # would consume that suffix; userinfo is not supported by fetch.\n  LC_ALL=C perl -MSocket=AF_INET,AF_INET6,inet_pton -e '\n    my ($url) = @ARGV;\n    exit 1 if $url =~ /[[:space:][:cntrl:]\\x22\\x27\\\\?#]/;\n    exit 1 unless $url =~ m{\\Ahttps?://(\\[[0-9a-fA-F:.]+\\]|[a-zA-Z0-9_-]+(?:\\.[a-zA-Z0-9_-]+)*\\.?)(?::([0-9]+))?(?:/.*)?\\z}i;\n    my ($host, $port) = ($1, $2);\n    exit 1 if defined $port \u0026\u0026 $port \u003e 65535;\n    if ($host =~ /\\A\\[(.*)\\]\\z/) { exit !defined inet_pton(AF_INET6, $1); }\n    # URL parsers interpret a numeric final label as an IPv4 address.\n    if ($host =~ /(?:\\A|\\.)(?:[0-9]+|0x[0-9a-f]*)\\.?\\z/i) { exit !defined inet_pton(AF_INET, $host =~ s/\\.\\z//r); }\n  ' -- \"$url\" || fail \"$setting must be an HTTP(S) base URL with a valid host and optional port/path, without credentials, query or fragment.\"\n}\n\nfunction validate_settings() {\n  validate_listener \"$var_mcp_bind\" \"$var_mcp_port\"\n  var_mcp_port=$((10#$var_mcp_port))\n  validate_artifacts_base \"$var_mcp_artifacts\" var_mcp_artifacts\n}\n\nfunction curl_download() {\n  # Bound connection setup and stalled responses without capping the total download time.\n  curl -fsS --connect-timeout 10 --speed-limit 1024 --speed-time 15 \"$@\"\n}\n\nfunction download_bundle() {\n  local base=\"${REPO_BASE%/}/services/mcp/dist\" digest file\n  local -A hashes=()\n  # Resolve main's pair once per run. The two files must match this completed\n  # snapshot even if the mirror advances before either subsequent GET.\n  curl_download --location --retry 3 -o \"$MCP_STAGE/SHA256SUMS\" \"$base/SHA256SUMS\"\n  while read -r digest file; do\n    [[ \"$digest\" =~ ^[a-f0-9]{64}$ \u0026\u0026 (\"$file\" == worker.js || \"$file\" == wrangler.json) ]] || fail \"Invalid MCP bundle SHA256SUMS.\"\n    [[ ! ${hashes[$file]+present} ]] || fail \"Duplicate MCP bundle checksum: $file.\"\n    hashes[$file]=$digest\n  done \u003c \"$MCP_STAGE/SHA256SUMS\"\n  for file in worker.js wrangler.json; do\n    [[ ${hashes[$file]+present} ]] || fail \"Missing MCP bundle checksum: $file.\"\n    curl_download --location --retry 3 -o \"$MCP_STAGE/next/app/$file\" \"$base/$file\"\n    test -s \"$MCP_STAGE/next/app/$file\"\n    printf '%s  %s\\n' \"${hashes[$file]}\" \"$MCP_STAGE/next/app/$file\" | sha256sum -c -\n  done\n}\n\nfunction download_payload() {\n  msg_info \"Downloading celld ${CELLD_VERSION} and the prebuilt MCP bundle\"\n  MCP_STAGE=$(mktemp -d \"$MCP_ROOT/.download.XXXXXX\")\n  mkdir -p \"$MCP_STAGE/next/celld\" \"$MCP_STAGE/next/app\"\n  # The PVE bootstrap does not load github.func. Download the exact pinned\n  # asset and verify its compressed bytes before extracting or executing it.\n  curl_download --location --retry 3 -o \"$MCP_STAGE/celld.gz\" \"https://github.com/denoland/celld/releases/download/v${CELLD_VERSION}/celld-x86_64-unknown-linux-gnu.gz\"\n  printf '%s  %s\\n' \"$CELLD_SHA256\" \"$MCP_STAGE/celld.gz\" | sha256sum -c -\n  gzip -dc \"$MCP_STAGE/celld.gz\" \u003e \"$MCP_STAGE/next/celld/celld\"\n  printf '%s\\n' \"$CELLD_VERSION\" \u003e \"$MCP_STAGE/next/celld/version\"\n  download_bundle\n  chmod 0755 \"$MCP_STAGE/next/celld/celld\"\n  chmod 0644 \"$MCP_STAGE/next/celld/version\" \"$MCP_STAGE/next/app/worker.js\" \"$MCP_STAGE/next/app/wrangler.json\"\n  msg_ok \"Verified celld ${CELLD_VERSION} and MCP bundle SHA256\"\n}\n\nfunction read_worker_setting() {\n  # Read dotenv as data. Match celld 0.6.3's last assignment, optional\n  # export, and single/double-quoted values (including continued lines).\n  awk -v wanted=\"$1\" -v fallback=\"${2:-}\" '\n      function trim(s) { sub(/^[[:space:]]+/, \"\", s); sub(/[[:space:]]+$/, \"\", s); return s }\n      { lines[NR] = $0 }\n      END {\n        for (i = 1; i \u003c= NR; i++) {\n          line = trim(lines[i]); sub(/^export /, \"\", line)\n          eq = index(line, \"=\")\n          if (!eq || line ~ /^#/ || trim(substr(line, 1, eq - 1)) == \"\") continue\n          key = trim(substr(line, 1, eq - 1)); value = trim(substr(line, eq + 1))\n          q = substr(value, 1, 1)\n          if (q == \"\\047\" || q == \"\\042\") {\n            if (length(value) \u003e 1 \u0026\u0026 substr(value, length(value)) == q) value = substr(value, 2, length(value) - 2)\n            else for (j = i + 1; j \u003c= NR; j++) {\n              close_line = lines[j]; sub(/[[:space:]]+$/, \"\", close_line)\n              if (close_line != \"\" \u0026\u0026 substr(close_line, length(close_line)) == q) {\n                value = substr(value, 2)\n                for (k = i + 1; k \u003c j; k++) value = value \"\\n\" lines[k]\n                value = value \"\\n\" substr(close_line, 1, length(close_line) - 1); i = j; break\n              }\n            }\n          }\n          if (key == wanted) { saved = value; found = 1 }\n        }\n        print found ? saved : fallback\n      }\n    ' \"$MCP_CONFIG/.dev.vars\"\n}\n\nfunction read_saved_listener() {\n  local saved base\n  local -a settings\n  # Use systemd's EnvironmentFile parser, not shell evaluation or inherited\n  # installer defaults. Allow the same quoting as the installed unit.\n  saved=$(systemd-run --quiet --wait --pipe --collect --property=\"EnvironmentFile=$MCP_CONFIG/service.env\" /usr/bin/printenv MCP_BIND MCP_PORT)\n  mapfile -t settings \u003c\u003c\u003c \"$saved\"\n  [[ ${#settings[@]} == 2 ]] || fail \"Cannot read saved MCP bind and port.\"\n  validate_listener \"${settings[0]}\" \"${settings[1]}\"\n  MCP_PORT=$((10#${settings[1]}))\n  case \"$MCP_BIND\" in\n    0.0.0.0) MCP_PROBE_ADDRESS=127.0.0.1 ;;\n    ::) MCP_PROBE_ADDRESS='[::1]' ;;\n    *:*) MCP_PROBE_ADDRESS=\"[$MCP_BIND]\" ;;\n    *) MCP_PROBE_ADDRESS=$MCP_BIND ;;\n  esac\n  base=$(read_worker_setting ARTIFACTS_BASE_URL 'https://scripts-underground.org')\n  validate_artifacts_base \"$base\" ARTIFACTS_BASE_URL\n  MCP_PROBE_HOST=$(select_mcp_host readiness) || fail \"Invalid Host for the MCP readiness probe. Check ALLOWED_HOSTS.\"\n}\n\nfunction select_mcp_host() {\n  local mode=$1 family host addresses hosts candidates=$MCP_PROBE_ADDRESS\n  if [[ \"$mode\" == readiness ]]; then\n    hosts=$(read_worker_setting ALLOWED_HOSTS) || return\n    host=$(awk -v RS=, '{sub(/^[[:space:]]+/, \"\"); sub(/[[:space:]]+$/, \"\"); if (length) { print; exit }}' \u003c\u003c\u003c \"$hosts\")\n    host=${host:-$MCP_PROBE_ADDRESS}\n    # Readiness can use a proxy alias while connecting to the literal address.\n    [[ \"$host\" != *[[:space:][:cntrl:]]* ]] || return 1\n    printf '%s\\n' \"$host\"\n    return\n  fi\n  case \"$MCP_BIND\" in\n    0.0.0.0) family=-4 ;;\n    ::) family=-6 ;;\n    *) family='' ;;\n  esac\n  if [[ -n \"$family\" ]]; then\n    addresses=$(ip -o \"$family\" addr show scope global | awk '{split($4, address, \"/\"); print address[1]}') || addresses=''\n    candidates=\"${addresses}\"$'\\n'\"${MCP_PROBE_ADDRESS}\"$'\\nlocalhost'\n  fi\n  # For every bind, only advertise a direct URL the Worker actually accepts.\n  while IFS= read -r host; do\n    [[ -n \"$host\" ]] || continue\n    if [[ \"$host\" == *:* \u0026\u0026 \"$host\" != \\[*\\] ]]; then host=\"[$host]\"; fi\n    if probe_mcp_host \"$host:$MCP_PORT\"; then\n      printf '%s\\n' \"$host\"\n      return\n    fi\n  done \u003c\u003c\u003c \"$candidates\"\n  return 1\n}\n\nfunction probe_mcp_host() {\n  local response\n  response=$(curl_download --noproxy '*' --max-time 1 --max-filesize 256 --header \"Host: $1\" \"http://$MCP_PROBE_ADDRESS:$MCP_PORT/\" 2\u003e /dev/null) \u0026\u0026\n    [[ \"$response\" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]\n}\n\nfunction wait_for_service() {\n  local attempt\n  for ((attempt = 0; attempt \u003c 20; attempt++)); do\n    if systemctl is-active --quiet \"$APP\" \u0026\u0026 probe_mcp_host \"$MCP_PROBE_HOST\"; then\n      return 0\n    fi\n    sleep 0.5\n  done\n  printf 'proxmox-mcp did not become ready at http://%s:%s/; see journalctl -u %s.\\n' \"$MCP_PROBE_ADDRESS\" \"$MCP_PORT\" \"$APP\" \u003e\u00262\n  return 1\n}\n\nfunction write_unit() {\n  cat \u003e \"$1\" \u003c\u003c 'EOF'\n[Unit]\nDescription=Read-only scripts-underground MCP catalogue\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=simple\nUser=proxmox-mcp\nGroup=proxmox-mcp\nWorkingDirectory=/opt/proxmox-mcp/app\nEnvironment=HOME=/var/lib/proxmox-mcp\nEnvironment=TMPDIR=/var/lib/proxmox-mcp/tmp\nEnvironmentFile=/etc/proxmox-mcp/service.env\nExecStart=/opt/proxmox-mcp/celld/celld dev . --no-watch --host ${MCP_BIND} --port ${MCP_PORT}\nRestart=on-failure\nRestartSec=5\nUMask=0077\nNoNewPrivileges=true\nProtectSystem=strict\nProtectHome=true\nPrivateTmp=true\nPrivateDevices=true\nProtectKernelTunables=true\nProtectKernelModules=true\nProtectControlGroups=true\nRestrictSUIDSGID=true\nCapabilityBoundingSet=\nReadWritePaths=/var/lib/proxmox-mcp\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  chmod 0644 \"$1\"\n}\n\nfunction prepare_config() {\n  local path\n  [[ ! -L \"$MCP_CONFIG\" ]] || fail \"$MCP_CONFIG must not be a symlink.\"\n  [[ ! -e \"$MCP_CONFIG\" || -d \"$MCP_CONFIG\" ]] || fail \"$MCP_CONFIG is not a directory.\"\n  for path in \"$MCP_CONFIG/.dev.vars\" \"$MCP_CONFIG/service.env\"; do\n    [[ ! -L \"$path\" ]] || fail \"$path must not be a symlink.\"\n    [[ ! -e \"$path\" || -f \"$path\" ]] || fail \"$path is not a regular file.\"\n  done\n  install -d -o root -g \"$APP\" -m 0750 \"$MCP_CONFIG\"\n  # Stage on the same filesystem so a partial write never becomes saved config.\n  if [[ ! -e \"$MCP_CONFIG/.dev.vars\" || ! -e \"$MCP_CONFIG/service.env\" ]]; then\n    MCP_CONFIG_STAGE=$(mktemp -d \"$MCP_CONFIG/.stage.XXXXXX\")\n  fi\n  if [[ ! -e \"$MCP_CONFIG/.dev.vars\" ]]; then\n    cat \u003e \"$MCP_CONFIG_STAGE/.dev.vars\" \u003c\u003c EOF\n# Worker variables (dotenv, not shell). Restart proxmox-mcp after editing.\nARTIFACTS_BASE_URL=$var_mcp_artifacts\n# Hostnames or IPs (IPv6 in brackets), comma separated. Add proxy aliases here.\nALLOWED_HOSTS=$(default_hosts)\n# Empty rejects any request carrying Origin. Add exact origins if needed.\nALLOWED_ORIGINS=\nEOF\n    mv -nT -- \"$MCP_CONFIG_STAGE/.dev.vars\" \"$MCP_CONFIG/.dev.vars\"\n  fi\n  if [[ ! -e \"$MCP_CONFIG/service.env\" ]]; then\n    printf 'MCP_BIND=%s\\nMCP_PORT=%s\\n' \"$var_mcp_bind\" \"$var_mcp_port\" \u003e \"$MCP_CONFIG_STAGE/service.env\"\n    mv -nT -- \"$MCP_CONFIG_STAGE/service.env\" \"$MCP_CONFIG/service.env\"\n  fi\n  chown root:\"$APP\" \"$MCP_CONFIG/.dev.vars\" \"$MCP_CONFIG/service.env\"\n  chmod 0640 \"$MCP_CONFIG/.dev.vars\" \"$MCP_CONFIG/service.env\"\n}\n\nfunction has_marker() {\n  local path=\"$MCP_ROOT/$1\"\n  [[ -f \"$path\" \u0026\u0026 ! -L \"$path\" ]] \u0026\u0026 [[ \"$(cat -- \"$path\")\" == \"$MCP_MARKER\" ]]\n}\n\nfunction ensure_owner() {\n  if ! has_marker .owner; then printf '%s\\n' \"$MCP_MARKER\" \u003e \"$MCP_ROOT/.owner\"; fi\n}\n\nfunction claim_root() {\n  # Never adopt an unrelated account, unit or directory and later delete it.\n  [[ ! -e \"$MCP_ROOT\" \u0026\u0026 ! -L \"$MCP_ROOT\" ]] || fail \"$MCP_ROOT already exists but is not a managed installation.\"\n  [[ ! -e \"$MCP_STATE\" \u0026\u0026 ! -L \"$MCP_STATE\" ]] || fail \"$MCP_STATE already exists.\"\n  [[ ! -e \"$MCP_UNIT\" \u0026\u0026 ! -L \"$MCP_UNIT\" ]] || fail \"$MCP_UNIT already exists.\"\n  if getent passwd \"$APP\" \u003e /dev/null || getent group \"$APP\" \u003e /dev/null; then fail \"The proxmox-mcp account/group already exists. Refusing to adopt it.\"; fi\n  MCP_ROOT_STAGE=$(mktemp -d \"${MCP_ROOT%/*}/.proxmox-mcp.XXXXXX\")\n  printf '%s\\n' \"$MCP_MARKER\" \u003e \"$MCP_ROOT_STAGE/.owner\"\n  chmod 0755 \"$MCP_ROOT_STAGE\"\n  mv -nT -- \"$MCP_ROOT_STAGE\" \"$MCP_ROOT\"\n  [[ ! -d \"$MCP_ROOT_STAGE\" ]] || fail \"$MCP_ROOT already exists but is not a managed installation.\"\n  MCP_ROOT_STAGE=\"\"\n}\n\nfunction converge() {\n  local path\n  validate_settings\n  download_payload\n  ensure_owner\n  if ! getent group \"$APP\" \u003e /dev/null; then groupadd --system \"$APP\"; fi\n  if ! getent passwd \"$APP\" \u003e /dev/null; then\n    useradd --system --gid \"$APP\" --home-dir \"$MCP_STATE\" --no-create-home --shell /usr/sbin/nologin \"$APP\"\n  fi\n  install -d -o \"$APP\" -g \"$APP\" -m 0750 \"$MCP_STATE\" \"$MCP_STATE/.celld\" \"$MCP_STATE/tmp\"\n  prepare_config\n  install -d -m 0755 \"$MCP_ROOT/celld\" \"$MCP_ROOT/app\"\n  for path in \"${MCP_PAYLOAD[@]}\"; do\n    [[ -e \"$MCP_ROOT/$path\" ]] || continue\n    mkdir \"$MCP_STAGE/previous\"\n    cp -a -- \"$MCP_ROOT/celld\" \"$MCP_ROOT/app\" \"$MCP_STAGE/previous/\"\n    rm -rf -- \"$MCP_ROOT/.previous\"\n    mv -T -- \"$MCP_STAGE/previous\" \"$MCP_ROOT/.previous\"\n    MCP_PREVIOUS=\"$MCP_ROOT/.previous\"\n    break\n  done\n  for path in \"${MCP_PAYLOAD[@]}\"; do\n    mv -fT -- \"$MCP_STAGE/next/$path\" \"$MCP_ROOT/$path\"\n  done\n  write_unit \"$MCP_UNIT\"\n  if [[ ! -L \"$MCP_ROOT/app/.dev.vars\" ]]; then ln -sT \"$MCP_CONFIG/.dev.vars\" \"$MCP_ROOT/app/.dev.vars\"; fi\n  if [[ ! -L \"$MCP_ROOT/app/.celld\" ]]; then ln -sT \"$MCP_STATE/.celld\" \"$MCP_ROOT/app/.celld\"; fi\n  systemctl daemon-reload\n  systemctl enable \"$APP\"\n  systemctl restart \"$APP\"\n  read_saved_listener\n  wait_for_service\n  printf '%s\\n' \"$MCP_MARKER\" \u003e \"$MCP_STAGE/managed\"\n  mv -fT -- \"$MCP_STAGE/managed\" \"$MCP_ROOT/.managed\"\n  msg_ok \"Ready: proxmox-mcp (celld ${CELLD_VERSION})\"\n}\n\nfunction post_install_script() {\n  local host url loopback_notice=''\n  if host=$(select_mcp_host client); then\n    url=\"http://${host}:${MCP_PORT}/mcp\"\n    case \"$host\" in\n      localhost | 127.* | '[::1]' | '[::ffff:127.'*) loopback_notice=$'\\nRemote clients need a proxy or tunnel to reach this local URL.' ;;\n    esac\n    cat \u003c\u003c EOF\n\nMCP URL: $url\nRead-only public LXC catalogue; no Proxmox API or guest access.\nPlain HTTP without authentication: use a trusted network or an HTTPS proxy.$loopback_notice\n\nClaude Code:\n  claude mcp add --transport http proxmox-mcp $url\n\nOpenCode V2 (merge into opencode.json):\n  {\"mcp\":{\"servers\":{\"proxmox-mcp\":{\"type\":\"remote\",\"url\":\"$url\"}}}}\nEOF\n  else\n    printf '\\nNo direct client URL matched the saved ALLOWED_HOSTS. Use the configured endpoint for %s.\\n' \"$MCP_PROBE_HOST\"\n  fi\n  cat \u003c\u003c EOF\n\nConfig: $MCP_CONFIG/.dev.vars (Worker), $MCP_CONFIG/service.env (bind/port)\nAfter edits: systemctl restart proxmox-mcp\nLogs: journalctl -u proxmox-mcp\nRe-run this script to update or uninstall; updates preserve configuration.\nEOF\n}\n\nfunction uninstall_script() {\n  local remove_config=\"\" unit_state path\n  local -a failures=()\n  if [[ -z \"${PROXMOX_MCP_ACTION:-}\" \u0026\u0026 -t 0 ]]; then\n    read -rp \"Also remove the generated config files in $MCP_CONFIG? [y/N]: \" remove_config || true\n  fi\n  ensure_owner\n  rm -f -- \"$MCP_ROOT/.managed\"\n  msg_info \"Removing proxmox-mcp service, account, application and state\"\n  if [[ -e \"$MCP_UNIT\" || -L \"$MCP_UNIT\" ]]; then\n    if ! systemctl disable --now \"$APP\"; then\n      failures+=(\"systemctl disable --now\")\n      systemctl stop \"$APP\" || failures+=(\"systemctl stop\")\n    fi\n    rm -f -- \"$MCP_UNIT\" || failures+=(\"remove $MCP_UNIT\")\n  elif unit_state=$(systemctl show -p LoadState -p ActiveState --value \"$APP.service\"); then\n    # Only ActiveState can be inactive or failed; a not-found unit may still be running.\n    case $'\\n'\"$unit_state\"$'\\n' in\n      *$'\\ninactive\\n'* | *$'\\nfailed\\n'*) ;;\n      *) systemctl stop \"$APP\" || failures+=(\"systemctl stop\") ;;\n    esac\n  else\n    failures+=(\"systemctl show\")\n  fi\n  systemctl daemon-reload || failures+=(\"systemctl daemon-reload\")\n  if getent passwd \"$APP\" \u003e /dev/null; then\n    userdel \"$APP\" || failures+=(\"userdel\")\n  elif [[ $? != 2 ]]; then\n    failures+=(\"getent passwd\")\n  fi\n  if getent group \"$APP\" \u003e /dev/null; then\n    groupdel \"$APP\" || failures+=(\"groupdel\")\n  elif [[ $? != 2 ]]; then\n    failures+=(\"getent group\")\n  fi\n  if [[ -e \"$MCP_STATE\" || -L \"$MCP_STATE\" ]]; then\n    rm -rf -- \"$MCP_STATE\" || failures+=(\"remove $MCP_STATE\")\n  fi\n  # Kept config remains readable by root only, without an orphaned group ID.\n  if [[ -d \"$MCP_CONFIG\" \u0026\u0026 ! -L \"$MCP_CONFIG\" ]]; then\n    for path in \"$MCP_CONFIG/.dev.vars\" \"$MCP_CONFIG/service.env\"; do\n      [[ -e \"$path\" || -L \"$path\" ]] || continue\n      case \"$remove_config\" in\n        [Yy] | [Yy][Ee][Ss]) rm -f -- \"$path\" || failures+=(\"remove $path\") ;;\n        *) chown -h -- root:root \"$path\" || failures+=(\"chown $path\") ;;\n      esac\n    done\n    chown -h -- root:root \"$MCP_CONFIG\" || failures+=(\"chown $MCP_CONFIG\")\n    case \"$remove_config\" in\n      [Yy] | [Yy][Ee][Ss]) rmdir --ignore-fail-on-non-empty -- \"$MCP_CONFIG\" || failures+=(\"rmdir $MCP_CONFIG\") ;;\n      *) printf 'Configuration kept in %s.\\n' \"$MCP_CONFIG\" ;;\n    esac\n  fi\n  # Keep proof of ownership until all cleanup succeeds, even after partial removal.\n  find \"$MCP_ROOT\" -mindepth 1 -maxdepth 1 ! -name .owner -exec rm -rf -- {} + || failures+=(\"remove payload in $MCP_ROOT\")\n  if ((${#failures[@]} == 0)); then\n    rm -rf -- \"$MCP_ROOT\" || failures+=(\"remove $MCP_ROOT\")\n  fi\n  if ((${#failures[@]})); then\n    printf 'Uninstall failed: %s\\n' \"${failures[@]}\" \u003e\u00262\n    return 1\n  fi\n  msg_ok \"Uninstalled proxmox-mcp\"\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl_download --location \"$REPO_BASE/misc/bootstrap/pve\") 2\u003e /dev/null\n\nload_functions\ntrap cleanup_installation EXIT\ntrap 'exit 129' HUP\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\nheader_info\n[[ \"$EUID\" -eq 0 ]] || fail \"Run this script as root on a Proxmox host.\"\n[[ \"$(dpkg --print-architecture)\" == amd64 ]] || fail \"proxmox-mcp supports amd64 only (pinned celld x86_64 Linux build).\"\n\nACTION=\"${PROXMOX_MCP_ACTION:-}\"\ncase \"$ACTION\" in\n  '' | update | uninstall) ;;\n  abort)\n    printf 'Aborted.\\n'\n    exit 0\n    ;;\n  *) fail \"PROXMOX_MCP_ACTION must be update, uninstall or abort.\" ;;\nesac\n\n# Framework-owned per-app flock is outside the removable payload and stays\n# held until this shell and its productive children finish, including EXIT.\napp_maintenance_begin \"$APP\"\n# A complete legacy install has only .managed. Never infer ownership from the unit.\nif has_marker .managed; then\n  printf 'Installed celld version: %s\\n' \"$(cat \"$MCP_ROOT/celld/version\" 2\u003e /dev/null || printf unknown)\"\n  if [[ -z \"$ACTION\" ]]; then\n    read -rp 'Already installed: update / uninstall / abort [abort]: ' ACTION || true\n    ACTION=\"${ACTION:-abort}\"\n  fi\nelif has_marker .owner; then\n  if [[ \"$ACTION\" != uninstall ]]; then printf 'Previous install did not finish; completing it.\\n'; fi\nelse\n  [[ -z \"$ACTION\" ]] || fail \"No managed proxmox-mcp installation found.\"\n  claim_root\nfi\ncase \"$ACTION\" in\n  '' | update)\n    converge\n    post_install_script\n    ;;\n  uninstall) uninstall_script ;;\n  abort) printf 'Aborted.\\n' ;;\n  *) fail \"Choose update, uninstall or abort.\" ;;\nesac\n",
+  "total_lines": 536,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/scripts-underground/proxmox\n\nset -euo pipefail\n\nAPP=\"proxmox-mcp\"\nvar_mcp_bind=\"${var_mcp_bind:-0.0.0.0}\"\nvar_mcp_port=\"${var_mcp_port:-9876}\"\nvar_mcp_artifacts=\"${var_mcp_artifacts:-https://scripts-underground.org}\"\nCELLD_VERSION=\"0.6.3\"\n# SHA256 of the compressed upstream release asset, not the extracted executable.\nCELLD_SHA256=\"5084a083472cf036551a7eac63fa24d22bb9a56323c517f63205724c12783047\"\nMCP_ROOT=\"/opt/proxmox-mcp\"\nMCP_STATE=\"/var/lib/proxmox-mcp\"\nMCP_CONFIG=\"/etc/proxmox-mcp\"\nMCP_UNIT=\"/etc/systemd/system/proxmox-mcp.service\"\nMCP_STAGE=\"\"\nMCP_ROOT_STAGE=\"\"\nMCP_CONFIG_STAGE=\"\"\nMCP_PREVIOUS=\"\"\nMCP_MARKER=\"scripts-underground/proxmox-mcp\"\nMCP_PAYLOAD=(celld/celld app/worker.js app/wrangler.json celld/version)\n\nfunction header_info() {\n  printf '\\nproxmox-mcp - read-only scripts-underground LXC catalogue\\n\\n'\n}\n\nfunction fail() {\n  msg_error \"$1\"\n  exit 1\n}\n\nfunction cleanup_installation() {\n  local status=$? stage\n  trap - EXIT\n  trap '' HUP INT TERM\n  for stage in \"$MCP_STAGE\" \"$MCP_ROOT_STAGE\" \"$MCP_CONFIG_STAGE\"; do\n    if [[ -n \"$stage\" ]]; then rm -rf -- \"$stage\" || status=1; fi\n  done\n  if ((status)); then\n    printf '%s\\n' 'proxmox-mcp setup did not complete. Re-run the script to finish or repair it, or run it with PROXMOX_MCP_ACTION=uninstall to remove it.' \u003e\u00262\n    if [[ -n \"$MCP_PREVIOUS\" ]]; then printf 'Previous payload: %s\\n' \"$MCP_PREVIOUS\" \u003e\u00262; fi\n  fi\n  stop_spinner\n  exit \"$status\"\n}\n\nfunction default_hosts() {\n  {\n    printf '%s\\n' localhost 127.0.0.1 '[::1]'\n    hostname\n    hostname -f 2\u003e /dev/null || true\n    ip -o -4 addr show | awk '{split($4, address, \"/\"); print address[1]}'\n    ip -o -6 addr show scope global | awk '{split($4, address, \"/\"); print \"[\" address[1] \"]\"}'\n  } | awk 'NF \u0026\u0026 !seen[tolower($0)]++ {print tolower($0)}' | paste -sd, -\n}\n\nfunction canonical_bind() {\n  # Proxmox ships Perl; its core Socket parser checks literals without DNS.\n  LC_ALL=C perl -MSocket=AF_INET,AF_INET6,inet_pton,inet_ntop -e '\n    for my $family (AF_INET, AF_INET6) {\n      my $bytes = inet_pton($family, $ARGV[0]);\n      if (defined $bytes) { print inet_ntop($family, $bytes); exit 0; }\n    }\n    exit 1;\n  ' -- \"$1\"\n}\n\nfunction validate_listener() {\n  local bind=$1 port=$2\n  MCP_BIND=$(canonical_bind \"$bind\") || fail \"Invalid MCP bind: use an IPv4 or IPv6 literal.\"\n  [[ \"$port\" =~ ^[0-9]{1,5}$ ]] \u0026\u0026 ((10#$port \u003e= 1 \u0026\u0026 10#$port \u003c= 65535)) || fail \"MCP port must be an integer from 1 to 65535.\"\n}\n\nfunction validate_artifacts_base() {\n  local url=$1 setting=$2\n  # The Worker appends /agent/v1/... to this base. A query or fragment\n  # would consume that suffix; userinfo is not supported by fetch.\n  LC_ALL=C perl -MSocket=AF_INET,AF_INET6,inet_pton -e '\n    my ($url) = @ARGV;\n    exit 1 if $url =~ /[[:space:][:cntrl:]\\x22\\x27\\\\?#]/;\n    exit 1 unless $url =~ m{\\Ahttps?://(\\[[0-9a-fA-F:.]+\\]|[a-zA-Z0-9_-]+(?:\\.[a-zA-Z0-9_-]+)*\\.?)(?::([0-9]+))?(?:/.*)?\\z}i;\n    my ($host, $port) = ($1, $2);\n    exit 1 if defined $port \u0026\u0026 $port \u003e 65535;\n    if ($host =~ /\\A\\[(.*)\\]\\z/) { exit !defined inet_pton(AF_INET6, $1); }\n    # URL parsers interpret a numeric final label as an IPv4 address.\n    if ($host =~ /(?:\\A|\\.)(?:[0-9]+|0x[0-9a-f]*)\\.?\\z/i) { exit !defined inet_pton(AF_INET, $host =~ s/\\.\\z//r); }\n  ' -- \"$url\" || fail \"$setting must be an HTTP(S) base URL with a valid host and optional port/path, without credentials, query or fragment.\"\n}\n\nfunction validate_settings() {\n  validate_listener \"$var_mcp_bind\" \"$var_mcp_port\"\n  var_mcp_port=$((10#$var_mcp_port))\n  validate_artifacts_base \"$var_mcp_artifacts\" var_mcp_artifacts\n}\n\nfunction curl_download() {\n  # Bound connection setup and stalled responses without capping the total download time.\n  curl -fsS --connect-timeout 10 --speed-limit 1024 --speed-time 15 \"$@\"\n}\n\nfunction download_bundle() {\n  local base=\"${REPO_BASE%/}/services/mcp/dist\" digest file\n  local -A hashes=()\n  # Resolve main's pair once per run. The two files must match this completed\n  # snapshot even if the mirror advances before either subsequent GET.\n  curl_download --location --retry 3 -o \"$MCP_STAGE/SHA256SUMS\" \"$base/SHA256SUMS\"\n  while read -r digest file; do\n    [[ \"$digest\" =~ ^[a-f0-9]{64}$ \u0026\u0026 (\"$file\" == worker.js || \"$file\" == wrangler.json) ]] || fail \"Invalid MCP bundle SHA256SUMS.\"\n    [[ ! ${hashes[$file]+present} ]] || fail \"Duplicate MCP bundle checksum: $file.\"\n    hashes[$file]=$digest\n  done \u003c \"$MCP_STAGE/SHA256SUMS\"\n  for file in worker.js wrangler.json; do\n    [[ ${hashes[$file]+present} ]] || fail \"Missing MCP bundle checksum: $file.\"\n    curl_download --location --retry 3 -o \"$MCP_STAGE/next/app/$file\" \"$base/$file\"\n    test -s \"$MCP_STAGE/next/app/$file\"\n    printf '%s  %s\\n' \"${hashes[$file]}\" \"$MCP_STAGE/next/app/$file\" | sha256sum -c -\n  done\n}\n\nfunction download_payload() {\n  msg_info \"Downloading celld ${CELLD_VERSION} and the prebuilt MCP bundle\"\n  MCP_STAGE=$(mktemp -d \"$MCP_ROOT/.download.XXXXXX\")\n  mkdir -p \"$MCP_STAGE/next/celld\" \"$MCP_STAGE/next/app\"\n  # The PVE bootstrap does not load github.func. Download the exact pinned\n  # asset and verify its compressed bytes before extracting or executing it.\n  curl_download --location --retry 3 -o \"$MCP_STAGE/celld.gz\" \"https://github.com/denoland/celld/releases/download/v${CELLD_VERSION}/celld-x86_64-unknown-linux-gnu.gz\"\n  printf '%s  %s\\n' \"$CELLD_SHA256\" \"$MCP_STAGE/celld.gz\" | sha256sum -c -\n  gzip -dc \"$MCP_STAGE/celld.gz\" \u003e \"$MCP_STAGE/next/celld/celld\"\n  printf '%s\\n' \"$CELLD_VERSION\" \u003e \"$MCP_STAGE/next/celld/version\"\n  download_bundle\n  chmod 0755 \"$MCP_STAGE/next/celld/celld\"\n  chmod 0644 \"$MCP_STAGE/next/celld/version\" \"$MCP_STAGE/next/app/worker.js\" \"$MCP_STAGE/next/app/wrangler.json\"\n  msg_ok \"Verified celld ${CELLD_VERSION} and MCP bundle SHA256\"\n}\n\nfunction read_worker_setting() {\n  # Read dotenv as data. Match celld 0.6.3's last assignment, optional\n  # export, and single/double-quoted values (including continued lines).\n  awk -v wanted=\"$1\" -v fallback=\"${2:-}\" '\n      function trim(s) { sub(/^[[:space:]]+/, \"\", s); sub(/[[:space:]]+$/, \"\", s); return s }\n      { lines[NR] = $0 }\n      END {\n        for (i = 1; i \u003c= NR; i++) {\n          line = trim(lines[i]); sub(/^export /, \"\", line)\n          eq = index(line, \"=\")\n          if (!eq || line ~ /^#/ || trim(substr(line, 1, eq - 1)) == \"\") continue\n          key = trim(substr(line, 1, eq - 1)); value = trim(substr(line, eq + 1))\n          q = substr(value, 1, 1)\n          if (q == \"\\047\" || q == \"\\042\") {\n            if (length(value) \u003e 1 \u0026\u0026 substr(value, length(value)) == q) value = substr(value, 2, length(value) - 2)\n            else for (j = i + 1; j \u003c= NR; j++) {\n              close_line = lines[j]; sub(/[[:space:]]+$/, \"\", close_line)\n              if (close_line != \"\" \u0026\u0026 substr(close_line, length(close_line)) == q) {\n                value = substr(value, 2)\n                for (k = i + 1; k \u003c j; k++) value = value \"\\n\" lines[k]\n                value = value \"\\n\" substr(close_line, 1, length(close_line) - 1); i = j; break\n              }\n            }\n          }\n          if (key == wanted) { saved = value; found = 1 }\n        }\n        print found ? saved : fallback\n      }\n    ' \"$MCP_CONFIG/.dev.vars\"\n}\n\nfunction read_saved_listener() {\n  local saved base\n  local -a settings\n  # Use systemd's EnvironmentFile parser, not shell evaluation or inherited\n  # installer defaults. Allow the same quoting as the installed unit.\n  saved=$(systemd-run --quiet --wait --pipe --collect --property=\"EnvironmentFile=$MCP_CONFIG/service.env\" /usr/bin/printenv MCP_BIND MCP_PORT)\n  mapfile -t settings \u003c\u003c\u003c \"$saved\"\n  [[ ${#settings[@]} == 2 ]] || fail \"Cannot read saved MCP bind and port.\"\n  validate_listener \"${settings[0]}\" \"${settings[1]}\"\n  MCP_PORT=$((10#${settings[1]}))\n  case \"$MCP_BIND\" in\n    0.0.0.0) MCP_PROBE_ADDRESS=127.0.0.1 ;;\n    ::) MCP_PROBE_ADDRESS='[::1]' ;;\n    *:*) MCP_PROBE_ADDRESS=\"[$MCP_BIND]\" ;;\n    *) MCP_PROBE_ADDRESS=$MCP_BIND ;;\n  esac\n  base=$(read_worker_setting ARTIFACTS_BASE_URL 'https://scripts-underground.org')\n  validate_artifacts_base \"$base\" ARTIFACTS_BASE_URL\n  MCP_PROBE_HOST=$(select_mcp_host readiness) || fail \"Invalid Host for the MCP readiness probe. Check ALLOWED_HOSTS.\"\n}\n\nfunction select_mcp_host() {\n  local mode=$1 family host addresses hosts candidates=$MCP_PROBE_ADDRESS\n  if [[ \"$mode\" == readiness ]]; then\n    hosts=$(read_worker_setting ALLOWED_HOSTS) || return\n    host=$(awk -v RS=, '{sub(/^[[:space:]]+/, \"\"); sub(/[[:space:]]+$/, \"\"); if (length) { print; exit }}' \u003c\u003c\u003c \"$hosts\")\n    host=${host:-$MCP_PROBE_ADDRESS}\n    # Readiness can use a proxy alias while connecting to the literal address.\n    [[ \"$host\" != *[[:space:][:cntrl:]]* ]] || return 1\n    printf '%s\\n' \"$host\"\n    return\n  fi\n  case \"$MCP_BIND\" in\n    0.0.0.0) family=-4 ;;\n    ::) family=-6 ;;\n    *) family='' ;;\n  esac\n  if [[ -n \"$family\" ]]; then\n    addresses=$(ip -o \"$family\" addr show scope global | awk '{split($4, address, \"/\"); print address[1]}') || addresses=''\n    candidates=\"${addresses}\"$'\\n'\"${MCP_PROBE_ADDRESS}\"$'\\nlocalhost'\n  fi\n  # For every bind, only advertise a direct URL the Worker actually accepts.\n  while IFS= read -r host; do\n    [[ -n \"$host\" ]] || continue\n    if [[ \"$host\" == *:* \u0026\u0026 \"$host\" != \\[*\\] ]]; then host=\"[$host]\"; fi\n    if probe_mcp_host \"$host:$MCP_PORT\"; then\n      printf '%s\\n' \"$host\"\n      return\n    fi\n  done \u003c\u003c\u003c \"$candidates\"\n  return 1\n}\n\nfunction probe_mcp_host() {\n  local response\n  response=$(curl_download --noproxy '*' --max-time 1 --max-filesize 256 --header \"Host: $1\" \"http://$MCP_PROBE_ADDRESS:$MCP_PORT/\" 2\u003e /dev/null) \u0026\u0026\n    [[ \"$response\" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]\n}\n\nfunction wait_for_service() {\n  local attempt\n  for ((attempt = 0; attempt \u003c 20; attempt++)); do\n    if systemctl is-active --quiet \"$APP\" \u0026\u0026 probe_mcp_host \"$MCP_PROBE_HOST\"; then\n      return 0\n    fi\n    sleep 0.5\n  done\n  printf 'proxmox-mcp did not become ready at http://%s:%s/; see journalctl -u %s.\\n' \"$MCP_PROBE_ADDRESS\" \"$MCP_PORT\" \"$APP\" \u003e\u00262\n  return 1\n}\n\nfunction write_unit() {\n  cat \u003e \"$1\" \u003c\u003c 'EOF'\n[Unit]\nDescription=Read-only scripts-underground MCP catalogue\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=simple\nUser=proxmox-mcp\nGroup=proxmox-mcp\nWorkingDirectory=/opt/proxmox-mcp/app\nEnvironment=HOME=/var/lib/proxmox-mcp\nEnvironment=TMPDIR=/var/lib/proxmox-mcp/tmp\nEnvironmentFile=/etc/proxmox-mcp/service.env\nExecStart=/opt/proxmox-mcp/celld/celld dev . --no-watch --host ${MCP_BIND} --port ${MCP_PORT}\nRestart=on-failure\nRestartSec=5\nUMask=0077\nNoNewPrivileges=true\nProtectSystem=strict\nProtectHome=true\nPrivateTmp=true\nPrivateDevices=true\nProtectKernelTunables=true\nProtectKernelModules=true\nProtectControlGroups=true\nRestrictSUIDSGID=true\nCapabilityBoundingSet=\nReadWritePaths=/var/lib/proxmox-mcp\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  chmod 0644 \"$1\"\n}\n\nfunction prepare_config() {\n  local path\n  [[ ! -L \"$MCP_CONFIG\" ]] || fail \"$MCP_CONFIG must not be a symlink.\"\n  [[ ! -e \"$MCP_CONFIG\" || -d \"$MCP_CONFIG\" ]] || fail \"$MCP_CONFIG is not a directory.\"\n  for path in \"$MCP_CONFIG/.dev.vars\" \"$MCP_CONFIG/service.env\"; do\n    [[ ! -L \"$path\" ]] || fail \"$path must not be a symlink.\"\n    [[ ! -e \"$path\" || -f \"$path\" ]] || fail \"$path is not a regular file.\"\n  done\n  install -d -o root -g \"$APP\" -m 0750 \"$MCP_CONFIG\"\n  # Stage on the same filesystem so a partial write never becomes saved config.\n  if [[ ! -e \"$MCP_CONFIG/.dev.vars\" || ! -e \"$MCP_CONFIG/service.env\" ]]; then\n    MCP_CONFIG_STAGE=$(mktemp -d \"$MCP_CONFIG/.stage.XXXXXX\")\n  fi\n  if [[ ! -e \"$MCP_CONFIG/.dev.vars\" ]]; then\n    cat \u003e \"$MCP_CONFIG_STAGE/.dev.vars\" \u003c\u003c EOF\n# Worker variables (dotenv, not shell). Restart proxmox-mcp after editing.\nARTIFACTS_BASE_URL=$var_mcp_artifacts\n# Hostnames or IPs (IPv6 in brackets), comma separated. Add proxy aliases here.\nALLOWED_HOSTS=$(default_hosts)\n# Empty rejects any request carrying Origin. Add exact origins if needed.\nALLOWED_ORIGINS=\nEOF\n    mv -nT -- \"$MCP_CONFIG_STAGE/.dev.vars\" \"$MCP_CONFIG/.dev.vars\"\n  fi\n  if [[ ! -e \"$MCP_CONFIG/service.env\" ]]; then\n    printf 'MCP_BIND=%s\\nMCP_PORT=%s\\n' \"$var_mcp_bind\" \"$var_mcp_port\" \u003e \"$MCP_CONFIG_STAGE/service.env\"\n    mv -nT -- \"$MCP_CONFIG_STAGE/service.env\" \"$MCP_CONFIG/service.env\"\n  fi\n  chown root:\"$APP\" \"$MCP_CONFIG/.dev.vars\" \"$MCP_CONFIG/service.env\"\n  chmod 0640 \"$MCP_CONFIG/.dev.vars\" \"$MCP_CONFIG/service.env\"\n}\n\nfunction has_marker() {\n  local path=\"$MCP_ROOT/$1\"\n  [[ -f \"$path\" \u0026\u0026 ! -L \"$path\" ]] \u0026\u0026 [[ \"$(cat -- \"$path\")\" == \"$MCP_MARKER\" ]]\n}\n\nfunction ensure_owner() {\n  if ! has_marker .owner; then printf '%s\\n' \"$MCP_MARKER\" \u003e \"$MCP_ROOT/.owner\"; fi\n}\n\nfunction claim_root() {\n  # Never adopt an unrelated account, unit or directory and later delete it.\n  [[ ! -e \"$MCP_ROOT\" \u0026\u0026 ! -L \"$MCP_ROOT\" ]] || fail \"$MCP_ROOT already exists but is not a managed installation.\"\n  [[ ! -e \"$MCP_STATE\" \u0026\u0026 ! -L \"$MCP_STATE\" ]] || fail \"$MCP_STATE already exists.\"\n  [[ ! -e \"$MCP_UNIT\" \u0026\u0026 ! -L \"$MCP_UNIT\" ]] || fail \"$MCP_UNIT already exists.\"\n  if getent passwd \"$APP\" \u003e /dev/null || getent group \"$APP\" \u003e /dev/null; then fail \"The proxmox-mcp account/group already exists. Refusing to adopt it.\"; fi\n  MCP_ROOT_STAGE=$(mktemp -d \"${MCP_ROOT%/*}/.proxmox-mcp.XXXXXX\")\n  printf '%s\\n' \"$MCP_MARKER\" \u003e \"$MCP_ROOT_STAGE/.owner\"\n  chmod 0755 \"$MCP_ROOT_STAGE\"\n  mv -nT -- \"$MCP_ROOT_STAGE\" \"$MCP_ROOT\"\n  [[ ! -d \"$MCP_ROOT_STAGE\" ]] || fail \"$MCP_ROOT already exists but is not a managed installation.\"\n  MCP_ROOT_STAGE=\"\"\n}\n\nfunction converge() {\n  local path\n  validate_settings\n  download_payload\n  ensure_owner\n  if ! getent group \"$APP\" \u003e /dev/null; then groupadd --system \"$APP\"; fi\n  if ! getent passwd \"$APP\" \u003e /dev/null; then\n    useradd --system --gid \"$APP\" --home-dir \"$MCP_STATE\" --no-create-home --shell /usr/sbin/nologin \"$APP\"\n  fi\n  install -d -o \"$APP\" -g \"$APP\" -m 0750 \"$MCP_STATE\" \"$MCP_STATE/.celld\" \"$MCP_STATE/tmp\"\n  prepare_config\n  install -d -m 0755 \"$MCP_ROOT/celld\" \"$MCP_ROOT/app\"\n  for path in \"${MCP_PAYLOAD[@]}\"; do\n    [[ -e \"$MCP_ROOT/$path\" ]] || continue\n    mkdir \"$MCP_STAGE/previous\"\n    cp -a -- \"$MCP_ROOT/celld\" \"$MCP_ROOT/app\" \"$MCP_STAGE/previous/\"\n    rm -rf -- \"$MCP_ROOT/.previous\"\n    mv -T -- \"$MCP_STAGE/previous\" \"$MCP_ROOT/.previous\"\n    MCP_PREVIOUS=\"$MCP_ROOT/.previous\"\n    break\n  done\n  for path in \"${MCP_PAYLOAD[@]}\"; do\n    mv -fT -- \"$MCP_STAGE/next/$path\" \"$MCP_ROOT/$path\"\n  done\n  write_unit \"$MCP_UNIT\"\n  if [[ ! -L \"$MCP_ROOT/app/.dev.vars\" ]]; then ln -sT \"$MCP_CONFIG/.dev.vars\" \"$MCP_ROOT/app/.dev.vars\"; fi\n  if [[ ! -L \"$MCP_ROOT/app/.celld\" ]]; then ln -sT \"$MCP_STATE/.celld\" \"$MCP_ROOT/app/.celld\"; fi\n  systemctl daemon-reload\n  systemctl enable \"$APP\"\n  systemctl restart \"$APP\"\n  read_saved_listener\n  wait_for_service\n  printf '%s\\n' \"$MCP_MARKER\" \u003e \"$MCP_STAGE/managed\"\n  mv -fT -- \"$MCP_STAGE/managed\" \"$MCP_ROOT/.managed\"\n  msg_ok \"Ready: proxmox-mcp (celld ${CELLD_VERSION})\"\n}\n\nfunction post_install_script() {\n  local host url loopback_notice=''\n  if host=$(select_mcp_host client); then\n    url=\"http://${host}:${MCP_PORT}/mcp\"\n    case \"$host\" in\n      localhost | 127.* | '[::1]' | '[::ffff:127.'*) loopback_notice=$'\\nRemote clients need a proxy or tunnel to reach this local URL.' ;;\n    esac\n    cat \u003c\u003c EOF\n\nMCP URL: $url\nRead-only public LXC catalogue; no Proxmox API or guest access.\nPlain HTTP without authentication: use a trusted network or an HTTPS proxy.$loopback_notice\n\nClaude Code:\n  claude mcp add --transport http proxmox-mcp $url\n\nOpenCode V2 (merge into opencode.json):\n  {\"mcp\":{\"servers\":{\"proxmox-mcp\":{\"type\":\"remote\",\"url\":\"$url\"}}}}\nEOF\n  else\n    printf '\\nNo direct client URL matched the saved ALLOWED_HOSTS. Use the configured endpoint for %s.\\n' \"$MCP_PROBE_HOST\"\n  fi\n  cat \u003c\u003c EOF\n\nConfig: $MCP_CONFIG/.dev.vars (Worker), $MCP_CONFIG/service.env (bind/port)\nAfter edits: systemctl restart proxmox-mcp\nLogs: journalctl -u proxmox-mcp\nRe-run this script to update or uninstall; updates preserve configuration.\nEOF\n}\n\nfunction uninstall_script() {\n  local remove_config=\"\" unit_state path target\n  local -a failures=()\n  if [[ -z \"${PROXMOX_MCP_ACTION:-}\" \u0026\u0026 -t 0 ]]; then\n    read -rp \"Also remove the generated config files in $MCP_CONFIG? [y/N]: \" remove_config || true\n  fi\n  ensure_owner\n  rm -f -- \"$MCP_ROOT/.managed\"\n  msg_info \"Removing proxmox-mcp service, account, application and state\"\n  if [[ -e \"$MCP_UNIT\" || -L \"$MCP_UNIT\" ]]; then\n    if ! systemctl disable --now \"$APP\"; then\n      failures+=(\"systemctl disable --now\")\n      systemctl stop \"$APP\" || failures+=(\"systemctl stop\")\n    fi\n    rm -f -- \"$MCP_UNIT\" || failures+=(\"remove $MCP_UNIT\")\n  else\n    if unit_state=$(systemctl show -p LoadState -p ActiveState --value \"$APP.service\"); then\n      # Only ActiveState can be inactive or failed; a not-found unit may still be running.\n      case $'\\n'\"$unit_state\"$'\\n' in\n        *$'\\ninactive\\n'* | *$'\\nfailed\\n'*) ;;\n        *) systemctl stop \"$APP\" || failures+=(\"systemctl stop\") ;;\n      esac\n    else\n      failures+=(\"systemctl show\")\n    fi\n    for path in \"${MCP_UNIT%/*}\"/*.wants/\"$APP.service\"; do\n      [[ ! -L \"${path%/*}\" \u0026\u0026 -L \"$path\" ]] || continue\n      # Read the literal target, even if dangling or ending in a newline.\n      if ! IFS= read -r -d '' target \u003c \u003c(readlink -z -- \"$path\"); then\n        failures+=(\"readlink $path\")\n      elif [[ \"$target\" == \"$MCP_UNIT\" ]]; then\n        rm -f -- \"$path\" || failures+=(\"remove $path\")\n      fi\n    done\n  fi\n  systemctl daemon-reload || failures+=(\"systemctl daemon-reload\")\n  if unit_state=$(systemctl show -p ActiveState --value \"$APP.service\"); then\n    if [[ \"$unit_state\" == failed ]]; then\n      systemctl reset-failed \"$APP.service\" || [[ $? == 5 ]] || failures+=(\"systemctl reset-failed\")\n    fi\n  else\n    failures+=(\"systemctl show ActiveState\")\n  fi\n  if getent passwd \"$APP\" \u003e /dev/null; then\n    userdel \"$APP\" || failures+=(\"userdel\")\n  elif [[ $? != 2 ]]; then\n    failures+=(\"getent passwd\")\n  fi\n  if getent group \"$APP\" \u003e /dev/null; then\n    groupdel \"$APP\" || failures+=(\"groupdel\")\n  elif [[ $? != 2 ]]; then\n    failures+=(\"getent group\")\n  fi\n  if [[ -e \"$MCP_STATE\" || -L \"$MCP_STATE\" ]]; then\n    rm -rf -- \"$MCP_STATE\" || failures+=(\"remove $MCP_STATE\")\n  fi\n  # Kept config remains readable by root only, without an orphaned group ID.\n  if [[ -d \"$MCP_CONFIG\" \u0026\u0026 ! -L \"$MCP_CONFIG\" ]]; then\n    for path in \"$MCP_CONFIG/.dev.vars\" \"$MCP_CONFIG/service.env\"; do\n      [[ -e \"$path\" || -L \"$path\" ]] || continue\n      case \"$remove_config\" in\n        [Yy] | [Yy][Ee][Ss]) rm -f -- \"$path\" || failures+=(\"remove $path\") ;;\n        *) chown -h -- root:root \"$path\" || failures+=(\"chown $path\") ;;\n      esac\n    done\n    chown -h -- root:root \"$MCP_CONFIG\" || failures+=(\"chown $MCP_CONFIG\")\n    case \"$remove_config\" in\n      [Yy] | [Yy][Ee][Ss]) rmdir --ignore-fail-on-non-empty -- \"$MCP_CONFIG\" || failures+=(\"rmdir $MCP_CONFIG\") ;;\n      *) printf 'Configuration kept in %s.\\n' \"$MCP_CONFIG\" ;;\n    esac\n  fi\n  # Keep proof of ownership until all cleanup succeeds, even after partial removal.\n  find \"$MCP_ROOT\" -mindepth 1 -maxdepth 1 ! -name .owner -exec rm -rf -- {} + || failures+=(\"remove payload in $MCP_ROOT\")\n  if ((${#failures[@]} == 0)); then\n    rm -rf -- \"$MCP_ROOT\" || failures+=(\"remove $MCP_ROOT\")\n  fi\n  if ((${#failures[@]})); then\n    printf 'Uninstall failed: %s\\n' \"${failures[@]}\" \u003e\u00262\n    return 1\n  fi\n  msg_ok \"Uninstalled proxmox-mcp\"\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl_download --location \"$REPO_BASE/misc/bootstrap/pve\") 2\u003e /dev/null\n\nload_functions\ntrap cleanup_installation EXIT\ntrap 'exit 129' HUP\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\nheader_info\n[[ \"$EUID\" -eq 0 ]] || fail \"Run this script as root on a Proxmox host.\"\n[[ \"$(dpkg --print-architecture)\" == amd64 ]] || fail \"proxmox-mcp supports amd64 only (pinned celld x86_64 Linux build).\"\n\nACTION=\"${PROXMOX_MCP_ACTION:-}\"\ncase \"$ACTION\" in\n  '' | update | uninstall) ;;\n  abort)\n    printf 'Aborted.\\n'\n    exit 0\n    ;;\n  *) fail \"PROXMOX_MCP_ACTION must be update, uninstall or abort.\" ;;\nesac\n\n# Framework-owned per-app flock is outside the removable payload and stays\n# held until this shell and its productive children finish, including EXIT.\napp_maintenance_begin \"$APP\"\n# A complete legacy install has only .managed. Never infer ownership from the unit.\nif has_marker .managed; then\n  printf 'Installed celld version: %s\\n' \"$(cat \"$MCP_ROOT/celld/version\" 2\u003e /dev/null || printf unknown)\"\n  if [[ -z \"$ACTION\" ]]; then\n    read -rp 'Already installed: update / uninstall / abort [abort]: ' ACTION || true\n    ACTION=\"${ACTION:-abort}\"\n  fi\nelif has_marker .owner; then\n  if [[ \"$ACTION\" != uninstall ]]; then printf 'Previous install did not finish; completing it.\\n'; fi\nelse\n  [[ -z \"$ACTION\" ]] || fail \"No managed proxmox-mcp installation found.\"\n  claim_root\nfi\ncase \"$ACTION\" in\n  '' | update)\n    converge\n    post_install_script\n    ;;\n  uninstall) uninstall_script ;;\n  abort) printf 'Aborted.\\n' ;;\n  *) fail \"Choose update, uninstall or abort.\" ;;\nesac\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -409,7 +409,7 @@
     "}",
     "",
     "function uninstall_script() {",
-    "  local remove_config=\"\" unit_state path",
+    "  local remove_config=\"\" unit_state path target",
     "  local -a failures=()",
     "  if [[ -z \"${PROXMOX_MCP_ACTION:-}\" \u0026\u0026 -t 0 ]]; then",
     "    read -rp \"Also remove the generated config files in $MCP_CONFIG? [y/N]: \" remove_config || true",
@@ -423,16 +423,34 @@
     "      systemctl stop \"$APP\" || failures+=(\"systemctl stop\")",
     "    fi",
     "    rm -f -- \"$MCP_UNIT\" || failures+=(\"remove $MCP_UNIT\")",
-    "  elif unit_state=$(systemctl show -p LoadState -p ActiveState --value \"$APP.service\"); then",
-    "    # Only ActiveState can be inactive or failed; a not-found unit may still be running.",
-    "    case $'\\n'\"$unit_state\"$'\\n' in",
-    "      *$'\\ninactive\\n'* | *$'\\nfailed\\n'*) ;;",
-    "      *) systemctl stop \"$APP\" || failures+=(\"systemctl stop\") ;;",
-    "    esac",
     "  else",
-    "    failures+=(\"systemctl show\")",
+    "    if unit_state=$(systemctl show -p LoadState -p ActiveState --value \"$APP.service\"); then",
+    "      # Only ActiveState can be inactive or failed; a not-found unit may still be running.",
+    "      case $'\\n'\"$unit_state\"$'\\n' in",
+    "        *$'\\ninactive\\n'* | *$'\\nfailed\\n'*) ;;",
+    "        *) systemctl stop \"$APP\" || failures+=(\"systemctl stop\") ;;",
+    "      esac",
+    "    else",
+    "      failures+=(\"systemctl show\")",
+    "    fi",
+    "    for path in \"${MCP_UNIT%/*}\"/*.wants/\"$APP.service\"; do",
+    "      [[ ! -L \"${path%/*}\" \u0026\u0026 -L \"$path\" ]] || continue",
+    "      # Read the literal target, even if dangling or ending in a newline.",
+    "      if ! IFS= read -r -d '' target \u003c \u003c(readlink -z -- \"$path\"); then",
+    "        failures+=(\"readlink $path\")",
+    "      elif [[ \"$target\" == \"$MCP_UNIT\" ]]; then",
+    "        rm -f -- \"$path\" || failures+=(\"remove $path\")",
+    "      fi",
+    "    done",
     "  fi",
     "  systemctl daemon-reload || failures+=(\"systemctl daemon-reload\")",
+    "  if unit_state=$(systemctl show -p ActiveState --value \"$APP.service\"); then",
+    "    if [[ \"$unit_state\" == failed ]]; then",
+    "      systemctl reset-failed \"$APP.service\" || [[ $? == 5 ]] || failures+=(\"systemctl reset-failed\")",
+    "    fi",
+    "  else",
+    "    failures+=(\"systemctl show ActiveState\")",
+    "  fi",
     "  if getent passwd \"$APP\" \u003e /dev/null; then",
     "    userdel \"$APP\" || failures+=(\"userdel\")",
     "  elif [[ $? != 2 ]]; then",
@@ -804,7 +822,7 @@
     {
       "name": "uninstall_script",
       "start_line": 404,
-      "end_line": 467,
+      "end_line": 485,
       "name_span": {
         "start_line": 404,
         "start_col": 10,
@@ -1055,8 +1073,8 @@
     },
     {
       "name": "ACTION",
-      "line": 483,
-      "end_line": 483,
+      "line": 501,
+      "end_line": 501,
       "start_col": 1,
       "end_col": 33,
       "value_has_cmdsubst": false,
@@ -1074,24 +1092,24 @@
       "end_line": 9
     },
     {
-      "start_line": 474,
-      "end_line": 481
+      "start_line": 492,
+      "end_line": 499
     },
     {
-      "start_line": 484,
-      "end_line": 484
+      "start_line": 502,
+      "end_line": 502
     },
     {
-      "start_line": 495,
-      "end_line": 495
+      "start_line": 513,
+      "end_line": 513
     },
     {
-      "start_line": 497,
-      "end_line": 497
+      "start_line": 515,
+      "end_line": 515
     },
     {
-      "start_line": 509,
-      "end_line": 509
+      "start_line": 527,
+      "end_line": 527
     }
   ],
   "heredocs": [
@@ -3207,15 +3225,15 @@
       "end_col": 29
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 108,
       "start_col": 49,
       "end_line": 108,
       "end_col": 55
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 108,
       "start_col": 49,
       "end_line": 108,
@@ -4414,15 +4432,15 @@
       "end_col": 14
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 174,
       "start_col": 15,
       "end_line": 174,
       "end_col": 19
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 174,
       "start_col": 15,
       "end_line": 174,
@@ -4997,15 +5015,15 @@
       "end_col": 23
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 195,
       "start_col": 24,
       "end_line": 195,
       "end_col": 28
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 195,
       "start_col": 24,
       "end_line": 195,
@@ -5027,15 +5045,15 @@
       "end_col": 38
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 195,
       "start_col": 39,
       "end_line": 195,
       "end_col": 44
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 195,
       "start_col": 39,
       "end_line": 195,
@@ -6110,15 +6128,15 @@
       "end_col": 8
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 227,
       "start_col": 9,
       "end_line": 227,
       "end_col": 17
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 227,
       "start_col": 9,
       "end_line": 227,
@@ -6586,14 +6604,14 @@
       "end_col": 16
     },
     {
-      "kind": "heredoc-delim",
+      "kind": "string-sq",
       "start_line": 245,
       "start_col": 17,
       "end_line": 245,
       "end_col": 22
     },
     {
-      "kind": "string-sq",
+      "kind": "heredoc-delim",
       "start_line": 245,
       "start_col": 17,
       "end_line": 245,
@@ -6667,15 +6685,15 @@
       "end_col": 8
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 282,
       "start_col": 9,
       "end_line": 282,
       "end_col": 13
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 282,
       "start_col": 9,
       "end_line": 282,
@@ -8908,15 +8926,15 @@
       "end_col": 8
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 337,
       "start_col": 9,
       "end_line": 337,
       "end_col": 13
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 337,
       "start_col": 9,
       "end_line": 337,
@@ -10589,6 +10607,21 @@
       "end_col": 41
     },
     {
+      "kind": "var-name",
+      "start_line": 405,
+      "start_col": 42,
+      "end_line": 405,
+      "end_col": 48
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 405,
+      "start_col": 42,
+      "end_line": 405,
+      "end_col": 48
+    },
+    {
       "kind": "keyword",
       "op": "local",
       "start_line": 406,
@@ -11061,655 +11094,689 @@
     },
     {
       "kind": "keyword",
-      "op": "elif",
+      "op": "else",
       "start_line": 419,
       "start_col": 3,
       "end_line": 419,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 420,
+      "start_col": 5,
+      "end_line": 420,
       "end_col": 7
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 419,
+      "start_line": 420,
       "start_col": 8,
-      "end_line": 419,
+      "end_line": 420,
       "end_col": 87
     },
     {
       "kind": "var-name",
-      "start_line": 419,
+      "start_line": 420,
       "start_col": 8,
-      "end_line": 419,
+      "end_line": 420,
       "end_col": 18
     },
     {
       "kind": "cmd-subst",
-      "start_line": 419,
+      "start_line": 420,
       "start_col": 19,
-      "end_line": 419,
+      "end_line": 420,
       "end_col": 87
     },
     {
       "kind": "command",
-      "start_line": 419,
+      "start_line": 420,
       "start_col": 21,
-      "end_line": 419,
+      "end_line": 420,
       "end_col": 30
     },
     {
       "kind": "string-dq",
-      "start_line": 419,
+      "start_line": 420,
       "start_col": 72,
-      "end_line": 419,
+      "end_line": 420,
       "end_col": 86
     },
     {
       "kind": "param-exp",
-      "start_line": 419,
+      "start_line": 420,
       "start_col": 73,
-      "end_line": 419,
+      "end_line": 420,
       "end_col": 77
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 419,
+      "start_line": 420,
       "start_col": 87,
-      "end_line": 419,
+      "end_line": 420,
       "end_col": 88
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 419,
+      "start_line": 420,
       "start_col": 89,
-      "end_line": 419,
+      "end_line": 420,
       "end_col": 93
     },
     {
       "kind": "comment",
-      "start_line": 420,
-      "start_col": 5,
-      "end_line": 420,
-      "end_col": 89
+      "start_line": 421,
+      "start_col": 7,
+      "end_line": 421,
+      "end_col": 91
     },
     {
       "kind": "keyword",
       "op": "case",
-      "start_line": 421,
-      "start_col": 5,
-      "end_line": 421,
-      "end_col": 9
+      "start_line": 422,
+      "start_col": 7,
+      "end_line": 422,
+      "end_col": 11
     },
     {
       "kind": "string-sq",
-      "start_line": 421,
-      "start_col": 10,
-      "end_line": 421,
-      "end_col": 15
+      "start_line": 422,
+      "start_col": 12,
+      "end_line": 422,
+      "end_col": 17
     },
     {
       "kind": "string-dq",
-      "start_line": 421,
-      "start_col": 15,
-      "end_line": 421,
-      "end_col": 28
+      "start_line": 422,
+      "start_col": 17,
+      "end_line": 422,
+      "end_col": 30
     },
     {
       "kind": "param-exp",
-      "start_line": 421,
-      "start_col": 16,
-      "end_line": 421,
-      "end_col": 27
+      "start_line": 422,
+      "start_col": 18,
+      "end_line": 422,
+      "end_col": 29
     },
     {
       "kind": "string-sq",
-      "start_line": 421,
-      "start_col": 28,
-      "end_line": 421,
-      "end_col": 33
+      "start_line": 422,
+      "start_col": 30,
+      "end_line": 422,
+      "end_col": 35
     },
     {
       "kind": "keyword",
       "op": "in",
-      "start_line": 421,
-      "start_col": 34,
-      "end_line": 421,
-      "end_col": 36
+      "start_line": 422,
+      "start_col": 36,
+      "end_line": 422,
+      "end_col": 38
     },
     {
       "kind": "string-sq",
-      "start_line": 422,
-      "start_col": 8,
-      "end_line": 422,
-      "end_col": 23
-    },
-    {
-      "kind": "string-sq",
-      "start_line": 422,
-      "start_col": 28,
-      "end_line": 422,
-      "end_col": 41
-    },
-    {
-      "kind": "operator",
-      "op": ";;",
-      "start_line": 422,
-      "start_col": 44,
-      "end_line": 422,
-      "end_col": 46
-    },
-    {
-      "kind": "command",
       "start_line": 423,
       "start_col": 10,
       "end_line": 423,
-      "end_col": 19
+      "end_col": 25
     },
     {
-      "kind": "string-dq",
+      "kind": "string-sq",
       "start_line": 423,
-      "start_col": 25,
-      "end_line": 423,
-      "end_col": 31
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 423,
-      "start_col": 26,
-      "end_line": 423,
-      "end_col": 30
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 423,
-      "start_col": 32,
-      "end_line": 423,
-      "end_col": 34
-    },
-    {
-      "kind": "var-assign",
-      "op": "+=",
-      "start_line": 423,
-      "start_col": 35,
-      "end_line": 423,
-      "end_col": 63
-    },
-    {
-      "kind": "var-name",
-      "start_line": 423,
-      "start_col": 35,
+      "start_col": 30,
       "end_line": 423,
       "end_col": 43
     },
     {
-      "kind": "string-dq",
+      "kind": "operator",
+      "op": ";;",
       "start_line": 423,
       "start_col": 46,
       "end_line": 423,
-      "end_col": 62
+      "end_col": 48
+    },
+    {
+      "kind": "command",
+      "start_line": 424,
+      "start_col": 12,
+      "end_line": 424,
+      "end_col": 21
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 424,
+      "start_col": 27,
+      "end_line": 424,
+      "end_col": 33
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 424,
+      "start_col": 28,
+      "end_line": 424,
+      "end_col": 32
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 424,
+      "start_col": 34,
+      "end_line": 424,
+      "end_col": 36
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
+      "start_line": 424,
+      "start_col": 37,
+      "end_line": 424,
+      "end_col": 65
+    },
+    {
+      "kind": "var-name",
+      "start_line": 424,
+      "start_col": 37,
+      "end_line": 424,
+      "end_col": 45
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 424,
+      "start_col": 48,
+      "end_line": 424,
+      "end_col": 64
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 423,
-      "start_col": 64,
-      "end_line": 423,
-      "end_col": 66
+      "start_line": 424,
+      "start_col": 66,
+      "end_line": 424,
+      "end_col": 68
     },
     {
       "kind": "keyword",
       "op": "esac",
-      "start_line": 424,
-      "start_col": 5,
-      "end_line": 424,
-      "end_col": 9
+      "start_line": 425,
+      "start_col": 7,
+      "end_line": 425,
+      "end_col": 11
     },
     {
       "kind": "keyword",
       "op": "else",
-      "start_line": 425,
-      "start_col": 3,
-      "end_line": 425,
-      "end_col": 7
+      "start_line": 426,
+      "start_col": 5,
+      "end_line": 426,
+      "end_col": 9
     },
     {
       "kind": "var-assign",
       "op": "+=",
-      "start_line": 426,
-      "start_col": 5,
-      "end_line": 426,
-      "end_col": 33
+      "start_line": 427,
+      "start_col": 7,
+      "end_line": 427,
+      "end_col": 35
     },
     {
       "kind": "var-name",
-      "start_line": 426,
-      "start_col": 5,
-      "end_line": 426,
-      "end_col": 13
+      "start_line": 427,
+      "start_col": 7,
+      "end_line": 427,
+      "end_col": 15
     },
     {
       "kind": "string-dq",
-      "start_line": 426,
-      "start_col": 16,
-      "end_line": 426,
-      "end_col": 32
+      "start_line": 427,
+      "start_col": 18,
+      "end_line": 427,
+      "end_col": 34
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 427,
-      "start_col": 3,
-      "end_line": 427,
-      "end_col": 5
-    },
-    {
-      "kind": "command",
       "start_line": 428,
-      "start_col": 3,
+      "start_col": 5,
       "end_line": 428,
-      "end_col": 12
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 428,
-      "start_col": 27,
-      "end_line": 428,
-      "end_col": 29
-    },
-    {
-      "kind": "var-assign",
-      "op": "+=",
-      "start_line": 428,
-      "start_col": 30,
-      "end_line": 428,
-      "end_col": 67
-    },
-    {
-      "kind": "var-name",
-      "start_line": 428,
-      "start_col": 30,
-      "end_line": 428,
-      "end_col": 38
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 428,
-      "start_col": 41,
-      "end_line": 428,
-      "end_col": 66
+      "end_col": 7
     },
     {
       "kind": "keyword",
-      "op": "if",
+      "op": "for",
       "start_line": 429,
-      "start_col": 3,
+      "start_col": 5,
       "end_line": 429,
-      "end_col": 5
+      "end_col": 8
     },
     {
-      "kind": "command",
+      "kind": "var-name",
       "start_line": 429,
-      "start_col": 6,
+      "start_col": 9,
       "end_line": 429,
-      "end_col": 12
+      "end_col": 13
+    },
+    {
+      "kind": "keyword",
+      "op": "in",
+      "start_line": 429,
+      "start_col": 14,
+      "end_line": 429,
+      "end_col": 16
     },
     {
       "kind": "string-dq",
       "start_line": 429,
-      "start_col": 20,
+      "start_col": 17,
       "end_line": 429,
+      "end_col": 33
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 429,
+      "start_col": 18,
+      "end_line": 429,
+      "end_col": 32
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 429,
+      "start_col": 42,
+      "end_line": 429,
+      "end_col": 56
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 429,
+      "start_col": 43,
+      "end_line": 429,
+      "end_col": 47
+    },
+    {
+      "kind": "keyword",
+      "op": "do",
+      "start_line": 429,
+      "start_col": 58,
+      "end_line": 429,
+      "end_col": 60
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 430,
+      "start_col": 7,
+      "end_line": 430,
+      "end_col": 9
+    },
+    {
+      "kind": "test-operator",
+      "op": "!",
+      "start_line": 430,
+      "start_col": 10,
+      "end_line": 430,
+      "end_col": 11
+    },
+    {
+      "kind": "test-operator",
+      "op": "-L",
+      "start_line": 430,
+      "start_col": 12,
+      "end_line": 430,
+      "end_col": 14
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 430,
+      "start_col": 15,
+      "end_line": 430,
+      "end_col": 27
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 430,
+      "start_col": 16,
+      "end_line": 430,
       "end_col": 26
     },
     {
-      "kind": "param-exp",
-      "start_line": 429,
-      "start_col": 21,
-      "end_line": 429,
-      "end_col": 25
-    },
-    {
-      "kind": "operator",
-      "op": "\u003e",
-      "start_line": 429,
-      "start_col": 27,
-      "end_line": 429,
-      "end_col": 28
-    },
-    {
-      "kind": "operator",
-      "op": ";",
-      "start_line": 429,
-      "start_col": 38,
-      "end_line": 429,
-      "end_col": 39
-    },
-    {
-      "kind": "keyword",
-      "op": "then",
-      "start_line": 429,
-      "start_col": 40,
-      "end_line": 429,
-      "end_col": 44
-    },
-    {
-      "kind": "command",
+      "kind": "test-operator",
+      "op": "\u0026\u0026",
       "start_line": 430,
-      "start_col": 5,
+      "start_col": 28,
       "end_line": 430,
-      "end_col": 12
+      "end_col": 30
     },
     {
-      "kind": "string-dq",
+      "kind": "test-operator",
+      "op": "-L",
       "start_line": 430,
-      "start_col": 13,
+      "start_col": 31,
       "end_line": 430,
-      "end_col": 19
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 430,
-      "start_col": 14,
-      "end_line": 430,
-      "end_col": 18
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 430,
-      "start_col": 20,
-      "end_line": 430,
-      "end_col": 22
-    },
-    {
-      "kind": "var-assign",
-      "op": "+=",
-      "start_line": 430,
-      "start_col": 23,
-      "end_line": 430,
-      "end_col": 44
-    },
-    {
-      "kind": "var-name",
-      "start_line": 430,
-      "start_col": 23,
-      "end_line": 430,
-      "end_col": 31
+      "end_col": 33
     },
     {
       "kind": "string-dq",
       "start_line": 430,
       "start_col": 34,
       "end_line": 430,
-      "end_col": 43
-    },
-    {
-      "kind": "keyword",
-      "op": "elif",
-      "start_line": 431,
-      "start_col": 3,
-      "end_line": 431,
-      "end_col": 7
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 431,
-      "start_col": 8,
-      "end_line": 431,
-      "end_col": 10
+      "end_col": 41
     },
     {
       "kind": "param-exp",
-      "start_line": 431,
-      "start_col": 11,
-      "end_line": 431,
-      "end_col": 13
-    },
-    {
-      "kind": "test-operator",
-      "op": "!=",
-      "start_line": 431,
-      "start_col": 14,
-      "end_line": 431,
-      "end_col": 16
+      "start_line": 430,
+      "start_col": 35,
+      "end_line": 430,
+      "end_col": 40
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 431,
-      "start_col": 19,
-      "end_line": 431,
-      "end_col": 21
+      "start_line": 430,
+      "start_col": 42,
+      "end_line": 430,
+      "end_col": 44
     },
     {
       "kind": "operator",
-      "op": ";",
+      "op": "||",
+      "start_line": 430,
+      "start_col": 45,
+      "end_line": 430,
+      "end_col": 47
+    },
+    {
+      "kind": "command",
+      "start_line": 430,
+      "start_col": 48,
+      "end_line": 430,
+      "end_col": 56
+    },
+    {
+      "kind": "comment",
       "start_line": 431,
-      "start_col": 21,
+      "start_col": 7,
       "end_line": 431,
-      "end_col": 22
-    },
-    {
-      "kind": "keyword",
-      "op": "then",
-      "start_line": 431,
-      "start_col": 23,
-      "end_line": 431,
-      "end_col": 27
-    },
-    {
-      "kind": "var-assign",
-      "op": "+=",
-      "start_line": 432,
-      "start_col": 5,
-      "end_line": 432,
-      "end_col": 32
-    },
-    {
-      "kind": "var-name",
-      "start_line": 432,
-      "start_col": 5,
-      "end_line": 432,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 432,
-      "start_col": 16,
-      "end_line": 432,
-      "end_col": 31
-    },
-    {
-      "kind": "keyword",
-      "op": "fi",
-      "start_line": 433,
-      "start_col": 3,
-      "end_line": 433,
-      "end_col": 5
+      "end_col": 74
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 434,
-      "start_col": 3,
-      "end_line": 434,
-      "end_col": 5
+      "start_line": 432,
+      "start_col": 7,
+      "end_line": 432,
+      "end_col": 9
+    },
+    {
+      "kind": "operator",
+      "op": "!",
+      "start_line": 432,
+      "start_col": 10,
+      "end_line": 432,
+      "end_col": 11
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 432,
+      "start_col": 12,
+      "end_line": 432,
+      "end_col": 16
+    },
+    {
+      "kind": "var-name",
+      "start_line": 432,
+      "start_col": 12,
+      "end_line": 432,
+      "end_col": 15
     },
     {
       "kind": "command",
+      "start_line": 432,
+      "start_col": 17,
+      "end_line": 432,
+      "end_col": 21
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 432,
+      "start_col": 28,
+      "end_line": 432,
+      "end_col": 30
+    },
+    {
+      "kind": "operator",
+      "op": "\u003c",
+      "start_line": 432,
+      "start_col": 38,
+      "end_line": 432,
+      "end_col": 39
+    },
+    {
+      "kind": "proc-subst",
+      "start_line": 432,
+      "start_col": 40,
+      "end_line": 432,
+      "end_col": 65
+    },
+    {
+      "kind": "command",
+      "start_line": 432,
+      "start_col": 42,
+      "end_line": 432,
+      "end_col": 50
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 432,
+      "start_col": 57,
+      "end_line": 432,
+      "end_col": 64
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 432,
+      "start_col": 58,
+      "end_line": 432,
+      "end_col": 63
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 432,
+      "start_col": 65,
+      "end_line": 432,
+      "end_col": 66
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 432,
+      "start_col": 67,
+      "end_line": 432,
+      "end_col": 71
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
+      "start_line": 433,
+      "start_col": 9,
+      "end_line": 433,
+      "end_col": 37
+    },
+    {
+      "kind": "var-name",
+      "start_line": 433,
+      "start_col": 9,
+      "end_line": 433,
+      "end_col": 17
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 433,
+      "start_col": 20,
+      "end_line": 433,
+      "end_col": 36
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 433,
+      "start_col": 30,
+      "end_line": 433,
+      "end_col": 35
+    },
+    {
+      "kind": "keyword",
+      "op": "elif",
       "start_line": 434,
-      "start_col": 6,
+      "start_col": 7,
       "end_line": 434,
-      "end_col": 12
+      "end_col": 11
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 434,
+      "start_col": 12,
+      "end_line": 434,
+      "end_col": 14
     },
     {
       "kind": "string-dq",
       "start_line": 434,
-      "start_col": 19,
-      "end_line": 434,
-      "end_col": 25
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 434,
-      "start_col": 20,
+      "start_col": 15,
       "end_line": 434,
       "end_col": 24
     },
     {
-      "kind": "operator",
-      "op": "\u003e",
+      "kind": "param-exp",
       "start_line": 434,
-      "start_col": 26,
+      "start_col": 16,
+      "end_line": 434,
+      "end_col": 23
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 434,
+      "start_col": 25,
       "end_line": 434,
       "end_col": 27
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 434,
+      "start_col": 28,
+      "end_line": 434,
+      "end_col": 39
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 434,
+      "start_col": 29,
+      "end_line": 434,
+      "end_col": 38
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 434,
+      "start_col": 40,
+      "end_line": 434,
+      "end_col": 42
     },
     {
       "kind": "operator",
       "op": ";",
       "start_line": 434,
-      "start_col": 37,
+      "start_col": 42,
       "end_line": 434,
-      "end_col": 38
+      "end_col": 43
     },
     {
       "kind": "keyword",
       "op": "then",
       "start_line": 434,
-      "start_col": 39,
+      "start_col": 44,
       "end_line": 434,
-      "end_col": 43
+      "end_col": 48
     },
     {
       "kind": "command",
       "start_line": 435,
-      "start_col": 5,
+      "start_col": 9,
       "end_line": 435,
-      "end_col": 13
+      "end_col": 11
     },
     {
       "kind": "string-dq",
       "start_line": 435,
-      "start_col": 14,
+      "start_col": 18,
       "end_line": 435,
-      "end_col": 20
+      "end_col": 25
     },
     {
       "kind": "param-exp",
       "start_line": 435,
-      "start_col": 15,
+      "start_col": 19,
       "end_line": 435,
-      "end_col": 19
+      "end_col": 24
     },
     {
       "kind": "operator",
       "op": "||",
       "start_line": 435,
-      "start_col": 21,
+      "start_col": 26,
       "end_line": 435,
-      "end_col": 23
+      "end_col": 28
     },
     {
       "kind": "var-assign",
       "op": "+=",
       "start_line": 435,
-      "start_col": 24,
+      "start_col": 29,
       "end_line": 435,
-      "end_col": 46
+      "end_col": 55
     },
     {
       "kind": "var-name",
       "start_line": 435,
-      "start_col": 24,
+      "start_col": 29,
       "end_line": 435,
-      "end_col": 32
+      "end_col": 37
     },
     {
       "kind": "string-dq",
       "start_line": 435,
-      "start_col": 35,
+      "start_col": 40,
       "end_line": 435,
-      "end_col": 45
-    },
-    {
-      "kind": "keyword",
-      "op": "elif",
-      "start_line": 436,
-      "start_col": 3,
-      "end_line": 436,
-      "end_col": 7
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 436,
-      "start_col": 8,
-      "end_line": 436,
-      "end_col": 10
+      "end_col": 54
     },
     {
       "kind": "param-exp",
-      "start_line": 436,
-      "start_col": 11,
-      "end_line": 436,
-      "end_col": 13
-    },
-    {
-      "kind": "test-operator",
-      "op": "!=",
-      "start_line": 436,
-      "start_col": 14,
-      "end_line": 436,
-      "end_col": 16
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 436,
-      "start_col": 19,
-      "end_line": 436,
-      "end_col": 21
-    },
-    {
-      "kind": "operator",
-      "op": ";",
-      "start_line": 436,
-      "start_col": 21,
-      "end_line": 436,
-      "end_col": 22
+      "start_line": 435,
+      "start_col": 48,
+      "end_line": 435,
+      "end_col": 53
     },
     {
       "kind": "keyword",
-      "op": "then",
+      "op": "fi",
       "start_line": 436,
-      "start_col": 23,
+      "start_col": 7,
       "end_line": 436,
-      "end_col": 27
+      "end_col": 9
     },
     {
-      "kind": "var-assign",
-      "op": "+=",
+      "kind": "keyword",
+      "op": "done",
       "start_line": 437,
       "start_col": 5,
       "end_line": 437,
-      "end_col": 31
-    },
-    {
-      "kind": "var-name",
-      "start_line": 437,
-      "start_col": 5,
-      "end_line": 437,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 437,
-      "start_col": 16,
-      "end_line": 437,
-      "end_col": 30
+      "end_col": 9
     },
     {
       "kind": "keyword",
@@ -11720,787 +11787,676 @@
       "end_col": 5
     },
     {
-      "kind": "keyword",
-      "op": "if",
+      "kind": "command",
       "start_line": 439,
       "start_col": 3,
       "end_line": 439,
-      "end_col": 5
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 439,
-      "start_col": 6,
-      "end_line": 439,
-      "end_col": 8
-    },
-    {
-      "kind": "test-operator",
-      "op": "-e",
-      "start_line": 439,
-      "start_col": 9,
-      "end_line": 439,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 439,
-      "start_col": 12,
-      "end_line": 439,
-      "end_col": 24
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 439,
-      "start_col": 13,
-      "end_line": 439,
-      "end_col": 23
-    },
-    {
-      "kind": "test-operator",
-      "op": "||",
-      "start_line": 439,
-      "start_col": 25,
-      "end_line": 439,
-      "end_col": 27
-    },
-    {
-      "kind": "test-operator",
-      "op": "-L",
-      "start_line": 439,
-      "start_col": 28,
-      "end_line": 439,
-      "end_col": 30
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 439,
-      "start_col": 31,
-      "end_line": 439,
-      "end_col": 43
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 439,
-      "start_col": 32,
-      "end_line": 439,
-      "end_col": 42
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 439,
-      "start_col": 44,
-      "end_line": 439,
-      "end_col": 46
-    },
-    {
-      "kind": "operator",
-      "op": ";",
-      "start_line": 439,
-      "start_col": 46,
-      "end_line": 439,
-      "end_col": 47
-    },
-    {
-      "kind": "keyword",
-      "op": "then",
-      "start_line": 439,
-      "start_col": 48,
-      "end_line": 439,
-      "end_col": 52
-    },
-    {
-      "kind": "command",
-      "start_line": 440,
-      "start_col": 5,
-      "end_line": 440,
-      "end_col": 7
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 440,
-      "start_col": 15,
-      "end_line": 440,
-      "end_col": 27
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 440,
-      "start_col": 16,
-      "end_line": 440,
-      "end_col": 26
+      "end_col": 12
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 440,
-      "start_col": 28,
-      "end_line": 440,
-      "end_col": 30
+      "start_line": 439,
+      "start_col": 27,
+      "end_line": 439,
+      "end_col": 29
     },
     {
       "kind": "var-assign",
       "op": "+=",
+      "start_line": 439,
+      "start_col": 30,
+      "end_line": 439,
+      "end_col": 67
+    },
+    {
+      "kind": "var-name",
+      "start_line": 439,
+      "start_col": 30,
+      "end_line": 439,
+      "end_col": 38
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 439,
+      "start_col": 41,
+      "end_line": 439,
+      "end_col": 66
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
       "start_line": 440,
-      "start_col": 31,
+      "start_col": 3,
+      "end_line": 440,
+      "end_col": 5
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 440,
+      "start_col": 6,
+      "end_line": 440,
+      "end_col": 72
+    },
+    {
+      "kind": "var-name",
+      "start_line": 440,
+      "start_col": 6,
+      "end_line": 440,
+      "end_col": 16
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 440,
+      "start_col": 17,
+      "end_line": 440,
+      "end_col": 72
+    },
+    {
+      "kind": "command",
+      "start_line": 440,
+      "start_col": 19,
+      "end_line": 440,
+      "end_col": 28
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 440,
+      "start_col": 57,
+      "end_line": 440,
+      "end_col": 71
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 440,
+      "start_col": 58,
       "end_line": 440,
       "end_col": 62
     },
     {
-      "kind": "var-name",
-      "start_line": 440,
-      "start_col": 31,
-      "end_line": 440,
-      "end_col": 39
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 440,
-      "start_col": 42,
-      "end_line": 440,
-      "end_col": 61
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 440,
-      "start_col": 50,
-      "end_line": 440,
-      "end_col": 60
-    },
-    {
-      "kind": "keyword",
-      "op": "fi",
-      "start_line": 441,
-      "start_col": 3,
-      "end_line": 441,
-      "end_col": 5
-    },
-    {
-      "kind": "comment",
-      "start_line": 442,
-      "start_col": 3,
-      "end_line": 442,
-      "end_col": 77
-    },
-    {
-      "kind": "keyword",
-      "op": "if",
-      "start_line": 443,
-      "start_col": 3,
-      "end_line": 443,
-      "end_col": 5
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 443,
-      "start_col": 6,
-      "end_line": 443,
-      "end_col": 8
-    },
-    {
-      "kind": "test-operator",
-      "op": "-d",
-      "start_line": 443,
-      "start_col": 9,
-      "end_line": 443,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 443,
-      "start_col": 12,
-      "end_line": 443,
-      "end_col": 25
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 443,
-      "start_col": 13,
-      "end_line": 443,
-      "end_col": 24
-    },
-    {
-      "kind": "test-operator",
-      "op": "\u0026\u0026",
-      "start_line": 443,
-      "start_col": 26,
-      "end_line": 443,
-      "end_col": 28
-    },
-    {
-      "kind": "test-operator",
-      "op": "!",
-      "start_line": 443,
-      "start_col": 29,
-      "end_line": 443,
-      "end_col": 30
-    },
-    {
-      "kind": "test-operator",
-      "op": "-L",
-      "start_line": 443,
-      "start_col": 31,
-      "end_line": 443,
-      "end_col": 33
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 443,
-      "start_col": 34,
-      "end_line": 443,
-      "end_col": 47
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 443,
-      "start_col": 35,
-      "end_line": 443,
-      "end_col": 46
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 443,
-      "start_col": 48,
-      "end_line": 443,
-      "end_col": 50
-    },
-    {
       "kind": "operator",
       "op": ";",
-      "start_line": 443,
-      "start_col": 50,
-      "end_line": 443,
-      "end_col": 51
+      "start_line": 440,
+      "start_col": 72,
+      "end_line": 440,
+      "end_col": 73
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 443,
-      "start_col": 52,
-      "end_line": 443,
-      "end_col": 56
+      "start_line": 440,
+      "start_col": 74,
+      "end_line": 440,
+      "end_col": 78
     },
     {
       "kind": "keyword",
-      "op": "for",
-      "start_line": 444,
+      "op": "if",
+      "start_line": 441,
       "start_col": 5,
-      "end_line": 444,
-      "end_col": 8
-    },
-    {
-      "kind": "var-name",
-      "start_line": 444,
-      "start_col": 9,
-      "end_line": 444,
-      "end_col": 13
-    },
-    {
-      "kind": "keyword",
-      "op": "in",
-      "start_line": 444,
-      "start_col": 14,
-      "end_line": 444,
-      "end_col": 16
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 444,
-      "start_col": 17,
-      "end_line": 444,
-      "end_col": 40
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 444,
-      "start_col": 18,
-      "end_line": 444,
-      "end_col": 29
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 444,
-      "start_col": 41,
-      "end_line": 444,
-      "end_col": 66
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 444,
-      "start_col": 42,
-      "end_line": 444,
-      "end_col": 53
-    },
-    {
-      "kind": "keyword",
-      "op": "do",
-      "start_line": 444,
-      "start_col": 68,
-      "end_line": 444,
-      "end_col": 70
+      "end_line": 441,
+      "end_col": 7
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 445,
-      "start_col": 7,
-      "end_line": 445,
-      "end_col": 9
-    },
-    {
-      "kind": "test-operator",
-      "op": "-e",
-      "start_line": 445,
-      "start_col": 10,
-      "end_line": 445,
-      "end_col": 12
+      "start_line": 441,
+      "start_col": 8,
+      "end_line": 441,
+      "end_col": 10
     },
     {
       "kind": "string-dq",
-      "start_line": 445,
-      "start_col": 13,
-      "end_line": 445,
-      "end_col": 20
+      "start_line": 441,
+      "start_col": 11,
+      "end_line": 441,
+      "end_col": 24
     },
     {
       "kind": "param-exp",
-      "start_line": 445,
-      "start_col": 14,
-      "end_line": 445,
-      "end_col": 19
-    },
-    {
-      "kind": "test-operator",
-      "op": "||",
-      "start_line": 445,
-      "start_col": 21,
-      "end_line": 445,
+      "start_line": 441,
+      "start_col": 12,
+      "end_line": 441,
       "end_col": 23
     },
     {
       "kind": "test-operator",
-      "op": "-L",
-      "start_line": 445,
-      "start_col": 24,
-      "end_line": 445,
-      "end_col": 26
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 445,
-      "start_col": 27,
-      "end_line": 445,
-      "end_col": 34
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 445,
-      "start_col": 28,
-      "end_line": 445,
-      "end_col": 33
+      "op": "==",
+      "start_line": 441,
+      "start_col": 25,
+      "end_line": 441,
+      "end_col": 27
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 445,
+      "start_line": 441,
       "start_col": 35,
-      "end_line": 445,
+      "end_line": 441,
       "end_col": 37
     },
     {
       "kind": "operator",
-      "op": "||",
-      "start_line": 445,
-      "start_col": 38,
-      "end_line": 445,
-      "end_col": 40
-    },
-    {
-      "kind": "command",
-      "start_line": 445,
-      "start_col": 41,
-      "end_line": 445,
-      "end_col": 49
+      "op": ";",
+      "start_line": 441,
+      "start_col": 37,
+      "end_line": 441,
+      "end_col": 38
     },
     {
       "kind": "keyword",
-      "op": "case",
-      "start_line": 446,
-      "start_col": 7,
-      "end_line": 446,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 446,
-      "start_col": 12,
-      "end_line": 446,
-      "end_col": 28
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 446,
-      "start_col": 13,
-      "end_line": 446,
-      "end_col": 27
-    },
-    {
-      "kind": "keyword",
-      "op": "in",
-      "start_line": 446,
-      "start_col": 29,
-      "end_line": 446,
-      "end_col": 31
-    },
-    {
-      "kind": "command",
-      "start_line": 447,
-      "start_col": 30,
-      "end_line": 447,
-      "end_col": 32
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 447,
+      "op": "then",
+      "start_line": 441,
       "start_col": 39,
-      "end_line": 447,
-      "end_col": 46
+      "end_line": 441,
+      "end_col": 43
+    },
+    {
+      "kind": "command",
+      "start_line": 442,
+      "start_col": 7,
+      "end_line": 442,
+      "end_col": 16
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 442,
+      "start_col": 30,
+      "end_line": 442,
+      "end_col": 44
     },
     {
       "kind": "param-exp",
-      "start_line": 447,
-      "start_col": 40,
-      "end_line": 447,
-      "end_col": 45
+      "start_line": 442,
+      "start_col": 31,
+      "end_line": 442,
+      "end_col": 35
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 447,
-      "start_col": 47,
-      "end_line": 447,
-      "end_col": 49
+      "start_line": 442,
+      "start_col": 45,
+      "end_line": 442,
+      "end_col": 47
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 442,
+      "start_col": 48,
+      "end_line": 442,
+      "end_col": 50
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 442,
+      "start_col": 51,
+      "end_line": 442,
+      "end_col": 53
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 442,
+      "start_col": 54,
+      "end_line": 442,
+      "end_col": 56
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 442,
+      "start_col": 59,
+      "end_line": 442,
+      "end_col": 61
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 442,
+      "start_col": 62,
+      "end_line": 442,
+      "end_col": 64
     },
     {
       "kind": "var-assign",
       "op": "+=",
-      "start_line": 447,
-      "start_col": 50,
-      "end_line": 447,
-      "end_col": 76
+      "start_line": 442,
+      "start_col": 65,
+      "end_line": 442,
+      "end_col": 101
     },
     {
       "kind": "var-name",
+      "start_line": 442,
+      "start_col": 65,
+      "end_line": 442,
+      "end_col": 73
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 442,
+      "start_col": 76,
+      "end_line": 442,
+      "end_col": 100
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 443,
+      "start_col": 5,
+      "end_line": 443,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "else",
+      "start_line": 444,
+      "start_col": 3,
+      "end_line": 444,
+      "end_col": 7
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
+      "start_line": 445,
+      "start_col": 5,
+      "end_line": 445,
+      "end_col": 45
+    },
+    {
+      "kind": "var-name",
+      "start_line": 445,
+      "start_col": 5,
+      "end_line": 445,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 445,
+      "start_col": 16,
+      "end_line": 445,
+      "end_col": 44
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 446,
+      "start_col": 3,
+      "end_line": 446,
+      "end_col": 5
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
       "start_line": 447,
-      "start_col": 50,
+      "start_col": 3,
       "end_line": 447,
-      "end_col": 58
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 447,
+      "start_col": 6,
+      "end_line": 447,
+      "end_col": 12
     },
     {
       "kind": "string-dq",
       "start_line": 447,
-      "start_col": 61,
+      "start_col": 20,
       "end_line": 447,
-      "end_col": 75
+      "end_col": 26
     },
     {
       "kind": "param-exp",
       "start_line": 447,
-      "start_col": 69,
+      "start_col": 21,
       "end_line": 447,
-      "end_col": 74
+      "end_col": 25
     },
     {
       "kind": "operator",
-      "op": ";;",
+      "op": "\u003e",
       "start_line": 447,
-      "start_col": 77,
+      "start_col": 27,
       "end_line": 447,
-      "end_col": 79
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 447,
+      "start_col": 38,
+      "end_line": 447,
+      "end_col": 39
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 447,
+      "start_col": 40,
+      "end_line": 447,
+      "end_col": 44
     },
     {
       "kind": "command",
       "start_line": 448,
-      "start_col": 12,
+      "start_col": 5,
       "end_line": 448,
-      "end_col": 17
+      "end_col": 12
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 448,
+      "start_col": 13,
+      "end_line": 448,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 448,
+      "start_col": 14,
+      "end_line": 448,
+      "end_col": 18
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 448,
+      "start_col": 20,
+      "end_line": 448,
+      "end_col": 22
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
+      "start_line": 448,
+      "start_col": 23,
+      "end_line": 448,
+      "end_col": 44
+    },
+    {
+      "kind": "var-name",
+      "start_line": 448,
+      "start_col": 23,
+      "end_line": 448,
+      "end_col": 31
     },
     {
       "kind": "string-dq",
       "start_line": 448,
       "start_col": 34,
       "end_line": 448,
-      "end_col": 41
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 448,
-      "start_col": 35,
-      "end_line": 448,
-      "end_col": 40
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 448,
-      "start_col": 42,
-      "end_line": 448,
-      "end_col": 44
-    },
-    {
-      "kind": "var-assign",
-      "op": "+=",
-      "start_line": 448,
-      "start_col": 45,
-      "end_line": 448,
-      "end_col": 70
-    },
-    {
-      "kind": "var-name",
-      "start_line": 448,
-      "start_col": 45,
-      "end_line": 448,
-      "end_col": 53
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 448,
-      "start_col": 56,
-      "end_line": 448,
-      "end_col": 69
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 448,
-      "start_col": 63,
-      "end_line": 448,
-      "end_col": 68
-    },
-    {
-      "kind": "operator",
-      "op": ";;",
-      "start_line": 448,
-      "start_col": 71,
-      "end_line": 448,
-      "end_col": 73
-    },
-    {
-      "kind": "keyword",
-      "op": "esac",
-      "start_line": 449,
-      "start_col": 7,
-      "end_line": 449,
-      "end_col": 11
-    },
-    {
-      "kind": "keyword",
-      "op": "done",
-      "start_line": 450,
-      "start_col": 5,
-      "end_line": 450,
-      "end_col": 9
-    },
-    {
-      "kind": "command",
-      "start_line": 451,
-      "start_col": 5,
-      "end_line": 451,
-      "end_col": 10
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 451,
-      "start_col": 27,
-      "end_line": 451,
-      "end_col": 40
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 451,
-      "start_col": 28,
-      "end_line": 451,
-      "end_col": 39
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 451,
-      "start_col": 41,
-      "end_line": 451,
       "end_col": 43
     },
     {
-      "kind": "var-assign",
-      "op": "+=",
-      "start_line": 451,
-      "start_col": 44,
-      "end_line": 451,
-      "end_col": 75
+      "kind": "keyword",
+      "op": "elif",
+      "start_line": 449,
+      "start_col": 3,
+      "end_line": 449,
+      "end_col": 7
     },
     {
-      "kind": "var-name",
-      "start_line": 451,
-      "start_col": 44,
-      "end_line": 451,
-      "end_col": 52
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 451,
-      "start_col": 55,
-      "end_line": 451,
-      "end_col": 74
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 449,
+      "start_col": 8,
+      "end_line": 449,
+      "end_col": 10
     },
     {
       "kind": "param-exp",
-      "start_line": 451,
-      "start_col": 62,
-      "end_line": 451,
-      "end_col": 73
+      "start_line": 449,
+      "start_col": 11,
+      "end_line": 449,
+      "end_col": 13
+    },
+    {
+      "kind": "test-operator",
+      "op": "!=",
+      "start_line": 449,
+      "start_col": 14,
+      "end_line": 449,
+      "end_col": 16
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 449,
+      "start_col": 19,
+      "end_line": 449,
+      "end_col": 21
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 449,
+      "start_col": 21,
+      "end_line": 449,
+      "end_col": 22
     },
     {
       "kind": "keyword",
-      "op": "case",
-      "start_line": 452,
+      "op": "then",
+      "start_line": 449,
+      "start_col": 23,
+      "end_line": 449,
+      "end_col": 27
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
+      "start_line": 450,
       "start_col": 5,
+      "end_line": 450,
+      "end_col": 32
+    },
+    {
+      "kind": "var-name",
+      "start_line": 450,
+      "start_col": 5,
+      "end_line": 450,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 450,
+      "start_col": 16,
+      "end_line": 450,
+      "end_col": 31
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 451,
+      "start_col": 3,
+      "end_line": 451,
+      "end_col": 5
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 452,
+      "start_col": 3,
       "end_line": 452,
-      "end_col": 9
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 452,
+      "start_col": 6,
+      "end_line": 452,
+      "end_col": 12
     },
     {
       "kind": "string-dq",
       "start_line": 452,
-      "start_col": 10,
-      "end_line": 452,
-      "end_col": 26
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 452,
-      "start_col": 11,
+      "start_col": 19,
       "end_line": 452,
       "end_col": 25
     },
     {
-      "kind": "keyword",
-      "op": "in",
+      "kind": "param-exp",
       "start_line": 452,
-      "start_col": 27,
+      "start_col": 20,
       "end_line": 452,
-      "end_col": 29
+      "end_col": 24
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 452,
+      "start_col": 26,
+      "end_line": 452,
+      "end_col": 27
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 452,
+      "start_col": 37,
+      "end_line": 452,
+      "end_col": 38
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 452,
+      "start_col": 39,
+      "end_line": 452,
+      "end_col": 43
     },
     {
       "kind": "command",
       "start_line": 453,
-      "start_col": 28,
+      "start_col": 5,
       "end_line": 453,
-      "end_col": 33
+      "end_col": 13
     },
     {
       "kind": "string-dq",
       "start_line": 453,
-      "start_col": 64,
+      "start_col": 14,
       "end_line": 453,
-      "end_col": 77
+      "end_col": 20
     },
     {
       "kind": "param-exp",
       "start_line": 453,
-      "start_col": 65,
+      "start_col": 15,
       "end_line": 453,
-      "end_col": 76
+      "end_col": 19
     },
     {
       "kind": "operator",
       "op": "||",
       "start_line": 453,
-      "start_col": 78,
+      "start_col": 21,
       "end_line": 453,
-      "end_col": 80
+      "end_col": 23
     },
     {
       "kind": "var-assign",
       "op": "+=",
       "start_line": 453,
-      "start_col": 81,
+      "start_col": 24,
       "end_line": 453,
-      "end_col": 112
+      "end_col": 46
     },
     {
       "kind": "var-name",
       "start_line": 453,
-      "start_col": 81,
+      "start_col": 24,
       "end_line": 453,
-      "end_col": 89
+      "end_col": 32
     },
     {
       "kind": "string-dq",
       "start_line": 453,
-      "start_col": 92,
+      "start_col": 35,
       "end_line": 453,
-      "end_col": 111
+      "end_col": 45
     },
     {
-      "kind": "param-exp",
-      "start_line": 453,
-      "start_col": 99,
-      "end_line": 453,
-      "end_col": 110
+      "kind": "keyword",
+      "op": "elif",
+      "start_line": 454,
+      "start_col": 3,
+      "end_line": 454,
+      "end_col": 7
     },
     {
       "kind": "operator",
-      "op": ";;",
-      "start_line": 453,
-      "start_col": 113,
-      "end_line": 453,
-      "end_col": 115
+      "op": "[[",
+      "start_line": 454,
+      "start_col": 8,
+      "end_line": 454,
+      "end_col": 10
     },
     {
-      "kind": "command",
+      "kind": "param-exp",
       "start_line": 454,
-      "start_col": 10,
+      "start_col": 11,
+      "end_line": 454,
+      "end_col": 13
+    },
+    {
+      "kind": "test-operator",
+      "op": "!=",
+      "start_line": 454,
+      "start_col": 14,
       "end_line": 454,
       "end_col": 16
     },
     {
-      "kind": "string-sq",
+      "kind": "operator",
+      "op": "]]",
       "start_line": 454,
-      "start_col": 17,
+      "start_col": 19,
       "end_line": 454,
-      "end_col": 46
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 454,
-      "start_col": 47,
-      "end_line": 454,
-      "end_col": 60
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 454,
-      "start_col": 48,
-      "end_line": 454,
-      "end_col": 59
+      "end_col": 21
     },
     {
       "kind": "operator",
-      "op": ";;",
+      "op": ";",
       "start_line": 454,
-      "start_col": 61,
+      "start_col": 21,
       "end_line": 454,
-      "end_col": 63
+      "end_col": 22
     },
     {
       "kind": "keyword",
-      "op": "esac",
+      "op": "then",
+      "start_line": 454,
+      "start_col": 23,
+      "end_line": 454,
+      "end_col": 27
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
       "start_line": 455,
       "start_col": 5,
       "end_line": 455,
-      "end_col": 9
+      "end_col": 31
+    },
+    {
+      "kind": "var-name",
+      "start_line": 455,
+      "start_col": 5,
+      "end_line": 455,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 455,
+      "start_col": 16,
+      "end_line": 455,
+      "end_col": 30
     },
     {
       "kind": "keyword",
@@ -12511,1297 +12467,2088 @@
       "end_col": 5
     },
     {
-      "kind": "comment",
+      "kind": "keyword",
+      "op": "if",
       "start_line": 457,
       "start_col": 3,
       "end_line": 457,
-      "end_col": 84
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 457,
+      "start_col": 6,
+      "end_line": 457,
+      "end_col": 8
+    },
+    {
+      "kind": "test-operator",
+      "op": "-e",
+      "start_line": 457,
+      "start_col": 9,
+      "end_line": 457,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 457,
+      "start_col": 12,
+      "end_line": 457,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 457,
+      "start_col": 13,
+      "end_line": 457,
+      "end_col": 23
+    },
+    {
+      "kind": "test-operator",
+      "op": "||",
+      "start_line": 457,
+      "start_col": 25,
+      "end_line": 457,
+      "end_col": 27
+    },
+    {
+      "kind": "test-operator",
+      "op": "-L",
+      "start_line": 457,
+      "start_col": 28,
+      "end_line": 457,
+      "end_col": 30
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 457,
+      "start_col": 31,
+      "end_line": 457,
+      "end_col": 43
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 457,
+      "start_col": 32,
+      "end_line": 457,
+      "end_col": 42
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 457,
+      "start_col": 44,
+      "end_line": 457,
+      "end_col": 46
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 457,
+      "start_col": 46,
+      "end_line": 457,
+      "end_col": 47
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 457,
+      "start_col": 48,
+      "end_line": 457,
+      "end_col": 52
     },
     {
       "kind": "command",
       "start_line": 458,
-      "start_col": 3,
+      "start_col": 5,
       "end_line": 458,
       "end_col": 7
     },
     {
       "kind": "string-dq",
       "start_line": 458,
-      "start_col": 8,
+      "start_col": 15,
       "end_line": 458,
-      "end_col": 19
+      "end_col": 27
     },
     {
       "kind": "param-exp",
       "start_line": 458,
-      "start_col": 9,
+      "start_col": 16,
       "end_line": 458,
-      "end_col": 18
+      "end_col": 26
     },
     {
       "kind": "operator",
       "op": "||",
       "start_line": 458,
-      "start_col": 80,
+      "start_col": 28,
       "end_line": 458,
-      "end_col": 82
+      "end_col": 30
     },
     {
       "kind": "var-assign",
       "op": "+=",
       "start_line": 458,
-      "start_col": 83,
+      "start_col": 31,
       "end_line": 458,
-      "end_col": 124
+      "end_col": 62
     },
     {
       "kind": "var-name",
       "start_line": 458,
-      "start_col": 83,
+      "start_col": 31,
       "end_line": 458,
-      "end_col": 91
+      "end_col": 39
     },
     {
       "kind": "string-dq",
       "start_line": 458,
-      "start_col": 94,
+      "start_col": 42,
       "end_line": 458,
-      "end_col": 123
+      "end_col": 61
     },
     {
       "kind": "param-exp",
       "start_line": 458,
-      "start_col": 113,
+      "start_col": 50,
       "end_line": 458,
-      "end_col": 122
+      "end_col": 60
     },
     {
       "kind": "keyword",
-      "op": "if",
+      "op": "fi",
       "start_line": 459,
       "start_col": 3,
       "end_line": 459,
       "end_col": 5
     },
     {
-      "kind": "operator",
-      "op": "((",
-      "start_line": 459,
-      "start_col": 6,
-      "end_line": 459,
-      "end_col": 8
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 459,
-      "start_col": 8,
-      "end_line": 459,
-      "end_col": 23
-    },
-    {
-      "kind": "operator",
-      "op": "))",
-      "start_line": 459,
-      "start_col": 28,
-      "end_line": 459,
-      "end_col": 30
-    },
-    {
-      "kind": "operator",
-      "op": ";",
-      "start_line": 459,
-      "start_col": 30,
-      "end_line": 459,
-      "end_col": 31
+      "kind": "comment",
+      "start_line": 460,
+      "start_col": 3,
+      "end_line": 460,
+      "end_col": 77
     },
     {
       "kind": "keyword",
-      "op": "then",
-      "start_line": 459,
-      "start_col": 32,
-      "end_line": 459,
-      "end_col": 36
-    },
-    {
-      "kind": "command",
-      "start_line": 460,
-      "start_col": 5,
-      "end_line": 460,
-      "end_col": 7
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 460,
-      "start_col": 15,
-      "end_line": 460,
-      "end_col": 26
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 460,
-      "start_col": 16,
-      "end_line": 460,
-      "end_col": 25
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 460,
-      "start_col": 27,
-      "end_line": 460,
-      "end_col": 29
-    },
-    {
-      "kind": "var-assign",
-      "op": "+=",
-      "start_line": 460,
-      "start_col": 30,
-      "end_line": 460,
-      "end_col": 60
-    },
-    {
-      "kind": "var-name",
-      "start_line": 460,
-      "start_col": 30,
-      "end_line": 460,
-      "end_col": 38
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 460,
-      "start_col": 41,
-      "end_line": 460,
-      "end_col": 59
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 460,
-      "start_col": 49,
-      "end_line": 460,
-      "end_col": 58
-    },
-    {
-      "kind": "keyword",
-      "op": "fi",
+      "op": "if",
       "start_line": 461,
       "start_col": 3,
       "end_line": 461,
       "end_col": 5
     },
     {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 461,
+      "start_col": 6,
+      "end_line": 461,
+      "end_col": 8
+    },
+    {
+      "kind": "test-operator",
+      "op": "-d",
+      "start_line": 461,
+      "start_col": 9,
+      "end_line": 461,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 461,
+      "start_col": 12,
+      "end_line": 461,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 461,
+      "start_col": 13,
+      "end_line": 461,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "\u0026\u0026",
+      "start_line": 461,
+      "start_col": 26,
+      "end_line": 461,
+      "end_col": 28
+    },
+    {
+      "kind": "test-operator",
+      "op": "!",
+      "start_line": 461,
+      "start_col": 29,
+      "end_line": 461,
+      "end_col": 30
+    },
+    {
+      "kind": "test-operator",
+      "op": "-L",
+      "start_line": 461,
+      "start_col": 31,
+      "end_line": 461,
+      "end_col": 33
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 461,
+      "start_col": 34,
+      "end_line": 461,
+      "end_col": 47
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 461,
+      "start_col": 35,
+      "end_line": 461,
+      "end_col": 46
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 461,
+      "start_col": 48,
+      "end_line": 461,
+      "end_col": 50
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 461,
+      "start_col": 50,
+      "end_line": 461,
+      "end_col": 51
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 461,
+      "start_col": 52,
+      "end_line": 461,
+      "end_col": 56
+    },
+    {
+      "kind": "keyword",
+      "op": "for",
+      "start_line": 462,
+      "start_col": 5,
+      "end_line": 462,
+      "end_col": 8
+    },
+    {
+      "kind": "var-name",
+      "start_line": 462,
+      "start_col": 9,
+      "end_line": 462,
+      "end_col": 13
+    },
+    {
+      "kind": "keyword",
+      "op": "in",
+      "start_line": 462,
+      "start_col": 14,
+      "end_line": 462,
+      "end_col": 16
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 462,
+      "start_col": 17,
+      "end_line": 462,
+      "end_col": 40
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 462,
+      "start_col": 18,
+      "end_line": 462,
+      "end_col": 29
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 462,
+      "start_col": 41,
+      "end_line": 462,
+      "end_col": 66
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 462,
+      "start_col": 42,
+      "end_line": 462,
+      "end_col": 53
+    },
+    {
+      "kind": "keyword",
+      "op": "do",
+      "start_line": 462,
+      "start_col": 68,
+      "end_line": 462,
+      "end_col": 70
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 463,
+      "start_col": 7,
+      "end_line": 463,
+      "end_col": 9
+    },
+    {
+      "kind": "test-operator",
+      "op": "-e",
+      "start_line": 463,
+      "start_col": 10,
+      "end_line": 463,
+      "end_col": 12
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 463,
+      "start_col": 13,
+      "end_line": 463,
+      "end_col": 20
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 463,
+      "start_col": 14,
+      "end_line": 463,
+      "end_col": 19
+    },
+    {
+      "kind": "test-operator",
+      "op": "||",
+      "start_line": 463,
+      "start_col": 21,
+      "end_line": 463,
+      "end_col": 23
+    },
+    {
+      "kind": "test-operator",
+      "op": "-L",
+      "start_line": 463,
+      "start_col": 24,
+      "end_line": 463,
+      "end_col": 26
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 463,
+      "start_col": 27,
+      "end_line": 463,
+      "end_col": 34
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 463,
+      "start_col": 28,
+      "end_line": 463,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 463,
+      "start_col": 35,
+      "end_line": 463,
+      "end_col": 37
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 463,
+      "start_col": 38,
+      "end_line": 463,
+      "end_col": 40
+    },
+    {
+      "kind": "command",
+      "start_line": 463,
+      "start_col": 41,
+      "end_line": 463,
+      "end_col": 49
+    },
+    {
+      "kind": "keyword",
+      "op": "case",
+      "start_line": 464,
+      "start_col": 7,
+      "end_line": 464,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 464,
+      "start_col": 12,
+      "end_line": 464,
+      "end_col": 28
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 464,
+      "start_col": 13,
+      "end_line": 464,
+      "end_col": 27
+    },
+    {
+      "kind": "keyword",
+      "op": "in",
+      "start_line": 464,
+      "start_col": 29,
+      "end_line": 464,
+      "end_col": 31
+    },
+    {
+      "kind": "command",
+      "start_line": 465,
+      "start_col": 30,
+      "end_line": 465,
+      "end_col": 32
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 465,
+      "start_col": 39,
+      "end_line": 465,
+      "end_col": 46
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 465,
+      "start_col": 40,
+      "end_line": 465,
+      "end_col": 45
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 465,
+      "start_col": 47,
+      "end_line": 465,
+      "end_col": 49
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
+      "start_line": 465,
+      "start_col": 50,
+      "end_line": 465,
+      "end_col": 76
+    },
+    {
+      "kind": "var-name",
+      "start_line": 465,
+      "start_col": 50,
+      "end_line": 465,
+      "end_col": 58
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 465,
+      "start_col": 61,
+      "end_line": 465,
+      "end_col": 75
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 465,
+      "start_col": 69,
+      "end_line": 465,
+      "end_col": 74
+    },
+    {
+      "kind": "operator",
+      "op": ";;",
+      "start_line": 465,
+      "start_col": 77,
+      "end_line": 465,
+      "end_col": 79
+    },
+    {
+      "kind": "command",
+      "start_line": 466,
+      "start_col": 12,
+      "end_line": 466,
+      "end_col": 17
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 466,
+      "start_col": 34,
+      "end_line": 466,
+      "end_col": 41
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 466,
+      "start_col": 35,
+      "end_line": 466,
+      "end_col": 40
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 466,
+      "start_col": 42,
+      "end_line": 466,
+      "end_col": 44
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
+      "start_line": 466,
+      "start_col": 45,
+      "end_line": 466,
+      "end_col": 70
+    },
+    {
+      "kind": "var-name",
+      "start_line": 466,
+      "start_col": 45,
+      "end_line": 466,
+      "end_col": 53
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 466,
+      "start_col": 56,
+      "end_line": 466,
+      "end_col": 69
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 466,
+      "start_col": 63,
+      "end_line": 466,
+      "end_col": 68
+    },
+    {
+      "kind": "operator",
+      "op": ";;",
+      "start_line": 466,
+      "start_col": 71,
+      "end_line": 466,
+      "end_col": 73
+    },
+    {
+      "kind": "keyword",
+      "op": "esac",
+      "start_line": 467,
+      "start_col": 7,
+      "end_line": 467,
+      "end_col": 11
+    },
+    {
+      "kind": "keyword",
+      "op": "done",
+      "start_line": 468,
+      "start_col": 5,
+      "end_line": 468,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 469,
+      "start_col": 5,
+      "end_line": 469,
+      "end_col": 10
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 469,
+      "start_col": 27,
+      "end_line": 469,
+      "end_col": 40
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 469,
+      "start_col": 28,
+      "end_line": 469,
+      "end_col": 39
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 469,
+      "start_col": 41,
+      "end_line": 469,
+      "end_col": 43
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
+      "start_line": 469,
+      "start_col": 44,
+      "end_line": 469,
+      "end_col": 75
+    },
+    {
+      "kind": "var-name",
+      "start_line": 469,
+      "start_col": 44,
+      "end_line": 469,
+      "end_col": 52
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 469,
+      "start_col": 55,
+      "end_line": 469,
+      "end_col": 74
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 469,
+      "start_col": 62,
+      "end_line": 469,
+      "end_col": 73
+    },
+    {
+      "kind": "keyword",
+      "op": "case",
+      "start_line": 470,
+      "start_col": 5,
+      "end_line": 470,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 470,
+      "start_col": 10,
+      "end_line": 470,
+      "end_col": 26
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 470,
+      "start_col": 11,
+      "end_line": 470,
+      "end_col": 25
+    },
+    {
+      "kind": "keyword",
+      "op": "in",
+      "start_line": 470,
+      "start_col": 27,
+      "end_line": 470,
+      "end_col": 29
+    },
+    {
+      "kind": "command",
+      "start_line": 471,
+      "start_col": 28,
+      "end_line": 471,
+      "end_col": 33
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 471,
+      "start_col": 64,
+      "end_line": 471,
+      "end_col": 77
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 471,
+      "start_col": 65,
+      "end_line": 471,
+      "end_col": 76
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 471,
+      "start_col": 78,
+      "end_line": 471,
+      "end_col": 80
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
+      "start_line": 471,
+      "start_col": 81,
+      "end_line": 471,
+      "end_col": 112
+    },
+    {
+      "kind": "var-name",
+      "start_line": 471,
+      "start_col": 81,
+      "end_line": 471,
+      "end_col": 89
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 471,
+      "start_col": 92,
+      "end_line": 471,
+      "end_col": 111
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 471,
+      "start_col": 99,
+      "end_line": 471,
+      "end_col": 110
+    },
+    {
+      "kind": "operator",
+      "op": ";;",
+      "start_line": 471,
+      "start_col": 113,
+      "end_line": 471,
+      "end_col": 115
+    },
+    {
+      "kind": "command",
+      "start_line": 472,
+      "start_col": 10,
+      "end_line": 472,
+      "end_col": 16
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 472,
+      "start_col": 17,
+      "end_line": 472,
+      "end_col": 46
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 472,
+      "start_col": 47,
+      "end_line": 472,
+      "end_col": 60
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 472,
+      "start_col": 48,
+      "end_line": 472,
+      "end_col": 59
+    },
+    {
+      "kind": "operator",
+      "op": ";;",
+      "start_line": 472,
+      "start_col": 61,
+      "end_line": 472,
+      "end_col": 63
+    },
+    {
+      "kind": "keyword",
+      "op": "esac",
+      "start_line": 473,
+      "start_col": 5,
+      "end_line": 473,
+      "end_col": 9
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 474,
+      "start_col": 3,
+      "end_line": 474,
+      "end_col": 5
+    },
+    {
+      "kind": "comment",
+      "start_line": 475,
+      "start_col": 3,
+      "end_line": 475,
+      "end_col": 84
+    },
+    {
+      "kind": "command",
+      "start_line": 476,
+      "start_col": 3,
+      "end_line": 476,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 476,
+      "start_col": 8,
+      "end_line": 476,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 476,
+      "start_col": 9,
+      "end_line": 476,
+      "end_col": 18
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 476,
+      "start_col": 80,
+      "end_line": 476,
+      "end_col": 82
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
+      "start_line": 476,
+      "start_col": 83,
+      "end_line": 476,
+      "end_col": 124
+    },
+    {
+      "kind": "var-name",
+      "start_line": 476,
+      "start_col": 83,
+      "end_line": 476,
+      "end_col": 91
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 476,
+      "start_col": 94,
+      "end_line": 476,
+      "end_col": 123
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 476,
+      "start_col": 113,
+      "end_line": 476,
+      "end_col": 122
+    },
+    {
       "kind": "keyword",
       "op": "if",
-      "start_line": 462,
+      "start_line": 477,
       "start_col": 3,
-      "end_line": 462,
+      "end_line": 477,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "((",
-      "start_line": 462,
+      "start_line": 477,
       "start_col": 6,
-      "end_line": 462,
+      "end_line": 477,
       "end_col": 8
     },
     {
       "kind": "param-exp",
-      "start_line": 462,
+      "start_line": 477,
       "start_col": 8,
-      "end_line": 462,
+      "end_line": 477,
       "end_col": 23
     },
     {
       "kind": "operator",
       "op": "))",
-      "start_line": 462,
+      "start_line": 477,
+      "start_col": 28,
+      "end_line": 477,
+      "end_col": 30
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 477,
+      "start_col": 30,
+      "end_line": 477,
+      "end_col": 31
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 477,
+      "start_col": 32,
+      "end_line": 477,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 478,
+      "start_col": 5,
+      "end_line": 478,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 478,
+      "start_col": 15,
+      "end_line": 478,
+      "end_col": 26
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 478,
+      "start_col": 16,
+      "end_line": 478,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 478,
+      "start_col": 27,
+      "end_line": 478,
+      "end_col": 29
+    },
+    {
+      "kind": "var-assign",
+      "op": "+=",
+      "start_line": 478,
+      "start_col": 30,
+      "end_line": 478,
+      "end_col": 60
+    },
+    {
+      "kind": "var-name",
+      "start_line": 478,
+      "start_col": 30,
+      "end_line": 478,
+      "end_col": 38
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 478,
+      "start_col": 41,
+      "end_line": 478,
+      "end_col": 59
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 478,
+      "start_col": 49,
+      "end_line": 478,
+      "end_col": 58
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 479,
+      "start_col": 3,
+      "end_line": 479,
+      "end_col": 5
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 480,
+      "start_col": 3,
+      "end_line": 480,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "((",
+      "start_line": 480,
+      "start_col": 6,
+      "end_line": 480,
+      "end_col": 8
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 480,
+      "start_col": 8,
+      "end_line": 480,
+      "end_col": 23
+    },
+    {
+      "kind": "operator",
+      "op": "))",
+      "start_line": 480,
       "start_col": 23,
-      "end_line": 462,
+      "end_line": 480,
       "end_col": 25
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 462,
+      "start_line": 480,
       "start_col": 25,
-      "end_line": 462,
+      "end_line": 480,
       "end_col": 26
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 462,
+      "start_line": 480,
       "start_col": 27,
-      "end_line": 462,
+      "end_line": 480,
       "end_col": 31
     },
     {
       "kind": "command",
-      "start_line": 463,
+      "start_line": 481,
       "start_col": 5,
-      "end_line": 463,
+      "end_line": 481,
       "end_col": 11
     },
     {
       "kind": "string-sq",
-      "start_line": 463,
+      "start_line": 481,
       "start_col": 12,
-      "end_line": 463,
+      "end_line": 481,
       "end_col": 36
     },
     {
       "kind": "string-dq",
-      "start_line": 463,
+      "start_line": 481,
       "start_col": 37,
-      "end_line": 463,
+      "end_line": 481,
       "end_col": 53
     },
     {
       "kind": "param-exp",
-      "start_line": 463,
+      "start_line": 481,
       "start_col": 38,
-      "end_line": 463,
+      "end_line": 481,
       "end_col": 52
     },
     {
       "kind": "operator",
       "op": "\u003e\u0026",
-      "start_line": 463,
+      "start_line": 481,
       "start_col": 54,
-      "end_line": 463,
+      "end_line": 481,
       "end_col": 56
     },
     {
       "kind": "command",
-      "start_line": 464,
+      "start_line": 482,
       "start_col": 5,
-      "end_line": 464,
+      "end_line": 482,
       "end_col": 11
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 465,
+      "start_line": 483,
       "start_col": 3,
-      "end_line": 465,
+      "end_line": 483,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 466,
+      "start_line": 484,
       "start_col": 3,
-      "end_line": 466,
+      "end_line": 484,
       "end_col": 9
     },
     {
       "kind": "string-dq",
-      "start_line": 466,
+      "start_line": 484,
       "start_col": 10,
-      "end_line": 466,
+      "end_line": 484,
       "end_col": 35
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 467,
+      "start_line": 485,
       "start_col": 1,
-      "end_line": 467,
+      "end_line": 485,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 469,
+      "start_line": 487,
       "start_col": 1,
-      "end_line": 469,
+      "end_line": 487,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 470,
+      "start_line": 488,
       "start_col": 1,
-      "end_line": 470,
+      "end_line": 488,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 471,
+      "start_line": 489,
       "start_col": 1,
-      "end_line": 471,
+      "end_line": 489,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 472,
+      "start_line": 490,
       "start_col": 1,
-      "end_line": 472,
+      "end_line": 490,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 472,
+      "start_line": 490,
       "start_col": 8,
-      "end_line": 472,
+      "end_line": 490,
       "end_col": 67
     },
     {
       "kind": "function-call",
-      "start_line": 472,
+      "start_line": 490,
       "start_col": 10,
-      "end_line": 472,
+      "end_line": 490,
       "end_col": 23
     },
     {
       "kind": "string-dq",
-      "start_line": 472,
+      "start_line": 490,
       "start_col": 35,
-      "end_line": 472,
+      "end_line": 490,
       "end_col": 66
     },
     {
       "kind": "param-exp",
-      "start_line": 472,
+      "start_line": 490,
       "start_col": 36,
-      "end_line": 472,
+      "end_line": 490,
       "end_col": 46
     },
     {
       "kind": "operator",
       "op": "\u003e",
-      "start_line": 472,
+      "start_line": 490,
       "start_col": 69,
-      "end_line": 472,
+      "end_line": 490,
       "end_col": 70
     },
     {
       "kind": "command",
-      "start_line": 474,
+      "start_line": 492,
       "start_col": 1,
-      "end_line": 474,
+      "end_line": 492,
       "end_col": 15
     },
     {
       "kind": "command",
-      "start_line": 475,
+      "start_line": 493,
       "start_col": 1,
-      "end_line": 475,
+      "end_line": 493,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 476,
+      "start_line": 494,
       "start_col": 1,
-      "end_line": 476,
+      "end_line": 494,
       "end_col": 5
     },
     {
       "kind": "string-sq",
-      "start_line": 476,
+      "start_line": 494,
       "start_col": 6,
-      "end_line": 476,
+      "end_line": 494,
       "end_col": 16
     },
     {
       "kind": "command",
-      "start_line": 477,
+      "start_line": 495,
       "start_col": 1,
-      "end_line": 477,
+      "end_line": 495,
       "end_col": 5
     },
     {
       "kind": "string-sq",
-      "start_line": 477,
+      "start_line": 495,
       "start_col": 6,
-      "end_line": 477,
+      "end_line": 495,
       "end_col": 16
     },
     {
       "kind": "command",
-      "start_line": 478,
+      "start_line": 496,
       "start_col": 1,
-      "end_line": 478,
+      "end_line": 496,
       "end_col": 5
     },
     {
       "kind": "string-sq",
-      "start_line": 478,
+      "start_line": 496,
       "start_col": 6,
-      "end_line": 478,
+      "end_line": 496,
       "end_col": 16
     },
     {
       "kind": "function-call",
-      "start_line": 479,
+      "start_line": 497,
       "start_col": 1,
-      "end_line": 479,
+      "end_line": 497,
       "end_col": 12
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 480,
+      "start_line": 498,
       "start_col": 1,
-      "end_line": 480,
+      "end_line": 498,
       "end_col": 3
     },
     {
       "kind": "string-dq",
-      "start_line": 480,
+      "start_line": 498,
       "start_col": 4,
-      "end_line": 480,
+      "end_line": 498,
       "end_col": 11
     },
     {
       "kind": "param-exp",
-      "start_line": 480,
+      "start_line": 498,
       "start_col": 5,
-      "end_line": 480,
+      "end_line": 498,
       "end_col": 10
     },
     {
       "kind": "test-operator",
       "op": "-eq",
-      "start_line": 480,
+      "start_line": 498,
       "start_col": 12,
-      "end_line": 480,
+      "end_line": 498,
       "end_col": 15
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 480,
+      "start_line": 498,
       "start_col": 18,
-      "end_line": 480,
+      "end_line": 498,
       "end_col": 20
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 480,
+      "start_line": 498,
       "start_col": 21,
-      "end_line": 480,
+      "end_line": 498,
       "end_col": 23
     },
     {
       "kind": "function-call",
-      "start_line": 480,
+      "start_line": 498,
       "start_col": 24,
-      "end_line": 480,
+      "end_line": 498,
       "end_col": 28
     },
     {
       "kind": "string-dq",
-      "start_line": 480,
+      "start_line": 498,
       "start_col": 29,
-      "end_line": 480,
+      "end_line": 498,
       "end_col": 73
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 481,
+      "start_line": 499,
       "start_col": 1,
-      "end_line": 481,
+      "end_line": 499,
       "end_col": 3
     },
     {
       "kind": "string-dq",
-      "start_line": 481,
+      "start_line": 499,
       "start_col": 4,
-      "end_line": 481,
+      "end_line": 499,
       "end_col": 34
     },
     {
       "kind": "cmd-subst",
-      "start_line": 481,
+      "start_line": 499,
       "start_col": 5,
-      "end_line": 481,
+      "end_line": 499,
       "end_col": 33
     },
     {
       "kind": "command",
-      "start_line": 481,
+      "start_line": 499,
       "start_col": 7,
-      "end_line": 481,
+      "end_line": 499,
       "end_col": 11
     },
     {
       "kind": "test-operator",
       "op": "==",
-      "start_line": 481,
+      "start_line": 499,
       "start_col": 35,
-      "end_line": 481,
+      "end_line": 499,
       "end_col": 37
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 481,
+      "start_line": 499,
       "start_col": 44,
-      "end_line": 481,
+      "end_line": 499,
       "end_col": 46
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 481,
+      "start_line": 499,
       "start_col": 47,
-      "end_line": 481,
+      "end_line": 499,
       "end_col": 49
     },
     {
       "kind": "function-call",
-      "start_line": 481,
+      "start_line": 499,
       "start_col": 50,
-      "end_line": 481,
+      "end_line": 499,
       "end_col": 54
     },
     {
       "kind": "string-dq",
-      "start_line": 481,
+      "start_line": 499,
       "start_col": 55,
-      "end_line": 481,
+      "end_line": 499,
       "end_col": 123
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 483,
+      "start_line": 501,
       "start_col": 1,
-      "end_line": 483,
+      "end_line": 501,
       "end_col": 33
     },
     {
       "kind": "var-name",
-      "start_line": 483,
+      "start_line": 501,
       "start_col": 1,
-      "end_line": 483,
+      "end_line": 501,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 483,
+      "start_line": 501,
       "start_col": 8,
-      "end_line": 483,
+      "end_line": 501,
       "end_col": 33
     },
     {
       "kind": "param-exp",
-      "start_line": 483,
+      "start_line": 501,
       "start_col": 9,
-      "end_line": 483,
+      "end_line": 501,
       "end_col": 32
     },
     {
       "kind": "keyword",
       "op": "case",
-      "start_line": 484,
+      "start_line": 502,
       "start_col": 1,
-      "end_line": 484,
+      "end_line": 502,
       "end_col": 5
     },
     {
       "kind": "string-dq",
-      "start_line": 484,
+      "start_line": 502,
       "start_col": 6,
-      "end_line": 484,
+      "end_line": 502,
       "end_col": 15
     },
     {
       "kind": "param-exp",
-      "start_line": 484,
+      "start_line": 502,
       "start_col": 7,
-      "end_line": 484,
+      "end_line": 502,
       "end_col": 14
     },
     {
       "kind": "keyword",
       "op": "in",
-      "start_line": 484,
+      "start_line": 502,
       "start_col": 16,
-      "end_line": 484,
+      "end_line": 502,
       "end_col": 18
     },
     {
       "kind": "string-sq",
-      "start_line": 485,
+      "start_line": 503,
       "start_col": 3,
-      "end_line": 485,
+      "end_line": 503,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 485,
+      "start_line": 503,
       "start_col": 28,
-      "end_line": 485,
+      "end_line": 503,
       "end_col": 30
     },
     {
       "kind": "command",
-      "start_line": 487,
+      "start_line": 505,
       "start_col": 5,
-      "end_line": 487,
+      "end_line": 505,
       "end_col": 11
     },
     {
       "kind": "string-sq",
-      "start_line": 487,
+      "start_line": 505,
       "start_col": 12,
-      "end_line": 487,
+      "end_line": 505,
       "end_col": 24
     },
     {
       "kind": "command",
-      "start_line": 488,
+      "start_line": 506,
       "start_col": 5,
-      "end_line": 488,
+      "end_line": 506,
       "end_col": 9
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 489,
+      "start_line": 507,
       "start_col": 5,
-      "end_line": 489,
+      "end_line": 507,
       "end_col": 7
     },
     {
       "kind": "function-call",
-      "start_line": 490,
+      "start_line": 508,
       "start_col": 6,
-      "end_line": 490,
+      "end_line": 508,
       "end_col": 10
     },
     {
       "kind": "string-dq",
-      "start_line": 490,
+      "start_line": 508,
       "start_col": 11,
-      "end_line": 490,
+      "end_line": 508,
       "end_col": 67
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 490,
+      "start_line": 508,
       "start_col": 68,
-      "end_line": 490,
+      "end_line": 508,
       "end_col": 70
     },
     {
       "kind": "keyword",
       "op": "esac",
-      "start_line": 491,
+      "start_line": 509,
       "start_col": 1,
-      "end_line": 491,
+      "end_line": 509,
       "end_col": 5
     },
     {
       "kind": "comment",
-      "start_line": 493,
+      "start_line": 511,
       "start_col": 1,
-      "end_line": 493,
+      "end_line": 511,
       "end_col": 75
     },
     {
       "kind": "comment",
-      "start_line": 494,
+      "start_line": 512,
       "start_col": 1,
-      "end_line": 494,
+      "end_line": 512,
       "end_col": 76
     },
     {
       "kind": "command",
-      "start_line": 495,
+      "start_line": 513,
       "start_col": 1,
-      "end_line": 495,
+      "end_line": 513,
       "end_col": 22
     },
     {
       "kind": "string-dq",
-      "start_line": 495,
+      "start_line": 513,
       "start_col": 23,
-      "end_line": 495,
+      "end_line": 513,
       "end_col": 29
     },
     {
       "kind": "param-exp",
-      "start_line": 495,
+      "start_line": 513,
       "start_col": 24,
-      "end_line": 495,
+      "end_line": 513,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 496,
+      "start_line": 514,
       "start_col": 1,
-      "end_line": 496,
+      "end_line": 514,
       "end_col": 84
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 497,
+      "start_line": 515,
       "start_col": 1,
-      "end_line": 497,
+      "end_line": 515,
       "end_col": 3
     },
     {
       "kind": "function-call",
-      "start_line": 497,
+      "start_line": 515,
       "start_col": 4,
-      "end_line": 497,
+      "end_line": 515,
       "end_col": 14
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 497,
+      "start_line": 515,
       "start_col": 23,
-      "end_line": 497,
+      "end_line": 515,
       "end_col": 24
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 497,
+      "start_line": 515,
       "start_col": 25,
-      "end_line": 497,
+      "end_line": 515,
       "end_col": 29
     },
     {
       "kind": "command",
-      "start_line": 498,
+      "start_line": 516,
       "start_col": 3,
-      "end_line": 498,
+      "end_line": 516,
       "end_col": 9
     },
     {
       "kind": "string-sq",
-      "start_line": 498,
+      "start_line": 516,
       "start_col": 10,
-      "end_line": 498,
+      "end_line": 516,
       "end_col": 41
     },
     {
       "kind": "string-dq",
-      "start_line": 498,
+      "start_line": 516,
       "start_col": 42,
-      "end_line": 498,
+      "end_line": 516,
       "end_col": 107
     },
     {
       "kind": "cmd-subst",
-      "start_line": 498,
+      "start_line": 516,
       "start_col": 43,
-      "end_line": 498,
+      "end_line": 516,
       "end_col": 106
     },
     {
       "kind": "command",
-      "start_line": 498,
+      "start_line": 516,
       "start_col": 45,
-      "end_line": 498,
+      "end_line": 516,
       "end_col": 48
     },
     {
       "kind": "string-dq",
-      "start_line": 498,
+      "start_line": 516,
       "start_col": 49,
-      "end_line": 498,
+      "end_line": 516,
       "end_col": 74
     },
     {
       "kind": "param-exp",
-      "start_line": 498,
+      "start_line": 516,
       "start_col": 50,
-      "end_line": 498,
+      "end_line": 516,
       "end_col": 59
     },
     {
       "kind": "operator",
       "op": "\u003e",
-      "start_line": 498,
+      "start_line": 516,
       "start_col": 76,
-      "end_line": 498,
+      "end_line": 516,
       "end_col": 77
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 498,
+      "start_line": 516,
       "start_col": 88,
-      "end_line": 498,
+      "end_line": 516,
       "end_col": 90
     },
     {
       "kind": "command",
-      "start_line": 498,
+      "start_line": 516,
       "start_col": 91,
-      "end_line": 498,
+      "end_line": 516,
       "end_col": 97
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 499,
+      "start_line": 517,
       "start_col": 3,
-      "end_line": 499,
+      "end_line": 517,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 499,
+      "start_line": 517,
       "start_col": 6,
-      "end_line": 499,
+      "end_line": 517,
       "end_col": 8
     },
     {
       "kind": "test-operator",
       "op": "-z",
-      "start_line": 499,
+      "start_line": 517,
       "start_col": 9,
-      "end_line": 499,
+      "end_line": 517,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 499,
+      "start_line": 517,
       "start_col": 12,
-      "end_line": 499,
+      "end_line": 517,
       "end_col": 21
     },
     {
       "kind": "param-exp",
-      "start_line": 499,
+      "start_line": 517,
       "start_col": 13,
-      "end_line": 499,
+      "end_line": 517,
       "end_col": 20
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 499,
+      "start_line": 517,
       "start_col": 22,
-      "end_line": 499,
+      "end_line": 517,
       "end_col": 24
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 499,
+      "start_line": 517,
       "start_col": 24,
-      "end_line": 499,
+      "end_line": 517,
       "end_col": 25
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 499,
+      "start_line": 517,
       "start_col": 26,
-      "end_line": 499,
+      "end_line": 517,
       "end_col": 30
     },
     {
       "kind": "command",
-      "start_line": 500,
+      "start_line": 518,
       "start_col": 5,
-      "end_line": 500,
+      "end_line": 518,
       "end_col": 9
     },
     {
       "kind": "string-sq",
-      "start_line": 500,
+      "start_line": 518,
       "start_col": 14,
-      "end_line": 500,
+      "end_line": 518,
       "end_col": 71
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 500,
+      "start_line": 518,
       "start_col": 79,
-      "end_line": 500,
+      "end_line": 518,
       "end_col": 81
     },
     {
       "kind": "command",
-      "start_line": 500,
+      "start_line": 518,
       "start_col": 82,
-      "end_line": 500,
+      "end_line": 518,
       "end_col": 86
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 501,
+      "start_line": 519,
       "start_col": 5,
-      "end_line": 501,
+      "end_line": 519,
       "end_col": 30
     },
     {
       "kind": "var-name",
-      "start_line": 501,
+      "start_line": 519,
       "start_col": 5,
-      "end_line": 501,
+      "end_line": 519,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 501,
+      "start_line": 519,
       "start_col": 12,
-      "end_line": 501,
+      "end_line": 519,
       "end_col": 30
     },
     {
       "kind": "param-exp",
-      "start_line": 501,
+      "start_line": 519,
       "start_col": 13,
-      "end_line": 501,
+      "end_line": 519,
       "end_col": 29
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 502,
+      "start_line": 520,
       "start_col": 3,
-      "end_line": 502,
+      "end_line": 520,
       "end_col": 5
     },
     {
       "kind": "keyword",
       "op": "elif",
-      "start_line": 503,
+      "start_line": 521,
       "start_col": 1,
-      "end_line": 503,
+      "end_line": 521,
       "end_col": 5
     },
     {
       "kind": "function-call",
-      "start_line": 503,
+      "start_line": 521,
       "start_col": 6,
-      "end_line": 503,
+      "end_line": 521,
       "end_col": 16
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 503,
+      "start_line": 521,
       "start_col": 23,
-      "end_line": 503,
+      "end_line": 521,
       "end_col": 24
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 503,
+      "start_line": 521,
       "start_col": 25,
-      "end_line": 503,
+      "end_line": 521,
       "end_col": 29
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 3,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 6,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 8
     },
     {
       "kind": "string-dq",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 9,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 18
     },
     {
       "kind": "param-exp",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 10,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 17
     },
     {
       "kind": "test-operator",
       "op": "!=",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 19,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 21
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 32,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 34
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 34,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 35
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 36,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 40
     },
     {
       "kind": "command",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 41,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 47
     },
     {
       "kind": "string-sq",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 48,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 99
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 99,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 100
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 504,
+      "start_line": 522,
       "start_col": 101,
-      "end_line": 504,
+      "end_line": 522,
       "end_col": 103
     },
     {
       "kind": "keyword",
       "op": "else",
-      "start_line": 505,
+      "start_line": 523,
       "start_col": 1,
-      "end_line": 505,
+      "end_line": 523,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 506,
+      "start_line": 524,
       "start_col": 3,
-      "end_line": 506,
+      "end_line": 524,
       "end_col": 5
     },
     {
       "kind": "test-operator",
       "op": "-z",
-      "start_line": 506,
+      "start_line": 524,
       "start_col": 6,
-      "end_line": 506,
+      "end_line": 524,
       "end_col": 8
     },
     {
       "kind": "string-dq",
-      "start_line": 506,
+      "start_line": 524,
       "start_col": 9,
-      "end_line": 506,
+      "end_line": 524,
       "end_col": 18
     },
     {
       "kind": "param-exp",
-      "start_line": 506,
+      "start_line": 524,
       "start_col": 10,
-      "end_line": 506,
+      "end_line": 524,
       "end_col": 17
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 506,
+      "start_line": 524,
       "start_col": 19,
-      "end_line": 506,
+      "end_line": 524,
       "end_col": 21
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 506,
+      "start_line": 524,
       "start_col": 22,
-      "end_line": 506,
+      "end_line": 524,
       "end_col": 24
     },
     {
       "kind": "function-call",
-      "start_line": 506,
+      "start_line": 524,
       "start_col": 25,
-      "end_line": 506,
+      "end_line": 524,
       "end_col": 29
     },
     {
       "kind": "string-dq",
-      "start_line": 506,
+      "start_line": 524,
       "start_col": 30,
-      "end_line": 506,
+      "end_line": 524,
       "end_col": 74
     },
     {
       "kind": "function-call",
-      "start_line": 507,
+      "start_line": 525,
       "start_col": 3,
-      "end_line": 507,
+      "end_line": 525,
       "end_col": 13
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 508,
+      "start_line": 526,
       "start_col": 1,
-      "end_line": 508,
+      "end_line": 526,
       "end_col": 3
     },
     {
       "kind": "keyword",
       "op": "case",
-      "start_line": 509,
+      "start_line": 527,
       "start_col": 1,
-      "end_line": 509,
+      "end_line": 527,
       "end_col": 5
     },
     {
       "kind": "string-dq",
-      "start_line": 509,
+      "start_line": 527,
       "start_col": 6,
-      "end_line": 509,
+      "end_line": 527,
       "end_col": 15
     },
     {
       "kind": "param-exp",
-      "start_line": 509,
+      "start_line": 527,
       "start_col": 7,
-      "end_line": 509,
+      "end_line": 527,
       "end_col": 14
     },
     {
       "kind": "keyword",
       "op": "in",
-      "start_line": 509,
+      "start_line": 527,
       "start_col": 16,
-      "end_line": 509,
+      "end_line": 527,
       "end_col": 18
     },
     {
       "kind": "string-sq",
-      "start_line": 510,
+      "start_line": 528,
       "start_col": 3,
-      "end_line": 510,
+      "end_line": 528,
       "end_col": 5
     },
     {
       "kind": "function-call",
-      "start_line": 511,
+      "start_line": 529,
       "start_col": 5,
-      "end_line": 511,
+      "end_line": 529,
       "end_col": 13
     },
     {
       "kind": "function-call",
-      "start_line": 512,
+      "start_line": 530,
       "start_col": 5,
-      "end_line": 512,
+      "end_line": 530,
       "end_col": 24
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 513,
+      "start_line": 531,
       "start_col": 5,
-      "end_line": 513,
+      "end_line": 531,
       "end_col": 7
     },
     {
       "kind": "function-call",
-      "start_line": 514,
+      "start_line": 532,
       "start_col": 14,
-      "end_line": 514,
+      "end_line": 532,
       "end_col": 30
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 514,
+      "start_line": 532,
       "start_col": 31,
-      "end_line": 514,
+      "end_line": 532,
       "end_col": 33
     },
     {
       "kind": "command",
-      "start_line": 515,
+      "start_line": 533,
       "start_col": 10,
-      "end_line": 515,
+      "end_line": 533,
       "end_col": 16
     },
     {
       "kind": "string-sq",
-      "start_line": 515,
+      "start_line": 533,
       "start_col": 17,
-      "end_line": 515,
+      "end_line": 533,
       "end_col": 29
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 515,
+      "start_line": 533,
       "start_col": 30,
-      "end_line": 515,
+      "end_line": 533,
       "end_col": 32
     },
     {
       "kind": "function-call",
-      "start_line": 516,
+      "start_line": 534,
       "start_col": 6,
-      "end_line": 516,
+      "end_line": 534,
       "end_col": 10
     },
     {
       "kind": "string-dq",
-      "start_line": 516,
+      "start_line": 534,
       "start_col": 11,
-      "end_line": 516,
+      "end_line": 534,
       "end_col": 47
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 516,
+      "start_line": 534,
       "start_col": 48,
-      "end_line": 516,
+      "end_line": 534,
       "end_col": 50
     },
     {
       "kind": "keyword",
       "op": "esac",
-      "start_line": 517,
+      "start_line": 535,
       "start_col": 1,
-      "end_line": 517,
+      "end_line": 535,
       "end_col": 5
     }
   ],
-  "bootstrap_line": 472,
+  "bootstrap_line": 490,
   "hooks": {
     "header_info": true,
     "install_script": false,
