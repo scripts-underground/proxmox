@@ -5221,6 +5221,13 @@ template_volume_matches() {
   ' <<< "$volumes"
 }
 
+# A cache miss is a successful empty list, not an ERR in the mapfile input.
+template_names_matching() {
+  pveam list "$1" 2> /dev/null |
+    awk -v s="${2//\\/\\\\}" -v p="${3//\\/\\\\}" 'NR > 1 { n = $1; sub(/.*\//, "", n); if (index(n, s) && index(n, p)) print n }' |
+    sort -t - -k 2 -V
+}
+
 resolve_storage_preselect() {
   local class="$1" requested="${3:-}" preselect="${3:-$2}" required_content=""
   case "$class" in
@@ -5942,11 +5949,7 @@ create_lxc_container() {
   ONLINE_TEMPLATES=()
 
   # Step 1: Check local templates first (instant)
-  mapfile -t LOCAL_TEMPLATES < <(
-    pveam list "$TEMPLATE_STORAGE" 2> /dev/null |
-      awk '{print $1}' | sed 's|.*/||' |
-      grep -F -- "$TEMPLATE_SEARCH" | grep -F -- "$TEMPLATE_PATTERN" | sort -t - -k 2 -V
-  )
+  mapfile -t LOCAL_TEMPLATES < <(template_names_matching "$TEMPLATE_STORAGE" "$TEMPLATE_SEARCH" "$TEMPLATE_PATTERN")
 
   # Step 2: If local template found, use it immediately (skip pveam update)
   if [[ ${#LOCAL_TEMPLATES[@]} -gt 0 ]]; then
@@ -6059,11 +6062,7 @@ create_lxc_container() {
         # Retry template search with new version
         TEMPLATE_SEARCH="${PCT_OSTYPE}-${PCT_OSVERSION:-}"
 
-        mapfile -t LOCAL_TEMPLATES < <(
-          pveam list "$TEMPLATE_STORAGE" 2> /dev/null |
-            awk '{print $1}' | sed 's|.*/||' |
-            grep -F -- "$TEMPLATE_SEARCH-" | grep -F -- "$TEMPLATE_PATTERN" | sort -t - -k 2 -V
-        )
+        mapfile -t LOCAL_TEMPLATES < <(template_names_matching "$TEMPLATE_STORAGE" "${TEMPLATE_SEARCH}-" "$TEMPLATE_PATTERN")
         mapfile -t ONLINE_TEMPLATES < <(_template_catalog_names "$TEMPLATE_SEARCH" "$TEMPLATE_PATTERN")
         ONLINE_TEMPLATE=""
         [[ ${#ONLINE_TEMPLATES[@]} -gt 0 ]] && ONLINE_TEMPLATE="${ONLINE_TEMPLATES[-1]}"
