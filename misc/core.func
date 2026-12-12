@@ -2467,4 +2467,6 @@ check_container_storage() {
 }
 
 trap 'on_hup_keepalive' HUP
-trap 'stop_spinner' EXIT INT TERM
+trap 'stop_spinner' EXIT
+trap 'stop_spinner; exit 130' INT
+trap 'stop_spinner; exit 143' TERM
