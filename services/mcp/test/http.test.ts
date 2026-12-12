@@ -47,6 +47,15 @@ function rpc(method: string, args?: unknown) {
   return new Request('http://fixture/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: args }) });
 }
+test('initialize reports MCP server version 0.1.0', async () => {
+  const { app } = await fixture();
+  const response = await app.fetch(rpc('initialize', {
+    protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'fixture', version: '1' },
+  }), env);
+  assert.equal(response.status, 200);
+  const { result } = await response.json();
+  assert.equal(result.serverInfo.version, '0.1.0');
+});
 test('tool input caps reject an oversized query and override record', async t => {
   const { app, manifestCalls } = await fixture();
   const identity = { type: 'lxc', slug: 'fixture' };
