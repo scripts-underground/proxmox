@@ -227,7 +227,7 @@ bash "$1"
         self.assertEqual((self.path / 'storage').read_text().strip(), 'rootdir:archives')
         self.assert_options('0')
 
-    def run_template_discovery(self, os_type, version, listing):
+    def run_template_discovery(self, os_type, version, listing, list_status=0):
         # Run the production discovery block up to the point it selects the
         # archive, without calling PVE commands or entering the create path.
         creator = function('create_lxc_container')
@@ -242,37 +242,41 @@ bash "$1"
         pveam = self.path / 'pveam'
         pveam.write_text('''#!/usr/bin/env bash
 case "$*" in
-  'list archives') cat "$CASE_ROOT/template-list" ;;
+  'list archives') cat "$CASE_ROOT/template-list"; exit "$LIST_STATUS" ;;
   update) : ;;
   'available -section system') printf 'system alpine-3-default_3.1-1_amd64.tar.xz\n' ;;
   *) exit 97 ;;
 esac
 ''')
         pveam.chmod(0o700)
-        return self.run_case(f'PCT_OSTYPE={shlex.quote(os_type)} PCT_OSVERSION={shlex.quote(version)}\n' + r'''
+        output = self.run_case(f'PCT_OSTYPE={shlex.quote(os_type)} PCT_OSVERSION={shlex.quote(version)}\n'
+                               f'export LIST_STATUS={list_status}\n'
+                               f'source {shlex.quote(str(ROOT / "misc/error_handler.func"))}\n' + r'''
 source discovery.sh
 export PATH="$CASE_ROOT:$PATH"
 TEMPLATE_STORAGE=archives
 pvesm() { printf '%s\n' "$2"; }
-set -E
-# The framework ERR handler prints a diagnostic to the captured stdout.
-trap 'printf "Full log: fixture\n"; printf "ERR trap fired\n" >&2' ERR
-discover_template
-printf 'local count=%s\n' "${#LOCAL_TEMPLATES[@]}"
+unset CTID INSTALL_LOG CONTAINER_INSTALLING DEBUG_LOGFILE _UPDATE_CLEANUP _UPDATE_PENDING_FLAG
+SILENT_LOGFILE=$BUILD_LOG
+printf 'synthetic template log record\n' > "$SILENT_LOGFILE"
+catch_errors
+discover_template 2> "$CASE_ROOT/discovery.stderr"
+for template in "${LOCAL_TEMPLATES[@]}"; do printf 'local row=%s\n' "$template"; done
 ''')
+        return output, (self.path / 'discovery.stderr').read_text()
 
     def test_template_cache_miss_falls_back_without_err_trap_output(self):
         for listing in ['', 'NAME SIZE\n', 'NAME SIZE\narchives:vztmpl/debian-13-standard_13-1.tar.zst 2M\n']:
             with self.subTest(listing=listing):
-                output = self.run_template_discovery('alpine', '3', listing)
+                output, stderr = self.run_template_discovery('alpine', '3', listing)
                 self.assertEqual(output.splitlines(), [
                     'OK Template search completed',
                     'OK Template alpine-3-default_3.1-1_amd64.tar.xz [online]',
-                    'local count=0',
                 ])
+                self.assertEqual(stderr, '')
 
     def test_template_cache_matches_literally_and_selects_latest(self):
-        output = self.run_template_discovery('debian', '1.3', '''NAME SIZE
+        output, stderr = self.run_template_discovery('debian', '1.3', '''NAME SIZE
 archives:vztmpl/debian-1.3-standard_1.3-10_amd64.tar.zst 2M
 archives:vztmpl/debian-13-standard_13-1_amd64.tar.zst 2M
 archives:vztmpl/debian-1x3-standard_1.3-20_amd64.tar.zst 2M
@@ -282,8 +286,23 @@ archives:vztmpl/debian-1.3-standard_1.3-2_amd64.tar.zst 2M
         self.assertEqual(output.splitlines(), [
             'OK Template search completed',
             'OK Template debian-1.3-standard_1.3-10_amd64.tar.zst [local]',
-            'local count=2',
+            'local row=debian-1.3-standard_1.3-2_amd64.tar.zst',
+            'local row=debian-1.3-standard_1.3-10_amd64.tar.zst',
         ])
+        self.assertEqual(stderr, '')
+
+    def test_template_cache_list_failure_keeps_only_partial_rows(self):
+        name = 'debian-13-standard_13-1_amd64.tar.zst'
+        output, stderr = self.run_template_discovery('debian', '13',
+                                                     f'NAME SIZE\narchives:vztmpl/{name} 2M\n', 2)
+        self.assertEqual(output.splitlines(), [
+            'OK Template search completed',
+            f'OK Template {name} [local]',
+            f'local row={name}',
+        ])
+        self.assertIn('exit code 2 (', stderr)
+        self.assertIn('synthetic template log record', stderr)
+        self.assertIn('Full log:', stderr)
 
     def test_literal_storage_id_selects_its_own_type(self):
         for storage, decoy in [('local.ssd', 'localXssd'), ('a+b', 'aab')]:

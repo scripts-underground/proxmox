@@ -202,6 +202,7 @@ explain_exit_code() {
 # error_handler()
 #
 # - Main error handler triggered by ERR trap
+# - Writes diagnostics to stderr so inherited traps cannot pollute captured stdout
 # - Arguments: exit_code, command, line_number
 # - Behavior:
 #   * Returns silently if exit_code is 0 (success)
@@ -216,96 +217,120 @@ explain_exit_code() {
 # ------------------------------------------------------------------------------
 error_handler() {
   local exit_code=${1:-$?}
-  local command=${2:-${BASH_COMMAND:-unknown}}
-  local line_number=${BASH_LINENO[0]:-unknown}
+  {
+    local command=${2:-${BASH_COMMAND:-unknown}}
+    local line_number=${BASH_LINENO[0]:-unknown}
 
-  command="${command//\$STD/}"
+    command="${command//\$STD/}"
 
-  if [[ "$exit_code" -eq 0 ]]; then
-    return 0
-  fi
-
-  local explanation
-  explanation="$(explain_exit_code "$exit_code")"
-
-  printf "\e[?25h"
-
-  # Use msg_error if available, fallback to echo
-  if declare -f msg_error > /dev/null 2>&1; then
-    msg_error "in line ${line_number}: exit code ${exit_code} (${explanation}): while executing command ${command}"
-  else
-    echo -e "\n${RD}[ERROR]${CL} in line ${RD}${line_number}${CL}: exit code ${RD}${exit_code}${CL} (${explanation}): while executing command ${YWB}${command}${CL}\n"
-  fi
-
-  if [[ -n "${DEBUG_LOGFILE:-}" ]]; then
-    {
-      echo "------ ERROR ------"
-      echo "Timestamp : $(date '+%Y-%m-%d %H:%M:%S')"
-      echo "Exit Code : $exit_code ($explanation)"
-      echo "Line      : $line_number"
-      echo "Command   : $command"
-      echo "-------------------"
-    } >> "$DEBUG_LOGFILE"
-  fi
-
-  # Get active log file (BUILD_LOG or INSTALL_LOG)
-  local active_log=""
-  if declare -f get_active_logfile > /dev/null 2>&1; then
-    active_log="$(get_active_logfile)"
-  elif [[ -n "${SILENT_LOGFILE:-}" ]]; then
-    active_log="$SILENT_LOGFILE"
-  fi
-
-  # If active_log points to a container-internal path that doesn't exist on host,
-  # fall back to BUILD_LOG (host-side log)
-  if [[ -n "$active_log" && ! -s "$active_log" && -n "${BUILD_LOG:-}" && -s "${BUILD_LOG}" ]]; then
-    active_log="$BUILD_LOG"
-  fi
-
-  # Show last log lines if available
-  if [[ -n "$active_log" && -s "$active_log" ]]; then
-    echo -e "\n${TAB}--- Last 20 lines of log ---"
-    tail -n 20 "$active_log"
-    echo -e "${TAB}-----------------------------------\n"
-  fi
-
-  # Detect context: Container (INSTALL_LOG set + inside container /root) vs Host
-  if [[ -n "${INSTALL_LOG:-}" && -f "${INSTALL_LOG:-}" && -d /root ]]; then
-    # CONTAINER CONTEXT: Copy log and create flag file for host
-    local container_log="/root/.install-${SESSION_ID:-error}.log"
-    cp "${INSTALL_LOG}" "$container_log" 2> /dev/null || true
-
-    # Create error flag file with exit code for host detection
-    echo "$exit_code" > "/root/.install-${SESSION_ID:-error}.failed" 2> /dev/null || true
-    # Log path is shown by host as combined log - no need to show container path
-  else
-    # HOST CONTEXT: Show local log path and offer container cleanup
-    if [[ -n "$active_log" && -s "$active_log" ]]; then
-      if declare -f msg_custom > /dev/null 2>&1; then
-        msg_custom "📋" "${YW}" "Full log: ${active_log}"
-      else
-        echo -e "${YW}Full log:${CL} ${BL}${active_log}${CL}"
-      fi
+    if [[ "$exit_code" -eq 0 ]]; then
+      return 0
     fi
 
-    # Offer to remove container if it exists (build errors after container creation)
-    # Keep mode preserves it on every host error path without changing failure status.
-    if [[ "${_lxc_install_complete:-false}" != true && "${DEV_MODE_KEEP:-false}" != true && -n "${CTID:-}" ]] &&
-      command -v pct &> /dev/null && pct status "$CTID" &> /dev/null; then
-      echo ""
-      if declare -f msg_custom > /dev/null 2>&1; then
-        echo -en "${TAB}❓${TAB}${YW}Remove broken container ${CTID}? (Y/n) [auto-remove in 60s]: ${CL}"
-      else
-        echo -en "${YW}Remove broken container ${CTID}? (Y/n) [auto-remove in 60s]: ${CL}"
+    local explanation
+    explanation="$(explain_exit_code "$exit_code")"
+
+    printf "\e[?25h"
+
+    # Use msg_error if available, fallback to echo
+    if declare -f msg_error > /dev/null 2>&1; then
+      msg_error "in line ${line_number}: exit code ${exit_code} (${explanation}): while executing command ${command}"
+    else
+      echo -e "\n${RD}[ERROR]${CL} in line ${RD}${line_number}${CL}: exit code ${RD}${exit_code}${CL} (${explanation}): while executing command ${YWB}${command}${CL}\n"
+    fi
+
+    if [[ -n "${DEBUG_LOGFILE:-}" ]]; then
+      {
+        echo "------ ERROR ------"
+        echo "Timestamp : $(date '+%Y-%m-%d %H:%M:%S')"
+        echo "Exit Code : $exit_code ($explanation)"
+        echo "Line      : $line_number"
+        echo "Command   : $command"
+        echo "-------------------"
+      } >> "$DEBUG_LOGFILE"
+    fi
+
+    # Get active log file (BUILD_LOG or INSTALL_LOG)
+    local active_log=""
+    if declare -f get_active_logfile > /dev/null 2>&1; then
+      active_log="$(get_active_logfile)"
+    elif [[ -n "${SILENT_LOGFILE:-}" ]]; then
+      active_log="$SILENT_LOGFILE"
+    fi
+
+    # If active_log points to a container-internal path that doesn't exist on host,
+    # fall back to BUILD_LOG (host-side log)
+    if [[ -n "$active_log" && ! -s "$active_log" && -n "${BUILD_LOG:-}" && -s "${BUILD_LOG}" ]]; then
+      active_log="$BUILD_LOG"
+    fi
+
+    # Show last log lines if available
+    if [[ -n "$active_log" && -s "$active_log" ]]; then
+      echo -e "\n${TAB}--- Last 20 lines of log ---"
+      tail -n 20 "$active_log"
+      echo -e "${TAB}-----------------------------------\n"
+    fi
+
+    # Detect context: Container (INSTALL_LOG set + inside container /root) vs Host
+    if [[ -n "${INSTALL_LOG:-}" && -f "${INSTALL_LOG:-}" && -d /root ]]; then
+      # CONTAINER CONTEXT: Copy log and create flag file for host
+      local container_log="/root/.install-${SESSION_ID:-error}.log"
+      cp "${INSTALL_LOG}" "$container_log" 2> /dev/null || true
+
+      # Create error flag file with exit code for host detection
+      echo "$exit_code" > "/root/.install-${SESSION_ID:-error}.failed" 2> /dev/null || true
+      # Log path is shown by host as combined log - no need to show container path
+    else
+      # HOST CONTEXT: Show local log path and offer container cleanup
+      if [[ -n "$active_log" && -s "$active_log" ]]; then
+        if declare -f msg_custom > /dev/null 2>&1; then
+          msg_custom "📋" "${YW}" "Full log: ${active_log}"
+        else
+          echo -e "${YW}Full log:${CL} ${BL}${active_log}${CL}"
+        fi
       fi
 
-      if read -t 60 -r response; then
-        if [[ -z "$response" || "$response" =~ ^[Yy]$ ]]; then
+      # Offer to remove container if it exists (build errors after container creation)
+      # Keep mode preserves it on every host error path without changing failure status.
+      if [[ "${_lxc_install_complete:-false}" != true && "${DEV_MODE_KEEP:-false}" != true && -n "${CTID:-}" ]] &&
+        command -v pct &> /dev/null && pct status "$CTID" &> /dev/null; then
+        echo ""
+        if declare -f msg_custom > /dev/null 2>&1; then
+          echo -en "${TAB}❓${TAB}${YW}Remove broken container ${CTID}? (Y/n) [auto-remove in 60s]: ${CL}"
+        else
+          echo -en "${YW}Remove broken container ${CTID}? (Y/n) [auto-remove in 60s]: ${CL}"
+        fi
+
+        if read -t 60 -r response; then
+          if [[ -z "$response" || "$response" =~ ^[Yy]$ ]]; then
+            echo ""
+            if declare -f msg_info > /dev/null 2>&1; then
+              msg_info "Removing container ${CTID}"
+            else
+              echo -e "${YW}Removing container ${CTID}${CL}"
+            fi
+            pct stop "$CTID" &> /dev/null || true
+            pct destroy "$CTID" &> /dev/null || true
+            if declare -f msg_ok > /dev/null 2>&1; then
+              msg_ok "Container ${CTID} removed"
+            else
+              echo -e "${GN}✔${CL} Container ${CTID} removed"
+            fi
+          elif [[ "$response" =~ ^[Nn]$ ]]; then
+            echo ""
+            if declare -f msg_warn > /dev/null 2>&1; then
+              msg_warn "Container ${CTID} kept for debugging"
+            else
+              echo -e "${YW}Container ${CTID} kept for debugging${CL}"
+            fi
+          fi
+        else
+          # Timeout - auto-remove
           echo ""
           if declare -f msg_info > /dev/null 2>&1; then
-            msg_info "Removing container ${CTID}"
+            msg_info "No response - removing container ${CTID}"
           else
-            echo -e "${YW}Removing container ${CTID}${CL}"
+            echo -e "${YW}No response - removing container ${CTID}${CL}"
           fi
           pct stop "$CTID" &> /dev/null || true
           pct destroy "$CTID" &> /dev/null || true
@@ -314,35 +339,14 @@ error_handler() {
           else
             echo -e "${GN}✔${CL} Container ${CTID} removed"
           fi
-        elif [[ "$response" =~ ^[Nn]$ ]]; then
-          echo ""
-          if declare -f msg_warn > /dev/null 2>&1; then
-            msg_warn "Container ${CTID} kept for debugging"
-          else
-            echo -e "${YW}Container ${CTID} kept for debugging${CL}"
-          fi
         fi
-      else
-        # Timeout - auto-remove
-        echo ""
-        if declare -f msg_info > /dev/null 2>&1; then
-          msg_info "No response - removing container ${CTID}"
-        else
-          echo -e "${YW}No response - removing container ${CTID}${CL}"
-        fi
-        pct stop "$CTID" &> /dev/null || true
-        pct destroy "$CTID" &> /dev/null || true
-        if declare -f msg_ok > /dev/null 2>&1; then
-          msg_ok "Container ${CTID} removed"
-        else
-          echo -e "${GN}✔${CL} Container ${CTID} removed"
-        fi
+
+        # Defer to signal handlers for container cleanup
       fi
-
-      # Defer to signal handlers for container cleanup
     fi
-  fi
+  } >&2
 
+  # Restore stdout before exit so the separate EXIT trap keeps its streams.
   exit "$exit_code"
 }
 
