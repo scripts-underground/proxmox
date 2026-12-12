@@ -12,7 +12,7 @@ class Suite:
 
 # Closed audit (main 01ed3f4), not filesystem discovery or caller commands.
 FIXTURES = '''autocaliweb-update catalogue-mirrors container-install-failure core-signal-trap deploy-replace-contents
-endurain-github filebrowser-retry-install gpu-passthrough gpu-userspace
+endurain-github err-handler-stderr filebrowser-retry-install gpu-passthrough gpu-userspace
 invidious-companion-update jellyfin-ffmpeg keycloak-keep-install legacy-version-marker
 llama-cpp maintenance-addon-writer maintenance-app-compat maintenance-app-preservation
 maintenance-build-hooks maintenance-build-temp maintenance-bundle-bootstrap maintenance-current-hardening
