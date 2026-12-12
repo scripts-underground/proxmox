@@ -227,6 +227,64 @@ bash "$1"
         self.assertEqual((self.path / 'storage').read_text().strip(), 'rootdir:archives')
         self.assert_options('0')
 
+    def run_template_discovery(self, os_type, version, listing):
+        # Run the production discovery block up to the point it selects the
+        # archive, without calling PVE commands or entering the create path.
+        creator = function('create_lxc_container')
+        begin = creator.index('  TEMPLATE_SEARCH=')
+        end = creator.index('  msg_debug "Resolved TEMPLATE_PATH=', begin)
+        owners = function('_template_catalog_names') + '\n'
+        if re.search(r'^template_names_matching\(\)', BUILD, re.M):
+            owners += function('template_names_matching') + '\n'
+        (self.path / 'discovery.sh').write_text(
+            owners + 'discover_template() {\n' + creator[begin:end] + '}\n')
+        (self.path / 'template-list').write_text(listing)
+        pveam = self.path / 'pveam'
+        pveam.write_text('''#!/usr/bin/env bash
+case "$*" in
+  'list archives') cat "$CASE_ROOT/template-list" ;;
+  update) : ;;
+  'available -section system') printf 'system alpine-3-default_3.1-1_amd64.tar.xz\n' ;;
+  *) exit 97 ;;
+esac
+''')
+        pveam.chmod(0o700)
+        return self.run_case(f'PCT_OSTYPE={shlex.quote(os_type)} PCT_OSVERSION={shlex.quote(version)}\n' + r'''
+source discovery.sh
+export PATH="$CASE_ROOT:$PATH"
+TEMPLATE_STORAGE=archives
+pvesm() { printf '%s\n' "$2"; }
+set -E
+# The framework ERR handler prints a diagnostic to the captured stdout.
+trap 'printf "Full log: fixture\n"; printf "ERR trap fired\n" >&2' ERR
+discover_template
+printf 'local count=%s\n' "${#LOCAL_TEMPLATES[@]}"
+''')
+
+    def test_template_cache_miss_falls_back_without_err_trap_output(self):
+        for listing in ['', 'NAME SIZE\n', 'NAME SIZE\narchives:vztmpl/debian-13-standard_13-1.tar.zst 2M\n']:
+            with self.subTest(listing=listing):
+                output = self.run_template_discovery('alpine', '3', listing)
+                self.assertEqual(output.splitlines(), [
+                    'OK Template search completed',
+                    'OK Template alpine-3-default_3.1-1_amd64.tar.xz [online]',
+                    'local count=0',
+                ])
+
+    def test_template_cache_matches_literally_and_selects_latest(self):
+        output = self.run_template_discovery('debian', '1.3', '''NAME SIZE
+archives:vztmpl/debian-1.3-standard_1.3-10_amd64.tar.zst 2M
+archives:vztmpl/debian-13-standard_13-1_amd64.tar.zst 2M
+archives:vztmpl/debian-1x3-standard_1.3-20_amd64.tar.zst 2M
+archives:vztmpl/debian-1.3-default_1.3-20_amd64.tar.zst 2M
+archives:vztmpl/debian-1.3-standard_1.3-2_amd64.tar.zst 2M
+''')
+        self.assertEqual(output.splitlines(), [
+            'OK Template search completed',
+            'OK Template debian-1.3-standard_1.3-10_amd64.tar.zst [local]',
+            'local count=2',
+        ])
+
     def test_literal_storage_id_selects_its_own_type(self):
         for storage, decoy in [('local.ssd', 'localXssd'), ('a+b', 'aab')]:
             with self.subTest(storage=storage):
