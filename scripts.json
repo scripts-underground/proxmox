@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generated_at": "2026-12-10T11:00:55Z",
+    "generated_at": "2026-12-12T04:49:12Z",
     "total": 650
   },
   "commands": [
@@ -60370,21 +60370,19 @@
         "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/pve/proxmox-mcp.sh'"
       },
       "created_at": "2026-12-03T18:59:28-08:00",
-      "updated_at": "2026-12-10T01:56:02-08:00",
+      "updated_at": "2026-12-11T01:01:50-08:00",
       "hooks": {
         "header_info": true,
-        "install_script": true,
+        "install_script": false,
         "post_build_script": false,
         "post_install_script": true,
         "pre_build_script": false,
         "uninstall_script": true,
-        "update_script": true
+        "update_script": false
       },
       "hook_order": [
         "header_info",
-        "install_script",
         "post_install_script",
-        "update_script",
         "uninstall_script"
       ],
       "has_docker": false,

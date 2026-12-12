@@ -26,7 +26,6 @@ CONF = Path('/etc/proxmox-mcp')
 UNIT = Path('/etc/systemd/system/proxmox-mcp.service')
 ENABLE = UNIT.parent / 'multi-user.target.wants' / UNIT.name
 DIST = '/services/mcp/dist/'
-PAYLOAD = [APP / name for name in ('celld/celld', 'app/worker.js', 'app/wrangler.json', 'celld/version')]
 IDENTITY = b'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).'
 
 
@@ -130,7 +129,7 @@ with patch.dict(fixture_type.setUp.__globals__, REPO=root, **{
             next_run = subprocess.run(argv + ['probe'], capture_output=True, text=True, timeout=10)
             self.assertEqual(next_run.returncode, 0, next_run.stdout + next_run.stderr)
 
-    def run_fixture(self, directory, commands, *, dispatch=None, **settings):
+    def run_fixture(self, directory, commands, *, dispatch=None, menu_input='', **settings):
         script = (REPO / 'scripts/pve/proxmox-mcp.sh').read_text()
         helpers, bootstrap = script.split('\n# framework bootstrap\n', 1)
         fixtures = r'''
@@ -156,7 +155,7 @@ app_maintenance_begin() {
             bootstrap = bootstrap.replace('[[ "$EUID" -eq 0 ]] || fail "Run this script as root on a Proxmox host."', ':')
         return subprocess.run(['bash', '-c', '\n'.join((helpers, fixtures, commands, bootstrap if dispatch is not None else ''))],
                               env=dict(os.environ, FIXTURE=str(directory), PROXMOX_MCP_ACTION=dispatch or '', **settings),
-                              capture_output=True, text=True, timeout=15)
+                              input=menu_input, capture_output=True, text=True, timeout=15)
 
     def test_settings_reject_bad_artifact_bases_before_install(self):
         with tempfile.TemporaryDirectory() as work:
@@ -255,83 +254,166 @@ download_bundle
         self.assertEqual(result.returncode, 28, result.stderr)
         self.assertIn('Operation too slow', result.stderr)
 
-    def test_term_after_first_mkdir_rolls_back(self):
-        with tempfile.TemporaryDirectory() as work:
-            result = self.run_fixture(work, r'''
-getent() { return 2; }
-mkdir() {
-  command mkdir "$@" || return
-  [[ "${*: -1}" == "$MCP_ROOT" ]] || return 1
-  kill -TERM "$BASHPID"
+    def converge_fixture(self):
+        return self.account_fixture() + r'''
+download_payload() {
+  MCP_STAGE=$(mktemp -d "$MCP_ROOT/.download.XXXXXX")
+  if [[ "${FAULT:-}" == download ]]; then return 74; fi
+  mkdir -p "$MCP_STAGE/next/celld" "$MCP_STAGE/next/app"
+  for item in "${MCP_PAYLOAD[@]}"; do printf '%s\n' "${GENERATION:-first}" > "$MCP_STAGE/next/$item"; done
 }
-download_payload() { echo unexpected-download; }
-''', dispatch='')
-            self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
-            self.assertIn('spinner-stopped', result.stdout)
-            self.assertNotIn('unexpected-download', result.stdout)
-            self.assertNotIn('Incomplete', result.stderr)
-            self.assertFalse((Path(work) / 'app').exists(), 'interrupted install left its root behind')
-
-    def test_signal_exits_through_rollback_before_continuing_update(self):
-        with tempfile.TemporaryDirectory() as work:
-            self.fixture_managed(work)
-            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-                with self.subTest(sig=sig):
-                    result = self.run_fixture(work, r'''
-update_script() {
-  MCP_UPDATE_PENDING=1
-  kill -s "$FIXTURE_SIGNAL" "$BASHPID"
-  printf 'unexpected continuation\n'
+install() {
+  if [[ "$2" == -o ]]; then shift 5; set -- -d "$@"; fi
+  command install "$@"
 }
-restore_update() { printf 'restored\n'; }
-post_install_script() { :; }
-''', dispatch='update', FIXTURE_SIGNAL=str(sig.value))
-                    self.assertEqual(result.returncode, 128 + sig.value, result.stdout + result.stderr)
-                    self.assertIn('restored\nspinner-stopped\n', result.stdout)
-                    self.assertNotIn('unexpected continuation', result.stdout)
-
-    def test_update_rollback_starts_active_disabled_service(self):
-        with tempfile.TemporaryDirectory() as work:
-            self.fixture_managed(work)
-            result = self.run_fixture(work, r'''
-touch "$FIXTURE/active" "$FIXTURE/disabled"
+default_hosts() { echo localhost; }
+read_saved_listener() { :; }
 systemctl() {
   case "$1" in
-    is-active) [[ -e "$FIXTURE/active" ]] ;;
-    is-failed) return 1 ;;
-    stop) rm -f "$FIXTURE/active" ;;
-    reset-failed) echo 'inactive unit not loaded' >&2; return 1 ;;
-    start | restart)
-      [[ -e "$FIXTURE/restored" ]] || return 1
+    daemon-reload | enable) : ;;
+    restart)
+      rm -f "$FIXTURE/active"
+      [[ "${FAULT:-}" != start ]] || return 76
       touch "$FIXTURE/active"
       ;;
+    is-active) [[ -e "$FIXTURE/active" ]] ;;
     *) return 2 ;;
   esac
 }
-download_payload() { :; }
-stage_previous_generation() { :; }
-read_saved_listener() { :; }
-promote_generation() {
-  [[ ! -e "$FIXTURE/active" ]] || return 2
-  if [[ "$1" == next ]]; then return 77; fi
-  touch "$FIXTURE/restored"
+wait_for_service() {
+  if [[ "${FRESH:-}" == 1 ]]; then [[ ! -e "$MCP_ROOT/.managed" ]] || return 78; fi
+  systemctl is-active --quiet "$APP"
 }
-wait_for_service() { systemctl is-active --quiet "$APP"; }
-''', dispatch='update')
-            self.assertEqual(result.returncode, 77, result.stdout + result.stderr)
-            self.assertTrue((Path(work) / 'restored').exists())
-            self.assertTrue((Path(work) / 'active').exists(), result.stderr)
-            self.assertTrue((Path(work) / 'disabled').exists())
-            self.assertIn('previous proxmox-mcp payload and service restored', result.stderr)
+post_install_script() { :; }
+'''
 
-    def uninstall_fixture(self, work):
-        self.fixture_managed(work)
-        root = Path(work)
-        for dirname in ('app/app', 'state', 'config'):
-            (root / dirname).mkdir()
-        for filename in ('app/app/worker.js', 'config/service.env', 'group'):
-            (root / filename).touch()
+    def assert_complete(self, result, root):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for marker in ('.owner', '.managed'):
+            self.assertEqual((root / 'app' / marker).read_text(), 'scripts-underground/proxmox-mcp\n')
+        self.assertTrue((root / 'active').exists())
+        self.assertFalse(list((root / 'app').glob('.download.*')))
+
+    def test_interruption_at_root_rename(self):
+        for point, sig in (('before', signal.SIGTERM), ('after', signal.SIGTERM),
+                           ('after', signal.SIGHUP), ('after', signal.SIGINT)):
+            with self.subTest(point=point, sig=sig), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                result = self.run_fixture(work, self.converge_fixture() + r'''
+mv() {
+  if [[ "${*: -1}" != "$MCP_ROOT" ]]; then command mv "$@"; return; fi
+  [[ "$POINT" != before ]] || kill -s "$FIXTURE_SIGNAL" "$BASHPID"
+  command mv "$@"
+  kill -s "$FIXTURE_SIGNAL" "$BASHPID"
+}
+download_payload() { echo unexpected-download; return 1; }
+''', dispatch='', POINT=point, FIXTURE_SIGNAL=str(sig.value))
+                self.assertEqual(result.returncode, 128 + sig.value, result.stdout + result.stderr)
+                self.assertIn('spinner-stopped', result.stdout)
+                self.assertNotIn('unexpected-download', result.stdout)
+                self.assertFalse(list(root.glob('.proxmox-mcp.*')))
+                self.assertEqual((root / 'app').exists(), point == 'after')
+                self.assertEqual((root / 'app/.owner').exists(), point == 'after')
+                self.assertFalse((root / 'app/.managed').exists())
+                retry = self.run_fixture(work, self.converge_fixture(), dispatch='', menu_input='abort\n', FRESH='1')
+                self.assert_complete(retry, root)
+                self.assertEqual('Previous install did not finish; completing it.' in retry.stdout, point == 'after')
+                self.assertNotIn('Installed celld version:', retry.stdout)
+
+    def test_failed_download_resumes_without_menu(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            result = self.run_fixture(work, self.converge_fixture(), dispatch='', FAULT='download')
+            self.assertEqual(result.returncode, 74, result.stdout + result.stderr)
+            self.assertIn('proxmox-mcp setup did not complete.', result.stderr)
+            self.assertTrue((root / 'app/.owner').exists())
+            self.assertFalse((root / 'app/.managed').exists())
+            self.assertFalse(list((root / 'app').glob('.download.*')))
+            retry = self.run_fixture(work, self.converge_fixture(), dispatch='', menu_input='abort\n', FRESH='1')
+            self.assert_complete(retry, root)
+            self.assertIn('Previous install did not finish; completing it.', retry.stdout)
+            self.assertNotIn('Installed celld version:', retry.stdout)
+
+    def test_failed_update_leaves_previous_payload_and_can_retry(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            commands = self.converge_fixture()
+            self.assert_complete(self.run_fixture(work, commands, dispatch='', FRESH='1'), root)
+            config = root / 'config/service.env'
+            config.write_text('saved config\n')
+            failed = self.run_fixture(work, commands, dispatch='update', FAULT='start', GENERATION='second')
+            self.assertEqual(failed.returncode, 76, failed.stdout + failed.stderr)
+            self.assertIn('proxmox-mcp setup did not complete.', failed.stderr)
+            self.assertIn(str(root / 'app/.previous'), failed.stderr)
+            self.assertFalse((root / 'active').exists())
+            self.assertFalse(list((root / 'app').glob('.download.*')))
+            for path in ('celld/celld', 'celld/version', 'app/worker.js', 'app/wrangler.json'):
+                self.assertEqual((root / 'app' / path).read_text(), 'second\n')
+                self.assertEqual((root / 'app/.previous' / path).read_text(), 'first\n')
+            self.assert_complete(self.run_fixture(work, commands, dispatch='update', GENERATION='second'), root)
+            self.assertEqual(config.read_text(), 'saved config\n')
+
+    def test_legacy_install_remains_installed_and_update_adds_owner(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            self.fixture_managed(work)
+            commands = self.converge_fixture()
+            result = self.run_fixture(work, commands, dispatch='', menu_input='abort\n')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('Installed celld version:', result.stdout)
+            self.assertIn('Aborted.', result.stdout)
+            self.assertFalse((root / 'app/.owner').exists())
+            self.assert_complete(self.run_fixture(work, commands, dispatch='', menu_input='update\n'), root)
+
+    def test_fresh_precheck_refuses_foreign_resources(self):
+        for path in ('app', 'state', 'unit', 'user', 'group'):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                foreign = root / path
+                if path in ('app', 'state'):
+                    foreign.mkdir()
+                else:
+                    foreign.touch()
+                result = self.run_fixture(work, self.converge_fixture(), dispatch='')
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('already exists', result.stderr)
+                self.assertTrue(foreign.exists())
+                self.assertFalse((root / 'app/.owner').exists())
+
+    def account_fixture(self):
         return r'''
+getent() {
+  case "$1" in
+    passwd) [[ -f "$FIXTURE/user" ]] || return 2 ;;
+    group) [[ -f "$FIXTURE/group" ]] || return 2 ;;
+  esac
+}
+useradd() { touch "$FIXTURE/user"; }
+groupadd() { touch "$FIXTURE/group"; }
+userdel() { [[ "${FAIL_USERDEL:-}" != 1 ]] && rm "$FIXTURE/user"; }
+groupdel() { rm "$FIXTURE/group"; }
+chown() { [[ -e "${@: -1}" ]]; }
+'''
+
+    def uninstall_fixture(self, work, state='legacy-partial'):
+        root = Path(work)
+        if state == 'legacy-partial':
+            self.fixture_managed(work)
+        else:
+            (root / 'app').mkdir()
+            (root / 'app/.owner').write_text('scripts-underground/proxmox-mcp\n')
+        if state in ('legacy-partial', 'full'):
+            for dirname in ('app/app', 'state', 'config', 'app/.previous'):
+                (root / dirname).mkdir()
+            for filename in ('app/app/worker.js', 'config/service.env', 'group'):
+                (root / filename).touch()
+        if state in ('user', 'full'):
+            (root / 'user').touch()
+        if state == 'full':
+            (root / 'app/.managed').write_text('scripts-underground/proxmox-mcp\n')
+            for path in ('unit', 'loaded'):
+                (root / path).touch()
+        return self.account_fixture() + r'''
 systemctl() {
   case "$1" in
     list-units) if [[ -e "$FIXTURE/loaded" ]]; then echo 'proxmox-mcp.service loaded active'; fi ;;
@@ -342,16 +424,17 @@ systemctl() {
     *) return 2 ;;
   esac
 }
-getent() {
-  case "$1" in
-    passwd) [[ -f "$FIXTURE/user" ]] || return 2 ;;
-    group) [[ -f "$FIXTURE/group" ]] || return 2 ;;
-  esac
-}
-userdel() { [[ "${FAIL_USERDEL:-}" != 1 ]] && rm "$FIXTURE/user"; }
-groupdel() { rm "$FIXTURE/group"; }
-chown() { [[ -e "${@: -1}" ]]; }
 '''
+
+    def test_uninstall_partial_or_full(self):
+        for state in ('owner', 'user', 'full'):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                result = self.run_fixture(work, self.uninstall_fixture(work, state), dispatch='uninstall')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                for path in ('app', 'user', 'group', 'state', 'unit', 'loaded'):
+                    self.assertFalse((root / path).exists(), path)
+                self.assertEqual((root / 'config/service.env').exists(), state == 'full')
 
     def test_uninstall_resumes_after_unit_and_user_removed(self):
         for loaded in (False, True):
@@ -379,7 +462,8 @@ chown() { [[ -e "${@: -1}" ]]; }
             for path in ('app/app', 'state', 'unit', 'group', 'loaded'):
                 self.assertFalse((root / path).exists(), path)
             self.assertTrue((root / 'user').exists())
-            self.assertTrue((root / 'app/.managed').exists())
+            self.assertFalse((root / 'app/.managed').exists())
+            self.assertTrue((root / 'app/.owner').exists())
             retry = self.run_fixture(work, commands, dispatch='uninstall')
             self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
             self.assertFalse((root / 'app').exists())
@@ -389,15 +473,14 @@ chown() { [[ -e "${@: -1}" ]]; }
         with tempfile.TemporaryDirectory() as work, (Path(work) / 'lock').open('w') as lock:
             commands = '''
 cat() { echo marker-read >&2; command cat "$@"; }
-install_script() { echo install-started; }
-update_script() { echo update-started; }
+converge() { echo converge-started; }
 uninstall_script() { echo uninstall-started; }
 post_install_script() { :; }
 '''
             fcntl.flock(lock, fcntl.LOCK_EX)
             blocked_install = self.run_fixture(work, commands, dispatch='')
             self.assertEqual(blocked_install.returncode, 75, blocked_install.stdout + blocked_install.stderr)
-            self.assertNotIn('install-started', blocked_install.stdout)
+            self.assertNotIn('converge-started', blocked_install.stdout)
             self.fixture_managed(work)
             for action in ('update', 'uninstall'):
                 with self.subTest(action=action):
@@ -408,7 +491,7 @@ post_install_script() { :; }
             fcntl.flock(lock, fcntl.LOCK_UN)
             result = self.run_fixture(work, commands, dispatch='update')
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('update-started', result.stdout)
+            self.assertIn('converge-started', result.stdout)
 
     def run_helper(self, helper, bind, allowed=''):
         script = (REPO / 'scripts/pve/proxmox-mcp.sh').read_text().split('\n# framework bootstrap\n', 1)[0]
@@ -539,13 +622,6 @@ if [[ "${FAULT:-}" == start && "$1" == restart && "$2" == proxmox-mcp && ! -e "$
 fi
 exec /usr/bin/systemctl "$@"
 ''')
-        self.shim('mv', '''
-if [[ "${FAULT:-}" == promote && "${*: -1}" == /opt/proxmox-mcp/app/wrangler.json && ! -e "$FIXTURE/faulted" ]]; then
-  touch "$FIXTURE/faulted"
-  exit 77
-fi
-exec /usr/bin/mv "$@"
-''')
         self.source = self.server(functools.partial(Source, directory=str(REPO)))
         self.source.mode = 'normal'
         self.source.reads = []
@@ -628,19 +704,27 @@ exec /usr/bin/mv "$@"
     def test_unrelated_listener_does_not_complete_install(self):
         self.server(functools.partial(Source, directory=str(self.work)), self.port)
         self.assert_failed(self.run_installer())
-        for path in (APP, STATE, CONF, UNIT, ENABLE):
-            self.assertFalse(os.path.lexists(path), path)
+        self.assertTrue((APP / '.owner').is_file())
+        self.assertFalse((APP / '.managed').exists())
+        self.assertFalse(list(APP.glob('.download.*')))
 
-    def test_failed_download_can_be_retried_without_update_menu(self):
+    def test_failed_download_resumes_without_menu(self):
         CONF.mkdir(mode=0o700)
         config = CONF / 'service.env'
         saved = f'MCP_BIND=127.0.0.1\nMCP_PORT={self.port}\n# saved configuration\n'
         config.write_text(saved)
         self.source.mode = 'missing'
         self.assert_failed(self.run_installer())
+        self.assertTrue((APP / '.owner').is_file())
+        self.assertFalse((APP / '.managed').exists())
         self.assertEqual(config.read_text(), saved)
         self.source.mode = 'normal'
-        self.install()
+        resumed = self.run_installer()
+        self.assertEqual(resumed.returncode, 0, resumed.stdout)
+        self.assertIn('Previous install did not finish; completing it.', resumed.stdout)
+        self.assertNotIn('Installed celld version:', resumed.stdout)
+        self.assertTrue((APP / '.managed').is_file())
+        self.ready()
         self.assertEqual(config.read_text(), saved)
         rerun = self.run_installer()
         self.assertEqual(rerun.returncode, 0, rerun.stdout)
@@ -713,26 +797,21 @@ exec /usr/sbin/ip "$@"
             with urlopen(url, timeout=2) as response:
                 self.assertEqual(response.read(), IDENTITY)
 
-    def assert_restored_after(self, fault):
+    def test_start_failure_keeps_previous_payload_and_can_retry(self):
         self.install()
-        with UNIT.open('a') as unit:
-            unit.write('\n# old unit fixture\n')
-        with (APP / 'celld/version').open('a') as version:
-            version.write('old version fixture\n')
-        paths = PAYLOAD + [UNIT, CONF / 'service.env', CONF / '.dev.vars']
-        snapshot = lambda: {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
-        old = snapshot()
+        config = (CONF / 'service.env').read_bytes()
+        old_worker = (APP / 'app/worker.js').read_bytes()
         self.source.files['worker.js'] += b'\n// candidate\n'
-        self.assert_failed(self.run_installer('update', fault=fault, var_mcp_port='1'))
+        failed = self.run_installer('update', fault='start', var_mcp_port='1')
+        self.assert_failed(failed)
         self.assertTrue((self.work / 'faulted').exists())
-        self.assertEqual(snapshot(), old)
+        self.assertIn(str(APP / '.previous'), failed.stdout)
+        self.assertEqual((APP / '.previous/app/worker.js').read_bytes(), old_worker)
+        self.assertEqual((APP / 'app/worker.js').read_bytes(), self.source.files['worker.js'])
+        retry = self.run_installer('update')
+        self.assertEqual(retry.returncode, 0, retry.stdout)
+        self.assertEqual((CONF / 'service.env').read_bytes(), config)
         self.ready()
-
-    def test_promotion_failure_restores_previous_service(self):
-        self.assert_restored_after('promote')
-
-    def test_start_failure_restores_previous_service(self):
-        self.assert_restored_after('start')
 
     def test_lifecycle(self):
         self.install()
