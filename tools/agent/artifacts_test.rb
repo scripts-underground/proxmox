@@ -983,8 +983,6 @@ class AgentArtifactsTest < Minitest::Test
   end
 
   def test_service_evidence_uses_the_unit_heredoc_not_its_drop_in
-    slug = 'example'
-    file = "scripts/lxc/#{slug}.sh"
     source = <<~'BASH'
       #!/usr/bin/env bash
       REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}"
@@ -1001,6 +999,61 @@ class AgentArtifactsTest < Minitest::Test
       source <(curl -fsSL "$REPO_BASE/misc/bootstrap/lxc") --script-id "example" -- "$@"
     BASH
 
+    with_service_fixture(source) do |slug|
+      _, sections = deployment_builder.build({'slug' => slug}, [])
+      service = sections.fetch("deployment/lxc/#{slug}/effects.json").fetch('items').find { |item| item['name'] == 'example.service' }
+      refute_nil service
+      assert_equal 'heredoc', service.fetch('evidence_precision')
+      assert_equal [[8, 11]], service.fetch('evidence').map { |e| e.values_at('start_line', 'end_line') }
+    end
+  end
+
+  def test_service_evidence_falls_back_for_non_ascii_recipe_redirect
+    source = <<~'BASH'
+      #!/usr/bin/env bash
+      REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}"
+      var_lxc_example_recipe=$(cat << 'RECIPE'
+      write_units() {
+        cat <<é>/etc/systemd/system/example.service
+      [Service]
+      ExecStart=/bin/true
+      é
+        cat <<UNIT>/etc/systemd/system/ascii.service
+      [Service]
+      ExecStart=/bin/true
+      UNIT
+      }
+      RECIPE
+      )
+      install_script() {
+        source /dev/stdin <<< "$var_lxc_example_recipe"
+        write_units
+      }
+      source <(curl -fsSL "$REPO_BASE/misc/bootstrap/lxc") --script-id "example" -- "$@"
+    BASH
+
+    with_service_fixture(source) do |slug|
+      ast = @loader.asts.fetch(slug)
+      redirect = ast.fetch('tokens').find { |token| token['op'] == '>' && token['start_line'] == 5 }
+      line = ast.fetch('source_lines').fetch(4)
+      assert_equal line.index('>') + 1, redirect.fetch('start_col')
+      refute_equal line.b.index('>') + 1, redirect.fetch('start_col')
+
+      units = deployment_builder.observed_services(slug).to_h { |item| [item.fetch('name'), item] }
+      unicode_unit = units.fetch('example.service')
+      assert_equal 'script_inventory', unicode_unit.fetch('evidence_precision')
+      evidence = unicode_unit.fetch('evidence').fetch(0)
+      assert_equal [1, ast.fetch('source_lines').size], evidence.values_at('start_line', 'end_line')
+      assert_equal Digest::SHA256.hexdigest(source), evidence.fetch('sha256')
+      ascii_unit = units.fetch('ascii.service')
+      assert_equal 'heredoc', ascii_unit.fetch('evidence_precision')
+      assert_equal [9, 12], ascii_unit.fetch('evidence').fetch(0).values_at('start_line', 'end_line')
+    end
+  end
+
+  def with_service_fixture(source)
+    slug = 'example'
+    file = "scripts/lxc/#{slug}.sh"
     Dir.mktmpdir do |root|
       FileUtils.mkdir_p(File.join(root, File.dirname(file)))
       File.write(File.join(root, file), source)
@@ -1014,13 +1067,7 @@ class AgentArtifactsTest < Minitest::Test
       @loader.instance_variable_set(:@asts, @loader.asts.merge(slug => ast))
       @loader.instance_variable_set(:@documents, @loader.documents.merge(slug => [{}, '']))
       read_lines = @loader.method(:lines)
-      @loader.stub(:lines, ->(path) { path == file ? source.lines : read_lines.call(path) }) do
-        _, sections = deployment_builder.build({'slug' => slug}, [])
-        service = sections.fetch("deployment/lxc/#{slug}/effects.json").fetch('items').find { |item| item['name'] == 'example.service' }
-        refute_nil service
-        assert_equal 'heredoc', service.fetch('evidence_precision')
-        assert_equal [[8, 11]], service.fetch('evidence').map { |e| e.values_at('start_line', 'end_line') }
-      end
+      @loader.stub(:lines, ->(path) { path == file ? source.lines : read_lines.call(path) }) { yield slug }
     end
   end
 

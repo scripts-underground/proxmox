@@ -318,6 +318,9 @@ module AgentArtifacts
       return unless redirect && operators.any? { |t| t['start_col'] == column && t['op'] == op }
 
       source = ast.fetch('source_lines').fetch(line - 1)
+      # Baked recipe columns are UTF-16, not byte offsets. Only slice ASCII lines.
+      return unless source.ascii_only?
+
       prefix = source.byteslice(0, redirect.fetch('start_col') - 1)
       return if prefix.match?(/(?:\A|[ \t])(?:0|[2-9]|[0-9]{2,})\z/) # Not stdout.
 
