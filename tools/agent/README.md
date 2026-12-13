@@ -15,6 +15,8 @@ ruby tools/regen-scripts-json.rb
 
 The GitHub Pages workflow already runs both steps in this order.
 
+The MCP checks workflow runs the worker, agent artifact, and installer helper checks in CI.
+
 ## Wire format
 
 | # | File | Shape |
