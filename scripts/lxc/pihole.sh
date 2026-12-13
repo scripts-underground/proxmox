@@ -23,7 +23,7 @@ function install_script() {
   msg_ok "Installed Dependencies"
 
   msg_info "Installing Pi-hole"
-  $STD bash -c "$(curl -fsSL https://install.pi-hole.net)" -- --unattended
+  $STD run_downloaded_script https://install.pi-hole.net bash --unattended
   msg_ok "Installed Pi-hole"
 
   msg_info "Configuring Web Interface"

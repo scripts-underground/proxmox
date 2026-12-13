@@ -5,9 +5,17 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/runtime-hooks/harness.sh"
 app=dokploy
 script_type=addon
-variants=(fresh update release-transport-error)
+variants=(fresh update release-transport-error
+  fresh-transfer fresh-partial fresh-empty fresh-interpreter
+  update-partial update-empty update-interpreter)
 hook_paths=()
-runtime_hooks_variant() { [[ "$variant" != release-transport-error ]] || fault=checker; }
+runtime_hooks_variant() {
+  case "$variant" in
+    release-transport-error) fault=checker ;;
+    fresh-*) role=install fault=${variant#fresh-} ;;
+    update-*) fault=${variant#update-} ;;
+  esac
+}
 runtime_hooks_model() {
   msg_info() { :; }
   msg_ok() { printf 'ok %s\n' "$*"; }
@@ -18,9 +26,12 @@ runtime_hooks_model() {
     docker() { printf 'Docker version fixture\n'; }
   fi
   curl() {
-    [[ "$APP_FAULT" != checker ]] || return 17
-    printf 'download completed\n' >> "$c/requests"
-    printf 'printf "new installer consumer\\n" > "$APP_FIXTURE/consumer"\n'
+    [[ $# == 4 && "$1" == -fsSL && "$2" == -o && "$4" == https://fixture.invalid/install.sh ]] || return 91
+    printf 'requested\n' >> "$c/requests"
+    case "$APP_FAULT" in checker | transfer) return 17 ;; esac
+    if [[ "$APP_FAULT" == empty ]]; then : > "$3"; return 0; fi
+    command cp -- "$c/installer" "$3" || return $?
+    [[ "$APP_FAULT" != partial ]] || return 17
   }
 }
 runtime_hooks_setup() {
@@ -29,19 +40,54 @@ runtime_hooks_setup() {
   printf 'yes\n' > "$c/stdin"
   printf 'old installer consumer\n' > "$c/consumer"
   : > "$c/requests"
+  touch "$c/build.log" "$c/retry.log"
+  cat > "$c/installer" << 'INSTALLER'
+#!/bin/bash
+set -euo pipefail
+# SOURCE_BYTES_MUST_NOT_BE_LOGGED
+cmp -- "$0" "$APP_FIXTURE/installer"
+printf '%s\n' "$#" > "$APP_FIXTURE/argc"
+printf '%s' "$*" > "$APP_FIXTURE/argv"
+[[ "$APP_FAULT" != interpreter ]] || exit 43
+printf 'native-installer-stdout\n'
+printf 'native-installer-stderr\n' >&2
+printf 'new installer consumer\n' > "$APP_FIXTURE/consumer"
+INSTALLER
 }
-runtime_hooks_expected() { [[ "$fault" != checker ]] || expected=17; }
+runtime_hooks_expected() {
+  case "$fault" in checker | transfer | partial) expected=17 ;; empty) expected=65 ;; interpreter) expected=43 ;; esac
+}
 runtime_hooks_assert() {
-  if [[ "$role" == install || "$mode" == yes ]]; then
-    check "$(cat "$c/consumer")" "$([[ "$rc" == 0 ]] && printf 'new installer consumer' || printf 'old installer consumer')" "$app/$variant external installer consumer"
+  check "$(cat "$c/consumer")" "$([[ "$rc" == 0 ]] && printf 'new installer consumer' || printf 'old installer consumer')" "$app/$variant external installer consumer"
+  case "$fault" in
+    checker | transfer | partial | empty) check "$(test -f "$c/argc" && printf ran || printf absent)" absent "$app/$variant failed producer never reaches interpreter" ;;
+    *) runtime_hooks_installer_args_assert ;;
+  esac
+  if [[ "$role" == install ]]; then
+    check "$(test -f "$c/addons/$pending_key" && printf present || printf absent)" "$([[ "$expected" == 0 ]] && printf present || printf absent)" "$app/$variant completion marker follows installer outcome"
   fi
-  if [[ "$fault" == checker ]]; then check "$(stat -c %s "$c/requests")" 0 "$app release transport failure does not publish downloaded source"; fi
+  check "$(grep -l 'SOURCE_BYTES_MUST_NOT_BE_LOGGED' "$c/output" "$c/build.log" 2> /dev/null | wc -l)" 0 "$app/$variant no downloaded source in logs"
+  if [[ "$expected" == 0 ]]; then runtime_hooks_installer_output_assert "$c/output" "$c/build.log"; fi
+}
+runtime_hooks_installer_args_assert() {
+  local argc=0 argv=''
+  if [[ "$role" == update ]]; then argc=1 argv=update; fi
+  check "$(cat "$c/argc")" "$argc" "$app/$variant native installer argument count"
+  check "$(cat "$c/argv")" "$argv" "$app/$variant native installer arguments"
+}
+runtime_hooks_installer_output_assert() {
+  local visible=$1 logged=$2 destination=$1 other=$2 token
+  if [[ "$mode" == no ]]; then destination=$logged other=$visible; fi
+  for token in native-installer-stdout native-installer-stderr; do
+    check "$(grep -Fxc "$token" "$destination" || true)" 1 "$app/$variant/$mode native output at selected destination"
+    check "$(grep -Fxc "$token" "$other" 2> /dev/null || true)" 0 "$app/$variant/$mode native output not duplicated"
+  done
 }
 runtime_hooks_retry_assert() {
-  check "$(grep -c '^download completed$' "$c/requests")" 1 "$app pending retry repeats the release transport"
-  # Quiet STD currently redirects producer bytes from this pipeline. Phase E
-  # owns that application defect; status/transport proof is not consumer proof.
-  if [[ "$mode" == yes ]]; then check "$(cat "$c/consumer")" 'new installer consumer' "$app verbose pending retry executes installer"; fi
+  check "$(grep -c '^requested$' "$c/requests")" 2 "$app pending retry repeats checked transfer"
+  check "$(cat "$c/consumer")" 'new installer consumer' "$app ordinary pending retry executes installer"
+  runtime_hooks_installer_args_assert
+  runtime_hooks_installer_output_assert "$c/retry-output" "$c/retry.log"
 }
 runtime_hooks_more_cases() {
   for mode in no yes; do
