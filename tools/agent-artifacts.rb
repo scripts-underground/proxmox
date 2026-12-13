@@ -10,12 +10,37 @@ require 'optparse'
 require 'uri'
 require 'ipaddr'
 require 'strscan'
+require 'set'
 require_relative 'catalogue-tags'
 require_relative 'agent/evidence'
 require_relative 'agent/deployment'
 
 module AgentArtifacts
   class Error < StandardError; end
+
+  module Publication
+    CONTRACT = JSON.parse(File.read(File.join(__dir__, 'agent/contract/publication.json')))
+    SLUG = /\A(?:#{CONTRACT.fetch('slug_pattern')})\z/
+
+    def self.expected_paths(contract, slugs, sections_by_slug)
+      paths = Set.new(contract.fetch('required'))
+      contract.fetch('schemas').each { |name| paths << contract.fetch('schema_path').sub('{name}', name) }
+      slugs.each do |slug|
+        contract.fetch('per_script_required').each { |path| paths << path.sub('{slug}', slug) }
+        optional = contract.fetch('per_script_optional_sections') & sections_by_slug.fetch(slug, [])
+        optional.each { |section| paths << contract.fetch('section_path').sub('{slug}', slug).sub('{section}', section) }
+      end
+      paths
+    end
+
+    def self.check_inventory!(paths, index, sections_by_slug)
+      expected = expected_paths(CONTRACT, index.map { |entry| entry.fetch('slug') }, sections_by_slug)
+      actual = paths.to_set
+      return if actual == expected
+
+      raise Error, "publication inventory mismatch: missing #{(expected - actual).sort.inspect}; extra #{(actual - expected).sort.inspect}"
+    end
+  end
 
   # Load all inputs once. AST source identity prevents publishing stale defaults.
   class Loader
@@ -32,7 +57,7 @@ module AgentArtifacts
       @documents, @asts, @sources = {}, {}, {}
       @scripts.each do |script|
         slug = script.fetch('slug')
-        raise Error, "invalid LXC slug #{slug.inspect}" unless /\A[a-z0-9][a-z0-9._-]*\z/.match?(slug)
+        raise Error, "invalid LXC slug #{slug.inspect}" unless Publication::SLUG.match?(slug)
         md = read("_lxc/#{slug}.md")
         match = /\A---\s*\n(.*?)\n---\s*\n(.*)\z/m.match(md)
         raise Error, "_lxc/#{slug}.md: missing frontmatter" unless match
@@ -510,6 +535,7 @@ module AgentArtifacts
       deployments = DeploymentBuilder.new(@loader)
       contracts = Schemas.all
       payload, tags, index = {}, Hash.new(0), []
+      sections_by_slug = {}
       payload['framework/lxc.json'] = deployment_json(deployments.framework, contracts.fetch('framework-lxc'), 'framework/lxc.json')
       @loader.scripts.each do |script|
         slug = script.fetch('slug')
@@ -531,6 +557,7 @@ module AgentArtifacts
         notes = [frontmatter['note'], body].compact.reject(&:empty?).join("\n\n")
         variables = descriptors.build(script)
         deployment, sections = deployments.build(script, variables)
+        sections_by_slug[slug] = deployment.fetch('sections').keys
         sections.each { |path, document| payload[path] = deployment_json(document, contracts.fetch('deployment-section'), path) }
         detail = entry.merge('schema_version' => 1, 'notes_markdown' => notes, 'deployment' => deployment,
                              'links' => {'repo' => frontmatter['repo'], 'site' => frontmatter['site']},
@@ -545,6 +572,7 @@ module AgentArtifacts
       payload['index.json'] = json({'schema_version' => 1, 'tag_aliases' => @loader.tag_registry.aliases, 'scripts' => index})
       payload['tags.json'] = json(tags.sort.to_h)
       schemas = contracts.to_h { |name, schema| ["schema/#{name}.json", json(schema)] }
+      Publication.check_inventory!(payload.keys + schemas.keys, index, sections_by_slug)
       mirrors = @loader.mirrors.sort.to_h
       revision = content_revision(payload.merge(schemas), mirrors)
       files = payload.merge(schemas).to_h { |path, bytes| ["#{revision}/#{path}", bytes] }

@@ -4,11 +4,21 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+
+
+class PublicationTest(unittest.TestCase):
+    def test_publication_fixture_parity(self):
+        contract_dir = Path(__file__).with_name("contract")
+        contract = json.loads((contract_dir / "publication.json").read_text())
+        fixture = json.loads((contract_dir / "publication-fixture.json").read_text())
+        expected_paths = runpy.run_path(str(Path(__file__).with_name("validate-artifacts.py")))["expected_paths"]
+        self.assertEqual(set(fixture["expected"]), expected_paths(contract, fixture["slugs"], fixture["sections_by_slug"]))
 
 
 class InventoryTest(unittest.TestCase):
@@ -104,6 +114,31 @@ class InventoryTest(unittest.TestCase):
         result = self.validate()
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("index.json", result.stderr)
+
+    def test_unknown_artifact_records(self):
+        inventory = self.manifest["artifacts"][:]
+        cases = (
+            ("scripts/lxc/cops.json", "scripts/lxc/fixture.txt"),
+            ("source/lxc/cops.sh", "source/lxc/unindexed-fixture.sh"),
+            ("deployment/lxc/cops/effects.json", "deployment/lxc/cops/unknown.json"),
+            ("deployment/lxc/globnotes/verification.json", "deployment/lxc/cops/verification.json"),
+            ("scripts/lxc/cops.json", "scripts/lxc/unindexed-fixture.json"),
+        )
+        for original, extra in cases:
+            source, target = (self.site / (self.prefix + path) for path in (original, extra))
+            self.assertFalse(target.exists())
+            target.write_bytes(source.read_bytes())
+            self.manifest["artifacts"] = inventory + [{
+                "path": self.prefix + extra, "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+            }]
+            self.manifest_path.write_text(json.dumps(self.manifest))
+            for optimize in (False, True):
+                with self.subTest(extra=extra, optimize=optimize):
+                    result = self.validate(optimize=optimize)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(f"unknown artifact records: {extra}", result.stderr)
+                    self.assertNotIn("PASS:", result.stdout)
+            target.unlink()
 
 
 if __name__ == "__main__":

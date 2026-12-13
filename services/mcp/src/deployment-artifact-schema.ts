@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { deploymentPath, frameworkPath } from './artifact-publication';
 
 // Trusted read-side contracts for the deployment payloads. The authoring
 // constraints and evidence crosschecks remain with the generator.
@@ -24,10 +25,6 @@ const reviewed = z.object({ installer_commit: commit, application: upstream.opti
 const sectionNames = ['effects', 'verification', 'persistence'] as const;
 export type DeploymentSection = typeof sectionNames[number] | 'framework';
 export type JsonObject = Record<string, unknown>;
-export const frameworkPath = 'framework/lxc.json';
-export function deploymentPath(slug: string, section: Exclude<DeploymentSection, 'framework'>) {
-  return `deployment/lxc/${slug}/${section}.json`;
-}
 
 const sectionRef = z.object({ artifact_path: text, total: z.int().nonnegative() });
 export const deploymentSummarySchema = z.object({
