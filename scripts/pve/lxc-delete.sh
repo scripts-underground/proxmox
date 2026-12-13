@@ -18,17 +18,182 @@ function header_info {
 EOF
 }
 
-spinner() {
+function lxc_delete_spinner() {
   local pid=$1
   local delay=0.1
   local spinstr='|/-\'
-  while ps -p $pid > /dev/null; do
+  while ps -p "$pid" > /dev/null; do
     printf " [%c]  " "$spinstr"
     spinstr=${spinstr#?}${spinstr%"${spinstr#?}"}
-    sleep $delay
+    sleep "$delay"
     printf "\r"
   done
   printf "    \r"
+}
+
+function wait_lxc_delete_child() {
+  local pid=$1 status
+  # Animation is cosmetic; only wait owns the child's result.
+  lxc_delete_spinner "$pid" || true
+  if wait "$pid"; then return 0; else status=$?; return "$status"; fi
+}
+
+function read_delete_state() {
+  local state status
+  if state=$(pct status "$1"); then :; else
+    status=$?
+    printf 'Container %s state query failed (status %s).\n' "$1" "$status" >&2
+    return "$status"
+  fi
+  case "$state" in
+    'status: running') printf running ;;
+    'status: stopped') printf stopped ;;
+    *) printf 'Unknown state for container %s: %s\n' "$1" "$state" >&2; return 69 ;;
+  esac
+}
+
+function delete_container() {
+  local container=$1 mode=$2 state config key value protected=0 answer='' pid status listing id rest
+  if state=$(read_delete_state "$container"); then :; else status=$?; return "$status"; fi
+  if config=$(pct config "$container"); then :; else
+    status=$?
+    printf 'Container %s config query failed (status %s).\n' "$container" "$status" >&2
+    return "$status"
+  fi
+  while read -r key value; do
+    [[ "$key" != protection: ]] || protected=$value
+  done <<< "$config"
+  if [[ "$protected" == 1 && "$mode" == a ]]; then
+    printf 'Skipping protected container %s (auto mode).\n' "$container"
+    return 0
+  fi
+  if [[ "$mode" != a ]]; then
+    if read -rp "Delete container $container? (y/N): " answer && [[ "$answer" =~ ^[Yy]$ ]]; then :; else
+      printf 'Skipping container %s.\n' "$container"
+      return 0
+    fi
+    if [[ "$protected" == 1 ]]; then
+      if read -rp "Container $container is PROTECTED. Delete anyway? (y/N): " answer && [[ "$answer" =~ ^[Yy]$ ]]; then :; else
+        printf 'Skipping protected container %s.\n' "$container"
+        return 0
+      fi
+    fi
+  fi
+  if [[ "$state" == running ]]; then
+    printf 'Stopping container %s...\n' "$container"
+    pct stop "$container" &
+    pid=$!
+    if wait_lxc_delete_child "$pid"; then :; else
+      status=$?
+      printf 'Container %s stop failed (status %s).\n' "$container" "$status" >&2
+      return "$status"
+    fi
+    if state=$(read_delete_state "$container"); then :; else status=$?; return "$status"; fi
+    if [[ "$state" != stopped ]]; then
+      printf 'Container %s did not reach stopped state; deletion refused.\n' "$container" >&2
+      return 69
+    fi
+    printf 'Container %s stopped.\n' "$container"
+  fi
+  printf 'Deleting container %s...\n' "$container"
+  pct destroy "$container" -f &
+  pid=$!
+  if wait_lxc_delete_child "$pid"; then :; else
+    status=$?
+    printf 'Container %s destroy failed (status %s).\n' "$container" "$status" >&2
+    return "$status"
+  fi
+  if listing=$(pct list); then :; else
+    status=$?
+    printf 'Container %s deletion readback failed (status %s).\n' "$container" "$status" >&2
+    return "$status"
+  fi
+  while read -r id rest; do
+    if [[ "$id" == "$container" ]]; then
+      printf 'Container %s is still listed after destroy.\n' "$container" >&2
+      return 69
+    fi
+  done <<< "$listing"
+  printf 'Container %s deleted.\n' "$container"
+}
+
+function delete_selected_containers() {
+  local mode=$1 container status=0 result
+  shift
+  for container in "$@"; do
+    if delete_container "$container" "$mode"; then :; else
+      result=$?
+      [[ "$status" != 0 ]] || status=$result
+      printf 'Failed to delete container %s (status %s).\n' "$container" "$result" >&2
+      whiptail --title "Error" --msgbox "Failed to delete container $container (status $result)." 10 60 || true
+    fi
+  done
+  header_info
+  if [[ "$status" == 0 ]]; then
+    printf 'Deletion process completed.\n'
+  else
+    printf 'Deletion process failed (first status %s).\n' "$status" >&2
+  fi
+  return "$status"
+}
+
+function lxc_delete_main() {
+  local listing id state name config key value protected os choices mode=m status token
+  local containers=() menu_items=("ALL" "Delete ALL containers" "OFF") selected_ids=()
+  header_info
+  echo "Loading..."
+  if whiptail --backtitle "Proxmox VE Helper Scripts" --title "Proxmox VE LXC Deletion" --yesno "This will delete LXC containers. Proceed?" 10 58; then :; else
+    printf 'Aborted by user.\n'
+    return 0
+  fi
+  if listing=$(pct list); then :; else
+    status=$?
+    printf 'Container list query failed (status %s).\n' "$status" >&2
+    return "$status"
+  fi
+  while read -r id state name; do
+    [[ -n "$id" && "$id" != VMID ]] || continue
+    if config=$(pct config "$id"); then :; else
+      status=$?
+      printf 'Container %s config query failed (status %s).\n' "$id" "$status" >&2
+      return "$status"
+    fi
+    protected=No os=''
+    while read -r key value; do
+      case "$key" in
+        protection:) [[ "$value" != 1 ]] || protected=Yes ;;
+        ostype:) os=$value ;;
+        hostname:) name=$value ;;
+      esac
+    done <<< "$config"
+    containers+=("$id")
+    printf -v value '%-10s %-10s %-10s %-10s' "$name" "$state" "$os" "$protected"
+    menu_items+=("$id" "$value" "OFF")
+  done <<< "$listing"
+  if [[ "${#containers[@]}" == 0 ]]; then
+    whiptail --title "LXC Container Delete" --msgbox "No LXC containers available!" 10 60 || true
+    return 1
+  fi
+  if choices=$(whiptail --title "LXC Container Delete" --separate-output \
+    --checklist "Select LXC containers to delete:\n\nNAME       STATUS     OS         PROTECTED" 25 70 15 \
+    "${menu_items[@]}" 3>&2 2>&1 1>&3); then :; else return 0; fi
+  if [[ -z "$choices" ]]; then
+    whiptail --title "LXC Container Delete" --msgbox "No containers selected!" 10 60 || true
+    return 1
+  fi
+  while IFS= read -r token; do
+    if [[ "$token" == ALL ]]; then
+      selected_ids=("${containers[@]}")
+      break
+    fi
+    if [[ " ${containers[*]} " != *" $token "* || -z "$token" ]]; then
+      printf 'Invalid container selection: %s\n' "$token" >&2
+      return 65
+    fi
+    selected_ids+=("$token")
+  done <<< "$choices"
+  read -rp "Delete containers manually or automatically? (Default: manual) m/a: " mode || mode=m
+  delete_selected_containers "${mode:-m}" "${selected_ids[@]}"
 }
 
 # framework bootstrap
@@ -47,111 +212,4 @@ TAB="  "
 # Read by the framework - shellcheck cannot see the caller
 CM="${TAB}✔️${TAB}${CL}"
 
-header_info
-echo "Loading..."
-if ! whiptail --backtitle "Proxmox VE Helper Scripts" --title "Proxmox VE LXC Deletion" --yesno "This will delete LXC containers. Proceed?" 10 58; then
-  echo -e "${RD}Aborted by user.${CL}"
-  exit 0
-fi
-
-mapfile -t containers < <(pct list | tail -n +2)
-
-if [ ${#containers[@]} -eq 0 ]; then
-  whiptail --title "LXC Container Delete" --msgbox "No LXC containers available!" 10 60
-  exit 1
-fi
-
-menu_items=("ALL" "Delete ALL containers" "OFF")
-FORMAT="%-10s %-10s %-10s %-10s"
-
-for line in "${containers[@]}"; do
-  container_id=$(echo "$line" | awk '{print $1}')
-  container_name=$(echo "$line" | awk '{print $2}')
-  container_status=$(echo "$line" | awk '{print $3}')
-  container_os=$(echo "$line" | awk '{print $4}')
-  protected=$(pct config "$container_id" | awk '/^protection:/ {print $2}')
-  is_protected="No"
-  [[ "$protected" == "1" ]] && is_protected="Yes"
-  formatted_line=$(printf "$FORMAT" "$container_name" "$container_status" "$container_os" "$is_protected")
-  menu_items+=("$container_id" "$formatted_line" "OFF")
-done
-
-CHOICES=$(whiptail --title "LXC Container Delete" \
-  --checklist "Select LXC containers to delete:\n\nNAME       STATUS     OS         PROTECTED" 25 70 15 \
-  "${menu_items[@]}" 3>&2 2>&1 1>&3)
-
-if [ -z "$CHOICES" ]; then
-  whiptail --title "LXC Container Delete" --msgbox "No containers selected!" 10 60
-  exit 1
-fi
-
-read -p "Delete containers manually or automatically? (Default: manual) m/a: " DELETE_MODE
-DELETE_MODE=${DELETE_MODE:-m}
-selected_ids=$(echo "$CHOICES" | tr -d '"' | tr -s ' ' '\n')
-
-if echo "$selected_ids" | grep -q "^ALL$"; then
-  selected_ids=$(printf '%s\n' "${containers[@]}" | awk '{print $1}')
-fi
-
-for container_id in $selected_ids; do
-  status=$(pct status "$container_id")
-  protected=$(pct config "$container_id" | awk '/^protection:/ {print $2}')
-  is_protected="No"
-  [[ "$protected" == "1" ]] && is_protected="Yes"
-
-  if [[ "$is_protected" == "Yes" && "$DELETE_MODE" == "a" ]]; then
-    echo -e "${BL}[Info]${RD} Skipping protected container $container_id (auto mode).${CL}"
-    continue
-  fi
-
-  if [[ "$status" == "status: running" ]]; then
-    if [[ "$is_protected" == "Yes" && "$DELETE_MODE" == "m" ]]; then
-      read -p "⚠️  Container $container_id is PROTECTED. Delete anyway? (y/N): " CONFIRM_PROTECTED
-      [[ ! "$CONFIRM_PROTECTED" =~ ^[Yy]$ ]] && {
-        echo -e "${BL}[Info]${RD} Skipping protected container $container_id...${CL}"
-        continue
-      }
-    fi
-    echo -e "${BL}[Info]${GN} Stopping container $container_id...${CL}"
-    pct stop "$container_id" &
-    sleep 5
-    echo -e "${BL}[Info]${GN} Container $container_id stopped.${CL}"
-  fi
-
-  if [[ "$DELETE_MODE" == "a" ]]; then
-    echo -e "${BL}[Info]${GN} Automatically deleting container $container_id...${CL}"
-    pct destroy "$container_id" -f &
-    pid=$!
-    spinner $pid
-    if [ $? -eq 0 ]; then
-      echo "Container $container_id deleted."
-    else
-      whiptail --title "Error" --msgbox "Failed to delete container $container_id." 10 60
-    fi
-  else
-    read -p "Delete container $container_id? (y/N): " CONFIRM
-    if [[ "$CONFIRM" =~ ^[Yy]$ ]]; then
-      if [[ "$is_protected" == "Yes" ]]; then
-        read -p "⚠️  Container $container_id is PROTECTED. Delete anyway? (y/N): " CONFIRM_PROTECTED
-        [[ ! "$CONFIRM_PROTECTED" =~ ^[Yy]$ ]] && {
-          echo -e "${BL}[Info]${RD} Skipping protected container $container_id...${CL}"
-          continue
-        }
-      fi
-      echo -e "${BL}[Info]${GN} Deleting container $container_id...${CL}"
-      pct destroy "$container_id" -f &
-      pid=$!
-      spinner $pid
-      if [ $? -eq 0 ]; then
-        echo "Container $container_id deleted."
-      else
-        whiptail --title "Error" --msgbox "Failed to delete container $container_id." 10 60
-      fi
-    else
-      echo -e "${BL}[Info]${RD} Skipping container $container_id...${CL}"
-    fi
-  fi
-done
-
-header_info
-echo -e "${GN}Deletion process completed.${CL}\n"
+if lxc_delete_main; then exit 0; else exit $?; fi
