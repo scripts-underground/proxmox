@@ -18,7 +18,13 @@ from test_registry import REGISTRY, policy
 
 
 DIRECT = {
+    'vm-settings': [[]],
+    'installer-transport': [[]],
+    'pve-maintenance': [[]],
+    'scrutiny-collector': [[]],
     'maintenance-package-force': [[]],
+    'release-package-selection': [[]],
+    'gitlab-release-selection': [[]],
     'maintenance-cron-update': [[]],
     'maintenance-current-hardening': [[]],
     'maintenance-kosmozoo-current': [[]],
@@ -58,9 +64,12 @@ class Entrypoints(unittest.TestCase):
         self.assertEqual(actual, declared)
         additions = {'tests/maintenance-kosmozoo-current.test.sh', 'tests/maintenance-kosmozoo-native.test.sh',
                      'tests/maintenance-current-hardening.test.sh', 'tests/maintenance-cron-update.test.sh',
-                     'tests/maintenance-package-force.test.sh',
+                     'tests/maintenance-package-force.test.sh', 'tests/pve-maintenance.test.sh',
+                       'tests/installer-transport.test.sh', 'tests/release-package-selection.test.sh',
+                        'tests/gitlab-release-selection.test.sh', 'tests/scrutiny-collector.test.sh',
                       'tests/migration-dragonfly.test.sh', 'tests/migration-dragonfly-native.test.sh',
-                      'tests/maintenance-lazylibrarian-native.test.sh', 'tests/template-discovery.test.sh'}
+                       'tests/maintenance-lazylibrarian-native.test.sh', 'tests/template-discovery.test.sh',
+                       'tests/vm-settings.test.sh'}
         self.assertTrue(additions <= actual)
         for suite, row in REGISTRY.items():
             for mode in row.modes:
@@ -485,12 +494,14 @@ else:raise AssertionError('changed nested graph admitted')
                 effects.assert_not_called()
 
     def test_direct_valid_fixture_without_native_authorization(self):
-        _, fixture, _ = self.input_context('codeberg-release', 'fixture', {})
-        result, effects = self.direct('codeberg-release', [], fixture)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(effects, '')
-        self.assertIn('ENTRYPOINT_ADMITTED codeberg-release fixture', result.stdout)
-        print('DIRECT_FIXTURE_GUARD admitted=1 native_token=absent effects=0', flush=True)
+        for suite in ('codeberg-release', 'pve-maintenance', 'installer-transport', 'release-package-selection', 'gitlab-release-selection', 'vm-settings'):
+            with self.subTest(suite=suite):
+                _, fixture, _ = self.input_context(suite, 'fixture', {})
+                result, effects = self.direct(suite, [], fixture)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(effects, '')
+                self.assertIn('ENTRYPOINT_ADMITTED ' + suite + ' fixture', result.stdout)
+        print('DIRECT_FIXTURE_GUARD admitted=6 native_token=absent effects=0', flush=True)
 
     def test_direct_native_unit_guard_refuses_fixture_scope(self):
         _, fixture, _ = self.input_context('workflow-entrypoints', 'fixture', {})
