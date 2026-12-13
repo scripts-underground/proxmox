@@ -1,6 +1,7 @@
 import type { ZodType } from 'zod';
 import { artifactSchemas, manifestSchema, type Detail, type Entry, type Manifest } from './artifact-schema';
-import { deploymentPath, deploymentSectionSchemas, frameworkPath, frameworkSchema, type DeploymentSection, type SectionDocument } from './deployment-artifact-schema';
+import { deploymentSectionSchemas, frameworkSchema, type DeploymentSection, type SectionDocument } from './deployment-artifact-schema';
+import { deploymentPath, frameworkPath, indexPath, scriptPath, tagsPath } from './artifact-publication';
 import { prepareSearch, type SearchIndex } from './search';
 import { FetchStatusError, withBoundedFetch } from './bounded-fetch';
 export type { Compatibility, Descriptor, Detail, Domain, Entry, Evidence, Manifest } from './artifact-schema';
@@ -105,13 +106,14 @@ export class Artifacts {
     catch { throw new ToolError('upstream_unavailable', 'Artifact JSON is invalid.'); }
   }
   async detail(manifest: Manifest, slug: string): Promise<Detail> {
-    if (!manifest.artifacts.some(a => a.path === `agent/v1/${manifest.revision}/scripts/lxc/${slug}.json`)) throw new ToolError('script_not_found', 'Unknown LXC slug. Use search_scripts first.');
-    const detail = await this.json(manifest, `scripts/lxc/${slug}.json`, artifactSchemas.detail);
+    const path = scriptPath(slug);
+    if (!manifest.artifacts.some(a => a.path === `agent/v1/${manifest.revision}/${path}`)) throw new ToolError('script_not_found', 'Unknown LXC slug. Use search_scripts first.');
+    const detail = await this.json(manifest, path, artifactSchemas.detail);
     if (detail.slug !== slug) throw new ToolError('upstream_unavailable', 'Artifact script identity does not match its path.');
     return detail;
   }
   async tags(manifest: Manifest): Promise<Record<string, number>> {
-    return this.json(manifest, 'tags.json', artifactSchemas.tags);
+    return this.json(manifest, tagsPath, artifactSchemas.tags);
   }
   async framework(manifest: Manifest) {
     return this.json(manifest, frameworkPath, frameworkSchema);
@@ -120,10 +122,10 @@ export class Artifacts {
     return this.json<SectionDocument>(manifest, deploymentPath(slug, section), deploymentSectionSchemas[section]);
   }
   async searchIndex(manifest: Manifest): Promise<SearchIndex<Entry>> {
-    const path = `agent/v1/${manifest.revision}/index.json`;
+    const path = `agent/v1/${manifest.revision}/${indexPath}`;
     const key = `${path}:${manifest.artifacts.find(a => a.path === path)?.sha256}`;
     if (this.prepared?.key === key) return this.prepared.value;
-    const index = await this.json(manifest, 'index.json', artifactSchemas.index);
+    const index = await this.json(manifest, indexPath, artifactSchemas.index);
     // Another independent miss may already have published this completed value.
     if (this.prepared?.key === key) return this.prepared.value;
     const value = prepareSearch(index.scripts, index.tag_aliases);
