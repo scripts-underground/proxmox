@@ -104,7 +104,7 @@ function get_image_url() {
   esac
 }
 
-function default_settings() {
+function vm_default_settings() {
   select_os
   select_cloud_init
 
@@ -139,7 +139,7 @@ function default_settings() {
   echo -e "${CREATING}${BOLD}${DGN}Creating a Docker VM using the above settings${CL}"
 }
 
-function advanced_settings() {
+function vm_advanced_settings() {
   select_os
   select_cloud_init
 
@@ -342,19 +342,19 @@ function advanced_settings() {
   else
     header_info
     echo -e "${ADVANCED}${BOLD}${RD}Using Advanced Settings${CL}"
-    advanced_settings
+    vm_advanced_settings
   fi
 }
 
-function start_script() {
+function vm_start_script() {
   if (whiptail --backtitle "Proxmox VE Helper Scripts" --title "SETTINGS" --yesno "Use Default Settings?" --no-button Advanced 10 58); then
     header_info
     echo -e "${DEFAULT}${BOLD}${BL}Using Default Settings${CL}"
-    default_settings
+    vm_default_settings
   else
     header_info
     echo -e "${ADVANCED}${BOLD}${RD}Using Advanced Settings${CL}"
-    advanced_settings
+    vm_advanced_settings
   fi
 }
 
@@ -368,7 +368,7 @@ function pre_build_script() {
     header_info && exit_script
   fi
 
-  start_script
+  vm_start_script
 
   VM_URL="$(get_image_url)"
   VM_CLOUD_INIT="${USE_CLOUD_INIT:-no}"

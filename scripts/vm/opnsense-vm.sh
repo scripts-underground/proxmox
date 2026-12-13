@@ -29,7 +29,7 @@ function header_info {
 EOF
 }
 
-function default_settings() {
+function vm_default_settings() {
   VM_VMID=$(get_valid_nextid)
   VM_DISK_FORMAT=",efitype=4m"
   VM_MACHINE=""
@@ -60,7 +60,7 @@ function default_settings() {
   echo -e "${CREATING}${BOLD}${DGN}Creating a OPNsense VM using the above default settings${CL}"
 }
 
-function advanced_settings() {
+function vm_advanced_settings() {
   [ -z "${VM_VMID:-}" ] && VM_VMID=$(get_valid_nextid)
   while true; do
     if VM_VMID=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set Virtual Machine ID" 8 58 $VM_VMID --title "VIRTUAL VM_MACHINE ID" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
@@ -187,19 +187,19 @@ function advanced_settings() {
   else
     header_info
     echo -e "${ADVANCED}${BOLD}${RD}Using Advanced Settings${CL}"
-    advanced_settings
+    vm_advanced_settings
   fi
 }
 
-function start_script() {
+function vm_start_script() {
   if (whiptail --backtitle "Proxmox VE Helper Scripts" --title "SETTINGS" --yesno "Use Default Settings?" --no-button Advanced 10 58); then
     header_info
     echo -e "${DEFAULT}${BOLD}${BL}Using Default Settings${CL}"
-    default_settings
+    vm_default_settings
   else
     header_info
     echo -e "${ADVANCED}${BOLD}${RD}Using Advanced Settings${CL}"
-    advanced_settings
+    vm_advanced_settings
   fi
 }
 
@@ -213,7 +213,7 @@ function pre_build_script() {
     header_info && exit_script
   fi
 
-  start_script
+  vm_start_script
 
   VM_CLOUD_INIT="${VM_CLOUD_INIT:-no}"
 }
