@@ -3,16 +3,17 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
 )
 
 // This is a bounded source policy, not a shell control-flow proof. Literal
-// checker calls in addon update hooks must use the established direct positive
+// checker calls in LXC/addon update hooks must use the established direct positive
 // if and immediately preserve $? in its else branch. Dynamic command names,
 // eval, helper indirection and service/runtime behavior remain outside its view.
-func validateAddonReleaseChecks(file *syntax.File, slug string, violations *[]string) {
+func validateReleaseChecks(file *syntax.File, collection ScriptType, slug string, violations *[]string) {
 	for _, stmt := range file.Stmts {
 		fn, ok := stmt.Cmd.(*syntax.FuncDecl)
 		if !ok || fn.Name.Value != "update_script" {
@@ -21,62 +22,67 @@ func validateAddonReleaseChecks(file *syntax.File, slug string, violations *[]st
 		accepted := map[*syntax.CallExpr]bool{}
 		var scopeEdges []bool
 		blockedScopes := 0
-		syntax.Walk(fn.Body, func(node syntax.Node) bool {
-			if node == nil {
-				if scopeEdges[len(scopeEdges)-1] {
-					blockedScopes--
+		root := releaseAnalysisRoot(fn.Body)
+		if root != nil {
+			syntax.Walk(root, func(node syntax.Node) bool {
+				if node == nil {
+					if scopeEdges[len(scopeEdges)-1] {
+						blockedScopes--
+					}
+					scopeEdges = scopeEdges[:len(scopeEdges)-1]
+					return false
 				}
-				scopeEdges = scopeEdges[:len(scopeEdges)-1]
-				return false
-			}
-			// A return inside another function, child shell or expansion cannot
-			// establish the update hook's terminal status. Do not certify it.
-			boundary := false
-			switch part := node.(type) {
-			case *syntax.FuncDecl, *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst, *syntax.CoprocClause:
-				boundary = true
-			case *syntax.Stmt:
-				boundary = part.Background || part.Coprocess || part.Disown
-			case *syntax.BinaryCmd:
-				boundary = part.Op.String() == "|" || part.Op.String() == "|&"
-			}
-			scopeEdges = append(scopeEdges, boundary)
-			if boundary {
-				blockedScopes++
-			}
-			if blockedScopes > 0 {
+				// A return inside another function, child shell or expansion cannot
+				// establish the update hook's terminal status. Do not certify it.
+				boundary := false
+				switch part := node.(type) {
+				case *syntax.FuncDecl, *syntax.CmdSubst, *syntax.ProcSubst, *syntax.CoprocClause:
+					boundary = true
+				case *syntax.Subshell:
+					boundary = node != root
+				case *syntax.Stmt:
+					boundary = part.Background || part.Coprocess || part.Disown
+				case *syntax.BinaryCmd:
+					boundary = part.Op.String() == "|" || part.Op.String() == "|&"
+				}
+				scopeEdges = append(scopeEdges, boundary)
+				if boundary {
+					blockedScopes++
+				}
+				if blockedScopes > 0 {
+					return true
+				}
+				clause, ok := node.(*syntax.IfClause)
+				if !ok || len(clause.Cond) != 1 || clause.Else == nil || len(clause.Else.Cond) != 0 || clause.Else.Else != nil {
+					return true
+				}
+				condition := clause.Cond[0]
+				call, ok := condition.Cmd.(*syntax.CallExpr)
+				if !ok || !releaseStatementUndecorated(condition) || !releaseCheckerInputs(call.Assigns) || !isReleaseChecker(call) {
+					return true
+				}
+				otherwise := clause.Else.Then
+				if len(otherwise) < 2 {
+					return true
+				}
+				decl, ok := otherwise[0].Cmd.(*syntax.DeclClause)
+				if !ok || decl.Variant.Value != "local" || len(decl.Args) != 1 || decl.Args[0].Name == nil {
+					return true
+				}
+				name := decl.Args[0].Name.Value
+				// Parse the supported contract with the caller's local variable name;
+				// compare its complete syntax rather than substring evidence.
+				expected, err := syntax.NewParser().Parse(strings.NewReader(fmt.Sprintf("local %s=$?\n[[ \"$%s\" == 1 ]] || return \"$%s\"\n", name, name, name)), "release-contract")
+				if err == nil && releaseStatementsEqual(otherwise[:2], expected.Stmts) {
+					accepted[call] = true
+				}
 				return true
-			}
-			clause, ok := node.(*syntax.IfClause)
-			if !ok || len(clause.Cond) != 1 || clause.Else == nil || len(clause.Else.Cond) != 0 || clause.Else.Else != nil {
-				return true
-			}
-			condition := clause.Cond[0]
-			call, ok := condition.Cmd.(*syntax.CallExpr)
-			if !ok || condition.Negated || condition.Background || len(condition.Redirs) != 0 || len(call.Assigns) != 0 || !isReleaseChecker(call) {
-				return true
-			}
-			otherwise := clause.Else.Then
-			if len(otherwise) != 2 {
-				return true
-			}
-			decl, ok := otherwise[0].Cmd.(*syntax.DeclClause)
-			if !ok || decl.Variant.Value != "local" || len(decl.Args) != 1 || decl.Args[0].Name == nil {
-				return true
-			}
-			name := decl.Args[0].Name.Value
-			// Parse the supported contract with the caller's local variable name;
-			// compare its complete syntax rather than substring evidence.
-			expected, err := syntax.NewParser().Parse(strings.NewReader(fmt.Sprintf("local %s=$?\n[[ \"$%s\" == 1 ]] || return \"$%s\"\n", name, name, name)), "release-contract")
-			if err == nil && releaseStatementsEqual(otherwise, expected.Stmts) {
-				accepted[call] = true
-			}
-			return true
-		})
+			})
+		}
 		syntax.Walk(fn.Body, func(node syntax.Node) bool {
 			call, ok := node.(*syntax.CallExpr)
 			if ok && isReleaseChecker(call) && !accepted[call] {
-				*violations = append(*violations, fmt.Sprintf("  scripts/addon/%s.sh:%d: release check: cannot establish non-1 error propagation; use direct if/else with local status=$? and [[ \"$status\" == 1 ]] || return \"$status\"", slug, call.Pos().Line()))
+				*violations = append(*violations, fmt.Sprintf("  scripts/%s/%s.sh:%d: release check: cannot establish non-1 error propagation; use direct if/else with local status=$? and [[ \"$status\" == 1 ]] || return \"$status\"", collection, slug, call.Pos().Line()))
 			}
 			return true
 		})
@@ -84,7 +90,81 @@ func validateAddonReleaseChecks(file *syntax.File, slug string, violations *[]st
 }
 
 func isReleaseChecker(call *syntax.CallExpr) bool {
-	return literalCommandWord(call) == "check_for_gh_release"
+	switch literalCommandWord(call) {
+	case "check_for_gh_release", "check_for_codeberg_release", "check_for_gl_release", "check_for_gh_tag":
+		return true
+	}
+	return false
+}
+
+func releaseStatementUndecorated(stmt *syntax.Stmt) bool {
+	return stmt != nil && !stmt.Negated && !stmt.Background && !stmt.Disown && !stmt.Coprocess && len(stmt.Redirs) == 0
+}
+
+// A sole synchronous subshell carries the function's terminal result. This does
+// not prove its EXIT trap or invocation context preserves that result at runtime.
+// Unwrap only this one shell; further child scopes remain analysis boundaries.
+func releaseAnalysisRoot(body *syntax.Stmt) syntax.Node {
+	if !releaseStatementUndecorated(body) {
+		return nil
+	}
+	switch cmd := body.Cmd.(type) {
+	case *syntax.Subshell:
+		return cmd
+	case *syntax.Block:
+		if len(cmd.Stmts) == 1 && releaseStatementUndecorated(cmd.Stmts[0]) {
+			if shell, ok := cmd.Stmts[0].Cmd.(*syntax.Subshell); ok {
+				return shell
+			}
+		}
+		return cmd
+	}
+	return nil
+}
+
+// These observed command-prefix inputs remain scoped to the checker. This is a
+// bounded syntax recognizer, not a restriction on the helpers' runtime API.
+func releaseCheckerInputs(assigns []*syntax.Assign) bool {
+	seen := map[string]bool{}
+	for _, assign := range assigns {
+		if assign.Name == nil || assign.Naked || assign.Append || assign.Index != nil || assign.Array != nil {
+			return false
+		}
+		name := assign.Name.Value
+		if (name != "UPDATE_FORCE" && name != "var_appversion") || seen[name] {
+			return false
+		}
+		seen[name] = true
+		if assign.Value != nil && !releaseScalarParts(assign.Value.Parts) {
+			return false
+		}
+	}
+	return true
+}
+
+var releaseInputParameterName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+func releaseScalarParts(parts []syntax.WordPart) bool {
+	for _, part := range parts {
+		switch value := part.(type) {
+		case *syntax.Lit:
+		case *syntax.SglQuoted:
+			if value.Dollar {
+				return false
+			}
+		case *syntax.DblQuoted:
+			if value.Dollar || !releaseScalarParts(value.Parts) {
+				return false
+			}
+		case *syntax.ParamExp:
+			if !plainParam(value) || value.Index != nil || !releaseInputParameterName.MatchString(value.Param.Value) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func releaseStatementsEqual(actual, expected []*syntax.Stmt) bool {

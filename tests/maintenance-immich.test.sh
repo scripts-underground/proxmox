@@ -4,7 +4,7 @@ set -euo pipefail
 systemd-detect-virt --vm --quiet || exit 1
 : "${TMPDIR:?}" "${MAINTENANCE_NEXT_REFERENCES:?}" "${RUNTIME_NODE:?}"
 ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/..")
-if [[ "${1:-}" != --child && "${1:-}" != --consumer ]]; then
+if [[ "${1:-}" != --child && "${1:-}" != --consumer && "${1:-}" != --models ]]; then
   for path in /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/immich /usr/bin/immich-admin /var/log/immich; do
     [[ ! -e "$path" && ! -L "$path" ]] || {
       printf 'Fixture requires its verified-clean global boundary: %s\n' "$path" >&2
@@ -41,21 +41,26 @@ console.log('NATIVE_IMMICH_GEODATA_CONSUMER='+JSON.stringify({path,alpha2:result
 console.log('NATIVE_IMMICH_CLI_PUBLICATION=live targets and executable modeled artifact observed after stage cleanup');
 JS
   exit
-elif [[ "${1:-}" == --child ]]; then
+elif [[ "${1:-}" == --child || "${1:-}" == --models ]]; then
   c="$CASE_DIR"
-  # Both roots are disk-backed, but the global scratch filesystem is distinct.
-  mount -o loop "$c/global-scratch.ext4" "$c/tmp"
-  mount --bind "$c/opt" /opt
-  mount --bind "$c/local" /usr/local
-  mount --bind "$c/cache" /var/cache
-  mount --bind "$c/state" /var/lib/scripts-underground/update-pending
-  [[ "$(stat -c %d /opt/immich)" != "$(stat -c %d "$TMPDIR")" ]]
-  # shellcheck source=/dev/null
-  source <(sed "s|/var/lib/scripts-underground/maintenance-locks|$c/maintenance-locks|g" "$ROOT/misc/core.func")
-  source "$ROOT/misc/error_handler.func"
-  source "$ROOT/misc/tools.func"
-  load_functions
-  source "$c/hook"
+  if [[ "${1:-}" == --child ]]; then
+    # Both roots are disk-backed, but the global scratch filesystem is distinct.
+    mount -o loop "$c/global-scratch.ext4" "$c/tmp"
+    mount --bind "$c/opt" /opt
+    mount --bind "$c/local" /usr/local
+    mount --bind "$c/cache" /var/cache
+    mount --bind "$c/state" /var/lib/scripts-underground/update-pending
+    [[ "$(stat -c %d /opt/immich)" != "$(stat -c %d "$TMPDIR")" ]]
+    # A7 executes frozen emitted framework/hook bytes in a fresh shell. The
+    # original narrower build/publication cases retain their existing loader.
+    if [[ "$CASE" == release-* ]]; then exec /bin/bash "$c/update"; fi
+    # shellcheck source=/dev/null
+    source <(sed "s|/var/lib/scripts-underground/maintenance-locks|$c/maintenance-locks|g" "$ROOT/misc/core.func")
+    source "$ROOT/misc/error_handler.func"
+    source "$ROOT/misc/tools.func"
+    load_functions
+    source "$c/hook"
+  fi
   definition=$(declare -f _deploy_replace_contents)
   eval "${definition/_deploy_replace_contents/native_replace_contents}"
   _deploy_replace_contents() {
@@ -115,10 +120,23 @@ PY
   check_container_storage() { :; }
   # Publication/build unit inputs, not a claim about native app sizing.
   export LXC_REQUIRED_CPU=0 LXC_REQUIRED_RAM=0
-  cleanup_lxc() { :; }
-  apt() { :; }
+  record_release_scope() {
+    [[ "$CASE" == release-* ]] || return 0
+    printf 'pin=%s force=%s selected=%s\n' "${var_appversion:-}" "${UPDATE_FORCE:-}" "${CHECK_UPDATE_RELEASE:-}" >> "$c/after"
+  }
+  cleanup_lxc() { record_release_scope; }
+  ensure_log_on_host() { record_release_scope; }
+  apt() {
+    [[ "$CASE" == release-* ]] || return 0
+    local package=${!#}
+    [[ "$package" == */postgresql-16-vchord_1.1.1_amd64.deb ]] || return 97
+    printf 'package %s pin=%s force=%s\n' "${package##*/}" "${var_appversion:-}" "${FORCE_DEPLOY:-}" >> "$c/events"
+    command dpkg-deb -x "$package" "$c/package-installed"
+  }
   apt-mark() { :; }
-  ensure_dependencies() { :; }
+  ensure_dependencies() {
+    [[ "$CASE" != release-* ]] || printf 'dependencies %s\n' "$*" >> "$c/events"
+  }
   setup_deb822_repo() { :; }
   ldconfig() { :; }
   make() { :; }
@@ -147,24 +165,54 @@ PY
     [[ "$FAULT" != corepack ]] || return 44
   }
   node() { "$RUNTIME_NODE" "$@"; }
-  check_for_gh_release() {
-    printf '%s\n' "$*" >> "$c/selected"
-    [[ "$FAULT" != metadata ]] || return 37
-    if [[ "$1" == VectorChord ]]; then
+  if [[ "$CASE" != release-* ]]; then
+    # Original build/publication isolation only; never loaded by A7 cases.
+    check_for_gh_release() {
+      CHECK_UPDATE_RELEASE=''
+      printf '%s\n' "$*" >> "$c/selected"
+      [[ "$FAULT" != metadata ]] || return 37
+      if [[ "$1" == VectorChord ]]; then
+        [[ -z "${var_appversion:-}" ]] || return 58
+        return 1
+      fi
+      [[ "$CASE" != same-version ]] || return 1
+      CHECK_UPDATE_RELEASE=v3.3.1
+      return 0
+    }
+    definition=$(declare -f fetch_and_deploy_gh_release)
+    eval "${definition/fetch_and_deploy_gh_release/native_fetch}"
+    fetch_and_deploy_gh_release() { if [[ "$1" == VectorChord ]]; then
       [[ -z "${var_appversion:-}" ]] || return 58
-      return 1
+      printf '%s\n' "$*" >> "$c/vectorchord"
+    else native_fetch "$@"; fi; }
+  else
+    getent() { [[ "$*" == 'hosts api.github.com' ]] || return 97; printf '127.0.0.1 api.github.com\n'; }
+    msg_info() {
+      if [[ "$1" == 'Checking for update: '* ]]; then
+        printf '%s|%s|%s\n' "${1#Checking for update: }" "${var_appversion:-}" "${UPDATE_FORCE:-}" >> "$c/selected"
+      fi
+    }
+    msg_ok() {
+      case "$1" in 'Update available: '* | 'No update available: '*)
+        printf '%s|%s|%s\n' "${CHECK_UPDATE_RELEASE:-}" "${var_appversion:-}" "${UPDATE_FORCE:-}" >> "$c/selections" ;;
+      esac
+    }
+    msg_warn() { :; }
+    msg_error() { printf '%s\n' "$*" >&2; }
+    dpkg-query() { printf 'postgresql-16-vchord\tinstalled\n'; }
+  fi
+  systemctl() {
+    printf '%s\n' "$*" >> "$c/services"
+    if [[ "$CASE" == release-* ]]; then
+      printf 'service %s\n' "$*" >> "$c/events"
+      local action=$1 service
+      shift
+      for service in "$@"; do printf '%s\n' "$action" > "$c/$service.service-state"; done
     fi
-    [[ "$CASE" != same-version ]] || return 1
-    return 0
   }
-  definition=$(declare -f fetch_and_deploy_gh_release)
-  eval "${definition/fetch_and_deploy_gh_release/native_fetch}"
-  fetch_and_deploy_gh_release() { if [[ "$1" == VectorChord ]]; then
-    [[ -z "${var_appversion:-}" ]] || return 58
-    printf '%s\n' "$*" >> "$c/vectorchord"
-  else native_fetch "$@"; fi; }
-  systemctl() { printf '%s\n' "$*" >> "$c/services"; }
-  dpkg() { printf 'ii  libmimalloc3 3.1\nii libde265-dev 1.0.16\n'; }
+  dpkg() {
+    if [[ "$1" == --print-architecture ]]; then printf 'amd64\n'; else printf 'ii  libmimalloc3 3.1\nii libde265-dev 1.0.16\n'; fi
+  }
   git() {
     printf '%s\n' "$*" >> "$c/git"
     if [[ "$1" == clone ]]; then
@@ -193,6 +241,9 @@ PY
   }
   pnpm() {
     printf '%s|%s\n' "$PWD" "$*" >> "$c/pnpm"
+    if [[ "$CASE" == release-* ]]; then
+      printf 'build %s pin=%s\n' "$(cat /opt/immich/source/release-identity)" "${var_appversion:-}" >> "$c/events"
+    fi
     local pnpm_number=0
     [[ ! -f "$c/pnpm-count" ]] || pnpm_number=$(< "$c/pnpm-count")
     pnpm_number=$((pnpm_number + 1))
@@ -208,6 +259,7 @@ PY
       printf '#!/usr/bin/env bash\nprintf "MODELED CLI artifact\\n"\n' > "$dest/bin/immich"
       chmod +x "$dest/bin/immich"
       printf 'export const build="/build";\n' > "$dest/dist/main.js"
+      if [[ "$CASE" == release-* ]]; then cp /opt/immich/source/release-identity "$dest/dist/release-identity"; fi
       python3 - "$dest" "$MAINTENANCE_NEXT_REFERENCES" << 'PY'
 import pathlib,re,sys
 dest,refs=map(pathlib.Path,sys.argv[1:]);source=(refs/'immich/server/src/repositories/config.repository.ts').read_text();constants=(refs/'immich/server/src/constants.ts').read_text()
@@ -241,6 +293,10 @@ PY
     fi
   }
   sudo() {
+    if [[ "$CASE" == release-* && "$*" == *' psql '* ]]; then
+      printf 'database %s\n' "$*" >> "$c/events"
+      return 0
+    fi
     while (($#)) && [[ "$1" != uv ]]; do shift; done
     [[ $# -gt 0 ]] || return 0
     shift
@@ -261,6 +317,7 @@ PY
     fi
   }
   curl() {
+    if [[ "$CASE" == release-* ]]; then immich_release_curl "$@"; return $?; fi
     local out='' format='' url=''
     while (($#)); do
       case "$1" in -o)
@@ -283,6 +340,15 @@ PY
     [[ -z "$format" ]] || printf 200
   }
   curl_download() {
+    if [[ "$CASE" == release-* ]]; then
+      printf 'download %s pin=%s\n' "$2" "${var_appversion:-}" >> "$c/events"
+      case "$2" in
+        https://github.com/immich-app/immich/archive/refs/tags/v3.3.1.tar.gz) command tar -czf "$1" -C "$c" payload ;;
+        https://github.com/tensorchord/VectorChord/releases/download/v1.1.1/postgresql-16-vchord_1.1.1_amd64.deb) command cp "$c/vectorchord.deb" "$1" ;;
+        *) return 97 ;;
+      esac
+      return $?
+    fi
     [[ "$FAULT" != download ]] || return 22
     command tar -czf "$1" -C "$c" payload
   }
@@ -307,6 +373,36 @@ PY
     fi
     command cp "$@"
   }
+  immich_release_curl() {
+    local out='' url=${!#} component tag
+    while (($#)); do
+      case "$1" in -o) out=$2; shift ;; esac
+      shift
+    done
+    [[ -n "$out" ]] || return 97
+    case "$url" in
+      https://api.github.com/repos/immich-app/immich/releases/*) component=main; tag=v3.3.1 ;;
+      https://api.github.com/repos/tensorchord/VectorChord/releases/*) component=vector; tag=v1.1.1 ;;
+      *) return 97 ;;
+    esac
+    printf 'metadata %s pin=%s force=%s\n' "$url" "${var_appversion:-}" "${UPDATE_FORCE:-}" >> "$c/events"
+    if [[ "$FAULT" == "$component-"* ]]; then
+      printf '{"tag_name":' > "$out"
+      printf 200
+      return "${FAULT#*-}"
+    fi
+    # A moving latest advertises a different release. Both production operands
+    # are explicit tested pins, so neither component may consume that response.
+    case "$url" in
+      */latest) tag=v9.9.9 ;;
+      */tags/"$tag" | */tags/"${tag#v}") ;;
+      *) return 97 ;;
+    esac
+    command jq -cn --arg tag "$tag" --arg component "$component" \
+      '{tag_name:$tag,draft:false,prerelease:false,assets:(if $component=="vector" then [{browser_download_url:("https://github.com/tensorchord/VectorChord/releases/download/"+$tag+"/postgresql-16-vchord_1.1.1_amd64.deb")}] else [] end)}' > "$out" || return $?
+    printf 200
+  }
+  if [[ "${1:-}" == --models ]]; then return 0; fi
   catch_errors
   if [[ "$CASE" == fresh ]]; then install_script; else run_update_script; fi
   exit
@@ -318,8 +414,159 @@ check() { if [[ "$1" == "$2" ]]; then printf 'PASS %s\n' "$3"; else
   printf 'FAIL %s expected <%s>, got <%s>\n' "$3" "$2" "$1" >&2
   failures=$((failures + 1))
 fi; }
+prepare_release_case() {
+  printf '1.1.1\n' > "$c/home/.vectorchord"
+  printf 'OLD VectorChord package\n' > "$c/vector-before"
+  mkdir -p "$c/package-installed/usr/share/immich-fixture" "$c/deb/DEBIAN" "$c/deb/usr/share/immich-fixture"
+  cp "$c/vector-before" "$c/package-installed/usr/share/immich-fixture/vectorchord-release"
+  printf 'Package: postgresql-16-vchord\nVersion: 1.1.1\nArchitecture: amd64\nMaintainer: Fixture <fixture@example.invalid>\nDescription: Modeled VectorChord package payload\n' > "$c/deb/DEBIAN/control"
+  printf 'v1.1.1\n' > "$c/deb/usr/share/immich-fixture/vectorchord-release"
+  dpkg-deb --build "$c/deb" "$c/vectorchord.deb" > "$c/deb-build.log"
+  printf 'v3.3.1\n' > "$c/payload/release-identity"
+  printf 'OLD main source\n' > "$c/opt/immich/source/release-identity"
+  # Same-version is a complete no-op here; the original same-version case still
+  # owns missing-geodata repair. A stale dependency must not bypass main's no-op.
+  printf 'US\tUSA\t840\tUS\tUnited States\n' > "$c/opt/immich/geodata/countryInfo.txt"
+  case "$variant" in
+    release-current) printf '3.3.1\n' > "$c/home/.immich"; printf '1.0.0\n' > "$c/home/.vectorchord" ;;
+    release-both-due | release-pinned) printf '1.0.0\n' > "$c/home/.vectorchord" ;;
+  esac
+  cp "$c/home/.immich" "$c/main-marker-before"
+  cp "$c/home/.vectorchord" "$c/vector-marker-before"
+  for service in immich-web immich-ml postgresql; do printf 'running\n' > "$c/$service.service-state"; done
+  for log in events selections after; do : > "$c/$log"; done
+}
+write_release_bundle() {
+  (
+    source "$ROOT/misc/bundle.func"
+    source "$c/hook"
+    APP=Immich NSAPP=immich REPO_BASE=https://fixture.invalid var_lxc_tmpdir="$c/tmp" \
+      var_lxc_git_repo=immich-app/immich var_lxc_release="$release_default" \
+      _write_bundle update update_script "$ROOT/misc" --script-id immich -- --requirements 0 0 -- \
+      'source "$IMMICH_FIXTURE" --models' 'run_update_script'
+  ) | sed -e "s|/var/lib/scripts-underground/maintenance-locks|$c/maintenance-locks|g" \
+    -e "s|/var/lib/scripts-underground/release-services|$c/release-services|g" > "$c/update"
+  sha256sum "$c/update" "$ROOT/tests/maintenance-immich.test.sh" > "$c/frozen.sha256"
+}
+run_release_case() {
+  rc=0
+  timeout --signal=TERM --kill-after=5 120 env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+    CASE_DIR="$c" CASE="$variant" FAULT="$fault" RUNTIME_NODE="$RUNTIME_NODE" \
+    MAINTENANCE_NEXT_REFERENCES="$MAINTENANCE_NEXT_REFERENCES" IMMICH_FIXTURE="$ROOT/tests/maintenance-immich.test.sh" \
+    TMPDIR="$c/tmp" HOME="$c/home" APPLICATION=immich VERBOSE="$mode" var_appversion="$pin" \
+    CHECK_UPDATE_RELEASE=stale BUILD_LOG="$c/build.log" DEBUG_LOGFILE="$c/error.log" \
+    unshare -m --propagation private -- /bin/bash "$ROOT/tests/maintenance-immich.test.sh" --child > "$c/output" 2>&1 || rc=$?
+}
+assert_release_preservation() {
+  local status=0
+  sha256sum -c "$c/frozen.sha256" > /dev/null || status=$?
+  check "$status" 0 "$label emitted updater and external-effect model source stay frozen"
+  status=0
+  cmp -s "$c/env-before" "$c/opt/immich/.env" || status=$?
+  check "$status" 0 "$label saved pin-independent configuration retained"
+  check "$(cat "$c/database/state")" 'USER external database bytes' "$label database bytes retained"
+  check "$(cat "$photo_path")" 'USER upload bytes' "$label media bytes retained"
+  check "$(cat "$c/opt/immich/app/custom config.json")" '{"user":"configuration"}' "$label in-app settings retained"
+  check "$(cat "$c/opt/immich/app/machine-learning/ml-venv/user")" 'USER venv marker' "$label installed runtime retained"
+  check "$(cat "$c/opt/immich/.app-build.UNKNOWN-PRIOR/user")" 'UNKNOWN PRIOR STAGE' "$label unknown prior stage retained"
+}
+assert_release_case() {
+  local label="immich/$mode/$variant" main_due=1 vector_due=0 force='' selected=''
+  local expected_checks="Immich|$pin|" status=0 failed_repo expected_services
+  [[ "$variant" != release-current ]] || main_due=0
+  case "$variant" in release-both-due | release-pinned) vector_due=1 ;; esac
+  if [[ "$variant" != release-current && "$fault" != main-* ]]; then expected_checks+=$'\nVectorChord||'; fi
+  check "$(cat "$c/selected")" "$expected_checks" "$label ordered real checkers see scoped pin inputs"
+  assert_release_preservation
+  if [[ "$expected" != 0 ]]; then
+    check "$(cat "$c/state/immich")" normal "$label exact error retains runner pending"
+    check "$(cat "$c/after")" "pin=$pin force= selected=" "$label failed selection clears stale output and restores pin"
+    check "$(cat "$c/home/.immich")" "$(cat "$c/main-marker-before")" "$label main marker unchanged before deployment"
+    check "$(cat "$c/home/.vectorchord")" "$(cat "$c/vector-marker-before")" "$label dependency marker unchanged"
+    check "$(cat "$c/opt/immich/app/dist/main.js")" 'OLD LIVE APPLICATION' "$label old application bytes retained"
+    check "$(cat "$c/opt/immich/source/release-identity")" 'OLD main source' "$label old source retained"
+    check "$(cat "$c/package-installed/usr/share/immich-fixture/vectorchord-release")" 'OLD VectorChord package' "$label dependency payload unchanged"
+    check "$(grep -Ec '^(download|package|build|database) ' "$c/events" || true)" 0 "$label no deployment/build/database work after checker error"
+    check "$(grep -c '^dependencies ccache gcc-13 g++-13$' "$c/events" || true)" 0 "$label later dependency preparation not reached"
+    failed_repo=immich-app/immich
+    expected_services=''
+    if [[ "$fault" == vector-* ]]; then
+      failed_repo=tensorchord/VectorChord
+      expected_services=$'stop immich-web\nstop immich-ml'
+      check "$(cat "$c/immich-web.service-state" "$c/immich-ml.service-state")" $'stop\nstop' "$label prior main stop retained without false restart"
+    else
+      check "$(grep -c 'metadata .*tensorchord/VectorChord/' "$c/events" || true)" 0 "$label primary error prevents dependency lookup"
+      check "$(cat "$c/immich-web.service-state" "$c/immich-ml.service-state")" $'running\nrunning' "$label primary error leaves services running"
+    fi
+    check "$(cat "$c/services")" "$expected_services" "$label no service action follows lookup failure"
+    check "$(cat "$c/postgresql.service-state")" running "$label dependency service state unchanged"
+    check "$(grep -c "^metadata https://api.github.com/repos/$failed_repo/releases/tags/" "$c/events" || true)" 3 "$label real transport exhausts three failed attempts"
+    # Retry the same frozen command in a fresh mount/process namespace. The only
+    # repaired input is the external provider response; pending supplies force.
+    for log in events selections selected services after pnpm owned-app-stages app-cleanup-calls; do : > "$c/$log"; done
+    fault=none
+    run_release_case
+    label="$label/retry"
+    check "$rc" 0 "$label real pending retry succeeds"
+    check "$(cat "$c/selected")" "Immich|$pin|1"$'\nVectorChord||1' "$label retry force reaches both checkers while dependency pin remains masked"
+    main_due=1 vector_due=1 force=1
+    assert_release_preservation
+    status=0
+    env CASE_DIR="$c" RUNTIME_NODE="$RUNTIME_NODE" MAINTENANCE_NEXT_REFERENCES="$MAINTENANCE_NEXT_REFERENCES" TMPDIR="$c/tmp" \
+      timeout --signal=TERM --kill-after=5 60 unshare -m --propagation private -- /bin/bash "$ROOT/tests/maintenance-immich.test.sh" --consumer > "$c/retry-consumer-output" 2>&1 || status=$?
+    check "$status" 0 "$label native deployed geodata and CLI consumers after fresh-process retry"
+    while IFS= read -r owned_stage; do
+      check "$(test ! -e "$c$owned_stage" && printf gone || printf leaked)" gone "$label owned build stage removed"
+    done < "$c/owned-app-stages"
+    check "$(wc -l < "$c/app-cleanup-calls")" 1 "$label exactly one build-stage cleanup"
+  fi
+  if [[ "$vector_due" == 1 ]]; then selected=v1.1.1; fi
+  check "$(cat "$c/after")" "pin=$pin force=$force selected=$selected" "$label pin mask does not leak through terminal owner"
+  check "$(test ! -e "$c/state/immich" && printf cleared || printf retained)" cleared "$label success alone clears pending"
+  check "$(grep -c '^download .*immich-app/immich/' "$c/events" || true)" "$main_due" "$label selected main source deployment count"
+  check "$(grep -c '^download .*tensorchord/VectorChord/' "$c/events" || true)" "$vector_due" "$label independent package deployment count"
+  if [[ "$main_due" == 1 ]]; then
+    check "$(cat "$c/home/.immich")" 3.3.1 "$label main selected version reaches marker"
+    check "$(cat "$c/opt/immich/app/dist/release-identity")" v3.3.1 "$label selected source reaches published compiler artifact"
+    check "$(cat "$c/immich-web.service-state" "$c/immich-ml.service-state")" $'restart\nrestart' "$label successful build reaches app restart"
+    check "$(cat "$c/selections")" "v3.3.1|$pin|$force"$'\n'"$selected||$force" "$label selected raw tags stay component-specific"
+  else
+    check "$(grep -Ec '^(download|package|build|database|service) ' "$c/events" || true)" 0 "$label genuine no-op has no deployment/service work"
+    check "$(cat "$c/selections")" "|$pin|" "$label no-op clears stale selection"
+    check "$(cat "$c/opt/immich/app/dist/main.js")" 'OLD LIVE APPLICATION' "$label no-op retains runtime bytes"
+    check "$(cat "$c/home/.immich")" "$(cat "$c/main-marker-before")" "$label no-op retains main marker"
+    check "$(cat "$c/immich-web.service-state" "$c/immich-ml.service-state")" $'running\nrunning' "$label no-op retains service state"
+  fi
+  if [[ "$vector_due" == 1 ]]; then
+    check "$(cat "$c/package-installed/usr/share/immich-fixture/vectorchord-release")" v1.1.1 "$label real package bytes reach modeled package consumer"
+    check "$(cat "$c/home/.vectorchord")" 1.1.1 "$label independent package marker follows consumption"
+  else
+    check "$(cat "$c/home/.vectorchord")" "$(cat "$c/vector-marker-before")" "$label non-due dependency marker retained"
+    check "$(cat "$c/package-installed/usr/share/immich-fixture/vectorchord-release")" 'OLD VectorChord package' "$label non-due dependency payload retained"
+  fi
+  status=0
+  python3 - "$c/events" "$main_due" "$vector_due" "$pin" << 'PY' || status=$?
+import pathlib,sys
+rows=pathlib.Path(sys.argv[1]).read_text().splitlines();pin=sys.argv[4]
+assert not any('/latest' in row or 'v9.9.9' in row for row in rows),rows
+if sys.argv[2]=='1':
+    vector=next(i for i,r in enumerate(rows) if r.startswith('metadata ') and '/VectorChord/' in r)
+    main=next(i for i,r in enumerate(rows) if r.startswith('download ') and '/immich-app/immich/' in r)
+    assert rows.index('service stop immich-ml') < vector < main
+    assert rows[main].endswith(' pin='+pin),rows[main]
+    builds=[i for i,r in enumerate(rows) if r.startswith('build ')]
+    assert builds and all(rows[i]=='build v3.3.1 pin='+pin for i in builds)
+    assert main < min(builds) < rows.index('service restart immich-ml immich-web')
+    if sys.argv[3]=='1':
+        package=next(i for i,r in enumerate(rows) if r.startswith('package '))
+        assert vector < package < rows.index('service restart postgresql') < main
+        assert ' pin= force=' in rows[package],rows[package]
+    else: assert not any(r.startswith('package ') for r in rows),rows
+PY
+  check "$status" 0 "$label pinned source/package/build/service order and no latest substitution"
+}
 for mode in no yes; do
-  for variant in fresh update same-version retry missing-revisions source-upload explicit-pin library-pin cross-device bad-base python sync mise mise-paths node corepack plugin-install plugin-build pnpm-{1..8} library download projection copy build cleanup build-cleanup metadata; do
+  for variant in fresh update same-version retry missing-revisions source-upload explicit-pin library-pin cross-device bad-base python sync mise mise-paths node corepack plugin-install plugin-build pnpm-{1..8} library download projection copy build cleanup build-cleanup metadata release-current release-main-due release-both-due release-pinned release-pinned-vector-current release-main-error-{17,22} release-vector-error-{17,22}; do
     for path in /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/immich /usr/bin/immich-admin /var/log/immich; do
       [[ ! -e "$path" && ! -L "$path" ]] || {
         printf 'Global fixture boundary changed before case: %s\n' "$path" >&2
@@ -375,6 +622,7 @@ for mode in no yes; do
     printf '3.0.3\n' > "$c/home/.immich"
     if [[ "$variant" != missing-revisions ]]; then printf '%s: old\n' imagemagick jpegli libheif libjxl libraw libvips > "$c/home/.immich_library_revisions"; fi
     cp "$c/opt/immich/.env" "$c/env-before"
+    if [[ "$variant" == release-* ]]; then prepare_release_case; fi
     python3 - "$c/payload" "$c/payload-inputs.json" << 'PY'
 import hashlib,json,os,pathlib,stat,sys
 root=pathlib.Path(sys.argv[1]);out={}
@@ -399,11 +647,23 @@ PY
     [[ "$variant" != explicit-pin && "$variant" != fresh ]] || pin=v3.3.1
     library_pin=''
     [[ "$variant" != library-pin ]] || library_pin=caller-validated-tag
-    env CASE_DIR="$c" CASE="$variant" FAULT="$fault" RUNTIME_NODE="$RUNTIME_NODE" MAINTENANCE_NEXT_REFERENCES="$MAINTENANCE_NEXT_REFERENCES" PATH="$c/local/bin:$PATH" TMPDIR="$c/tmp" HOME="$c/home" APP=Immich APPLICATION=immich NSAPP=immich var_lxc_git_repo=immich-app/immich var_lxc_release=v3.3.1 var_appversion="$pin" IMAGEMAGICK_REVISION="$library_pin" CTTYPE=1 VERBOSE="$mode" FORCE_DEPLOY=1 UPDATE_FORCE=1 BUILD_LOG="$c/build.log" DEBUG_LOGFILE="$c/error.log" \
-      unshare -m --propagation private -- bash "$0" --child > "$c/output" 2>&1 || rc=$?
+    if [[ "$variant" == release-* ]]; then
+      release_default=v3.3.1
+      case "$variant" in
+        release-pinned | release-pinned-vector-current) pin=v3.3.1; release_default=v9.9.9 ;;
+        release-main-error-*) fault="main-${variant##*-}"; pin=v3.3.1 ;;
+        release-vector-error-*) fault="vector-${variant##*-}"; pin=v3.3.1 ;;
+      esac
+      write_release_bundle
+      run_release_case
+    else
+      env CASE_DIR="$c" CASE="$variant" FAULT="$fault" RUNTIME_NODE="$RUNTIME_NODE" MAINTENANCE_NEXT_REFERENCES="$MAINTENANCE_NEXT_REFERENCES" PATH="$c/local/bin:$PATH" TMPDIR="$c/tmp" HOME="$c/home" APP=Immich APPLICATION=immich NSAPP=immich var_lxc_git_repo=immich-app/immich var_lxc_release=v3.3.1 var_appversion="$pin" IMAGEMAGICK_REVISION="$library_pin" CTTYPE=1 VERBOSE="$mode" FORCE_DEPLOY=1 UPDATE_FORCE=1 BUILD_LOG="$c/build.log" DEBUG_LOGFILE="$c/error.log" \
+        unshare -m --propagation private -- bash "$0" --child > "$c/output" 2>&1 || rc=$?
+    fi
     expected=0
     case "$fault" in python | sync) expected=47 ;; mise) expected=49 ;; mise-paths) expected=48 ;; node) expected=43 ;; corepack) expected=44 ;; plugin-install) expected=55 ;; plugin-build) expected=56 ;; library) expected=51 ;; build | build-cleanup | pnpm-*) expected=52 ;; cleanup) expected=67 ;; download) expected=250 ;; copy | projection) expected=252 ;; metadata) expected=37 ;; esac
     [[ "$variant" != bad-base ]] || expected=65
+    case "$fault" in main-* | vector-*) expected=${fault##*-} ;; esac
     check "$rc" "$expected" "immich/$mode/$variant actual cold-hook status"
     check "$(cat "$c/opt/immich/.app-build.UNKNOWN-PRIOR/user" 2> /dev/null || true)" 'UNKNOWN PRIOR STAGE' "immich/$mode/$variant unknown prior app stage retained"
     while IFS= read -r owned_stage; do
@@ -459,7 +719,7 @@ PY
     fi
     if [[ "$rc" == 0 ]]; then
       check "$(test -s "$c/opt/immich/geodata/countryInfo.txt" && printf present || printf absent)" present "immich/$mode/$variant countryInfo in actual geodata directory"
-      if [[ "$variant" != same-version ]]; then
+      if [[ "$variant" != same-version && "$variant" != release-current ]]; then
         build_location=0
         python3 - "$c/pnpm" << 'PY' || build_location=$?
 import pathlib,sys
@@ -494,6 +754,7 @@ PY
       [[ "$fault" != mise ]] || counter=mise
       check "$(cat "$c/$counter-count" 2> /dev/null || true)" 3 "immich/$mode/$variant all retries reached before exhaustion"
     fi
+    if [[ "$variant" == release-* ]]; then assert_release_case; fi
     for path in /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/immich /usr/bin/immich-admin /var/log/immich; do
       check "$(test ! -e "$path" && test ! -L "$path" && printf untouched || printf changed)" untouched "immich/$mode/$variant VM-global fixture boundary preserved: $path"
       [[ ! -e "$path" && ! -L "$path" ]] || {

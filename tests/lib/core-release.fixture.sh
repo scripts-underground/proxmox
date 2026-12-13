@@ -8,10 +8,7 @@ ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
 work=$(mktemp -d "$TMPDIR/core-release.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/home" "$work/archive/source"
-# Old GitLab release code uses a shared legacy response file. Keep even RED
-# comparisons inside this test's admitted disk scratch rather than that path.
-sed "s|/tmp/gl_rel.json|$work/gl_rel.json|g" "$ROOT/misc/tools.func" > "$work/subject.func"
-source "$work/subject.func"
+source "$ROOT/misc/tools.func"
 export HOME="$work/home" STD=''
 msg_info() { :; }
 msg_ok() { :; }

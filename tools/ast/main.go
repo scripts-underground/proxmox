@@ -1456,9 +1456,10 @@ func analyzeScript(src string, scriptType ScriptType, slug string, violations *[
 			return empty
 		}
 	}
-	if scriptType == TypeAddon {
-		validateAddonReleaseChecks(astFile, slug, violations)
+	if scriptType == TypeLXC || scriptType == TypeAddon {
+		validateReleaseChecks(astFile, scriptType, slug, violations)
 	}
+	validateInstallerTransport(astFile, scriptType, slug, violations)
 	if scriptType == TypeLXC {
 		for _, s := range astFile.Stmts {
 			if call := getCallExpr(s); call != nil && lxcBootstrapCall(call) {
