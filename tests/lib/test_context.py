@@ -18,6 +18,7 @@ import time
 import uuid
 
 from test_registry import policy
+from preservation_contract import validate_pending_binding, validate_preservation_ack
 
 
 class AdmissionError(ValueError):
@@ -508,15 +509,14 @@ class NestedOwner:
     def verify_preservation(self,record=True):
         self.checked()
         require(self.pending is not None,'external preservation acknowledgement required')
-        pending=read_custody(self.pending);fields(pending,'schema created_ns binding evidence')
-        b=pending['binding'];doc=self.run.context.document
-        fields(b,'run run_id suite mode target source context_sha256 resource creation creation_sha256 transition_sha256 result current')
-        require(pending['schema']==1 and b['run']==self.run.directory.name and b['run_id']==self.run.context.operation['run_id']
-                and b['source']==doc['source']['tree_sha256'] and b['target']==doc['target']['uuid']
-                and b['context_sha256']==sha(self.run.context.path.read_bytes()) and b['resource']==asdict(self.current)
-                and b['creation']==self.creation and b['creation_sha256']==sha(json.dumps(self.creation,sort_keys=True).encode())
-                and (b['suite'],b['mode'])==(self.run.context.operation['suite'],self.run.context.operation['mode'])
-                and b['current']==self.evidence_identity(),'pending current binding changed')
+        pending=read_custody(self.pending);doc=self.run.context.document;op=self.run.context.operation
+        expected=dict(run=self.run.directory.name,run_id=op['run_id'],suite=op['suite'],mode=op['mode'],
+                      target=doc['target']['uuid'],source=doc['source']['tree_sha256'],context_sha256=sha(self.run.context.path.read_bytes()),
+                      resource=asdict(self.current),creation=self.creation,creation_sha256=sha(json.dumps(self.creation,sort_keys=True).encode()),
+                      current=self.evidence_identity())
+        try:validate_pending_binding(pending,expected)
+        except ValueError as error:raise AdmissionError(str(error)) from error
+        b=pending['binding']
         require(all(self.file_fact(Path(v['path']))==v for v in pending['evidence']),'declared preservation evidence changed')
         ackpath=self.acknowledgement_path()
         try:
@@ -534,14 +534,9 @@ class NestedOwner:
             raise PreservationPending('external preservation acknowledgement missing')
         ack=read_custody(ackpath)
         require(not ackpath.stat().st_mode&0o222,'acknowledgement must be read-only')
-        fields(ack,'schema pending_sha256 external_manifest_sha256 external_manifest')
-        require(type(ack['schema']) is int and ack['schema']==1 and ack['pending_sha256']==sha(self.pending.read_bytes()),'stale/wrong preservation acknowledgement')
-        manifest=ack['external_manifest'];fields(manifest,'schema pending files copied_at_ns destination archive_sha256 archive_bytes')
-        require(manifest['schema']==1 and manifest['pending']==self.file_fact(self.pending) and manifest['files']==pending['evidence']
-                and type(manifest['copied_at_ns']) is int and pending['created_ns']<=manifest['copied_at_ns']<=time.time_ns()+60*10**9
-                and type(manifest['archive_bytes']) is int and manifest['archive_bytes']>0
-                and re.fullmatch('[a-f0-9]{64}',manifest['archive_sha256']) and type(manifest['destination']) is str and manifest['destination'].startswith('/'), 'external preservation manifest mismatch')
-        require(sha(json.dumps(manifest,sort_keys=True).encode())==ack['external_manifest_sha256'],'external manifest hash mismatch')
+        pending_fact=self.file_fact(self.pending);now_ns=time.time_ns()
+        try:validate_preservation_ack(ack,pending,pending_fact,now_ns)
+        except ValueError as error:raise AdmissionError(str(error)) from error
         if record:self.run.record('preservation-accepted',dict(pending_sha256=ack['pending_sha256'],external_manifest_sha256=ack['external_manifest_sha256'],accepted_ns=time.time_ns(),resource=asdict(self.current)))
         self.checked()
         return ack
