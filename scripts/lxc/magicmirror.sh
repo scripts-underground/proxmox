@@ -172,7 +172,7 @@ function update_script() {
     cp -r /opt/magicmirror/modules /opt/magicmirror-backup
     msg_ok "Backed up data"
 
-    fetch_and_deploy_gh_release "magicmirror" "MagicMirrorOrg/MagicMirror" "tarball"
+    fetch_and_deploy_gh_release "magicmirror" "MagicMirrorOrg/MagicMirror" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Configuring MagicMirror"
     cd /opt/magicmirror || exit
@@ -188,6 +188,9 @@ function update_script() {
     systemctl start magicmirror
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

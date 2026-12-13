@@ -57,7 +57,7 @@ function update_script() {
   fi
 
   if check_for_gh_release "recyclarr" "recyclarr/recyclarr"; then
-    fetch_and_deploy_gh_release "recyclarr" "recyclarr/recyclarr" "prebuild" "latest" "/usr/local/bin" "recyclarr-linux-$(get_system_arch).tar.xz"
+    fetch_and_deploy_gh_release "recyclarr" "recyclarr/recyclarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "recyclarr-linux-$(get_system_arch).tar.xz"
 
     RECYCLARR_DIR="/root/.config/recyclarr"
     mkdir -p "$RECYCLARR_DIR/includes"
@@ -72,6 +72,9 @@ function update_script() {
     fi
 
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -78,12 +78,15 @@ function update_script() {
     systemctl stop rclone-web
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "rclone" "rclone/rclone" "prebuild" "latest" "/opt/rclone" "rclone*linux-$(get_system_arch).zip"
+    fetch_and_deploy_gh_release "rclone" "rclone/rclone" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/rclone" "rclone*linux-$(get_system_arch).zip"
 
     msg_info "Starting Service"
     systemctl start rclone-web
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

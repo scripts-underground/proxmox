@@ -262,6 +262,9 @@ EOF
 
     systemctl daemon-reload
     systemctl enable -q --now guacd
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if check_for_gh_release "termix" "Termix-SSH/Termix"; then
@@ -303,7 +306,7 @@ EOF
 
     create_backup /opt/termix/data /opt/termix/uploads
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "termix" "Termix-SSH/Termix" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "termix" "Termix-SSH/Termix" "tarball" "$CHECK_UPDATE_RELEASE"
 
     restore_backup
 
@@ -387,6 +390,9 @@ EOF
     systemctl start termix
     msg_ok "Started Termix"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

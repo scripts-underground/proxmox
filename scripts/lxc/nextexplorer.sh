@@ -191,7 +191,7 @@ function update_script() {
     $STD systemctl stop nextexplorer
     msg_ok "Stopped nextExplorer"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nextExplorer" "nxzai/nextExplorer" "tarball" "latest" "/opt/nextExplorer"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nextExplorer" "nxzai/nextExplorer" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/nextExplorer"
 
     msg_info "Updating nextExplorer"
     APP_DIR="/opt/nextExplorer/app"
@@ -216,6 +216,9 @@ function update_script() {
     $STD systemctl start nextexplorer
     msg_ok "Started nextExplorer"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

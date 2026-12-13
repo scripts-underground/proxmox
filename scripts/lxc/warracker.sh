@@ -140,7 +140,7 @@ function update_script() {
     systemctl stop nginx
     msg_ok "Stopped Services"
 
-    fetch_and_deploy_gh_release "warracker" "sassanix/Warracker" "tarball" "latest" "/opt/warracker"
+    fetch_and_deploy_gh_release "warracker" "sassanix/Warracker" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/warracker"
 
     msg_info "Updating Warracker"
     cd /opt/warracker/backend || exit
@@ -153,6 +153,9 @@ function update_script() {
     systemctl start nginx
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

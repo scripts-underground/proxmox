@@ -135,7 +135,7 @@ function update_script() {
 
     create_backup /opt/storyteller/.env
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gl_release "storyteller" "storyteller-platform/storyteller" "tarball" "latest" "/opt/storyteller" "" "web-v2"
+    CLEAN_INSTALL=1 fetch_and_deploy_gl_release "storyteller" "storyteller-platform/storyteller" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/storyteller" "" "web-v2"
 
     restore_backup
 
@@ -167,6 +167,9 @@ function update_script() {
     systemctl start storyteller
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

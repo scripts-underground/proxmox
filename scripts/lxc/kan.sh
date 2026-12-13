@@ -118,7 +118,7 @@ function update_script() {
     cp /opt/kan/.env /opt/kan.env.bak
     msg_ok "Backed up Data"
 
-    fetch_and_deploy_gh_tag "kan" "kanbn/kan" "latest" "/opt/kan"
+    fetch_and_deploy_gh_tag "kan" "kanbn/kan" "$CHECK_UPDATE_RELEASE" "/opt/kan"
 
     msg_info "Restoring Configuration"
     cp /opt/kan.env.bak /opt/kan/.env
@@ -151,6 +151,9 @@ function update_script() {
     systemctl start kan
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

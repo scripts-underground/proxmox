@@ -156,7 +156,7 @@ function update_script() {
 
     ARCH=$(get_system_arch)
     [[ "$ARCH" == "amd64" ]] && ARCH="x64"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Slskd" "slskd/slskd" "prebuild" "latest" "/opt/slskd" "slskd-*-linux-${ARCH}.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Slskd" "slskd/slskd" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/slskd" "slskd-*-linux-${ARCH}.zip"
 
     msg_info "Restoring config"
     mv /opt/slskd.yml.bak /opt/slskd/config/slskd.yml
@@ -171,38 +171,46 @@ function update_script() {
     [[ -f /etc/systemd/system/soularr.service ]] && systemctl start soularr.timer
     msg_ok "Started Service(s)"
     msg_ok "Updated Slskd successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
-  [[ -d /opt/soularr ]] && if check_for_gh_release "Soularr" "mrusse/soularr"; then
-    if systemctl is-active soularr.timer > /dev/null; then
-      msg_info "Stopping Timer and Service"
-      systemctl stop soularr.timer soularr.service
-      msg_ok "Stopped Timer and Service"
+  if [[ -d /opt/soularr ]]; then
+    if check_for_gh_release "Soularr" "mrusse/soularr"; then
+      if systemctl is-active soularr.timer > /dev/null; then
+        msg_info "Stopping Timer and Service"
+        systemctl stop soularr.timer soularr.service
+        msg_ok "Stopped Timer and Service"
+      fi
+
+      msg_info "Backing up Soularr config"
+      cp /opt/soularr/config.ini /opt/soularr_config.ini.bak
+      cp /opt/soularr/run.sh /opt/soularr_run.sh.bak
+      msg_ok "Backed up Soularr config"
+
+      PYTHON_VERSION="3.11" setup_uv
+      CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Soularr" "mrusse/soularr" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/soularr"
+      msg_info "Updating Soularr"
+      cd /opt/soularr || exit
+      $STD uv venv -c venv
+      $STD source venv/bin/activate
+      $STD uv pip install -r requirements.txt
+      deactivate
+      msg_ok "Updated Soularr"
+
+      msg_info "Restoring Soularr config"
+      mv /opt/soularr_config.ini.bak /opt/soularr/config.ini
+      mv /opt/soularr_run.sh.bak /opt/soularr/run.sh
+      msg_ok "Restored Soularr config"
+
+      msg_info "Starting Soularr Timer"
+      systemctl restart soularr.timer
+      msg_ok "Started Soularr Timer"
+      msg_ok "Updated Soularr successfully!"
+    else
+      local release_status=$?
+      [[ "$release_status" == 1 ]] || return "$release_status"
     fi
-
-    msg_info "Backing up Soularr config"
-    cp /opt/soularr/config.ini /opt/soularr_config.ini.bak
-    cp /opt/soularr/run.sh /opt/soularr_run.sh.bak
-    msg_ok "Backed up Soularr config"
-
-    PYTHON_VERSION="3.11" setup_uv
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Soularr" "mrusse/soularr" "tarball" "latest" "/opt/soularr"
-    msg_info "Updating Soularr"
-    cd /opt/soularr || exit
-    $STD uv venv -c venv
-    $STD source venv/bin/activate
-    $STD uv pip install -r requirements.txt
-    deactivate
-    msg_ok "Updated Soularr"
-
-    msg_info "Restoring Soularr config"
-    mv /opt/soularr_config.ini.bak /opt/soularr/config.ini
-    mv /opt/soularr_run.sh.bak /opt/soularr/run.sh
-    msg_ok "Restored Soularr config"
-
-    msg_info "Starting Soularr Timer"
-    systemctl restart soularr.timer
-    msg_ok "Started Soularr Timer"
-    msg_ok "Updated Soularr successfully!"
   fi
   exit
 }

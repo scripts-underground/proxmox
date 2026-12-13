@@ -114,7 +114,7 @@ function update_script() {
     systemctl stop oxicloud
     msg_ok "Stopped OxiCloud"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "OxiCloud" "DioCrafts/OxiCloud" "tarball" "latest" "/opt/oxicloud"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "OxiCloud" "DioCrafts/OxiCloud" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/oxicloud"
     TOOLCHAIN="$(grep -oP 'FROM\s+rust:\K[0-9]+\.[0-9]+(\.[0-9]+)?' /opt/oxicloud/Dockerfile | head -1)"
     RUST_TOOLCHAIN="${TOOLCHAIN:-stable}" setup_rust
 
@@ -149,6 +149,9 @@ function update_script() {
     systemctl start oxicloud
     msg_ok "Started OxiCloud"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

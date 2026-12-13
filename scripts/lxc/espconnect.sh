@@ -82,12 +82,15 @@ function update_script() {
     systemctl stop nginx
     msg_ok "Stopped Nginx"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "espconnect" "thelastoutpostworkshop/ESPConnect" "prebuild" "latest" "/opt/espconnect" "dist.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "espconnect" "thelastoutpostworkshop/ESPConnect" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/espconnect" "dist.zip"
 
     msg_info "Starting Nginx"
     systemctl start nginx
     msg_ok "Started Nginx"
     msg_ok "Updated Successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -165,6 +165,7 @@ function update_script() {
   ensure_dependencies f3d
 
   if check_for_gh_release "manyfold" "manyfold3d/manyfold"; then
+    local manyfold_release="$CHECK_UPDATE_RELEASE"
     msg_info "Stopping Services"
     systemctl stop manyfold.target manyfold-rails.1 manyfold-default_worker.1 manyfold-performance_worker.1
     msg_ok "Stopped Services"
@@ -176,12 +177,12 @@ function update_script() {
     $STD tar -czf "/opt/manyfold_${CURRENT_VERSION}_backup.tar.gz" -C /opt/manyfold app
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "manyfold" "manyfold3d/manyfold" "tarball" "latest" "/opt/manyfold/app"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "manyfold" "manyfold3d/manyfold" "tarball" "$manyfold_release" "/opt/manyfold/app"
 
     msg_info "Configuring Manyfold"
     RUBY_INSTALL_VERSION=$(cat /opt/manyfold/app/.ruby-version)
     YARN_VERSION=$(grep '"packageManager":' /opt/manyfold/app/package.json | sed -E 's/.*"(yarn@[0-9\.]+)".*/\1/')
-    RELEASE=$(get_latest_github_release "manyfold3d/manyfold")
+    RELEASE=$(_gh_version_from_tag "$manyfold_release") || return $?
     sed -i "s/^export APP_VERSION=.*/export APP_VERSION=$RELEASE/" "/opt/manyfold/.env"
     msg_ok "Configured Manyfold"
 
@@ -224,6 +225,9 @@ function update_script() {
     systemctl enable -q --now manyfold.target manyfold-rails.1 manyfold-default_worker.1 manyfold-performance_worker.1
     msg_ok "Restarted Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

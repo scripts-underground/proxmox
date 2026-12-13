@@ -132,7 +132,7 @@ function update_script() {
     cp -a /opt/sparkyfitness/SparkyFitnessServer/backup /opt/sparkyfitness_backup_backup
     msg_ok "Created Backup"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "sparkyfitness" "CodeWithCJ/SparkyFitness" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "sparkyfitness" "CodeWithCJ/SparkyFitness" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Restoring Backup"
     rm -rf /opt/sparkyfitness/SparkyFitnessServer/uploads /opt/sparkyfitness/SparkyFitnessServer/backup
@@ -193,6 +193,9 @@ EOF
     $STD systemctl start sparkyfitness-server nginx
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

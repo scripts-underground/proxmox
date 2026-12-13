@@ -101,7 +101,7 @@ function update_script() {
     cp -r /opt/dynacat/data /opt/dynacat_data_backup
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "dynacat" "Panonim/dynacat" "prebuild" "latest" "/opt/dynacat" "dynacat-linux-amd64.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "dynacat" "Panonim/dynacat" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/dynacat" "dynacat-linux-amd64.tar.gz"
 
     msg_info "Restoring Data"
     cp -r /opt/dynacat_config_backup/. /opt/dynacat/config
@@ -115,6 +115,9 @@ function update_script() {
     systemctl start dynacat
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -131,7 +131,7 @@ function update_script() {
 
     create_backup /opt/anchor/.env
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "anchor" "ZhFahim/anchor" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "anchor" "ZhFahim/anchor" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Building Server"
     cd /opt/anchor/server || exit
@@ -161,6 +161,9 @@ function update_script() {
     systemctl start anchor-server anchor-web
     msg_ok "Started Services"
     msg_ok "Updated ${APP}"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

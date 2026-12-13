@@ -63,11 +63,14 @@ function update_script() {
     msg_info "Stopping Service"
     systemctl stop cleanuparr
     msg_ok "Stopped Service"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Cleanuparr" "Cleanuparr/Cleanuparr" "prebuild" "latest" "/opt/cleanuparr" "*linux-$(get_system_arch).zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Cleanuparr" "Cleanuparr/Cleanuparr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/cleanuparr" "*linux-$(get_system_arch).zip"
     msg_info "Starting Service"
     systemctl start cleanuparr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

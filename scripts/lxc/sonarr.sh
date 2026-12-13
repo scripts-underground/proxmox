@@ -70,12 +70,15 @@ function update_script() {
     systemctl stop sonarr
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Sonarr" "Sonarr/Sonarr" "prebuild" "latest" "/opt/Sonarr" "Sonarr.main.*.linux-$(get_system_arch both x64 arm64).tar.gz" "v4."
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Sonarr" "Sonarr/Sonarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/Sonarr" "Sonarr.main.*.linux-$(get_system_arch both x64 arm64).tar.gz" "v4."
 
     msg_info "Starting Service"
     systemctl start sonarr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

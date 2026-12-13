@@ -64,6 +64,9 @@ function update_script() {
     $STD apt upgrade -y
     echo "${RELEASE}" > "$HOME/.salt"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

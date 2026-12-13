@@ -81,12 +81,15 @@ function update_script() {
   if check_for_gh_release "pingvin-share" "$var_lxc_git_repo"; then
     msg_info "Updating ${APP}"
     systemctl stop pingvin-share
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "pingvin-share" "$var_lxc_git_repo" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "pingvin-share" "$var_lxc_git_repo" "tarball" "$CHECK_UPDATE_RELEASE"
     cd /opt/pingvin-share || exit
     $STD npm install
     $STD npm run build
     systemctl start pingvin-share
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

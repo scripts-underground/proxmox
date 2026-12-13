@@ -196,7 +196,7 @@ function post_install_script() {
 function update_script() {
   # This hook is bundled alone. Keep its read-only validator self-contained and
   # run it before resource maintenance, provisioning, source fetch or service work.
-  local target="${var_appversion:-v2.20.15}" config_python=/usr/bin/python3 plan expected_sha convert due=no checker_rc
+  local target="${var_appversion:-v2.20.15}" config_python=/usr/bin/python3 plan expected_sha convert due=no
   [[ -d /opt/paperless && -f /opt/paperless/paperless.conf ]] || {
     msg_error "Missing existing Paperless source/configuration"
     exit 65
@@ -301,9 +301,11 @@ PY
   header_info
   check_container_storage
   check_container_resources
-  if check_for_gh_release "paperless" "paperless-ngx/paperless-ngx" "$target" "v3 requires an explicit override"; then due=yes; else
-    checker_rc=$?
-    [[ "$checker_rc" == 1 ]] || exit "$checker_rc"
+  if check_for_gh_release "paperless" "paperless-ngx/paperless-ngx" "$target" "v3 requires an explicit override"; then
+    due=yes
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   if [[ "$due" == yes || "$convert" == true ]]; then
     if ! grep -q 'uv run' /etc/systemd/system/paperless-webserver.service; then

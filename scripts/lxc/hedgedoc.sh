@@ -80,12 +80,15 @@ function update_script() {
   if check_for_gh_release "hedgedoc" "$var_lxc_git_repo"; then
     msg_info "Updating ${APP}"
     systemctl stop hedgedoc
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "hedgedoc" "$var_lxc_git_repo" "tarball" "latest" "/opt/hedgedoc"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "hedgedoc" "$var_lxc_git_repo" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/hedgedoc"
     cd /opt/hedgedoc || exit
     $STD npm install --omit=dev
     $STD npx prisma db push --accept-data-loss
     systemctl start hedgedoc
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }
