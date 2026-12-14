@@ -301,6 +301,19 @@ function update_script() {
     sha256sum -c --strict checksums
     chmod 0644 worker.js wrangler.json
 
+    # Keep the last healthy payload for manual recovery, including across failed retries.
+    if systemctl is-active --quiet proxmox-mcp &&
+      response=$(curl -fsS --noproxy '*' --max-time 1 "http://${probe_addr}:${port}/.well-known/celld/health" 2> /dev/null) &&
+      [[ "$response" == '{"ok":true}' ]]; then
+      mkdir -p -- "$stage/previous/celld" "$stage/previous/app" || exit 1
+      cp -p -- "$root/celld/celld" "$stage/previous/celld/" || exit 1
+      if [[ -f "$root/celld/version" ]]; then
+        cp -p -- "$root/celld/version" "$stage/previous/celld/" || exit 1
+      fi
+      cp -p -- "$root/app/worker.js" "$root/app/wrangler.json" "$stage/previous/app/" || exit 1
+      rm -rf -- "$root/.previous" && mv -fT -- "$stage/previous" "$root/.previous" || exit 1
+    fi
+
     if [[ -f celld ]]; then
       mv -fT -- celld "$root/celld/celld"
     fi
@@ -324,6 +337,9 @@ function update_script() {
       sleep 0.25
     done
     msg_error "Proxmox Scripts MCP did not become ready on port $port. See journalctl -u proxmox-mcp."
+    if [[ -d "$root/.previous" ]]; then
+      printf 'Previous payload: %s\n' "$root/.previous" >&2
+    fi
     exit 1
   )
   update_status=$?

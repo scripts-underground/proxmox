@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "proxmox-mcp",
   "type": "lxc",
-  "total_lines": 336,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/scripts-underground/proxmox\n\nAPP=\"Proxmox Scripts MCP\"\nvar_hostname=\"${var_hostname:-proxmox-mcp}\"\nvar_tags=\"${var_tags:-proxmox;ai}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_lxc_port=\"${var_lxc_port:-80}\"\nvar_lxc_artifacts=\"${var_lxc_artifacts:-https://scripts-underground.org}\"\nvar_lxc_celld_version=\"${var_lxc_celld_version:-0.6.3}\"\nvar_lxc_celld_sha256=\"${var_lxc_celld_sha256:-5084a083472cf036551a7eac63fa24d22bb9a56323c517f63205724c12783047}\"\n\nfunction install_script() {\n  local root=/opt/proxmox-mcp state=/var/lib/proxmox-mcp config=/etc/proxmox-mcp\n  local bundle=\"${REPO_BASE%/}/services/mcp/dist\"\n  local url_pattern='^https?://(\\[[0-9a-fA-F:.]+\\]|[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*\\.?)(:([0-9]{1,5}))?(/.*)?$'\n  local probe_addr=127.0.0.1 probe_host=127.0.0.1\n  local port hosts stage file deadline response\n\n  if [[ \"$(get_system_arch)\" != amd64 ]]; then\n    msg_error \"Proxmox Scripts MCP requires amd64.\"\n    return 1\n  fi\n  if ! [[ \"$var_lxc_port\" =~ ^[0-9]{1,5}$ ]] || ! ((10#$var_lxc_port \u003e= 1 \u0026\u0026 10#$var_lxc_port \u003c= 65535)); then\n    msg_error \"var_lxc_port must be an integer from 1 to 65535.\"\n    return 1\n  fi\n  port=$((10#$var_lxc_port))\n  if [[ \"$var_lxc_artifacts\" == *[[:space:][:cntrl:]\\?\\#\\\"\\'\\\\]* ]] || ! [[ \"$var_lxc_artifacts\" =~ $url_pattern ]] ||\n    ((10#${BASH_REMATCH[4]:-0} \u003e 65535)); then\n    msg_error \"var_lxc_artifacts must be an HTTP(S) base URL without credentials, spaces, a query or a fragment.\"\n    return 1\n  fi\n  if ! [[ \"$var_lxc_celld_version\" =~ ^[a-zA-Z0-9._-]+$ \u0026\u0026 \"$var_lxc_celld_sha256\" =~ ^[[:xdigit:]]{64}$ ]]; then\n    msg_error \"A celld release version and 64-digit SHA256 are required.\"\n    return 1\n  fi\n\n  msg_info \"Installing dependencies\"\n  $STD apt install -y curl gzip ca-certificates\n  msg_ok \"Installed dependencies\"\n\n  if ! getent passwd proxmox-mcp \u003e /dev/null; then\n    useradd --system --user-group --home-dir \"$state\" --no-create-home --shell /usr/sbin/nologin proxmox-mcp\n  fi\n  install -d -o root -g root -m 0755 \"$root\" \"$root/celld\" \"$root/app\"\n  install -d -o proxmox-mcp -g proxmox-mcp -m 0750 \"$state\" \"$state/.celld\" \"$state/tmp\"\n  install -d -o root -g proxmox-mcp -m 0750 \"$config\"\n\n  msg_info \"Downloading and verifying celld and the MCP bundle\"\n  (\n    stage=$(mktemp -d \"$root/.install.XXXXXX\")\n    trap 'rm -rf -- \"$stage\"' EXIT\n    cd \"$stage\" || exit\n    curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o celld.gz \\\n      \"https://github.com/denoland/celld/releases/download/v${var_lxc_celld_version}/celld-x86_64-unknown-linux-gnu.gz\"\n    printf '%s  celld.gz\\n' \"$var_lxc_celld_sha256\" | sha256sum -c --strict -\n    gzip -dc celld.gz \u003e celld\n    printf '%s\\n' \"$var_lxc_celld_version\" \u003e version\n\n    curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o SHA256SUMS \"$bundle/SHA256SUMS\"\n    if ! LC_ALL=C awk '\n      NF != 2 || length($1) != 64 || $1 ~ /[^[:xdigit:]]/ ||\n        ($2 != \"worker.js\" \u0026\u0026 $2 != \"wrangler.json\") || seen[$2]++ { exit 1 }\n      { printf \"%s  %s\\n\", $1, $2 }\n      END { if (!seen[\"worker.js\"] || !seen[\"wrangler.json\"]) exit 1 }\n    ' SHA256SUMS \u003e checksums; then\n      msg_error \"Invalid MCP bundle SHA256SUMS: expected one checksum each for worker.js and wrangler.json.\"\n      exit 1\n    fi\n    for file in worker.js wrangler.json; do\n      curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o \"$file\" \"$bundle/$file\"\n      test -s \"$file\"\n    done\n    sha256sum -c --strict checksums\n\n    chmod 0755 celld\n    chmod 0644 version worker.js wrangler.json\n    mv -fT -- celld \"$root/celld/celld\"\n    mv -fT -- worker.js \"$root/app/worker.js\"\n    mv -fT -- wrangler.json \"$root/app/wrangler.json\"\n    mv -fT -- version \"$root/celld/version\"\n  )\n  msg_ok \"Installed verified celld and MCP bundle\"\n\n  if [[ ! -e \"$config/service.env\" ]]; then\n    printf 'MCP_BIND=0.0.0.0\\nMCP_PORT=%s\\n' \"$port\" |\n      install -o root -g proxmox-mcp -m 0640 /dev/stdin \"$config/service.env\"\n  fi\n  if [[ ! -e \"$config/.dev.vars\" ]]; then\n    hosts=$(\n      {\n        printf '%s\\n' localhost 127.0.0.1 '[::1]'\n        hostname\n        hostname -f 2\u003e /dev/null || true\n        ip -o -4 addr show | awk '{split($4, address, \"/\"); print address[1]}'\n        ip -o -6 addr show scope global | awk '{split($4, address, \"/\"); print \"[\" address[1] \"]\"}'\n      } | awk 'NF \u0026\u0026 !seen[tolower($0)]++ {print tolower($0)}' | paste -sd, -\n    )\n    printf 'ARTIFACTS_BASE_URL=%s\\nALLOWED_ORIGINS=\\nALLOWED_HOSTS=%s\\n' \"$var_lxc_artifacts\" \"$hosts\" |\n      install -o root -g proxmox-mcp -m 0640 /dev/stdin \"$config/.dev.vars\"\n  fi\n  ln -sfnT \"$config/.dev.vars\" \"$root/app/.dev.vars\"\n  ln -sfnT \"$state/.celld\" \"$root/app/.celld\"\n\n  msg_info \"Starting Proxmox Scripts MCP\"\n  cat \u003e /etc/systemd/system/proxmox-mcp.service \u003c\u003c 'EOF'\n[Unit]\nDescription=Read-only scripts-underground MCP catalogue\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=simple\nUser=proxmox-mcp\nGroup=proxmox-mcp\nWorkingDirectory=/opt/proxmox-mcp/app\nEnvironment=HOME=/var/lib/proxmox-mcp\nEnvironment=TMPDIR=/var/lib/proxmox-mcp/tmp\n# Single-node LXC has no fleet; page cache otherwise trips celld's 76% headroom gate.\nEnvironment=CELLD_READY_FLEET_GATE_MS=0\nEnvironment=MCP_BIND=0.0.0.0\nEnvironment=MCP_PORT=80\nEnvironmentFile=/etc/proxmox-mcp/service.env\nExecStart=/opt/proxmox-mcp/celld/celld dev . --no-watch --host ${MCP_BIND} --port ${MCP_PORT}\nRestart=on-failure\nRestartSec=5\nUMask=0077\nNoNewPrivileges=true\nProtectSystem=strict\nProtectHome=true\nPrivateTmp=true\nPrivateDevices=true\nProtectKernelTunables=true\nProtectKernelModules=true\nProtectControlGroups=true\nRestrictSUIDSGID=true\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nReadWritePaths=/var/lib/proxmox-mcp\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl daemon-reload\n  systemctl enable -q --now proxmox-mcp\n  deadline=$((SECONDS + 30))\n  while ((SECONDS \u003c deadline)); do\n    if systemctl is-active --quiet proxmox-mcp \u0026\u0026\n      response=$(curl -fsS --noproxy '*' --max-time 1 \"http://${probe_addr}:${port}/.well-known/celld/health\" 2\u003e /dev/null) \u0026\u0026\n      [[ \"$response\" == '{\"ok\":true}' ]] \u0026\u0026\n      response=$(curl -fsS --noproxy '*' --max-time 1 --header \"Host: ${probe_host}\" \"http://${probe_addr}:${port}/\" 2\u003e /dev/null) \u0026\u0026\n      [[ \"$response\" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]; then\n      msg_ok \"Proxmox Scripts MCP is ready\"\n      return 0\n    fi\n    sleep 0.25\n  done\n  msg_error \"Proxmox Scripts MCP did not become ready on port $port. See journalctl -u proxmox-mcp.\"\n  return 1\n}\n\nfunction post_install_script() {\n  local host=\"$IP\" port=$((10#$var_lxc_port)) port_suffix=\n  if [[ \"$host\" == *:* ]]; then host=\"[$host]\"; fi\n  if ((port != 80)); then port_suffix=\":$port\"; fi\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${host}${port_suffix}/mcp${CL}\"\n  echo \"For a reverse proxy, add its hostname to ALLOWED_HOSTS in /etc/proxmox-mcp/.dev.vars.\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  local root=/opt/proxmox-mcp bundle=\"${REPO_BASE%/}/services/mcp/dist\"\n  local installed_version='' saved bind port probe_addr probe_host='' stage file deadline response update_status\n  local -a listener\n  if [[ ! -x \"$root/celld/celld\" ]]; then\n    msg_error \"Cannot find the installed celld binary at $root/celld/celld.\"\n    return 1\n  fi\n  if [[ \"$(get_system_arch)\" != amd64 ]]; then\n    msg_error \"Proxmox Scripts MCP requires amd64.\"\n    return 1\n  fi\n\n  # Have systemd parse EnvironmentFile without expanding shell arguments.\n  if ! saved=$(systemd-run --quiet --wait --pipe --collect \\\n    --property=Environment=MCP_BIND=0.0.0.0 \\\n    --property=Environment=MCP_PORT=80 \\\n    --property=EnvironmentFile=/etc/proxmox-mcp/service.env \\\n    /usr/bin/printenv MCP_BIND MCP_PORT); then\n    msg_error \"Cannot read the saved MCP listener from /etc/proxmox-mcp/service.env.\"\n    return 1\n  fi\n  mapfile -t listener \u003c\u003c\u003c \"$saved\"\n  bind=${listener[0]}\n  port=${listener[1]:-}\n  if ((${#listener[@]} != 2)) || ! [[ \"$port\" =~ ^[0-9]{1,5}$ ]] || ! ((10#$port \u003e= 1 \u0026\u0026 10#$port \u003c= 65535)); then\n    msg_error \"MCP_PORT in /etc/proxmox-mcp/service.env must be an integer from 1 to 65535.\"\n    return 1\n  fi\n  port=$((10#$port))\n  case \"$bind\" in\n    0.0.0.0) probe_addr=127.0.0.1 ;;\n    ::) probe_addr='[::1]' ;;\n    *:*) probe_addr=\"[$bind]\" ;;\n    *) probe_addr=$bind ;;\n  esac\n  if [[ -f /etc/proxmox-mcp/.dev.vars ]]; then\n    # Match celld's dotenv quoting and last assignment without sourcing the file.\n    probe_host=$(awk '\n      function trim(s) { sub(/^[[:space:]]+/, \"\", s); sub(/[[:space:]]+$/, \"\", s); return s }\n      { lines[NR] = $0 }\n      END {\n        for (i = 1; i \u003c= NR; i++) {\n          line = trim(lines[i]); sub(/^export /, \"\", line)\n          eq = index(line, \"=\")\n          if (!eq || line ~ /^#/) continue\n          key = trim(substr(line, 1, eq - 1)); value = trim(substr(line, eq + 1))\n          quote = substr(value, 1, 1)\n          if (quote == \"\\047\" || quote == \"\\042\") {\n            if (length(value) \u003e 1 \u0026\u0026 substr(value, length(value)) == quote) {\n              value = substr(value, 2, length(value) - 2)\n            } else for (j = i + 1; j \u003c= NR; j++) {\n              closing = lines[j]; sub(/[[:space:]]+$/, \"\", closing)\n              if (closing != \"\" \u0026\u0026 substr(closing, length(closing)) == quote) {\n                value = substr(value, 2)\n                for (k = i + 1; k \u003c j; k++) value = value \"\\n\" lines[k]\n                value = value \"\\n\" substr(closing, 1, length(closing) - 1)\n                i = j; break\n              }\n            }\n          }\n          if (key == \"ALLOWED_HOSTS\") hosts = value\n        }\n        count = split(hosts, candidates, \",\")\n        for (i = 1; i \u003c= count; i++) {\n          host = trim(candidates[i])\n          if (host != \"\") { print host; exit }\n        }\n      }\n    ' /etc/proxmox-mcp/.dev.vars) || return $?\n  fi\n  probe_host=${probe_host:-$probe_addr}\n  if [[ \"$probe_host\" == *[[:space:][:cntrl:]]* ]]; then\n    msg_error \"Invalid Host for the MCP readiness probe. Check ALLOWED_HOSTS in /etc/proxmox-mcp/.dev.vars.\"\n    return 1\n  fi\n  if [[ -f \"$root/celld/version\" ]]; then\n    installed_version=$(cat \"$root/celld/version\")\n  fi\n\n  msg_info \"Downloading and verifying the MCP update\"\n  (\n    stage=$(mktemp -d \"$root/.update.XXXXXX\")\n    trap 'rm -rf -- \"$stage\"' EXIT\n    cd \"$stage\" || exit\n    if [[ \"$installed_version\" != \"$var_lxc_celld_version\" ]]; then\n      if ! [[ \"$var_lxc_celld_version\" =~ ^[a-zA-Z0-9._-]+$ \u0026\u0026 \"$var_lxc_celld_sha256\" =~ ^[[:xdigit:]]{64}$ ]]; then\n        msg_error \"A celld release version and 64-digit SHA256 are required.\"\n        exit 1\n      fi\n      curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o celld.gz \\\n        \"https://github.com/denoland/celld/releases/download/v${var_lxc_celld_version}/celld-x86_64-unknown-linux-gnu.gz\"\n      printf '%s  celld.gz\\n' \"$var_lxc_celld_sha256\" | sha256sum -c --strict -\n      gzip -dc celld.gz \u003e celld\n      chmod 0755 celld\n      printf '%s\\n' \"$var_lxc_celld_version\" \u003e version\n      chmod 0644 version\n    fi\n\n    curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o SHA256SUMS \"$bundle/SHA256SUMS\"\n    if ! LC_ALL=C awk '\n      NF != 2 || length($1) != 64 || $1 ~ /[^[:xdigit:]]/ ||\n        ($2 != \"worker.js\" \u0026\u0026 $2 != \"wrangler.json\") || seen[$2]++ { exit 1 }\n      { printf \"%s  %s\\n\", $1, $2 }\n      END { if (!seen[\"worker.js\"] || !seen[\"wrangler.json\"]) exit 1 }\n    ' SHA256SUMS \u003e checksums; then\n      msg_error \"Invalid MCP bundle SHA256SUMS: expected one checksum each for worker.js and wrangler.json.\"\n      exit 1\n    fi\n    for file in worker.js wrangler.json; do\n      curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o \"$file\" \"$bundle/$file\"\n      test -s \"$file\"\n    done\n    sha256sum -c --strict checksums\n    chmod 0644 worker.js wrangler.json\n\n    if [[ -f celld ]]; then\n      mv -fT -- celld \"$root/celld/celld\"\n    fi\n    mv -fT -- worker.js \"$root/app/worker.js\"\n    mv -fT -- wrangler.json \"$root/app/wrangler.json\"\n\n    systemctl restart proxmox-mcp\n    deadline=$((SECONDS + 30))\n    while ((SECONDS \u003c deadline)); do\n      if systemctl is-active --quiet proxmox-mcp \u0026\u0026\n        response=$(curl -fsS --noproxy '*' --max-time 1 \"http://${probe_addr}:${port}/.well-known/celld/health\" 2\u003e /dev/null) \u0026\u0026\n        [[ \"$response\" == '{\"ok\":true}' ]] \u0026\u0026\n        response=$(curl -fsS --noproxy '*' --max-time 1 --header \"Host: ${probe_host}\" \"http://${probe_addr}:${port}/\" 2\u003e /dev/null) \u0026\u0026\n        [[ \"$response\" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]; then\n        if [[ -f version ]]; then\n          mv -fT -- version \"$root/celld/version\"\n        fi\n        msg_ok \"Updated Proxmox Scripts MCP\"\n        exit 0\n      fi\n      sleep 0.25\n    done\n    msg_error \"Proxmox Scripts MCP did not become ready on port $port. See journalctl -u proxmox-mcp.\"\n    exit 1\n  )\n  update_status=$?\n  ((update_status == 0)) || return \"$update_status\"\n  exit 0\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"proxmox-mcp\" -- \"$@\"\n",
+  "total_lines": 352,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/scripts-underground/proxmox\n\nAPP=\"Proxmox Scripts MCP\"\nvar_hostname=\"${var_hostname:-proxmox-mcp}\"\nvar_tags=\"${var_tags:-proxmox;ai}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_lxc_port=\"${var_lxc_port:-80}\"\nvar_lxc_artifacts=\"${var_lxc_artifacts:-https://scripts-underground.org}\"\nvar_lxc_celld_version=\"${var_lxc_celld_version:-0.6.3}\"\nvar_lxc_celld_sha256=\"${var_lxc_celld_sha256:-5084a083472cf036551a7eac63fa24d22bb9a56323c517f63205724c12783047}\"\n\nfunction install_script() {\n  local root=/opt/proxmox-mcp state=/var/lib/proxmox-mcp config=/etc/proxmox-mcp\n  local bundle=\"${REPO_BASE%/}/services/mcp/dist\"\n  local url_pattern='^https?://(\\[[0-9a-fA-F:.]+\\]|[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*\\.?)(:([0-9]{1,5}))?(/.*)?$'\n  local probe_addr=127.0.0.1 probe_host=127.0.0.1\n  local port hosts stage file deadline response\n\n  if [[ \"$(get_system_arch)\" != amd64 ]]; then\n    msg_error \"Proxmox Scripts MCP requires amd64.\"\n    return 1\n  fi\n  if ! [[ \"$var_lxc_port\" =~ ^[0-9]{1,5}$ ]] || ! ((10#$var_lxc_port \u003e= 1 \u0026\u0026 10#$var_lxc_port \u003c= 65535)); then\n    msg_error \"var_lxc_port must be an integer from 1 to 65535.\"\n    return 1\n  fi\n  port=$((10#$var_lxc_port))\n  if [[ \"$var_lxc_artifacts\" == *[[:space:][:cntrl:]\\?\\#\\\"\\'\\\\]* ]] || ! [[ \"$var_lxc_artifacts\" =~ $url_pattern ]] ||\n    ((10#${BASH_REMATCH[4]:-0} \u003e 65535)); then\n    msg_error \"var_lxc_artifacts must be an HTTP(S) base URL without credentials, spaces, a query or a fragment.\"\n    return 1\n  fi\n  if ! [[ \"$var_lxc_celld_version\" =~ ^[a-zA-Z0-9._-]+$ \u0026\u0026 \"$var_lxc_celld_sha256\" =~ ^[[:xdigit:]]{64}$ ]]; then\n    msg_error \"A celld release version and 64-digit SHA256 are required.\"\n    return 1\n  fi\n\n  msg_info \"Installing dependencies\"\n  $STD apt install -y curl gzip ca-certificates\n  msg_ok \"Installed dependencies\"\n\n  if ! getent passwd proxmox-mcp \u003e /dev/null; then\n    useradd --system --user-group --home-dir \"$state\" --no-create-home --shell /usr/sbin/nologin proxmox-mcp\n  fi\n  install -d -o root -g root -m 0755 \"$root\" \"$root/celld\" \"$root/app\"\n  install -d -o proxmox-mcp -g proxmox-mcp -m 0750 \"$state\" \"$state/.celld\" \"$state/tmp\"\n  install -d -o root -g proxmox-mcp -m 0750 \"$config\"\n\n  msg_info \"Downloading and verifying celld and the MCP bundle\"\n  (\n    stage=$(mktemp -d \"$root/.install.XXXXXX\")\n    trap 'rm -rf -- \"$stage\"' EXIT\n    cd \"$stage\" || exit\n    curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o celld.gz \\\n      \"https://github.com/denoland/celld/releases/download/v${var_lxc_celld_version}/celld-x86_64-unknown-linux-gnu.gz\"\n    printf '%s  celld.gz\\n' \"$var_lxc_celld_sha256\" | sha256sum -c --strict -\n    gzip -dc celld.gz \u003e celld\n    printf '%s\\n' \"$var_lxc_celld_version\" \u003e version\n\n    curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o SHA256SUMS \"$bundle/SHA256SUMS\"\n    if ! LC_ALL=C awk '\n      NF != 2 || length($1) != 64 || $1 ~ /[^[:xdigit:]]/ ||\n        ($2 != \"worker.js\" \u0026\u0026 $2 != \"wrangler.json\") || seen[$2]++ { exit 1 }\n      { printf \"%s  %s\\n\", $1, $2 }\n      END { if (!seen[\"worker.js\"] || !seen[\"wrangler.json\"]) exit 1 }\n    ' SHA256SUMS \u003e checksums; then\n      msg_error \"Invalid MCP bundle SHA256SUMS: expected one checksum each for worker.js and wrangler.json.\"\n      exit 1\n    fi\n    for file in worker.js wrangler.json; do\n      curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o \"$file\" \"$bundle/$file\"\n      test -s \"$file\"\n    done\n    sha256sum -c --strict checksums\n\n    chmod 0755 celld\n    chmod 0644 version worker.js wrangler.json\n    mv -fT -- celld \"$root/celld/celld\"\n    mv -fT -- worker.js \"$root/app/worker.js\"\n    mv -fT -- wrangler.json \"$root/app/wrangler.json\"\n    mv -fT -- version \"$root/celld/version\"\n  )\n  msg_ok \"Installed verified celld and MCP bundle\"\n\n  if [[ ! -e \"$config/service.env\" ]]; then\n    printf 'MCP_BIND=0.0.0.0\\nMCP_PORT=%s\\n' \"$port\" |\n      install -o root -g proxmox-mcp -m 0640 /dev/stdin \"$config/service.env\"\n  fi\n  if [[ ! -e \"$config/.dev.vars\" ]]; then\n    hosts=$(\n      {\n        printf '%s\\n' localhost 127.0.0.1 '[::1]'\n        hostname\n        hostname -f 2\u003e /dev/null || true\n        ip -o -4 addr show | awk '{split($4, address, \"/\"); print address[1]}'\n        ip -o -6 addr show scope global | awk '{split($4, address, \"/\"); print \"[\" address[1] \"]\"}'\n      } | awk 'NF \u0026\u0026 !seen[tolower($0)]++ {print tolower($0)}' | paste -sd, -\n    )\n    printf 'ARTIFACTS_BASE_URL=%s\\nALLOWED_ORIGINS=\\nALLOWED_HOSTS=%s\\n' \"$var_lxc_artifacts\" \"$hosts\" |\n      install -o root -g proxmox-mcp -m 0640 /dev/stdin \"$config/.dev.vars\"\n  fi\n  ln -sfnT \"$config/.dev.vars\" \"$root/app/.dev.vars\"\n  ln -sfnT \"$state/.celld\" \"$root/app/.celld\"\n\n  msg_info \"Starting Proxmox Scripts MCP\"\n  cat \u003e /etc/systemd/system/proxmox-mcp.service \u003c\u003c 'EOF'\n[Unit]\nDescription=Read-only scripts-underground MCP catalogue\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=simple\nUser=proxmox-mcp\nGroup=proxmox-mcp\nWorkingDirectory=/opt/proxmox-mcp/app\nEnvironment=HOME=/var/lib/proxmox-mcp\nEnvironment=TMPDIR=/var/lib/proxmox-mcp/tmp\n# Single-node LXC has no fleet; page cache otherwise trips celld's 76% headroom gate.\nEnvironment=CELLD_READY_FLEET_GATE_MS=0\nEnvironment=MCP_BIND=0.0.0.0\nEnvironment=MCP_PORT=80\nEnvironmentFile=/etc/proxmox-mcp/service.env\nExecStart=/opt/proxmox-mcp/celld/celld dev . --no-watch --host ${MCP_BIND} --port ${MCP_PORT}\nRestart=on-failure\nRestartSec=5\nUMask=0077\nNoNewPrivileges=true\nProtectSystem=strict\nProtectHome=true\nPrivateTmp=true\nPrivateDevices=true\nProtectKernelTunables=true\nProtectKernelModules=true\nProtectControlGroups=true\nRestrictSUIDSGID=true\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nReadWritePaths=/var/lib/proxmox-mcp\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl daemon-reload\n  systemctl enable -q --now proxmox-mcp\n  deadline=$((SECONDS + 30))\n  while ((SECONDS \u003c deadline)); do\n    if systemctl is-active --quiet proxmox-mcp \u0026\u0026\n      response=$(curl -fsS --noproxy '*' --max-time 1 \"http://${probe_addr}:${port}/.well-known/celld/health\" 2\u003e /dev/null) \u0026\u0026\n      [[ \"$response\" == '{\"ok\":true}' ]] \u0026\u0026\n      response=$(curl -fsS --noproxy '*' --max-time 1 --header \"Host: ${probe_host}\" \"http://${probe_addr}:${port}/\" 2\u003e /dev/null) \u0026\u0026\n      [[ \"$response\" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]; then\n      msg_ok \"Proxmox Scripts MCP is ready\"\n      return 0\n    fi\n    sleep 0.25\n  done\n  msg_error \"Proxmox Scripts MCP did not become ready on port $port. See journalctl -u proxmox-mcp.\"\n  return 1\n}\n\nfunction post_install_script() {\n  local host=\"$IP\" port=$((10#$var_lxc_port)) port_suffix=\n  if [[ \"$host\" == *:* ]]; then host=\"[$host]\"; fi\n  if ((port != 80)); then port_suffix=\":$port\"; fi\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${host}${port_suffix}/mcp${CL}\"\n  echo \"For a reverse proxy, add its hostname to ALLOWED_HOSTS in /etc/proxmox-mcp/.dev.vars.\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  local root=/opt/proxmox-mcp bundle=\"${REPO_BASE%/}/services/mcp/dist\"\n  local installed_version='' saved bind port probe_addr probe_host='' stage file deadline response update_status\n  local -a listener\n  if [[ ! -x \"$root/celld/celld\" ]]; then\n    msg_error \"Cannot find the installed celld binary at $root/celld/celld.\"\n    return 1\n  fi\n  if [[ \"$(get_system_arch)\" != amd64 ]]; then\n    msg_error \"Proxmox Scripts MCP requires amd64.\"\n    return 1\n  fi\n\n  # Have systemd parse EnvironmentFile without expanding shell arguments.\n  if ! saved=$(systemd-run --quiet --wait --pipe --collect \\\n    --property=Environment=MCP_BIND=0.0.0.0 \\\n    --property=Environment=MCP_PORT=80 \\\n    --property=EnvironmentFile=/etc/proxmox-mcp/service.env \\\n    /usr/bin/printenv MCP_BIND MCP_PORT); then\n    msg_error \"Cannot read the saved MCP listener from /etc/proxmox-mcp/service.env.\"\n    return 1\n  fi\n  mapfile -t listener \u003c\u003c\u003c \"$saved\"\n  bind=${listener[0]}\n  port=${listener[1]:-}\n  if ((${#listener[@]} != 2)) || ! [[ \"$port\" =~ ^[0-9]{1,5}$ ]] || ! ((10#$port \u003e= 1 \u0026\u0026 10#$port \u003c= 65535)); then\n    msg_error \"MCP_PORT in /etc/proxmox-mcp/service.env must be an integer from 1 to 65535.\"\n    return 1\n  fi\n  port=$((10#$port))\n  case \"$bind\" in\n    0.0.0.0) probe_addr=127.0.0.1 ;;\n    ::) probe_addr='[::1]' ;;\n    *:*) probe_addr=\"[$bind]\" ;;\n    *) probe_addr=$bind ;;\n  esac\n  if [[ -f /etc/proxmox-mcp/.dev.vars ]]; then\n    # Match celld's dotenv quoting and last assignment without sourcing the file.\n    probe_host=$(awk '\n      function trim(s) { sub(/^[[:space:]]+/, \"\", s); sub(/[[:space:]]+$/, \"\", s); return s }\n      { lines[NR] = $0 }\n      END {\n        for (i = 1; i \u003c= NR; i++) {\n          line = trim(lines[i]); sub(/^export /, \"\", line)\n          eq = index(line, \"=\")\n          if (!eq || line ~ /^#/) continue\n          key = trim(substr(line, 1, eq - 1)); value = trim(substr(line, eq + 1))\n          quote = substr(value, 1, 1)\n          if (quote == \"\\047\" || quote == \"\\042\") {\n            if (length(value) \u003e 1 \u0026\u0026 substr(value, length(value)) == quote) {\n              value = substr(value, 2, length(value) - 2)\n            } else for (j = i + 1; j \u003c= NR; j++) {\n              closing = lines[j]; sub(/[[:space:]]+$/, \"\", closing)\n              if (closing != \"\" \u0026\u0026 substr(closing, length(closing)) == quote) {\n                value = substr(value, 2)\n                for (k = i + 1; k \u003c j; k++) value = value \"\\n\" lines[k]\n                value = value \"\\n\" substr(closing, 1, length(closing) - 1)\n                i = j; break\n              }\n            }\n          }\n          if (key == \"ALLOWED_HOSTS\") hosts = value\n        }\n        count = split(hosts, candidates, \",\")\n        for (i = 1; i \u003c= count; i++) {\n          host = trim(candidates[i])\n          if (host != \"\") { print host; exit }\n        }\n      }\n    ' /etc/proxmox-mcp/.dev.vars) || return $?\n  fi\n  probe_host=${probe_host:-$probe_addr}\n  if [[ \"$probe_host\" == *[[:space:][:cntrl:]]* ]]; then\n    msg_error \"Invalid Host for the MCP readiness probe. Check ALLOWED_HOSTS in /etc/proxmox-mcp/.dev.vars.\"\n    return 1\n  fi\n  if [[ -f \"$root/celld/version\" ]]; then\n    installed_version=$(cat \"$root/celld/version\")\n  fi\n\n  msg_info \"Downloading and verifying the MCP update\"\n  (\n    stage=$(mktemp -d \"$root/.update.XXXXXX\")\n    trap 'rm -rf -- \"$stage\"' EXIT\n    cd \"$stage\" || exit\n    if [[ \"$installed_version\" != \"$var_lxc_celld_version\" ]]; then\n      if ! [[ \"$var_lxc_celld_version\" =~ ^[a-zA-Z0-9._-]+$ \u0026\u0026 \"$var_lxc_celld_sha256\" =~ ^[[:xdigit:]]{64}$ ]]; then\n        msg_error \"A celld release version and 64-digit SHA256 are required.\"\n        exit 1\n      fi\n      curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o celld.gz \\\n        \"https://github.com/denoland/celld/releases/download/v${var_lxc_celld_version}/celld-x86_64-unknown-linux-gnu.gz\"\n      printf '%s  celld.gz\\n' \"$var_lxc_celld_sha256\" | sha256sum -c --strict -\n      gzip -dc celld.gz \u003e celld\n      chmod 0755 celld\n      printf '%s\\n' \"$var_lxc_celld_version\" \u003e version\n      chmod 0644 version\n    fi\n\n    curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o SHA256SUMS \"$bundle/SHA256SUMS\"\n    if ! LC_ALL=C awk '\n      NF != 2 || length($1) != 64 || $1 ~ /[^[:xdigit:]]/ ||\n        ($2 != \"worker.js\" \u0026\u0026 $2 != \"wrangler.json\") || seen[$2]++ { exit 1 }\n      { printf \"%s  %s\\n\", $1, $2 }\n      END { if (!seen[\"worker.js\"] || !seen[\"wrangler.json\"]) exit 1 }\n    ' SHA256SUMS \u003e checksums; then\n      msg_error \"Invalid MCP bundle SHA256SUMS: expected one checksum each for worker.js and wrangler.json.\"\n      exit 1\n    fi\n    for file in worker.js wrangler.json; do\n      curl -fsSL --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 15 -o \"$file\" \"$bundle/$file\"\n      test -s \"$file\"\n    done\n    sha256sum -c --strict checksums\n    chmod 0644 worker.js wrangler.json\n\n    # Keep the last healthy payload for manual recovery, including across failed retries.\n    if systemctl is-active --quiet proxmox-mcp \u0026\u0026\n      response=$(curl -fsS --noproxy '*' --max-time 1 \"http://${probe_addr}:${port}/.well-known/celld/health\" 2\u003e /dev/null) \u0026\u0026\n      [[ \"$response\" == '{\"ok\":true}' ]]; then\n      mkdir -p -- \"$stage/previous/celld\" \"$stage/previous/app\" || exit 1\n      cp -p -- \"$root/celld/celld\" \"$stage/previous/celld/\" || exit 1\n      if [[ -f \"$root/celld/version\" ]]; then\n        cp -p -- \"$root/celld/version\" \"$stage/previous/celld/\" || exit 1\n      fi\n      cp -p -- \"$root/app/worker.js\" \"$root/app/wrangler.json\" \"$stage/previous/app/\" || exit 1\n      rm -rf -- \"$root/.previous\" \u0026\u0026 mv -fT -- \"$stage/previous\" \"$root/.previous\" || exit 1\n    fi\n\n    if [[ -f celld ]]; then\n      mv -fT -- celld \"$root/celld/celld\"\n    fi\n    mv -fT -- worker.js \"$root/app/worker.js\"\n    mv -fT -- wrangler.json \"$root/app/wrangler.json\"\n\n    systemctl restart proxmox-mcp\n    deadline=$((SECONDS + 30))\n    while ((SECONDS \u003c deadline)); do\n      if systemctl is-active --quiet proxmox-mcp \u0026\u0026\n        response=$(curl -fsS --noproxy '*' --max-time 1 \"http://${probe_addr}:${port}/.well-known/celld/health\" 2\u003e /dev/null) \u0026\u0026\n        [[ \"$response\" == '{\"ok\":true}' ]] \u0026\u0026\n        response=$(curl -fsS --noproxy '*' --max-time 1 --header \"Host: ${probe_host}\" \"http://${probe_addr}:${port}/\" 2\u003e /dev/null) \u0026\u0026\n        [[ \"$response\" == 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ]]; then\n        if [[ -f version ]]; then\n          mv -fT -- version \"$root/celld/version\"\n        fi\n        msg_ok \"Updated Proxmox Scripts MCP\"\n        exit 0\n      fi\n      sleep 0.25\n    done\n    msg_error \"Proxmox Scripts MCP did not become ready on port $port. See journalctl -u proxmox-mcp.\"\n    if [[ -d \"$root/.previous\" ]]; then\n      printf 'Previous payload: %s\\n' \"$root/.previous\" \u003e\u00262\n    fi\n    exit 1\n  )\n  update_status=$?\n  ((update_status == 0)) || return \"$update_status\"\n  exit 0\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"proxmox-mcp\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -308,6 +308,19 @@
     "    sha256sum -c --strict checksums",
     "    chmod 0644 worker.js wrangler.json",
     "",
+    "    # Keep the last healthy payload for manual recovery, including across failed retries.",
+    "    if systemctl is-active --quiet proxmox-mcp \u0026\u0026",
+    "      response=$(curl -fsS --noproxy '*' --max-time 1 \"http://${probe_addr}:${port}/.well-known/celld/health\" 2\u003e /dev/null) \u0026\u0026",
+    "      [[ \"$response\" == '{\"ok\":true}' ]]; then",
+    "      mkdir -p -- \"$stage/previous/celld\" \"$stage/previous/app\" || exit 1",
+    "      cp -p -- \"$root/celld/celld\" \"$stage/previous/celld/\" || exit 1",
+    "      if [[ -f \"$root/celld/version\" ]]; then",
+    "        cp -p -- \"$root/celld/version\" \"$stage/previous/celld/\" || exit 1",
+    "      fi",
+    "      cp -p -- \"$root/app/worker.js\" \"$root/app/wrangler.json\" \"$stage/previous/app/\" || exit 1",
+    "      rm -rf -- \"$root/.previous\" \u0026\u0026 mv -fT -- \"$stage/previous\" \"$root/.previous\" || exit 1",
+    "    fi",
+    "",
     "    if [[ -f celld ]]; then",
     "      mv -fT -- celld \"$root/celld/celld\"",
     "    fi",
@@ -331,6 +344,9 @@
     "      sleep 0.25",
     "    done",
     "    msg_error \"Proxmox Scripts MCP did not become ready on port $port. See journalctl -u proxmox-mcp.\"",
+    "    if [[ -d \"$root/.previous\" ]]; then",
+    "      printf 'Previous payload: %s\\n' \"$root/.previous\" \u003e\u00262",
+    "    fi",
     "    exit 1",
     "  )",
     "  update_status=$?",
@@ -370,7 +386,7 @@
     {
       "name": "update_script",
       "start_line": 184,
-      "end_line": 332,
+      "end_line": 348,
       "name_span": {
         "start_line": 184,
         "start_col": 10,
@@ -664,16 +680,23 @@
       "kind": "download"
     },
     {
-      "start_line": 314,
+      "start_line": 306,
+      "start_col": 18,
+      "end_line": 306,
+      "end_col": 110,
+      "kind": "download"
+    },
+    {
+      "start_line": 327,
       "start_col": 20,
-      "end_line": 314,
+      "end_line": 327,
       "end_col": 112,
       "kind": "download"
     },
     {
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 20,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 119,
       "kind": "download"
     }
@@ -3376,14 +3399,14 @@
       "end_col": 51
     },
     {
-      "kind": "string-sq",
+      "kind": "heredoc-delim",
       "start_line": 117,
       "start_col": 52,
       "end_line": 117,
       "end_col": 57
     },
     {
-      "kind": "heredoc-delim",
+      "kind": "string-sq",
       "start_line": 117,
       "start_col": 52,
       "end_line": 117,
@@ -4464,13 +4487,6 @@
       "end_col": 40
     },
     {
-      "kind": "var-name",
-      "start_line": 190,
-      "start_col": 41,
-      "end_line": 190,
-      "end_col": 45
-    },
-    {
       "kind": "var-assign",
       "op": "=",
       "start_line": 190,
@@ -4480,14 +4496,21 @@
     },
     {
       "kind": "var-name",
+      "start_line": 190,
+      "start_col": 41,
+      "end_line": 190,
+      "end_col": 45
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 190,
       "start_col": 46,
       "end_line": 190,
       "end_col": 56
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 190,
       "start_col": 46,
       "end_line": 190,
@@ -4516,14 +4539,6 @@
       "end_col": 70
     },
     {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 190,
-      "start_col": 71,
-      "end_line": 190,
-      "end_col": 76
-    },
-    {
       "kind": "var-name",
       "start_line": 190,
       "start_col": 71,
@@ -4533,13 +4548,21 @@
     {
       "kind": "var-assign",
       "op": "=",
+      "start_line": 190,
+      "start_col": 71,
+      "end_line": 190,
+      "end_col": 76
+    },
+    {
+      "kind": "var-name",
       "start_line": 190,
       "start_col": 77,
       "end_line": 190,
       "end_col": 81
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 190,
       "start_col": 77,
       "end_line": 190,
@@ -4561,15 +4584,15 @@
       "end_col": 90
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 190,
       "start_col": 91,
       "end_line": 190,
       "end_col": 99
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 190,
       "start_col": 91,
       "end_line": 190,
@@ -6397,794 +6420,1435 @@
       "end_col": 10
     },
     {
-      "kind": "keyword",
-      "op": "if",
+      "kind": "comment",
       "start_line": 304,
       "start_col": 5,
       "end_line": 304,
+      "end_col": 90
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 305,
+      "start_col": 5,
+      "end_line": 305,
+      "end_col": 7
+    },
+    {
+      "kind": "command",
+      "start_line": 305,
+      "start_col": 8,
+      "end_line": 305,
+      "end_col": 17
+    },
+    {
+      "kind": "operator",
+      "op": "\u0026\u0026",
+      "start_line": 305,
+      "start_col": 48,
+      "end_line": 305,
+      "end_col": 50
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 306,
+      "start_col": 7,
+      "end_line": 306,
+      "end_col": 124
+    },
+    {
+      "kind": "var-name",
+      "start_line": 306,
+      "start_col": 7,
+      "end_line": 306,
+      "end_col": 15
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 306,
+      "start_col": 16,
+      "end_line": 306,
+      "end_col": 124
+    },
+    {
+      "kind": "command",
+      "start_line": 306,
+      "start_col": 18,
+      "end_line": 306,
+      "end_col": 22
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 306,
+      "start_col": 38,
+      "end_line": 306,
+      "end_col": 41
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 306,
+      "start_col": 55,
+      "end_line": 306,
+      "end_col": 110
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 306,
+      "start_col": 63,
+      "end_line": 306,
+      "end_col": 76
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 306,
+      "start_col": 77,
+      "end_line": 306,
+      "end_col": 84
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 306,
+      "start_col": 112,
+      "end_line": 306,
+      "end_col": 113
+    },
+    {
+      "kind": "operator",
+      "op": "\u0026\u0026",
+      "start_line": 306,
+      "start_col": 125,
+      "end_line": 306,
+      "end_col": 127
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 307,
+      "start_col": 7,
+      "end_line": 307,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 307,
+      "start_col": 10,
+      "end_line": 307,
+      "end_col": 21
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 307,
+      "start_col": 11,
+      "end_line": 307,
+      "end_col": 20
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 307,
+      "start_col": 22,
+      "end_line": 307,
+      "end_col": 24
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 307,
+      "start_col": 25,
+      "end_line": 307,
+      "end_col": 38
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 307,
+      "start_col": 39,
+      "end_line": 307,
+      "end_col": 41
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 307,
+      "start_col": 41,
+      "end_line": 307,
+      "end_col": 42
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 307,
+      "start_col": 43,
+      "end_line": 307,
+      "end_col": 47
+    },
+    {
+      "kind": "command",
+      "start_line": 308,
+      "start_col": 7,
+      "end_line": 308,
+      "end_col": 12
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 308,
+      "start_col": 19,
+      "end_line": 308,
+      "end_col": 42
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 308,
+      "start_col": 20,
+      "end_line": 308,
+      "end_col": 26
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 308,
+      "start_col": 43,
+      "end_line": 308,
+      "end_col": 64
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 308,
+      "start_col": 44,
+      "end_line": 308,
+      "end_col": 50
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 308,
+      "start_col": 65,
+      "end_line": 308,
+      "end_col": 67
+    },
+    {
+      "kind": "command",
+      "start_line": 308,
+      "start_col": 68,
+      "end_line": 308,
+      "end_col": 72
+    },
+    {
+      "kind": "command",
+      "start_line": 309,
+      "start_col": 7,
+      "end_line": 309,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 309,
+      "start_col": 16,
+      "end_line": 309,
+      "end_col": 35
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 309,
+      "start_col": 17,
+      "end_line": 309,
+      "end_col": 22
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 309,
+      "start_col": 36,
+      "end_line": 309,
+      "end_col": 60
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 309,
+      "start_col": 37,
+      "end_line": 309,
+      "end_col": 43
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 309,
+      "start_col": 61,
+      "end_line": 309,
+      "end_col": 63
+    },
+    {
+      "kind": "command",
+      "start_line": 309,
+      "start_col": 64,
+      "end_line": 309,
+      "end_col": 68
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 310,
+      "start_col": 7,
+      "end_line": 310,
+      "end_col": 9
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 310,
+      "start_col": 10,
+      "end_line": 310,
+      "end_col": 12
+    },
+    {
+      "kind": "test-operator",
+      "op": "-f",
+      "start_line": 310,
+      "start_col": 13,
+      "end_line": 310,
+      "end_col": 15
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 310,
+      "start_col": 16,
+      "end_line": 310,
+      "end_col": 37
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 310,
+      "start_col": 17,
+      "end_line": 310,
+      "end_col": 22
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 310,
+      "start_col": 38,
+      "end_line": 310,
+      "end_col": 40
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 310,
+      "start_col": 40,
+      "end_line": 310,
+      "end_col": 41
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 310,
+      "start_col": 42,
+      "end_line": 310,
+      "end_col": 46
+    },
+    {
+      "kind": "command",
+      "start_line": 311,
+      "start_col": 9,
+      "end_line": 311,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 311,
+      "start_col": 18,
+      "end_line": 311,
+      "end_col": 39
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 311,
+      "start_col": 19,
+      "end_line": 311,
+      "end_col": 24
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 311,
+      "start_col": 40,
+      "end_line": 311,
+      "end_col": 64
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 311,
+      "start_col": 41,
+      "end_line": 311,
+      "end_col": 47
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 311,
+      "start_col": 65,
+      "end_line": 311,
+      "end_col": 67
+    },
+    {
+      "kind": "command",
+      "start_line": 311,
+      "start_col": 68,
+      "end_line": 311,
+      "end_col": 72
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 312,
+      "start_col": 7,
+      "end_line": 312,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 313,
+      "start_col": 7,
+      "end_line": 313,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 313,
+      "start_col": 16,
+      "end_line": 313,
+      "end_col": 37
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 313,
+      "start_col": 17,
+      "end_line": 313,
+      "end_col": 22
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 313,
+      "start_col": 38,
+      "end_line": 313,
+      "end_col": 63
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 313,
+      "start_col": 39,
+      "end_line": 313,
+      "end_col": 44
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 313,
+      "start_col": 64,
+      "end_line": 313,
+      "end_col": 86
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 313,
+      "start_col": 65,
+      "end_line": 313,
+      "end_col": 71
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 313,
+      "start_col": 87,
+      "end_line": 313,
+      "end_col": 89
+    },
+    {
+      "kind": "command",
+      "start_line": 313,
+      "start_col": 90,
+      "end_line": 313,
+      "end_col": 94
+    },
+    {
+      "kind": "command",
+      "start_line": 314,
+      "start_col": 7,
+      "end_line": 314,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 314,
+      "start_col": 17,
+      "end_line": 314,
+      "end_col": 34
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 314,
+      "start_col": 18,
+      "end_line": 314,
+      "end_col": 23
+    },
+    {
+      "kind": "operator",
+      "op": "\u0026\u0026",
+      "start_line": 314,
+      "start_col": 35,
+      "end_line": 314,
+      "end_col": 37
+    },
+    {
+      "kind": "command",
+      "start_line": 314,
+      "start_col": 38,
+      "end_line": 314,
+      "end_col": 40
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 314,
+      "start_col": 48,
+      "end_line": 314,
+      "end_col": 65
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 314,
+      "start_col": 49,
+      "end_line": 314,
+      "end_col": 55
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 314,
+      "start_col": 66,
+      "end_line": 314,
+      "end_col": 83
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 314,
+      "start_col": 67,
+      "end_line": 314,
+      "end_col": 72
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 314,
+      "start_col": 84,
+      "end_line": 314,
+      "end_col": 86
+    },
+    {
+      "kind": "command",
+      "start_line": 314,
+      "start_col": 87,
+      "end_line": 314,
+      "end_col": 91
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 315,
+      "start_col": 5,
+      "end_line": 315,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 317,
+      "start_col": 5,
+      "end_line": 317,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 304,
+      "start_line": 317,
       "start_col": 8,
-      "end_line": 304,
+      "end_line": 317,
       "end_col": 10
     },
     {
       "kind": "test-operator",
       "op": "-f",
-      "start_line": 304,
+      "start_line": 317,
       "start_col": 11,
-      "end_line": 304,
+      "end_line": 317,
       "end_col": 13
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 304,
+      "start_line": 317,
       "start_col": 20,
-      "end_line": 304,
+      "end_line": 317,
       "end_col": 22
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 304,
+      "start_line": 317,
       "start_col": 22,
-      "end_line": 304,
+      "end_line": 317,
       "end_col": 23
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 304,
+      "start_line": 317,
       "start_col": 24,
-      "end_line": 304,
+      "end_line": 317,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 305,
+      "start_line": 318,
       "start_col": 7,
-      "end_line": 305,
+      "end_line": 318,
       "end_col": 9
     },
     {
       "kind": "string-dq",
-      "start_line": 305,
+      "start_line": 318,
       "start_col": 23,
-      "end_line": 305,
+      "end_line": 318,
       "end_col": 42
     },
     {
       "kind": "param-exp",
-      "start_line": 305,
+      "start_line": 318,
       "start_col": 24,
-      "end_line": 305,
+      "end_line": 318,
       "end_col": 29
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 306,
+      "start_line": 319,
       "start_col": 5,
-      "end_line": 306,
+      "end_line": 319,
       "end_col": 7
     },
     {
       "kind": "command",
-      "start_line": 307,
+      "start_line": 320,
       "start_col": 5,
-      "end_line": 307,
+      "end_line": 320,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 307,
+      "start_line": 320,
       "start_col": 25,
-      "end_line": 307,
+      "end_line": 320,
       "end_col": 46
     },
     {
       "kind": "param-exp",
-      "start_line": 307,
+      "start_line": 320,
       "start_col": 26,
-      "end_line": 307,
+      "end_line": 320,
       "end_col": 31
     },
     {
       "kind": "command",
-      "start_line": 308,
+      "start_line": 321,
       "start_col": 5,
-      "end_line": 308,
+      "end_line": 321,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 308,
+      "start_line": 321,
       "start_col": 29,
-      "end_line": 308,
+      "end_line": 321,
       "end_col": 54
     },
     {
       "kind": "param-exp",
-      "start_line": 308,
+      "start_line": 321,
       "start_col": 30,
-      "end_line": 308,
+      "end_line": 321,
       "end_col": 35
     },
     {
       "kind": "command",
-      "start_line": 310,
+      "start_line": 323,
       "start_col": 5,
-      "end_line": 310,
+      "end_line": 323,
       "end_col": 14
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 311,
+      "start_line": 324,
       "start_col": 5,
-      "end_line": 311,
+      "end_line": 324,
       "end_col": 31
     },
     {
       "kind": "var-name",
-      "start_line": 311,
+      "start_line": 324,
       "start_col": 5,
-      "end_line": 311,
+      "end_line": 324,
       "end_col": 13
     },
     {
       "kind": "arith-exp",
-      "start_line": 311,
+      "start_line": 324,
       "start_col": 14,
-      "end_line": 311,
+      "end_line": 324,
       "end_col": 31
     },
     {
       "kind": "keyword",
       "op": "while",
-      "start_line": 312,
+      "start_line": 325,
       "start_col": 5,
-      "end_line": 312,
+      "end_line": 325,
       "end_col": 10
     },
     {
       "kind": "operator",
       "op": "((",
-      "start_line": 312,
+      "start_line": 325,
       "start_col": 11,
-      "end_line": 312,
+      "end_line": 325,
       "end_col": 13
     },
     {
       "kind": "operator",
       "op": "))",
-      "start_line": 312,
+      "start_line": 325,
       "start_col": 31,
-      "end_line": 312,
+      "end_line": 325,
       "end_col": 33
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 312,
+      "start_line": 325,
       "start_col": 33,
-      "end_line": 312,
+      "end_line": 325,
       "end_col": 34
     },
     {
       "kind": "keyword",
       "op": "do",
-      "start_line": 312,
+      "start_line": 325,
       "start_col": 35,
-      "end_line": 312,
+      "end_line": 325,
       "end_col": 37
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 313,
+      "start_line": 326,
       "start_col": 7,
-      "end_line": 313,
+      "end_line": 326,
       "end_col": 9
     },
     {
       "kind": "command",
-      "start_line": 313,
+      "start_line": 326,
       "start_col": 10,
-      "end_line": 313,
+      "end_line": 326,
       "end_col": 19
     },
     {
       "kind": "operator",
       "op": "\u0026\u0026",
-      "start_line": 313,
+      "start_line": 326,
       "start_col": 50,
-      "end_line": 313,
+      "end_line": 326,
       "end_col": 52
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 314,
+      "start_line": 327,
       "start_col": 9,
-      "end_line": 314,
+      "end_line": 327,
       "end_col": 126
     },
     {
       "kind": "var-name",
-      "start_line": 314,
+      "start_line": 327,
       "start_col": 9,
-      "end_line": 314,
+      "end_line": 327,
       "end_col": 17
     },
     {
       "kind": "cmd-subst",
-      "start_line": 314,
+      "start_line": 327,
       "start_col": 18,
-      "end_line": 314,
+      "end_line": 327,
       "end_col": 126
     },
     {
       "kind": "command",
-      "start_line": 314,
+      "start_line": 327,
       "start_col": 20,
-      "end_line": 314,
+      "end_line": 327,
       "end_col": 24
     },
     {
       "kind": "string-sq",
-      "start_line": 314,
+      "start_line": 327,
       "start_col": 40,
-      "end_line": 314,
+      "end_line": 327,
       "end_col": 43
     },
     {
       "kind": "string-dq",
-      "start_line": 314,
+      "start_line": 327,
       "start_col": 57,
-      "end_line": 314,
+      "end_line": 327,
       "end_col": 112
     },
     {
       "kind": "param-exp",
-      "start_line": 314,
+      "start_line": 327,
       "start_col": 65,
-      "end_line": 314,
+      "end_line": 327,
       "end_col": 78
     },
     {
       "kind": "param-exp",
-      "start_line": 314,
+      "start_line": 327,
       "start_col": 79,
-      "end_line": 314,
+      "end_line": 327,
       "end_col": 86
     },
     {
       "kind": "operator",
       "op": "\u003e",
-      "start_line": 314,
+      "start_line": 327,
       "start_col": 114,
-      "end_line": 314,
+      "end_line": 327,
       "end_col": 115
     },
     {
       "kind": "operator",
       "op": "\u0026\u0026",
-      "start_line": 314,
+      "start_line": 327,
       "start_col": 127,
-      "end_line": 314,
+      "end_line": 327,
       "end_col": 129
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 315,
+      "start_line": 328,
       "start_col": 9,
-      "end_line": 315,
+      "end_line": 328,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 315,
+      "start_line": 328,
       "start_col": 12,
-      "end_line": 315,
+      "end_line": 328,
       "end_col": 23
     },
     {
       "kind": "param-exp",
-      "start_line": 315,
+      "start_line": 328,
       "start_col": 13,
-      "end_line": 315,
+      "end_line": 328,
       "end_col": 22
     },
     {
       "kind": "test-operator",
       "op": "==",
-      "start_line": 315,
+      "start_line": 328,
       "start_col": 24,
-      "end_line": 315,
+      "end_line": 328,
       "end_col": 26
     },
     {
       "kind": "string-sq",
-      "start_line": 315,
+      "start_line": 328,
       "start_col": 27,
-      "end_line": 315,
+      "end_line": 328,
       "end_col": 40
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 315,
+      "start_line": 328,
       "start_col": 41,
-      "end_line": 315,
+      "end_line": 328,
       "end_col": 43
     },
     {
       "kind": "operator",
       "op": "\u0026\u0026",
-      "start_line": 315,
+      "start_line": 328,
       "start_col": 44,
-      "end_line": 315,
+      "end_line": 328,
       "end_col": 46
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 9,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 133
     },
     {
       "kind": "var-name",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 9,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 17
     },
     {
       "kind": "cmd-subst",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 18,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 133
     },
     {
       "kind": "command",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 20,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 24
     },
     {
       "kind": "string-sq",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 40,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 43
     },
     {
       "kind": "string-dq",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 66,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 87
     },
     {
       "kind": "param-exp",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 73,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 86
     },
     {
       "kind": "string-dq",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 88,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 119
     },
     {
       "kind": "param-exp",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 96,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 109
     },
     {
       "kind": "param-exp",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 110,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 117
     },
     {
       "kind": "operator",
       "op": "\u003e",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 121,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 122
     },
     {
       "kind": "operator",
       "op": "\u0026\u0026",
-      "start_line": 316,
+      "start_line": 329,
       "start_col": 134,
-      "end_line": 316,
+      "end_line": 329,
       "end_col": 136
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 317,
+      "start_line": 330,
       "start_col": 9,
-      "end_line": 317,
+      "end_line": 330,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 317,
+      "start_line": 330,
       "start_col": 12,
-      "end_line": 317,
+      "end_line": 330,
       "end_col": 23
     },
     {
       "kind": "param-exp",
-      "start_line": 317,
+      "start_line": 330,
       "start_col": 13,
-      "end_line": 317,
+      "end_line": 330,
       "end_col": 22
     },
     {
       "kind": "test-operator",
       "op": "==",
-      "start_line": 317,
+      "start_line": 330,
       "start_col": 24,
-      "end_line": 317,
+      "end_line": 330,
       "end_col": 26
     },
     {
       "kind": "string-sq",
-      "start_line": 317,
+      "start_line": 330,
       "start_col": 27,
-      "end_line": 317,
+      "end_line": 330,
       "end_col": 101
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 317,
+      "start_line": 330,
       "start_col": 102,
-      "end_line": 317,
+      "end_line": 330,
       "end_col": 104
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 317,
+      "start_line": 330,
       "start_col": 104,
-      "end_line": 317,
+      "end_line": 330,
       "end_col": 105
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 317,
+      "start_line": 330,
       "start_col": 106,
-      "end_line": 317,
+      "end_line": 330,
       "end_col": 110
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 318,
+      "start_line": 331,
       "start_col": 9,
-      "end_line": 318,
+      "end_line": 331,
       "end_col": 11
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 318,
+      "start_line": 331,
       "start_col": 12,
-      "end_line": 318,
+      "end_line": 331,
       "end_col": 14
     },
     {
       "kind": "test-operator",
       "op": "-f",
-      "start_line": 318,
+      "start_line": 331,
       "start_col": 15,
-      "end_line": 318,
+      "end_line": 331,
       "end_col": 17
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 318,
+      "start_line": 331,
       "start_col": 26,
-      "end_line": 318,
+      "end_line": 331,
       "end_col": 28
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 318,
+      "start_line": 331,
       "start_col": 28,
-      "end_line": 318,
+      "end_line": 331,
       "end_col": 29
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 318,
+      "start_line": 331,
       "start_col": 30,
-      "end_line": 318,
+      "end_line": 331,
       "end_col": 34
     },
     {
       "kind": "command",
-      "start_line": 319,
+      "start_line": 332,
       "start_col": 11,
-      "end_line": 319,
+      "end_line": 332,
       "end_col": 13
     },
     {
       "kind": "string-dq",
-      "start_line": 319,
+      "start_line": 332,
       "start_col": 29,
-      "end_line": 319,
+      "end_line": 332,
       "end_col": 50
     },
     {
       "kind": "param-exp",
-      "start_line": 319,
+      "start_line": 332,
       "start_col": 30,
-      "end_line": 319,
+      "end_line": 332,
       "end_col": 35
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 320,
+      "start_line": 333,
       "start_col": 9,
-      "end_line": 320,
+      "end_line": 333,
       "end_col": 11
     },
     {
       "kind": "command",
-      "start_line": 321,
+      "start_line": 334,
       "start_col": 9,
-      "end_line": 321,
+      "end_line": 334,
       "end_col": 15
     },
     {
       "kind": "string-dq",
-      "start_line": 321,
+      "start_line": 334,
       "start_col": 16,
-      "end_line": 321,
+      "end_line": 334,
       "end_col": 45
     },
     {
       "kind": "command",
-      "start_line": 322,
+      "start_line": 335,
       "start_col": 9,
-      "end_line": 322,
+      "end_line": 335,
       "end_col": 13
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 323,
+      "start_line": 336,
       "start_col": 7,
-      "end_line": 323,
+      "end_line": 336,
       "end_col": 9
     },
     {
       "kind": "command",
-      "start_line": 324,
+      "start_line": 337,
       "start_col": 7,
-      "end_line": 324,
+      "end_line": 337,
       "end_col": 12
     },
     {
       "kind": "keyword",
       "op": "done",
-      "start_line": 325,
+      "start_line": 338,
       "start_col": 5,
-      "end_line": 325,
+      "end_line": 338,
       "end_col": 9
     },
     {
       "kind": "command",
-      "start_line": 326,
+      "start_line": 339,
       "start_col": 5,
-      "end_line": 326,
+      "end_line": 339,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 326,
+      "start_line": 339,
       "start_col": 15,
-      "end_line": 326,
+      "end_line": 339,
       "end_col": 103
     },
     {
       "kind": "param-exp",
-      "start_line": 326,
+      "start_line": 339,
       "start_col": 65,
-      "end_line": 326,
+      "end_line": 339,
       "end_col": 70
     },
     {
-      "kind": "command",
-      "start_line": 327,
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 340,
       "start_col": 5,
-      "end_line": 327,
+      "end_line": 340,
+      "end_col": 7
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 340,
+      "start_col": 8,
+      "end_line": 340,
+      "end_col": 10
+    },
+    {
+      "kind": "test-operator",
+      "op": "-d",
+      "start_line": 340,
+      "start_col": 11,
+      "end_line": 340,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 340,
+      "start_col": 14,
+      "end_line": 340,
+      "end_col": 31
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 340,
+      "start_col": 15,
+      "end_line": 340,
+      "end_col": 20
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 340,
+      "start_col": 32,
+      "end_line": 340,
+      "end_col": 34
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 340,
+      "start_col": 34,
+      "end_line": 340,
+      "end_col": 35
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 340,
+      "start_col": 36,
+      "end_line": 340,
+      "end_col": 40
+    },
+    {
+      "kind": "command",
+      "start_line": 341,
+      "start_col": 7,
+      "end_line": 341,
+      "end_col": 13
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 341,
+      "start_col": 14,
+      "end_line": 341,
+      "end_col": 38
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 341,
+      "start_col": 39,
+      "end_line": 341,
+      "end_col": 56
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 341,
+      "start_col": 40,
+      "end_line": 341,
+      "end_col": 45
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e\u0026",
+      "start_line": 341,
+      "start_col": 57,
+      "end_line": 341,
+      "end_col": 59
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 342,
+      "start_col": 5,
+      "end_line": 342,
+      "end_col": 7
+    },
+    {
+      "kind": "command",
+      "start_line": 343,
+      "start_col": 5,
+      "end_line": 343,
       "end_col": 9
     },
     {
       "kind": "operator",
       "op": ")",
-      "start_line": 328,
+      "start_line": 344,
       "start_col": 3,
-      "end_line": 328,
+      "end_line": 344,
       "end_col": 4
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 329,
+      "start_line": 345,
       "start_col": 3,
-      "end_line": 329,
+      "end_line": 345,
       "end_col": 19
     },
     {
       "kind": "var-name",
-      "start_line": 329,
+      "start_line": 345,
       "start_col": 3,
-      "end_line": 329,
+      "end_line": 345,
       "end_col": 16
     },
     {
       "kind": "param-exp",
-      "start_line": 329,
+      "start_line": 345,
       "start_col": 17,
-      "end_line": 329,
+      "end_line": 345,
       "end_col": 19
     },
     {
       "kind": "operator",
       "op": "((",
-      "start_line": 330,
+      "start_line": 346,
       "start_col": 3,
-      "end_line": 330,
+      "end_line": 346,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "))",
-      "start_line": 330,
+      "start_line": 346,
       "start_col": 23,
-      "end_line": 330,
+      "end_line": 346,
       "end_col": 25
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 330,
+      "start_line": 346,
       "start_col": 26,
-      "end_line": 330,
+      "end_line": 346,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 330,
+      "start_line": 346,
       "start_col": 29,
-      "end_line": 330,
+      "end_line": 346,
       "end_col": 35
     },
     {
       "kind": "string-dq",
-      "start_line": 330,
+      "start_line": 346,
       "start_col": 36,
-      "end_line": 330,
+      "end_line": 346,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 330,
+      "start_line": 346,
       "start_col": 37,
-      "end_line": 330,
+      "end_line": 346,
       "end_col": 51
     },
     {
       "kind": "command",
-      "start_line": 331,
+      "start_line": 347,
       "start_col": 3,
-      "end_line": 331,
+      "end_line": 347,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 332,
+      "start_line": 348,
       "start_col": 1,
-      "end_line": 332,
+      "end_line": 348,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 334,
+      "start_line": 350,
       "start_col": 1,
-      "end_line": 334,
+      "end_line": 350,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 335,
+      "start_line": 351,
       "start_col": 1,
-      "end_line": 335,
+      "end_line": 351,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 335,
+      "start_line": 351,
       "start_col": 8,
-      "end_line": 335,
+      "end_line": 351,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 335,
+      "start_line": 351,
       "start_col": 10,
-      "end_line": 335,
+      "end_line": 351,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 335,
+      "start_line": 351,
       "start_col": 21,
-      "end_line": 335,
+      "end_line": 351,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 335,
+      "start_line": 351,
       "start_col": 22,
-      "end_line": 335,
+      "end_line": 351,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 335,
+      "start_line": 351,
       "start_col": 66,
-      "end_line": 335,
+      "end_line": 351,
       "end_col": 79
     },
     {
       "kind": "string-dq",
-      "start_line": 335,
+      "start_line": 351,
       "start_col": 83,
-      "end_line": 335,
+      "end_line": 351,
       "end_col": 87
     },
     {
       "kind": "param-exp",
-      "start_line": 335,
+      "start_line": 351,
       "start_col": 84,
-      "end_line": 335,
+      "end_line": 351,
       "end_col": 86
     }
   ],
-  "bootstrap_line": 335,
+  "bootstrap_line": 351,
   "hooks": {
     "header_info": false,
     "install_script": true,
