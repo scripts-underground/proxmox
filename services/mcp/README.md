@@ -5,6 +5,10 @@ The Worker uses the official MCP TypeScript server SDK 2.4.0 unmodified.
 It returns JSON for both 2025 protocol revisions and current SDK clients;
 no sessions, SSE, credentials, installer execution or Proxmox API access.
 
+Use the [public Cloudflare Workers endpoint](https://proxmox-mcp.scripts-underground.workers.dev/mcp)
+for the read-only LXC catalogue without authentication or server setup. You can
+also [self-host on Proxmox](../../_pve/proxmox-mcp.md) or deploy your own Worker.
+
 All project execution runs in dedicated agora CT 811,
 `scripts-underground-mcp`, workspace `/root/scripts-underground/src`.
 Source editing happens outside that container. See the project's MCP

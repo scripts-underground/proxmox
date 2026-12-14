@@ -15,6 +15,10 @@ Agents can search scripts, read notes and variable descriptions, validate
 overrides, retrieve source and generate install commands. Commands are returned
 as text, never executed.
 
+Connect to the [public hosted endpoint](https://proxmox-mcp.scripts-underground.workers.dev/mcp)
+to use the read-only catalogue without authentication or server setup. The
+instructions below are for self-hosting on a Proxmox server.
+
 ## Notes
 
 - Run as root in the Proxmox host shell. Requires amd64; installs pinned celld
