@@ -4,6 +4,7 @@ import { Artifacts, ToolError } from './data';
 import { GitRefs } from './git-refs';
 import { budget, result, SERVER_INFO } from './results';
 import { Queries } from './queries';
+import { compactInputSchema } from './schema-compact';
 const LIMITS = { query: 256, prefix: 128, field: 128, slug: 128, revision: 16, cursor: 24_576,
   tag: 128, tags: 64, name: 128, names: 128, mirror: 64, value: 4096, values: 64 } as const;
 const INVALID_SIZE = Symbol('invalid_size');
@@ -18,14 +19,23 @@ function isSizeIssue(issue: z.core.$ZodIssue): boolean {
     (issue.code === 'invalid_key' && issue.issues.some(isSizeIssue));
 }
 function toolInput<S extends z.ZodObject>(schema: S) {
-  return { '~standard': { ...schema['~standard'], validate(input: unknown) {
-    const parsed = schema.safeParse(input);
-    if (parsed.success) return { value: parsed.data };
-    // Let the registered handler emit a structured tool error for size caps.
-    // The SDK's own validation errors contain only text.
-    if (parsed.error.issues.some(isSizeIssue)) return { value: INVALID_SIZE as typeof INVALID_SIZE };
-    return { issues: parsed.error.issues };
-  } } };
+  const standard = schema['~standard'];
+  return { '~standard': {
+    ...standard,
+    jsonSchema: {
+      ...standard.jsonSchema,
+      input: (options: Parameters<typeof standard.jsonSchema.input>[0]) =>
+        compactInputSchema(standard.jsonSchema.input(options)),
+    },
+    validate(input: unknown) {
+      const parsed = schema.safeParse(input);
+      if (parsed.success) return { value: parsed.data };
+      // Let the registered handler emit a structured tool error for size caps.
+      // The SDK's own validation errors contain only text.
+      if (parsed.error.issues.some(isSizeIssue)) return { value: INVALID_SIZE as typeof INVALID_SIZE };
+      return { issues: parsed.error.issues };
+    },
+  } };
 }
 const jsonObject = z.record(z.string(), z.unknown());
 const warningOutput = z.union([
