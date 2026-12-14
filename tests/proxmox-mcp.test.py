@@ -181,8 +181,14 @@ app_maintenance_begin() {
 systemd-run() { printf '%s\n' "$FIXTURE_BIND" 9000; }
 systemctl() { return 0; }
 curl() {
-  [[ "${*: -1}" == "http://$FIXTURE_ADDRESS:9000/" && "${*: -2:1}" == 'Host: mcp.example' ]] || return 1
-  printf '%s' 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).'
+  case "${*: -1}" in
+    "http://$FIXTURE_ADDRESS:9000/.well-known/celld/health")
+      printf '%s\n%s' '{"ok":true}' 200 ;;
+    "http://$FIXTURE_ADDRESS:9000/")
+      [[ "${*: -2:1}" == 'Host: mcp.example' ]] || return 1
+      printf '%s' 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ;;
+    *) return 1 ;;
+  esac
 }
 sleep() { :; }
 read_saved_listener
@@ -192,6 +198,51 @@ post_install_script
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('Use the configured endpoint for mcp.example.', result.stdout)
                     self.assertNotIn('MCP URL:', result.stdout)
+
+    def test_wait_for_service_requires_celld_health_before_worker_banner(self):
+        health = '/.well-known/celld/health'
+        for healthy_status in ('503', '302', '200'):
+            with self.subTest(healthy_status=healthy_status), tempfile.TemporaryDirectory() as work:
+                result = self.run_fixture(work, r'''
+MCP_PROBE_ADDRESS=127.0.0.1
+MCP_PORT=9000
+MCP_PROBE_HOST=mcp.example
+systemctl() { [[ "$*" == 'is-active --quiet proxmox-mcp' ]]; }
+curl() {
+  local path=${*: -1}
+  path=${path#http://127.0.0.1:9000}
+  printf '%s\n' "$path" >> "$FIXTURE/probes"
+  case "$path" in
+    /.well-known/celld/health)
+      if [[ ! -e "$FIXTURE/probed" ]]; then
+        touch "$FIXTURE/probed"
+        return 22
+      fi
+      [[ "$HEALTH_STATUS" != 503 ]] || return 22
+      printf '%s\n%s' '{"ok":true}' "$HEALTH_STATUS" ;;
+    /) printf '%s' 'proxmox-mcp: read-only LXC catalogue. POST /mcp (Streamable HTTP, JSON).' ;;
+    *) return 1 ;;
+  esac
+}
+sleep() { :; }
+wait_for_service
+''', HEALTH_STATUS=healthy_status)
+                probes = (Path(work) / 'probes').read_text().splitlines()
+                if healthy_status == '200':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(probes, [health, health, '/'])
+                else:
+                    self.assertEqual(result.returncode, 1, f'{result.stderr}; probes: {probes}')
+                    self.assertIn('did not become ready', result.stderr)
+                    self.assertTrue(probes)
+                    self.assertEqual(set(probes), {health})
+
+    def test_write_unit_disables_single_node_fleet_gate(self):
+        with tempfile.TemporaryDirectory() as work:
+            result = self.run_fixture(work, 'write_unit "$MCP_UNIT"')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            unit = (Path(work) / 'unit').read_text().splitlines()
+            self.assertIn('Environment=CELLD_READY_FLEET_GATE_MS=0', unit)
 
     def fixture_managed(self, work):
         app = Path(work) / 'app'
