@@ -1,0 +1,2223 @@
+{
+  "schema_version": 2,
+  "slug": "victorialogs",
+  "type": "lxc",
+  "total_lines": 113,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Nicolas Pastorello (opastorello)\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://victoriametrics.com/products/victorialogs/\n\nAPP=\"VictoriaLogs\"\nvar_tags=\"${var_tags:-logging;monitoring}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-10}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_lxc_release=\"${var_lxc_release:-latest}\"\n\nfunction install_script() {\n  local release=\"$var_lxc_release\" arch\n  if [[ \"$release\" == latest ]]; then\n    release=$(get_latest_github_release VictoriaMetrics/VictoriaLogs false) || return $?\n  fi\n  arch=$(get_system_arch)\n\n  msg_info \"Preparing VictoriaLogs Directories\"\n  if ! id -u victorialogs \u003e /dev/null 2\u003e\u00261; then\n    useradd --system --user-group --home-dir /var/lib/victorialogs --shell /usr/sbin/nologin victorialogs\n  fi\n  install -d -m 0750 -o victorialogs -g victorialogs /var/lib/victorialogs /var/lib/victorialogs/tmp\n  install -d -m 0750 /etc/victorialogs\n  install -d -m 0755 /opt/victorialogs\n  msg_ok \"Prepared VictoriaLogs Directories\"\n\n  CLEAN_INSTALL=1 fetch_and_deploy_gh_release vlutils VictoriaMetrics/VictoriaLogs prebuild \"$release\" \\\n    /opt/vlutils \"vlutils-linux-${arch}-v*[0-9].tar.gz\"\n  _gh_deploy_archive_binary victorialogs VictoriaMetrics/VictoriaLogs \"$release\" \\\n    /opt/victorialogs/victoria-logs-prod \"victoria-logs-linux-${arch}-v*[0-9].tar.gz\" victoria-logs-prod\n\n  msg_info \"Creating VictoriaLogs Service\"\n  install -m 0640 /dev/null /etc/victorialogs/victorialogs.env\n  cat \u003e /etc/victorialogs/victorialogs.env \u003c\u003c 'EOF'\nVL_storageDataPath=/var/lib/victorialogs\nVL_httpListenAddr=:80\nVL_syslog_listenAddr_tcp=:514\nVL_syslog_listenAddr_udp=:514\nVL_retentionPeriod=7d\nTMPDIR=/var/lib/victorialogs/tmp\nEOF\n  cat \u003e /etc/systemd/system/victorialogs.service \u003c\u003c 'EOF'\n[Unit]\nDescription=VictoriaLogs Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=victorialogs\nGroup=victorialogs\nWorkingDirectory=/var/lib/victorialogs\nEnvironmentFile=/etc/victorialogs/victorialogs.env\nExecStart=/opt/victorialogs/victoria-logs-prod -envflag.enable -envflag.prefix=VL_\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nRestart=on-failure\nRestartSec=5s\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now victorialogs\n  msg_ok \"Created VictoriaLogs Service\"\n}\n\nfunction post_install_script() {\n  echo -e \"${INFO}${YW}VictoriaLogs web UI:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}/select/vmui/${CL}\"\n  echo -e \"${INFO}${YW}Syslog ingestion (TCP/UDP):${CL} ${IP}:514\"\n  echo -e \"${INFO}${YW}Settings:${CL} /etc/victorialogs/victorialogs.env\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -x /opt/victorialogs/victoria-logs-prod || ! -f /etc/victorialogs/victorialogs.env ||\n    ! -f /etc/systemd/system/victorialogs.service ]]; then\n    msg_error \"No complete ${APP} installation found\"\n    return 1\n  fi\n\n  local pin=\"$var_lxc_release\" arch\n  [[ \"$pin\" != latest ]] || pin=''\n  if check_for_gh_release victorialogs VictoriaMetrics/VictoriaLogs \"$pin\"; then\n    arch=$(get_system_arch)\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release vlutils VictoriaMetrics/VictoriaLogs prebuild \"$CHECK_UPDATE_RELEASE\" \\\n      /opt/vlutils \"vlutils-linux-${arch}-v*[0-9].tar.gz\"\n    _gh_deploy_archive_binary victorialogs VictoriaMetrics/VictoriaLogs \"$CHECK_UPDATE_RELEASE\" \\\n      /opt/victorialogs/victoria-logs-prod \"victoria-logs-linux-${arch}-v*[0-9].tar.gz\" victoria-logs-prod\n    msg_info \"Restarting VictoriaLogs Service\"\n    systemctl restart victorialogs\n    msg_ok \"Updated VictoriaLogs\"\n  else\n    local status=$?\n    [[ \"$status\" == 1 ]] || return \"$status\"\n  fi\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"victorialogs\" -- \"$@\"\n",
+  "source_lines": [
+    "#!/usr/bin/env bash",
+    "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
+    "",
+    "# Copyright (c) 2021-2026 community-scripts ORG",
+    "# Author: Nicolas Pastorello (opastorello)",
+    "# Author: Alex Indigo (alexindigo)",
+    "# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE",
+    "# Source: https://victoriametrics.com/products/victorialogs/",
+    "",
+    "APP=\"VictoriaLogs\"",
+    "var_tags=\"${var_tags:-logging;monitoring}\"",
+    "var_cpu=\"${var_cpu:-2}\"",
+    "var_ram=\"${var_ram:-2048}\"",
+    "var_disk=\"${var_disk:-10}\"",
+    "var_os=\"${var_os:-debian}\"",
+    "var_version=\"${var_version:-13}\"",
+    "var_unprivileged=\"${var_unprivileged:-1}\"",
+    "var_arm64=\"${var_arm64:-yes}\"",
+    "var_lxc_release=\"${var_lxc_release:-latest}\"",
+    "",
+    "function install_script() {",
+    "  local release=\"$var_lxc_release\" arch",
+    "  if [[ \"$release\" == latest ]]; then",
+    "    release=$(get_latest_github_release VictoriaMetrics/VictoriaLogs false) || return $?",
+    "  fi",
+    "  arch=$(get_system_arch)",
+    "",
+    "  msg_info \"Preparing VictoriaLogs Directories\"",
+    "  if ! id -u victorialogs \u003e /dev/null 2\u003e\u00261; then",
+    "    useradd --system --user-group --home-dir /var/lib/victorialogs --shell /usr/sbin/nologin victorialogs",
+    "  fi",
+    "  install -d -m 0750 -o victorialogs -g victorialogs /var/lib/victorialogs /var/lib/victorialogs/tmp",
+    "  install -d -m 0750 /etc/victorialogs",
+    "  install -d -m 0755 /opt/victorialogs",
+    "  msg_ok \"Prepared VictoriaLogs Directories\"",
+    "",
+    "  CLEAN_INSTALL=1 fetch_and_deploy_gh_release vlutils VictoriaMetrics/VictoriaLogs prebuild \"$release\" \\",
+    "    /opt/vlutils \"vlutils-linux-${arch}-v*[0-9].tar.gz\"",
+    "  _gh_deploy_archive_binary victorialogs VictoriaMetrics/VictoriaLogs \"$release\" \\",
+    "    /opt/victorialogs/victoria-logs-prod \"victoria-logs-linux-${arch}-v*[0-9].tar.gz\" victoria-logs-prod",
+    "",
+    "  msg_info \"Creating VictoriaLogs Service\"",
+    "  install -m 0640 /dev/null /etc/victorialogs/victorialogs.env",
+    "  cat \u003e /etc/victorialogs/victorialogs.env \u003c\u003c 'EOF'",
+    "VL_storageDataPath=/var/lib/victorialogs",
+    "VL_httpListenAddr=:80",
+    "VL_syslog_listenAddr_tcp=:514",
+    "VL_syslog_listenAddr_udp=:514",
+    "VL_retentionPeriod=7d",
+    "TMPDIR=/var/lib/victorialogs/tmp",
+    "EOF",
+    "  cat \u003e /etc/systemd/system/victorialogs.service \u003c\u003c 'EOF'",
+    "[Unit]",
+    "Description=VictoriaLogs Service",
+    "After=network.target",
+    "",
+    "[Service]",
+    "Type=simple",
+    "User=victorialogs",
+    "Group=victorialogs",
+    "WorkingDirectory=/var/lib/victorialogs",
+    "EnvironmentFile=/etc/victorialogs/victorialogs.env",
+    "ExecStart=/opt/victorialogs/victoria-logs-prod -envflag.enable -envflag.prefix=VL_",
+    "AmbientCapabilities=CAP_NET_BIND_SERVICE",
+    "CapabilityBoundingSet=CAP_NET_BIND_SERVICE",
+    "Restart=on-failure",
+    "RestartSec=5s",
+    "",
+    "[Install]",
+    "WantedBy=multi-user.target",
+    "EOF",
+    "  systemctl enable -q --now victorialogs",
+    "  msg_ok \"Created VictoriaLogs Service\"",
+    "}",
+    "",
+    "function post_install_script() {",
+    "  echo -e \"${INFO}${YW}VictoriaLogs web UI:${CL}\"",
+    "  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}/select/vmui/${CL}\"",
+    "  echo -e \"${INFO}${YW}Syslog ingestion (TCP/UDP):${CL} ${IP}:514\"",
+    "  echo -e \"${INFO}${YW}Settings:${CL} /etc/victorialogs/victorialogs.env\"",
+    "}",
+    "",
+    "function update_script() {",
+    "  header_info",
+    "  check_container_storage",
+    "  check_container_resources",
+    "",
+    "  if [[ ! -x /opt/victorialogs/victoria-logs-prod || ! -f /etc/victorialogs/victorialogs.env ||",
+    "    ! -f /etc/systemd/system/victorialogs.service ]]; then",
+    "    msg_error \"No complete ${APP} installation found\"",
+    "    return 1",
+    "  fi",
+    "",
+    "  local pin=\"$var_lxc_release\" arch",
+    "  [[ \"$pin\" != latest ]] || pin=''",
+    "  if check_for_gh_release victorialogs VictoriaMetrics/VictoriaLogs \"$pin\"; then",
+    "    arch=$(get_system_arch)",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release vlutils VictoriaMetrics/VictoriaLogs prebuild \"$CHECK_UPDATE_RELEASE\" \\",
+    "      /opt/vlutils \"vlutils-linux-${arch}-v*[0-9].tar.gz\"",
+    "    _gh_deploy_archive_binary victorialogs VictoriaMetrics/VictoriaLogs \"$CHECK_UPDATE_RELEASE\" \\",
+    "      /opt/victorialogs/victoria-logs-prod \"victoria-logs-linux-${arch}-v*[0-9].tar.gz\" victoria-logs-prod",
+    "    msg_info \"Restarting VictoriaLogs Service\"",
+    "    systemctl restart victorialogs",
+    "    msg_ok \"Updated VictoriaLogs\"",
+    "  else",
+    "    local status=$?",
+    "    [[ \"$status\" == 1 ]] || return \"$status\"",
+    "  fi",
+    "}",
+    "",
+    "# shellcheck disable=SC1090",
+    "source \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"victorialogs\" -- \"$@\"",
+    ""
+  ],
+  "functions": [
+    {
+      "name": "install_script",
+      "start_line": 21,
+      "end_line": 74,
+      "name_span": {
+        "start_line": 21,
+        "start_col": 10,
+        "end_line": 21,
+        "end_col": 24,
+        "kind": ""
+      }
+    },
+    {
+      "name": "post_install_script",
+      "start_line": 76,
+      "end_line": 81,
+      "name_span": {
+        "start_line": 76,
+        "start_col": 10,
+        "end_line": 76,
+        "end_col": 29,
+        "kind": ""
+      }
+    },
+    {
+      "name": "update_script",
+      "start_line": 83,
+      "end_line": 109,
+      "name_span": {
+        "start_line": 83,
+        "start_col": 10,
+        "end_line": 83,
+        "end_col": 23,
+        "kind": ""
+      }
+    }
+  ],
+  "assigns": [
+    {
+      "name": "REPO_BASE",
+      "line": 2,
+      "end_line": 2,
+      "start_col": 1,
+      "end_col": 93,
+      "value_has_cmdsubst": false,
+      "is_repo_base": true,
+      "in_bootstrap_zone": true,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "https://raw.githubusercontent.com/scripts-underground/proxmox/main",
+      "default_is_literal": true
+    },
+    {
+      "name": "APP",
+      "line": 10,
+      "end_line": 10,
+      "start_col": 1,
+      "end_col": 19,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": false,
+      "default_operator": "",
+      "default_value": "",
+      "default_is_literal": false
+    },
+    {
+      "name": "var_tags",
+      "line": 11,
+      "end_line": 11,
+      "start_col": 1,
+      "end_col": 43,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "logging;monitoring",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_cpu",
+      "line": 12,
+      "end_line": 12,
+      "start_col": 1,
+      "end_col": 24,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "2",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_ram",
+      "line": 13,
+      "end_line": 13,
+      "start_col": 1,
+      "end_col": 27,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "2048",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_disk",
+      "line": 14,
+      "end_line": 14,
+      "start_col": 1,
+      "end_col": 27,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "10",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_os",
+      "line": 15,
+      "end_line": 15,
+      "start_col": 1,
+      "end_col": 27,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "debian",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_version",
+      "line": 16,
+      "end_line": 16,
+      "start_col": 1,
+      "end_col": 33,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "13",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_unprivileged",
+      "line": 17,
+      "end_line": 17,
+      "start_col": 1,
+      "end_col": 42,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "1",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_arm64",
+      "line": 18,
+      "end_line": 18,
+      "start_col": 1,
+      "end_col": 30,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "yes",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_lxc_release",
+      "line": 19,
+      "end_line": 19,
+      "start_col": 1,
+      "end_col": 45,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "latest",
+      "default_is_literal": true
+    }
+  ],
+  "global_ranges": [],
+  "heredocs": [
+    {
+      "op": {
+        "line": 44,
+        "col": 44,
+        "kind": "\u003c\u003c"
+      },
+      "marker_start": {
+        "line": 44,
+        "start_col": 47,
+        "end_col": 52,
+        "text": "EOF"
+      },
+      "marker_end": {
+        "line": 51,
+        "start_col": 1,
+        "end_col": 4,
+        "text": "EOF"
+      },
+      "body": {
+        "start_line": 45,
+        "end_line": 50
+      },
+      "expand": false,
+      "strip_tabs": false
+    },
+    {
+      "op": {
+        "line": 52,
+        "col": 50,
+        "kind": "\u003c\u003c"
+      },
+      "marker_start": {
+        "line": 52,
+        "start_col": 53,
+        "end_col": 58,
+        "text": "EOF"
+      },
+      "marker_end": {
+        "line": 71,
+        "start_col": 1,
+        "end_col": 4,
+        "text": "EOF"
+      },
+      "body": {
+        "start_line": 53,
+        "end_line": 70
+      },
+      "expand": false,
+      "strip_tabs": false
+    }
+  ],
+  "download_spans": [],
+  "piped_download_spans": [],
+  "external_spans": [],
+  "tokens": [
+    {
+      "kind": "comment",
+      "start_line": 1,
+      "start_col": 1,
+      "end_line": 1,
+      "end_col": 20
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 2,
+      "start_col": 1,
+      "end_line": 2,
+      "end_col": 93
+    },
+    {
+      "kind": "var-name",
+      "start_line": 2,
+      "start_col": 1,
+      "end_line": 2,
+      "end_col": 10
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 2,
+      "start_col": 11,
+      "end_line": 2,
+      "end_col": 93
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 2,
+      "start_col": 12,
+      "end_line": 2,
+      "end_col": 92
+    },
+    {
+      "kind": "comment",
+      "start_line": 4,
+      "start_col": 1,
+      "end_line": 4,
+      "end_col": 48
+    },
+    {
+      "kind": "comment",
+      "start_line": 5,
+      "start_col": 1,
+      "end_line": 5,
+      "end_col": 43
+    },
+    {
+      "kind": "comment",
+      "start_line": 6,
+      "start_col": 1,
+      "end_line": 6,
+      "end_col": 35
+    },
+    {
+      "kind": "comment",
+      "start_line": 7,
+      "start_col": 1,
+      "end_line": 7,
+      "end_col": 92
+    },
+    {
+      "kind": "comment",
+      "start_line": 8,
+      "start_col": 1,
+      "end_line": 8,
+      "end_col": 61
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 10,
+      "start_col": 1,
+      "end_line": 10,
+      "end_col": 19
+    },
+    {
+      "kind": "var-name",
+      "start_line": 10,
+      "start_col": 1,
+      "end_line": 10,
+      "end_col": 4
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 10,
+      "start_col": 5,
+      "end_line": 10,
+      "end_col": 19
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 11,
+      "start_col": 1,
+      "end_line": 11,
+      "end_col": 43
+    },
+    {
+      "kind": "var-name",
+      "start_line": 11,
+      "start_col": 1,
+      "end_line": 11,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 11,
+      "start_col": 10,
+      "end_line": 11,
+      "end_col": 43
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 11,
+      "start_col": 11,
+      "end_line": 11,
+      "end_col": 42
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 12,
+      "start_col": 1,
+      "end_line": 12,
+      "end_col": 24
+    },
+    {
+      "kind": "var-name",
+      "start_line": 12,
+      "start_col": 1,
+      "end_line": 12,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 12,
+      "start_col": 9,
+      "end_line": 12,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 12,
+      "start_col": 10,
+      "end_line": 12,
+      "end_col": 23
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 13,
+      "start_col": 1,
+      "end_line": 13,
+      "end_col": 27
+    },
+    {
+      "kind": "var-name",
+      "start_line": 13,
+      "start_col": 1,
+      "end_line": 13,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 13,
+      "start_col": 9,
+      "end_line": 13,
+      "end_col": 27
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 13,
+      "start_col": 10,
+      "end_line": 13,
+      "end_col": 26
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 14,
+      "start_col": 1,
+      "end_line": 14,
+      "end_col": 27
+    },
+    {
+      "kind": "var-name",
+      "start_line": 14,
+      "start_col": 1,
+      "end_line": 14,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 14,
+      "start_col": 10,
+      "end_line": 14,
+      "end_col": 27
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 14,
+      "start_col": 11,
+      "end_line": 14,
+      "end_col": 26
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 15,
+      "start_col": 1,
+      "end_line": 15,
+      "end_col": 27
+    },
+    {
+      "kind": "var-name",
+      "start_line": 15,
+      "start_col": 1,
+      "end_line": 15,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 15,
+      "start_col": 8,
+      "end_line": 15,
+      "end_col": 27
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 15,
+      "start_col": 9,
+      "end_line": 15,
+      "end_col": 26
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 16,
+      "start_col": 1,
+      "end_line": 16,
+      "end_col": 33
+    },
+    {
+      "kind": "var-name",
+      "start_line": 16,
+      "start_col": 1,
+      "end_line": 16,
+      "end_col": 12
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 16,
+      "start_col": 13,
+      "end_line": 16,
+      "end_col": 33
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 16,
+      "start_col": 14,
+      "end_line": 16,
+      "end_col": 32
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 17,
+      "start_col": 1,
+      "end_line": 17,
+      "end_col": 42
+    },
+    {
+      "kind": "var-name",
+      "start_line": 17,
+      "start_col": 1,
+      "end_line": 17,
+      "end_col": 17
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 17,
+      "start_col": 18,
+      "end_line": 17,
+      "end_col": 42
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 17,
+      "start_col": 19,
+      "end_line": 17,
+      "end_col": 41
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 18,
+      "start_col": 1,
+      "end_line": 18,
+      "end_col": 30
+    },
+    {
+      "kind": "var-name",
+      "start_line": 18,
+      "start_col": 1,
+      "end_line": 18,
+      "end_col": 10
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 18,
+      "start_col": 11,
+      "end_line": 18,
+      "end_col": 30
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 18,
+      "start_col": 12,
+      "end_line": 18,
+      "end_col": 29
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 19,
+      "start_col": 1,
+      "end_line": 19,
+      "end_col": 45
+    },
+    {
+      "kind": "var-name",
+      "start_line": 19,
+      "start_col": 1,
+      "end_line": 19,
+      "end_col": 16
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 19,
+      "start_col": 17,
+      "end_line": 19,
+      "end_col": 45
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 19,
+      "start_col": 18,
+      "end_line": 19,
+      "end_col": 44
+    },
+    {
+      "kind": "keyword",
+      "op": "function",
+      "start_line": 21,
+      "start_col": 1,
+      "end_line": 21,
+      "end_col": 9
+    },
+    {
+      "kind": "function-name",
+      "start_line": 21,
+      "start_col": 10,
+      "end_line": 21,
+      "end_col": 24
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 21,
+      "start_col": 27,
+      "end_line": 21,
+      "end_col": 28
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 22,
+      "start_col": 3,
+      "end_line": 22,
+      "end_col": 8
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 22,
+      "start_col": 9,
+      "end_line": 22,
+      "end_col": 35
+    },
+    {
+      "kind": "var-name",
+      "start_line": 22,
+      "start_col": 9,
+      "end_line": 22,
+      "end_col": 16
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 22,
+      "start_col": 17,
+      "end_line": 22,
+      "end_col": 35
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 22,
+      "start_col": 18,
+      "end_line": 22,
+      "end_col": 34
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 22,
+      "start_col": 36,
+      "end_line": 22,
+      "end_col": 40
+    },
+    {
+      "kind": "var-name",
+      "start_line": 22,
+      "start_col": 36,
+      "end_line": 22,
+      "end_col": 40
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 23,
+      "start_col": 3,
+      "end_line": 23,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 23,
+      "start_col": 6,
+      "end_line": 23,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 23,
+      "start_col": 9,
+      "end_line": 23,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 23,
+      "start_col": 10,
+      "end_line": 23,
+      "end_col": 18
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 23,
+      "start_col": 20,
+      "end_line": 23,
+      "end_col": 22
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 23,
+      "start_col": 30,
+      "end_line": 23,
+      "end_col": 32
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 23,
+      "start_col": 32,
+      "end_line": 23,
+      "end_col": 33
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 23,
+      "start_col": 34,
+      "end_line": 23,
+      "end_col": 38
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 24,
+      "start_col": 5,
+      "end_line": 24,
+      "end_col": 76
+    },
+    {
+      "kind": "var-name",
+      "start_line": 24,
+      "start_col": 5,
+      "end_line": 24,
+      "end_col": 12
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 24,
+      "start_col": 13,
+      "end_line": 24,
+      "end_col": 76
+    },
+    {
+      "kind": "command",
+      "start_line": 24,
+      "start_col": 15,
+      "end_line": 24,
+      "end_col": 40
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 24,
+      "start_col": 77,
+      "end_line": 24,
+      "end_col": 79
+    },
+    {
+      "kind": "command",
+      "start_line": 24,
+      "start_col": 80,
+      "end_line": 24,
+      "end_col": 86
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 24,
+      "start_col": 87,
+      "end_line": 24,
+      "end_col": 89
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 25,
+      "start_col": 3,
+      "end_line": 25,
+      "end_col": 5
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 26,
+      "start_col": 3,
+      "end_line": 26,
+      "end_col": 26
+    },
+    {
+      "kind": "var-name",
+      "start_line": 26,
+      "start_col": 3,
+      "end_line": 26,
+      "end_col": 7
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 26,
+      "start_col": 8,
+      "end_line": 26,
+      "end_col": 26
+    },
+    {
+      "kind": "command",
+      "start_line": 26,
+      "start_col": 10,
+      "end_line": 26,
+      "end_col": 25
+    },
+    {
+      "kind": "command",
+      "start_line": 28,
+      "start_col": 3,
+      "end_line": 28,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 28,
+      "start_col": 12,
+      "end_line": 28,
+      "end_col": 48
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 29,
+      "start_col": 3,
+      "end_line": 29,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "!",
+      "start_line": 29,
+      "start_col": 6,
+      "end_line": 29,
+      "end_col": 7
+    },
+    {
+      "kind": "command",
+      "start_line": 29,
+      "start_col": 8,
+      "end_line": 29,
+      "end_col": 10
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 29,
+      "start_col": 27,
+      "end_line": 29,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e\u0026",
+      "start_line": 29,
+      "start_col": 40,
+      "end_line": 29,
+      "end_col": 42
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 29,
+      "start_col": 43,
+      "end_line": 29,
+      "end_col": 44
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 29,
+      "start_col": 45,
+      "end_line": 29,
+      "end_col": 49
+    },
+    {
+      "kind": "command",
+      "start_line": 30,
+      "start_col": 5,
+      "end_line": 30,
+      "end_col": 12
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 31,
+      "start_col": 3,
+      "end_line": 31,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 32,
+      "start_col": 3,
+      "end_line": 32,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 33,
+      "start_col": 3,
+      "end_line": 33,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 34,
+      "start_col": 3,
+      "end_line": 34,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 35,
+      "start_col": 3,
+      "end_line": 35,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 35,
+      "start_col": 10,
+      "end_line": 35,
+      "end_col": 45
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 37,
+      "start_col": 3,
+      "end_line": 37,
+      "end_col": 18
+    },
+    {
+      "kind": "var-name",
+      "start_line": 37,
+      "start_col": 3,
+      "end_line": 37,
+      "end_col": 16
+    },
+    {
+      "kind": "command",
+      "start_line": 37,
+      "start_col": 19,
+      "end_line": 37,
+      "end_col": 46
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 37,
+      "start_col": 93,
+      "end_line": 37,
+      "end_col": 103
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 37,
+      "start_col": 94,
+      "end_line": 37,
+      "end_col": 102
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 38,
+      "start_col": 18,
+      "end_line": 38,
+      "end_col": 56
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 38,
+      "start_col": 33,
+      "end_line": 38,
+      "end_col": 40
+    },
+    {
+      "kind": "command",
+      "start_line": 39,
+      "start_col": 3,
+      "end_line": 39,
+      "end_col": 28
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 39,
+      "start_col": 71,
+      "end_line": 39,
+      "end_col": 81
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 39,
+      "start_col": 72,
+      "end_line": 39,
+      "end_col": 80
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 40,
+      "start_col": 42,
+      "end_line": 40,
+      "end_col": 86
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 40,
+      "start_col": 63,
+      "end_line": 40,
+      "end_col": 70
+    },
+    {
+      "kind": "command",
+      "start_line": 42,
+      "start_col": 3,
+      "end_line": 42,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 42,
+      "start_col": 12,
+      "end_line": 42,
+      "end_col": 43
+    },
+    {
+      "kind": "command",
+      "start_line": 43,
+      "start_col": 3,
+      "end_line": 43,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 44,
+      "start_col": 3,
+      "end_line": 44,
+      "end_col": 6
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 44,
+      "start_col": 7,
+      "end_line": 44,
+      "end_col": 8
+    },
+    {
+      "kind": "operator",
+      "op": "\u003c\u003c",
+      "start_line": 44,
+      "start_col": 44,
+      "end_line": 44,
+      "end_col": 46
+    },
+    {
+      "kind": "heredoc-delim",
+      "start_line": 44,
+      "start_col": 47,
+      "end_line": 44,
+      "end_col": 52
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 44,
+      "start_col": 47,
+      "end_line": 44,
+      "end_col": 52
+    },
+    {
+      "kind": "heredoc-delim",
+      "start_line": 51,
+      "start_col": 1,
+      "end_line": 51,
+      "end_col": 4
+    },
+    {
+      "kind": "command",
+      "start_line": 52,
+      "start_col": 3,
+      "end_line": 52,
+      "end_col": 6
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 52,
+      "start_col": 7,
+      "end_line": 52,
+      "end_col": 8
+    },
+    {
+      "kind": "operator",
+      "op": "\u003c\u003c",
+      "start_line": 52,
+      "start_col": 50,
+      "end_line": 52,
+      "end_col": 52
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 52,
+      "start_col": 53,
+      "end_line": 52,
+      "end_col": 58
+    },
+    {
+      "kind": "heredoc-delim",
+      "start_line": 52,
+      "start_col": 53,
+      "end_line": 52,
+      "end_col": 58
+    },
+    {
+      "kind": "heredoc-delim",
+      "start_line": 71,
+      "start_col": 1,
+      "end_line": 71,
+      "end_col": 4
+    },
+    {
+      "kind": "command",
+      "start_line": 72,
+      "start_col": 3,
+      "end_line": 72,
+      "end_col": 12
+    },
+    {
+      "kind": "command",
+      "start_line": 73,
+      "start_col": 3,
+      "end_line": 73,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 73,
+      "start_col": 10,
+      "end_line": 73,
+      "end_col": 40
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 74,
+      "start_col": 1,
+      "end_line": 74,
+      "end_col": 2
+    },
+    {
+      "kind": "keyword",
+      "op": "function",
+      "start_line": 76,
+      "start_col": 1,
+      "end_line": 76,
+      "end_col": 9
+    },
+    {
+      "kind": "function-name",
+      "start_line": 76,
+      "start_col": 10,
+      "end_line": 76,
+      "end_col": 29
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 76,
+      "start_col": 32,
+      "end_line": 76,
+      "end_col": 33
+    },
+    {
+      "kind": "command",
+      "start_line": 77,
+      "start_col": 3,
+      "end_line": 77,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 77,
+      "start_col": 11,
+      "end_line": 77,
+      "end_col": 50
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 77,
+      "start_col": 12,
+      "end_line": 77,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 77,
+      "start_col": 19,
+      "end_line": 77,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 77,
+      "start_col": 44,
+      "end_line": 77,
+      "end_col": 49
+    },
+    {
+      "kind": "command",
+      "start_line": 78,
+      "start_col": 3,
+      "end_line": 78,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 78,
+      "start_col": 11,
+      "end_line": 78,
+      "end_col": 65
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 78,
+      "start_col": 12,
+      "end_line": 78,
+      "end_col": 18
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 78,
+      "start_col": 18,
+      "end_line": 78,
+      "end_col": 28
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 78,
+      "start_col": 28,
+      "end_line": 78,
+      "end_col": 34
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 78,
+      "start_col": 41,
+      "end_line": 78,
+      "end_col": 46
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 78,
+      "start_col": 59,
+      "end_line": 78,
+      "end_col": 64
+    },
+    {
+      "kind": "command",
+      "start_line": 79,
+      "start_col": 3,
+      "end_line": 79,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 79,
+      "start_col": 11,
+      "end_line": 79,
+      "end_col": 67
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 79,
+      "start_col": 12,
+      "end_line": 79,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 79,
+      "start_col": 19,
+      "end_line": 79,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 79,
+      "start_col": 51,
+      "end_line": 79,
+      "end_col": 56
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 79,
+      "start_col": 57,
+      "end_line": 79,
+      "end_col": 62
+    },
+    {
+      "kind": "command",
+      "start_line": 80,
+      "start_col": 3,
+      "end_line": 80,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 80,
+      "start_col": 11,
+      "end_line": 80,
+      "end_col": 74
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 80,
+      "start_col": 12,
+      "end_line": 80,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 80,
+      "start_col": 19,
+      "end_line": 80,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 80,
+      "start_col": 33,
+      "end_line": 80,
+      "end_col": 38
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 81,
+      "start_col": 1,
+      "end_line": 81,
+      "end_col": 2
+    },
+    {
+      "kind": "keyword",
+      "op": "function",
+      "start_line": 83,
+      "start_col": 1,
+      "end_line": 83,
+      "end_col": 9
+    },
+    {
+      "kind": "function-name",
+      "start_line": 83,
+      "start_col": 10,
+      "end_line": 83,
+      "end_col": 23
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 83,
+      "start_col": 26,
+      "end_line": 83,
+      "end_col": 27
+    },
+    {
+      "kind": "command",
+      "start_line": 84,
+      "start_col": 3,
+      "end_line": 84,
+      "end_col": 14
+    },
+    {
+      "kind": "command",
+      "start_line": 85,
+      "start_col": 3,
+      "end_line": 85,
+      "end_col": 26
+    },
+    {
+      "kind": "command",
+      "start_line": 86,
+      "start_col": 3,
+      "end_line": 86,
+      "end_col": 28
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 88,
+      "start_col": 3,
+      "end_line": 88,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 88,
+      "start_col": 6,
+      "end_line": 88,
+      "end_col": 8
+    },
+    {
+      "kind": "test-operator",
+      "op": "!",
+      "start_line": 88,
+      "start_col": 9,
+      "end_line": 88,
+      "end_col": 10
+    },
+    {
+      "kind": "test-operator",
+      "op": "-x",
+      "start_line": 88,
+      "start_col": 11,
+      "end_line": 88,
+      "end_col": 13
+    },
+    {
+      "kind": "test-operator",
+      "op": "||",
+      "start_line": 88,
+      "start_col": 51,
+      "end_line": 88,
+      "end_col": 53
+    },
+    {
+      "kind": "test-operator",
+      "op": "!",
+      "start_line": 88,
+      "start_col": 54,
+      "end_line": 88,
+      "end_col": 55
+    },
+    {
+      "kind": "test-operator",
+      "op": "-f",
+      "start_line": 88,
+      "start_col": 56,
+      "end_line": 88,
+      "end_col": 58
+    },
+    {
+      "kind": "test-operator",
+      "op": "||",
+      "start_line": 88,
+      "start_col": 94,
+      "end_line": 88,
+      "end_col": 96
+    },
+    {
+      "kind": "test-operator",
+      "op": "!",
+      "start_line": 89,
+      "start_col": 5,
+      "end_line": 89,
+      "end_col": 6
+    },
+    {
+      "kind": "test-operator",
+      "op": "-f",
+      "start_line": 89,
+      "start_col": 7,
+      "end_line": 89,
+      "end_col": 9
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 89,
+      "start_col": 51,
+      "end_line": 89,
+      "end_col": 53
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 89,
+      "start_col": 53,
+      "end_line": 89,
+      "end_col": 54
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 89,
+      "start_col": 55,
+      "end_line": 89,
+      "end_col": 59
+    },
+    {
+      "kind": "command",
+      "start_line": 90,
+      "start_col": 5,
+      "end_line": 90,
+      "end_col": 14
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 90,
+      "start_col": 15,
+      "end_line": 90,
+      "end_col": 54
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 90,
+      "start_col": 28,
+      "end_line": 90,
+      "end_col": 34
+    },
+    {
+      "kind": "command",
+      "start_line": 91,
+      "start_col": 5,
+      "end_line": 91,
+      "end_col": 11
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 92,
+      "start_col": 3,
+      "end_line": 92,
+      "end_col": 5
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 94,
+      "start_col": 3,
+      "end_line": 94,
+      "end_col": 8
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 94,
+      "start_col": 9,
+      "end_line": 94,
+      "end_col": 31
+    },
+    {
+      "kind": "var-name",
+      "start_line": 94,
+      "start_col": 9,
+      "end_line": 94,
+      "end_col": 12
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 94,
+      "start_col": 13,
+      "end_line": 94,
+      "end_col": 31
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 94,
+      "start_col": 14,
+      "end_line": 94,
+      "end_col": 30
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 94,
+      "start_col": 32,
+      "end_line": 94,
+      "end_col": 36
+    },
+    {
+      "kind": "var-name",
+      "start_line": 94,
+      "start_col": 32,
+      "end_line": 94,
+      "end_col": 36
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 95,
+      "start_col": 3,
+      "end_line": 95,
+      "end_col": 5
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 95,
+      "start_col": 6,
+      "end_line": 95,
+      "end_col": 12
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 95,
+      "start_col": 7,
+      "end_line": 95,
+      "end_col": 11
+    },
+    {
+      "kind": "test-operator",
+      "op": "!=",
+      "start_line": 95,
+      "start_col": 13,
+      "end_line": 95,
+      "end_col": 15
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 95,
+      "start_col": 23,
+      "end_line": 95,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 95,
+      "start_col": 26,
+      "end_line": 95,
+      "end_col": 28
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 95,
+      "start_col": 29,
+      "end_line": 95,
+      "end_col": 35
+    },
+    {
+      "kind": "var-name",
+      "start_line": 95,
+      "start_col": 29,
+      "end_line": 95,
+      "end_col": 32
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 95,
+      "start_col": 33,
+      "end_line": 95,
+      "end_col": 35
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 96,
+      "start_col": 3,
+      "end_line": 96,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 96,
+      "start_col": 6,
+      "end_line": 96,
+      "end_col": 26
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 96,
+      "start_col": 69,
+      "end_line": 96,
+      "end_col": 75
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 96,
+      "start_col": 70,
+      "end_line": 96,
+      "end_col": 74
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 96,
+      "start_col": 75,
+      "end_line": 96,
+      "end_col": 76
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 96,
+      "start_col": 77,
+      "end_line": 96,
+      "end_col": 81
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 97,
+      "start_col": 5,
+      "end_line": 97,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 97,
+      "start_col": 5,
+      "end_line": 97,
+      "end_col": 9
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 97,
+      "start_col": 10,
+      "end_line": 97,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 97,
+      "start_col": 12,
+      "end_line": 97,
+      "end_col": 27
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 98,
+      "start_col": 5,
+      "end_line": 98,
+      "end_col": 20
+    },
+    {
+      "kind": "var-name",
+      "start_line": 98,
+      "start_col": 5,
+      "end_line": 98,
+      "end_col": 18
+    },
+    {
+      "kind": "command",
+      "start_line": 98,
+      "start_col": 21,
+      "end_line": 98,
+      "end_col": 48
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 98,
+      "start_col": 95,
+      "end_line": 98,
+      "end_col": 118
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 98,
+      "start_col": 96,
+      "end_line": 98,
+      "end_col": 117
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 99,
+      "start_col": 20,
+      "end_line": 99,
+      "end_col": 58
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 99,
+      "start_col": 35,
+      "end_line": 99,
+      "end_col": 42
+    },
+    {
+      "kind": "command",
+      "start_line": 100,
+      "start_col": 5,
+      "end_line": 100,
+      "end_col": 30
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 100,
+      "start_col": 73,
+      "end_line": 100,
+      "end_col": 96
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 100,
+      "start_col": 74,
+      "end_line": 100,
+      "end_col": 95
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 101,
+      "start_col": 44,
+      "end_line": 101,
+      "end_col": 88
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 101,
+      "start_col": 65,
+      "end_line": 101,
+      "end_col": 72
+    },
+    {
+      "kind": "command",
+      "start_line": 102,
+      "start_col": 5,
+      "end_line": 102,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 102,
+      "start_col": 14,
+      "end_line": 102,
+      "end_col": 47
+    },
+    {
+      "kind": "command",
+      "start_line": 103,
+      "start_col": 5,
+      "end_line": 103,
+      "end_col": 14
+    },
+    {
+      "kind": "command",
+      "start_line": 104,
+      "start_col": 5,
+      "end_line": 104,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 104,
+      "start_col": 12,
+      "end_line": 104,
+      "end_col": 34
+    },
+    {
+      "kind": "keyword",
+      "op": "else",
+      "start_line": 105,
+      "start_col": 3,
+      "end_line": 105,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 106,
+      "start_col": 5,
+      "end_line": 106,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 106,
+      "start_col": 11,
+      "end_line": 106,
+      "end_col": 20
+    },
+    {
+      "kind": "var-name",
+      "start_line": 106,
+      "start_col": 11,
+      "end_line": 106,
+      "end_col": 17
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 106,
+      "start_col": 18,
+      "end_line": 106,
+      "end_col": 20
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 107,
+      "start_col": 5,
+      "end_line": 107,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 107,
+      "start_col": 8,
+      "end_line": 107,
+      "end_col": 17
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 107,
+      "start_col": 9,
+      "end_line": 107,
+      "end_col": 16
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 107,
+      "start_col": 18,
+      "end_line": 107,
+      "end_col": 20
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 107,
+      "start_col": 23,
+      "end_line": 107,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 107,
+      "start_col": 26,
+      "end_line": 107,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 107,
+      "start_col": 29,
+      "end_line": 107,
+      "end_col": 35
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 107,
+      "start_col": 36,
+      "end_line": 107,
+      "end_col": 45
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 107,
+      "start_col": 37,
+      "end_line": 107,
+      "end_col": 44
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 108,
+      "start_col": 3,
+      "end_line": 108,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 109,
+      "start_col": 1,
+      "end_line": 109,
+      "end_col": 2
+    },
+    {
+      "kind": "comment",
+      "start_line": 111,
+      "start_col": 1,
+      "end_line": 111,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 112,
+      "start_col": 1,
+      "end_line": 112,
+      "end_col": 7
+    },
+    {
+      "kind": "proc-subst",
+      "start_line": 112,
+      "start_col": 8,
+      "end_line": 112,
+      "end_col": 53
+    },
+    {
+      "kind": "command",
+      "start_line": 112,
+      "start_col": 10,
+      "end_line": 112,
+      "end_col": 14
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 112,
+      "start_col": 21,
+      "end_line": 112,
+      "end_col": 52
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 112,
+      "start_col": 22,
+      "end_line": 112,
+      "end_col": 32
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 112,
+      "start_col": 66,
+      "end_line": 112,
+      "end_col": 80
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 112,
+      "start_col": 84,
+      "end_line": 112,
+      "end_col": 88
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 112,
+      "start_col": 85,
+      "end_line": 112,
+      "end_col": 87
+    }
+  ],
+  "bootstrap_line": 112,
+  "hooks": {
+    "header_info": false,
+    "install_script": true,
+    "post_build_script": false,
+    "post_install_script": true,
+    "pre_build_script": false,
+    "uninstall_script": false,
+    "update_script": true
+  },
+  "hook_order": [
+    "install_script",
+    "post_install_script",
+    "update_script"
+  ],
+  "flags": {
+    "docker": false,
+    "podman": false,
+    "npm": false,
+    "yarn": false,
+    "pnpm": false,
+    "pip": false,
+    "cargo": false,
+    "go": false,
+    "git": false,
+    "sudo": false,
+    "eval": false
+  },
+  "has_download": false,
+  "has_piped_download": false,
+  "has_external": false,
+  "has_eval": false,
+  "has_global": false,
+  "has_bootstrap": true,
+  "systemd_services": [
+    {
+      "name": "victorialogs.service",
+      "path": "/etc/systemd/system/victorialogs.service",
+      "user": "victorialogs",
+      "required": true
+    }
+  ],
+  "openrc_services": [],
+  "service_managers": [
+    "systemd"
+  ],
+  "users": [
+    {
+      "name": "victorialogs",
+      "source": "useradd",
+      "line": 30
+    }
+  ],
+  "interactive_prompts": []
+}
