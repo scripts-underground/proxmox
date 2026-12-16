@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The archive and release responses, account provisioning, and service effects
-# are modeled. The framework builds and runs the real cold install/update hooks.
+# The archive and release responses, account provisioning, service effects and
+# a failed final rename are modeled. Cold hooks use the real release publisher.
 # shellcheck disable=SC2034,SC2154
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/runtime-hooks/addon-release.sh"
@@ -8,7 +8,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/runtime-hooks/addon-release.sh"
 app=mailpit
 script_type=lxc
 release_mode=prebuild
-variants=(fresh fresh-arm64 fresh-custom-postfix fresh-postfix-failure selected no-update checker download force missing)
+variants=(fresh fresh-arm64 fresh-custom-postfix fresh-postfix-failure selected no-update checker download publication force missing)
 hook_paths=(/var/lib/mailpit mailpit-state)
 
 runtime_hooks_variant() {
@@ -16,6 +16,7 @@ runtime_hooks_variant() {
     fresh-arm64 | fresh-custom-postfix) role=install ;;
     fresh-postfix-failure) role=install fault=postfix ;;
     checker) fault=checker ;;
+    publication) fault=publication ;;
   esac
 }
 
@@ -24,6 +25,7 @@ runtime_hooks_expected() {
     checker) expected=17 ;;
     missing) expected=1 ;;
     fresh-postfix-failure) expected=53 ;;
+    publication) expected=54 ;;
   esac
 }
 
@@ -61,6 +63,13 @@ runtime_hooks_model() {
     fi
     addon_release_download "$@"
   }
+  mv() {
+    if [[ "$APP_FAULT" == publication && "$#" == 4 && "$3" == /opt/mailpit/.gh-binary.*/new && "$4" == /opt/mailpit/mailpit ]]; then
+      printf '%s\n' "$4" > "$c/failed-publication"
+      return 54
+    fi
+    command mv "$@"
+  }
   systemctl() {
     printf '%s\n' "$1" >> "$c/order"
     if [[ "${!#}" == postfix.service ]]; then
@@ -68,6 +77,9 @@ runtime_hooks_model() {
       [[ "$APP_FAULT" != postfix ]] || return 53
     else
       printf '%s\n' "$*" >> "$c/services"
+      if [[ "$1" == restart ]]; then
+        printf '%s %s\n' "$(/opt/mailpit/mailpit)" "$(< "$HOME/.mailpit")" >> "$c/restart-release"
+      fi
     fi
   }
   id() {
@@ -98,6 +110,7 @@ runtime_hooks_setup() {
   : > "$c/failed-download"
   : > "$c/order"
   : > "$c/postfix-actions"
+  : > "$c/restart-release"
   case "$variant" in
     fresh | fresh-postfix-failure) printf 'loopback-only\n' > "$c/postfix-interfaces" ;;
     fresh-custom-postfix) printf 'all\n' > "$c/postfix-interfaces" ;;
@@ -114,6 +127,7 @@ runtime_hooks_setup() {
   chmod 0600 "$c/etc/mailpit/mailpit.env" "$c/etc/systemd/system/mailpit.service.d/operator.conf" "$c/mailpit-state/mailpit.db"
   printf '#!/bin/sh\nprintf "old-mailpit\\n"\n' > "$c/opt/mailpit/mailpit"
   chmod 0755 "$c/opt/mailpit/mailpit"
+  stat -c '%u:%g:%a:%i' "$c/opt/mailpit/mailpit" > "$c/old-executable"
   mailpit_saved_state > "$c/saved-state"
   case "$variant" in
     no-update | force) printf '2.0.0\n' > "$c/home/.mailpit" ;;
@@ -169,6 +183,18 @@ mailpit_assert_deployed() {
   check "$(cat "$c/home/.mailpit")" 2.0.0 "Mailpit $variant advances its release marker"
 }
 
+mailpit_assert_unpublished() {
+  check "$(cat "$c/services")" '' "Mailpit $variant failure leaves the service untouched"
+  check "$("$c/opt/mailpit/mailpit")" old-mailpit "Mailpit $variant failure preserves the previous binary"
+  check "$(stat -c '%u:%g:%a:%i' "$c/opt/mailpit/mailpit")" "$(cat "$c/old-executable")" "Mailpit $variant failure retains the executable inode and permissions"
+  check "$(cat "$c/home/.mailpit")" 1.0.0 "Mailpit $variant failure does not advance the marker"
+}
+
+mailpit_assert_restart() {
+  check "$(cat "$c/services")" 'restart mailpit' "Mailpit $variant only restarts the service"
+  check "$(cat "$c/restart-release")" 'new-mailpit 2.0.0' "Mailpit $variant restart sees the published executable and marker"
+}
+
 runtime_hooks_assert() {
   if [[ "$role" == install ]]; then
     mailpit_assert_install
@@ -183,14 +209,17 @@ runtime_hooks_assert() {
       check "$(cat "$c/services")" '' "Mailpit $variant does not touch services"
       ;;
     download)
-      check "$(cat "$c/services")" 'stop mailpit' 'Mailpit download failure leaves the service stopped for retry'
-      check "$("$c/opt/mailpit/mailpit")" old-mailpit 'Mailpit download failure preserves the previous binary'
-      check "$(cat "$c/home/.mailpit")" 1.0.0 'Mailpit download failure does not advance the marker'
+      mailpit_assert_unpublished
       check "$(cat "$c/failed-download")" 'https://fixture.invalid/v2.0.0/mailpit-linux-amd64.tar.gz' 'Mailpit download failure used the checked raw tag'
+      ;;
+    publication)
+      mailpit_assert_unpublished
+      check "$(cat "$c/failed-publication")" '/opt/mailpit/mailpit' 'Mailpit reaches the final publication rename'
       ;;
     selected | force)
       mailpit_assert_deployed
-      check "$(cat "$c/order")" $'stop\ndownload\nstart' "Mailpit $variant stops before replacement and starts afterward"
+      mailpit_assert_restart
+      check "$(cat "$c/order")" $'download\nrestart' "Mailpit $variant only affects the service after deployment"
       check "$(grep -c '/releases/latest$' "$c/requests" || true)" 1 "Mailpit $variant resolves latest once"
       check "$(grep -c '/releases/tags/v2.0.0$' "$c/requests" || true)" 1 "Mailpit $variant requests the checked raw tag"
       ;;
@@ -200,8 +229,9 @@ runtime_hooks_assert() {
 runtime_hooks_retry_needed() { [[ "$variant" == download ]]; }
 runtime_hooks_retry_assert() {
   mailpit_assert_deployed
+  mailpit_assert_restart
   check "$(mailpit_saved_state)" "$(cat "$c/saved-state")" 'Mailpit retry retains all operator state'
-  check "$(cat "$c/order")" $'stop\ndownload\nstop\ndownload\nstart' 'Mailpit retry starts service after successful deployment'
+  check "$(cat "$c/order")" $'download\ndownload\nrestart' 'Mailpit retry restarts only after successful deployment'
 }
 
 runtime_hooks_main "$@"

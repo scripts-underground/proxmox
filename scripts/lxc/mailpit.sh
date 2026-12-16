@@ -30,7 +30,9 @@ function install_script() {
   install -d -m 0750 -o root -g root /etc/mailpit
   msg_ok "Prepared Mailpit Account and State"
 
-  fetch_and_deploy_gh_release "mailpit" "axllent/mailpit" "prebuild" "latest" "/opt/mailpit" "mailpit-linux-${arch}.tar.gz"
+  install -d -m 0755 -o root -g root /opt/mailpit
+  _gh_deploy_archive_binary mailpit axllent/mailpit latest /opt/mailpit/mailpit \
+    "mailpit-linux-${arch}.tar.gz" mailpit
 
   msg_info "Creating Mailpit Service"
   if [[ ! -e /etc/mailpit/mailpit.env ]]; then
@@ -94,14 +96,11 @@ function update_script() {
   if check_for_gh_release "mailpit" "axllent/mailpit"; then
     local arch
     arch=$(get_system_arch)
-    msg_info "Stopping Mailpit"
-    systemctl stop mailpit
-    msg_ok "Stopped Mailpit"
+    _gh_deploy_archive_binary mailpit axllent/mailpit "$CHECK_UPDATE_RELEASE" /opt/mailpit/mailpit \
+      "mailpit-linux-${arch}.tar.gz" mailpit
 
-    fetch_and_deploy_gh_release "mailpit" "axllent/mailpit" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/mailpit" "mailpit-linux-${arch}.tar.gz"
-
-    msg_info "Starting Mailpit"
-    systemctl start mailpit
+    msg_info "Restarting Mailpit"
+    systemctl restart mailpit
     msg_ok "Updated Mailpit"
   else
     local status=$?
