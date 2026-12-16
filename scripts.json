@@ -1,7 +1,7 @@
 {
   "meta": {
-    "generated_at": "2026-12-16T11:44:22Z",
-    "total": 652
+    "generated_at": "2026-12-16T12:40:08Z",
+    "total": 653
   },
   "commands": [
     "github"
@@ -20118,6 +20118,97 @@
           "name": "root",
           "source": "implicit"
         }
+      ],
+      "interactive_prompts": [
+
+      ]
+    },
+    {
+      "slug": "haproxy",
+      "title": "HAProxy",
+      "type": "lxc",
+      "tags": [
+        "network",
+        "proxy"
+      ],
+      "by": "CanbiZ",
+      "co_author": [
+        "alexindigo"
+      ],
+      "repo": "https://github.com/haproxy/haproxy",
+      "site": "https://www.haproxy.org/",
+      "port": 80,
+      "cpu": 1,
+      "ram": 512,
+      "disk": 4,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/haproxy.webp",
+      "description": "Use HAProxy to load-balance TCP and HTTP traffic across your own backend services.",
+      "page": "/lxc/haproxy/",
+      "script": "/scripts/lxc/haproxy.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/haproxy.sh'"
+      },
+      "created_at": "2026-12-16T04:32:02-08:00",
+      "updated_at": "2026-12-16T04:32:02-08:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": false,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_arm64",
+        "var_cpu",
+        "var_disk",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+
+      ],
+      "openrc_services": [
+
+      ],
+      "service_managers": [
+
+      ],
+      "users": [
+
       ],
       "interactive_prompts": [
 
