@@ -1,7 +1,7 @@
 {
   "meta": {
-    "generated_at": "2026-12-16T14:54:44Z",
-    "total": 655
+    "generated_at": "2026-12-16T15:38:16Z",
+    "total": 656
   },
   "commands": [
     "github"
@@ -53085,6 +53085,103 @@
       "interactive_prompts": [
 
       ]
+    },
+    {
+      "slug": "unpackerr",
+      "title": "Unpackerr",
+      "type": "lxc",
+      "tags": [
+        "arr",
+        "automation",
+        "download-utility"
+      ],
+      "by": "CanbiZ",
+      "co_author": [
+        "alexindigo"
+      ],
+      "repo": "https://github.com/Unpackerr/unpackerr",
+      "site": "https://unpackerr.zip/",
+      "port": "",
+      "cpu": 1,
+      "ram": 512,
+      "disk": 2,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/unpackerr.webp",
+      "description": "Automatically extract completed archives from a watched folder into a separate output directory.",
+      "page": "/lxc/unpackerr/",
+      "script": "/scripts/lxc/unpackerr.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/unpackerr.sh'"
+      },
+      "created_at": "2026-12-16T15:38:04+00:00",
+      "updated_at": "2026-12-16T15:36:15+00:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": false,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_arm64",
+        "var_cpu",
+        "var_disk",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+        {
+          "name": "unpackerr.service",
+          "path": "/etc/systemd/system/unpackerr.service",
+          "user": "unpackerr",
+          "required": true
+        }
+      ],
+      "openrc_services": [],
+      "service_managers": [
+        "systemd"
+      ],
+      "users": [
+        {
+          "name": "unpackerr",
+          "source": "useradd",
+          "line": 26
+        }
+      ],
+      "interactive_prompts": []
     },
     {
       "slug": "upgopher",

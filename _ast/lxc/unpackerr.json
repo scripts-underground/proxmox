@@ -1,0 +1,1921 @@
+{
+  "schema_version": 2,
+  "slug": "unpackerr",
+  "type": "lxc",
+  "total_lines": 117,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://unpackerr.zip/\n\nAPP=\"Unpackerr\"\nvar_tags=\"${var_tags:-arr;automation;download-utility}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-2}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  local arch\n  arch=$(get_system_arch) || return $?\n\n  msg_info \"Preparing Unpackerr\"\n  if ! id -u unpackerr \u003e /dev/null 2\u003e\u00261; then\n    useradd --system --user-group --home-dir /var/lib/unpackerr --shell /usr/sbin/nologin unpackerr\n  fi\n  install -d -m 0750 -o unpackerr -g unpackerr \\\n    /var/lib/unpackerr /var/lib/unpackerr/tmp /var/lib/unpackerr/watch /var/lib/unpackerr/extracted\n  install -d -m 0750 -o root -g unpackerr /etc/unpackerr\n  install -d -m 0755 -o root -g root /opt/unpackerr\n  _gh_deploy_archive_binary unpackerr Unpackerr/unpackerr latest /opt/unpackerr/unpackerr \\\n    \"unpackerr_*_linux_${arch}.tar.gz\" unpackerr\n  msg_ok \"Prepared Unpackerr\"\n\n  msg_info \"Configuring Unpackerr\"\n  install -m 0640 -o root -g unpackerr /dev/null /etc/unpackerr/unpackerr.conf\n  cat \u003e /etc/unpackerr/unpackerr.conf \u003c\u003c 'EOF'\nquiet = false\nparallel = 1\nfile_mode = \"0644\"\ndir_mode = \"0755\"\ninterval = \"2m\"\nstart_delay = \"1m\"\nlog_file = \"/var/lib/unpackerr/unpackerr.log\"\nlog_file_mode = \"0600\"\nkeep_history = 400\n\n[webserver]\nlisten_addr = \"\"\nmetrics = false\n\n[folder.default]\npath = \"/var/lib/unpackerr/watch\"\nextract_path = \"/var/lib/unpackerr/extracted\"\ninterval = \"0s\"\ndelete_after = \"0s\"\ndelete_files = false\ndelete_original = false\nmove_back = false\nEOF\n  cat \u003e /etc/systemd/system/unpackerr.service \u003c\u003c 'EOF'\n[Unit]\nDescription=Unpackerr Service\n\n[Service]\nType=simple\nUser=unpackerr\nGroup=unpackerr\nWorkingDirectory=/var/lib/unpackerr\nEnvironment=TMPDIR=/var/lib/unpackerr/tmp\nExecStart=/opt/unpackerr/unpackerr --config /etc/unpackerr/unpackerr.conf\nRestart=on-failure\nRestartSec=5s\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  $STD systemctl enable -q --now unpackerr.service\n  msg_ok \"Configured Unpackerr\"\n}\n\nfunction post_install_script() {\n  echo -e \"${INFO}${YW}Watched inbox:${CL} /var/lib/unpackerr/watch\"\n  echo -e \"${INFO}${YW}Extracted files:${CL} /var/lib/unpackerr/extracted\"\n  echo -e \"${INFO}${YW}Settings:${CL} /etc/unpackerr/unpackerr.conf\"\n  echo -e \"${INFO}${YW}The web UI is disabled by default.${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -x /opt/unpackerr/unpackerr || ! -f /etc/unpackerr/unpackerr.conf ||\n    ! -f /etc/systemd/system/unpackerr.service || ! -d /var/lib/unpackerr ]]; then\n    msg_error \"No complete ${APP} installation found\"\n    return 1\n  fi\n\n  local arch status\n  if check_for_gh_release unpackerr Unpackerr/unpackerr; then\n    arch=$(get_system_arch) || return $?\n    _gh_deploy_archive_binary unpackerr Unpackerr/unpackerr \"$CHECK_UPDATE_RELEASE\" /opt/unpackerr/unpackerr \\\n      \"unpackerr_*_linux_${arch}.tar.gz\" unpackerr || return $?\n    msg_info \"Restarting Unpackerr Service\"\n    $STD systemctl restart unpackerr.service || return $?\n    msg_ok \"Updated Unpackerr\"\n  else\n    status=$?\n    [[ \"$status\" == 1 ]] || return \"$status\"\n  fi\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"unpackerr\" -- \"$@\"\n",
+  "source_lines": [
+    "#!/usr/bin/env bash",
+    "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
+    "",
+    "# Copyright (c) 2021-2026 community-scripts ORG",
+    "# Author: MickLesk (CanbiZ)",
+    "# Author: Alex Indigo (alexindigo)",
+    "# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE",
+    "# Source: https://unpackerr.zip/",
+    "",
+    "APP=\"Unpackerr\"",
+    "var_tags=\"${var_tags:-arr;automation;download-utility}\"",
+    "var_cpu=\"${var_cpu:-1}\"",
+    "var_ram=\"${var_ram:-512}\"",
+    "var_disk=\"${var_disk:-2}\"",
+    "var_os=\"${var_os:-debian}\"",
+    "var_version=\"${var_version:-13}\"",
+    "var_arm64=\"${var_arm64:-yes}\"",
+    "var_unprivileged=\"${var_unprivileged:-1}\"",
+    "",
+    "function install_script() {",
+    "  local arch",
+    "  arch=$(get_system_arch) || return $?",
+    "",
+    "  msg_info \"Preparing Unpackerr\"",
+    "  if ! id -u unpackerr \u003e /dev/null 2\u003e\u00261; then",
+    "    useradd --system --user-group --home-dir /var/lib/unpackerr --shell /usr/sbin/nologin unpackerr",
+    "  fi",
+    "  install -d -m 0750 -o unpackerr -g unpackerr \\",
+    "    /var/lib/unpackerr /var/lib/unpackerr/tmp /var/lib/unpackerr/watch /var/lib/unpackerr/extracted",
+    "  install -d -m 0750 -o root -g unpackerr /etc/unpackerr",
+    "  install -d -m 0755 -o root -g root /opt/unpackerr",
+    "  _gh_deploy_archive_binary unpackerr Unpackerr/unpackerr latest /opt/unpackerr/unpackerr \\",
+    "    \"unpackerr_*_linux_${arch}.tar.gz\" unpackerr",
+    "  msg_ok \"Prepared Unpackerr\"",
+    "",
+    "  msg_info \"Configuring Unpackerr\"",
+    "  install -m 0640 -o root -g unpackerr /dev/null /etc/unpackerr/unpackerr.conf",
+    "  cat \u003e /etc/unpackerr/unpackerr.conf \u003c\u003c 'EOF'",
+    "quiet = false",
+    "parallel = 1",
+    "file_mode = \"0644\"",
+    "dir_mode = \"0755\"",
+    "interval = \"2m\"",
+    "start_delay = \"1m\"",
+    "log_file = \"/var/lib/unpackerr/unpackerr.log\"",
+    "log_file_mode = \"0600\"",
+    "keep_history = 400",
+    "",
+    "[webserver]",
+    "listen_addr = \"\"",
+    "metrics = false",
+    "",
+    "[folder.default]",
+    "path = \"/var/lib/unpackerr/watch\"",
+    "extract_path = \"/var/lib/unpackerr/extracted\"",
+    "interval = \"0s\"",
+    "delete_after = \"0s\"",
+    "delete_files = false",
+    "delete_original = false",
+    "move_back = false",
+    "EOF",
+    "  cat \u003e /etc/systemd/system/unpackerr.service \u003c\u003c 'EOF'",
+    "[Unit]",
+    "Description=Unpackerr Service",
+    "",
+    "[Service]",
+    "Type=simple",
+    "User=unpackerr",
+    "Group=unpackerr",
+    "WorkingDirectory=/var/lib/unpackerr",
+    "Environment=TMPDIR=/var/lib/unpackerr/tmp",
+    "ExecStart=/opt/unpackerr/unpackerr --config /etc/unpackerr/unpackerr.conf",
+    "Restart=on-failure",
+    "RestartSec=5s",
+    "",
+    "[Install]",
+    "WantedBy=multi-user.target",
+    "EOF",
+    "  $STD systemctl enable -q --now unpackerr.service",
+    "  msg_ok \"Configured Unpackerr\"",
+    "}",
+    "",
+    "function post_install_script() {",
+    "  echo -e \"${INFO}${YW}Watched inbox:${CL} /var/lib/unpackerr/watch\"",
+    "  echo -e \"${INFO}${YW}Extracted files:${CL} /var/lib/unpackerr/extracted\"",
+    "  echo -e \"${INFO}${YW}Settings:${CL} /etc/unpackerr/unpackerr.conf\"",
+    "  echo -e \"${INFO}${YW}The web UI is disabled by default.${CL}\"",
+    "}",
+    "",
+    "function update_script() {",
+    "  header_info",
+    "  check_container_storage",
+    "  check_container_resources",
+    "",
+    "  if [[ ! -x /opt/unpackerr/unpackerr || ! -f /etc/unpackerr/unpackerr.conf ||",
+    "    ! -f /etc/systemd/system/unpackerr.service || ! -d /var/lib/unpackerr ]]; then",
+    "    msg_error \"No complete ${APP} installation found\"",
+    "    return 1",
+    "  fi",
+    "",
+    "  local arch status",
+    "  if check_for_gh_release unpackerr Unpackerr/unpackerr; then",
+    "    arch=$(get_system_arch) || return $?",
+    "    _gh_deploy_archive_binary unpackerr Unpackerr/unpackerr \"$CHECK_UPDATE_RELEASE\" /opt/unpackerr/unpackerr \\",
+    "      \"unpackerr_*_linux_${arch}.tar.gz\" unpackerr || return $?",
+    "    msg_info \"Restarting Unpackerr Service\"",
+    "    $STD systemctl restart unpackerr.service || return $?",
+    "    msg_ok \"Updated Unpackerr\"",
+    "  else",
+    "    status=$?",
+    "    [[ \"$status\" == 1 ]] || return \"$status\"",
+    "  fi",
+    "}",
+    "",
+    "# shellcheck disable=SC1090",
+    "source \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"unpackerr\" -- \"$@\"",
+    ""
+  ],
+  "functions": [
+    {
+      "name": "install_script",
+      "start_line": 20,
+      "end_line": 81,
+      "name_span": {
+        "start_line": 20,
+        "start_col": 10,
+        "end_line": 20,
+        "end_col": 24,
+        "kind": ""
+      }
+    },
+    {
+      "name": "post_install_script",
+      "start_line": 83,
+      "end_line": 88,
+      "name_span": {
+        "start_line": 83,
+        "start_col": 10,
+        "end_line": 83,
+        "end_col": 29,
+        "kind": ""
+      }
+    },
+    {
+      "name": "update_script",
+      "start_line": 90,
+      "end_line": 113,
+      "name_span": {
+        "start_line": 90,
+        "start_col": 10,
+        "end_line": 90,
+        "end_col": 23,
+        "kind": ""
+      }
+    }
+  ],
+  "assigns": [
+    {
+      "name": "REPO_BASE",
+      "line": 2,
+      "end_line": 2,
+      "start_col": 1,
+      "end_col": 93,
+      "value_has_cmdsubst": false,
+      "is_repo_base": true,
+      "in_bootstrap_zone": true,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "https://raw.githubusercontent.com/scripts-underground/proxmox/main",
+      "default_is_literal": true
+    },
+    {
+      "name": "APP",
+      "line": 10,
+      "end_line": 10,
+      "start_col": 1,
+      "end_col": 16,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": false,
+      "default_operator": "",
+      "default_value": "",
+      "default_is_literal": false
+    },
+    {
+      "name": "var_tags",
+      "line": 11,
+      "end_line": 11,
+      "start_col": 1,
+      "end_col": 56,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "arr;automation;download-utility",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_cpu",
+      "line": 12,
+      "end_line": 12,
+      "start_col": 1,
+      "end_col": 24,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "1",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_ram",
+      "line": 13,
+      "end_line": 13,
+      "start_col": 1,
+      "end_col": 26,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "512",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_disk",
+      "line": 14,
+      "end_line": 14,
+      "start_col": 1,
+      "end_col": 26,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "2",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_os",
+      "line": 15,
+      "end_line": 15,
+      "start_col": 1,
+      "end_col": 27,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "debian",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_version",
+      "line": 16,
+      "end_line": 16,
+      "start_col": 1,
+      "end_col": 33,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "13",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_arm64",
+      "line": 17,
+      "end_line": 17,
+      "start_col": 1,
+      "end_col": 30,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "yes",
+      "default_is_literal": true
+    },
+    {
+      "name": "var_unprivileged",
+      "line": 18,
+      "end_line": 18,
+      "start_col": 1,
+      "end_col": 42,
+      "value_has_cmdsubst": false,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": true,
+      "default_operator": ":-",
+      "default_value": "1",
+      "default_is_literal": true
+    }
+  ],
+  "global_ranges": [],
+  "heredocs": [
+    {
+      "op": {
+        "line": 38,
+        "col": 39,
+        "kind": "\u003c\u003c"
+      },
+      "marker_start": {
+        "line": 38,
+        "start_col": 42,
+        "end_col": 47,
+        "text": "EOF"
+      },
+      "marker_end": {
+        "line": 61,
+        "start_col": 1,
+        "end_col": 4,
+        "text": "EOF"
+      },
+      "body": {
+        "start_line": 39,
+        "end_line": 60
+      },
+      "expand": false,
+      "strip_tabs": false
+    },
+    {
+      "op": {
+        "line": 62,
+        "col": 47,
+        "kind": "\u003c\u003c"
+      },
+      "marker_start": {
+        "line": 62,
+        "start_col": 50,
+        "end_col": 55,
+        "text": "EOF"
+      },
+      "marker_end": {
+        "line": 78,
+        "start_col": 1,
+        "end_col": 4,
+        "text": "EOF"
+      },
+      "body": {
+        "start_line": 63,
+        "end_line": 77
+      },
+      "expand": false,
+      "strip_tabs": false
+    }
+  ],
+  "download_spans": [],
+  "piped_download_spans": [],
+  "external_spans": [],
+  "tokens": [
+    {
+      "kind": "comment",
+      "start_line": 1,
+      "start_col": 1,
+      "end_line": 1,
+      "end_col": 20
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 2,
+      "start_col": 1,
+      "end_line": 2,
+      "end_col": 93
+    },
+    {
+      "kind": "var-name",
+      "start_line": 2,
+      "start_col": 1,
+      "end_line": 2,
+      "end_col": 10
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 2,
+      "start_col": 11,
+      "end_line": 2,
+      "end_col": 93
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 2,
+      "start_col": 12,
+      "end_line": 2,
+      "end_col": 92
+    },
+    {
+      "kind": "comment",
+      "start_line": 4,
+      "start_col": 1,
+      "end_line": 4,
+      "end_col": 48
+    },
+    {
+      "kind": "comment",
+      "start_line": 5,
+      "start_col": 1,
+      "end_line": 5,
+      "end_col": 28
+    },
+    {
+      "kind": "comment",
+      "start_line": 6,
+      "start_col": 1,
+      "end_line": 6,
+      "end_col": 35
+    },
+    {
+      "kind": "comment",
+      "start_line": 7,
+      "start_col": 1,
+      "end_line": 7,
+      "end_col": 92
+    },
+    {
+      "kind": "comment",
+      "start_line": 8,
+      "start_col": 1,
+      "end_line": 8,
+      "end_col": 33
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 10,
+      "start_col": 1,
+      "end_line": 10,
+      "end_col": 16
+    },
+    {
+      "kind": "var-name",
+      "start_line": 10,
+      "start_col": 1,
+      "end_line": 10,
+      "end_col": 4
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 10,
+      "start_col": 5,
+      "end_line": 10,
+      "end_col": 16
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 11,
+      "start_col": 1,
+      "end_line": 11,
+      "end_col": 56
+    },
+    {
+      "kind": "var-name",
+      "start_line": 11,
+      "start_col": 1,
+      "end_line": 11,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 11,
+      "start_col": 10,
+      "end_line": 11,
+      "end_col": 56
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 11,
+      "start_col": 11,
+      "end_line": 11,
+      "end_col": 55
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 12,
+      "start_col": 1,
+      "end_line": 12,
+      "end_col": 24
+    },
+    {
+      "kind": "var-name",
+      "start_line": 12,
+      "start_col": 1,
+      "end_line": 12,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 12,
+      "start_col": 9,
+      "end_line": 12,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 12,
+      "start_col": 10,
+      "end_line": 12,
+      "end_col": 23
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 13,
+      "start_col": 1,
+      "end_line": 13,
+      "end_col": 26
+    },
+    {
+      "kind": "var-name",
+      "start_line": 13,
+      "start_col": 1,
+      "end_line": 13,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 13,
+      "start_col": 9,
+      "end_line": 13,
+      "end_col": 26
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 13,
+      "start_col": 10,
+      "end_line": 13,
+      "end_col": 25
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 14,
+      "start_col": 1,
+      "end_line": 14,
+      "end_col": 26
+    },
+    {
+      "kind": "var-name",
+      "start_line": 14,
+      "start_col": 1,
+      "end_line": 14,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 14,
+      "start_col": 10,
+      "end_line": 14,
+      "end_col": 26
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 14,
+      "start_col": 11,
+      "end_line": 14,
+      "end_col": 25
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 15,
+      "start_col": 1,
+      "end_line": 15,
+      "end_col": 27
+    },
+    {
+      "kind": "var-name",
+      "start_line": 15,
+      "start_col": 1,
+      "end_line": 15,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 15,
+      "start_col": 8,
+      "end_line": 15,
+      "end_col": 27
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 15,
+      "start_col": 9,
+      "end_line": 15,
+      "end_col": 26
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 16,
+      "start_col": 1,
+      "end_line": 16,
+      "end_col": 33
+    },
+    {
+      "kind": "var-name",
+      "start_line": 16,
+      "start_col": 1,
+      "end_line": 16,
+      "end_col": 12
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 16,
+      "start_col": 13,
+      "end_line": 16,
+      "end_col": 33
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 16,
+      "start_col": 14,
+      "end_line": 16,
+      "end_col": 32
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 17,
+      "start_col": 1,
+      "end_line": 17,
+      "end_col": 30
+    },
+    {
+      "kind": "var-name",
+      "start_line": 17,
+      "start_col": 1,
+      "end_line": 17,
+      "end_col": 10
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 17,
+      "start_col": 11,
+      "end_line": 17,
+      "end_col": 30
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 17,
+      "start_col": 12,
+      "end_line": 17,
+      "end_col": 29
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 18,
+      "start_col": 1,
+      "end_line": 18,
+      "end_col": 42
+    },
+    {
+      "kind": "var-name",
+      "start_line": 18,
+      "start_col": 1,
+      "end_line": 18,
+      "end_col": 17
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 18,
+      "start_col": 18,
+      "end_line": 18,
+      "end_col": 42
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 18,
+      "start_col": 19,
+      "end_line": 18,
+      "end_col": 41
+    },
+    {
+      "kind": "keyword",
+      "op": "function",
+      "start_line": 20,
+      "start_col": 1,
+      "end_line": 20,
+      "end_col": 9
+    },
+    {
+      "kind": "function-name",
+      "start_line": 20,
+      "start_col": 10,
+      "end_line": 20,
+      "end_col": 24
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 20,
+      "start_col": 27,
+      "end_line": 20,
+      "end_col": 28
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 21,
+      "start_col": 3,
+      "end_line": 21,
+      "end_col": 8
+    },
+    {
+      "kind": "var-name",
+      "start_line": 21,
+      "start_col": 9,
+      "end_line": 21,
+      "end_col": 13
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 21,
+      "start_col": 9,
+      "end_line": 21,
+      "end_col": 13
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 22,
+      "start_col": 3,
+      "end_line": 22,
+      "end_col": 26
+    },
+    {
+      "kind": "var-name",
+      "start_line": 22,
+      "start_col": 3,
+      "end_line": 22,
+      "end_col": 7
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 22,
+      "start_col": 8,
+      "end_line": 22,
+      "end_col": 26
+    },
+    {
+      "kind": "command",
+      "start_line": 22,
+      "start_col": 10,
+      "end_line": 22,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 22,
+      "start_col": 27,
+      "end_line": 22,
+      "end_col": 29
+    },
+    {
+      "kind": "command",
+      "start_line": 22,
+      "start_col": 30,
+      "end_line": 22,
+      "end_col": 36
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 22,
+      "start_col": 37,
+      "end_line": 22,
+      "end_col": 39
+    },
+    {
+      "kind": "command",
+      "start_line": 24,
+      "start_col": 3,
+      "end_line": 24,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 24,
+      "start_col": 12,
+      "end_line": 24,
+      "end_col": 33
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 25,
+      "start_col": 3,
+      "end_line": 25,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "!",
+      "start_line": 25,
+      "start_col": 6,
+      "end_line": 25,
+      "end_col": 7
+    },
+    {
+      "kind": "command",
+      "start_line": 25,
+      "start_col": 8,
+      "end_line": 25,
+      "end_col": 10
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 25,
+      "start_col": 24,
+      "end_line": 25,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e\u0026",
+      "start_line": 25,
+      "start_col": 37,
+      "end_line": 25,
+      "end_col": 39
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 25,
+      "start_col": 40,
+      "end_line": 25,
+      "end_col": 41
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 25,
+      "start_col": 42,
+      "end_line": 25,
+      "end_col": 46
+    },
+    {
+      "kind": "command",
+      "start_line": 26,
+      "start_col": 5,
+      "end_line": 26,
+      "end_col": 12
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 27,
+      "start_col": 3,
+      "end_line": 27,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 28,
+      "start_col": 3,
+      "end_line": 28,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 30,
+      "start_col": 3,
+      "end_line": 30,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 31,
+      "start_col": 3,
+      "end_line": 31,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 32,
+      "start_col": 3,
+      "end_line": 32,
+      "end_col": 28
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 33,
+      "start_col": 5,
+      "end_line": 33,
+      "end_col": 39
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 33,
+      "start_col": 24,
+      "end_line": 33,
+      "end_col": 31
+    },
+    {
+      "kind": "command",
+      "start_line": 34,
+      "start_col": 3,
+      "end_line": 34,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 34,
+      "start_col": 10,
+      "end_line": 34,
+      "end_col": 30
+    },
+    {
+      "kind": "command",
+      "start_line": 36,
+      "start_col": 3,
+      "end_line": 36,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 36,
+      "start_col": 12,
+      "end_line": 36,
+      "end_col": 35
+    },
+    {
+      "kind": "command",
+      "start_line": 37,
+      "start_col": 3,
+      "end_line": 37,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 38,
+      "start_col": 3,
+      "end_line": 38,
+      "end_col": 6
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 38,
+      "start_col": 7,
+      "end_line": 38,
+      "end_col": 8
+    },
+    {
+      "kind": "operator",
+      "op": "\u003c\u003c",
+      "start_line": 38,
+      "start_col": 39,
+      "end_line": 38,
+      "end_col": 41
+    },
+    {
+      "kind": "heredoc-delim",
+      "start_line": 38,
+      "start_col": 42,
+      "end_line": 38,
+      "end_col": 47
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 38,
+      "start_col": 42,
+      "end_line": 38,
+      "end_col": 47
+    },
+    {
+      "kind": "heredoc-delim",
+      "start_line": 61,
+      "start_col": 1,
+      "end_line": 61,
+      "end_col": 4
+    },
+    {
+      "kind": "command",
+      "start_line": 62,
+      "start_col": 3,
+      "end_line": 62,
+      "end_col": 6
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 62,
+      "start_col": 7,
+      "end_line": 62,
+      "end_col": 8
+    },
+    {
+      "kind": "operator",
+      "op": "\u003c\u003c",
+      "start_line": 62,
+      "start_col": 47,
+      "end_line": 62,
+      "end_col": 49
+    },
+    {
+      "kind": "heredoc-delim",
+      "start_line": 62,
+      "start_col": 50,
+      "end_line": 62,
+      "end_col": 55
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 62,
+      "start_col": 50,
+      "end_line": 62,
+      "end_col": 55
+    },
+    {
+      "kind": "heredoc-delim",
+      "start_line": 78,
+      "start_col": 1,
+      "end_line": 78,
+      "end_col": 4
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 79,
+      "start_col": 3,
+      "end_line": 79,
+      "end_col": 7
+    },
+    {
+      "kind": "command",
+      "start_line": 79,
+      "start_col": 8,
+      "end_line": 79,
+      "end_col": 17
+    },
+    {
+      "kind": "command",
+      "start_line": 80,
+      "start_col": 3,
+      "end_line": 80,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 80,
+      "start_col": 10,
+      "end_line": 80,
+      "end_col": 32
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 81,
+      "start_col": 1,
+      "end_line": 81,
+      "end_col": 2
+    },
+    {
+      "kind": "keyword",
+      "op": "function",
+      "start_line": 83,
+      "start_col": 1,
+      "end_line": 83,
+      "end_col": 9
+    },
+    {
+      "kind": "function-name",
+      "start_line": 83,
+      "start_col": 10,
+      "end_line": 83,
+      "end_col": 29
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 83,
+      "start_col": 32,
+      "end_line": 83,
+      "end_col": 33
+    },
+    {
+      "kind": "command",
+      "start_line": 84,
+      "start_col": 3,
+      "end_line": 84,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 84,
+      "start_col": 11,
+      "end_line": 84,
+      "end_col": 69
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 84,
+      "start_col": 12,
+      "end_line": 84,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 84,
+      "start_col": 19,
+      "end_line": 84,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 84,
+      "start_col": 38,
+      "end_line": 84,
+      "end_col": 43
+    },
+    {
+      "kind": "command",
+      "start_line": 85,
+      "start_col": 3,
+      "end_line": 85,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 85,
+      "start_col": 11,
+      "end_line": 85,
+      "end_col": 75
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 85,
+      "start_col": 12,
+      "end_line": 85,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 85,
+      "start_col": 19,
+      "end_line": 85,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 85,
+      "start_col": 40,
+      "end_line": 85,
+      "end_col": 45
+    },
+    {
+      "kind": "command",
+      "start_line": 86,
+      "start_col": 3,
+      "end_line": 86,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 86,
+      "start_col": 11,
+      "end_line": 86,
+      "end_col": 69
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 86,
+      "start_col": 12,
+      "end_line": 86,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 86,
+      "start_col": 19,
+      "end_line": 86,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 86,
+      "start_col": 33,
+      "end_line": 86,
+      "end_col": 38
+    },
+    {
+      "kind": "command",
+      "start_line": 87,
+      "start_col": 3,
+      "end_line": 87,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 87,
+      "start_col": 11,
+      "end_line": 87,
+      "end_col": 64
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 87,
+      "start_col": 12,
+      "end_line": 87,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 87,
+      "start_col": 19,
+      "end_line": 87,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 87,
+      "start_col": 58,
+      "end_line": 87,
+      "end_col": 63
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 88,
+      "start_col": 1,
+      "end_line": 88,
+      "end_col": 2
+    },
+    {
+      "kind": "keyword",
+      "op": "function",
+      "start_line": 90,
+      "start_col": 1,
+      "end_line": 90,
+      "end_col": 9
+    },
+    {
+      "kind": "function-name",
+      "start_line": 90,
+      "start_col": 10,
+      "end_line": 90,
+      "end_col": 23
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 90,
+      "start_col": 26,
+      "end_line": 90,
+      "end_col": 27
+    },
+    {
+      "kind": "command",
+      "start_line": 91,
+      "start_col": 3,
+      "end_line": 91,
+      "end_col": 14
+    },
+    {
+      "kind": "command",
+      "start_line": 92,
+      "start_col": 3,
+      "end_line": 92,
+      "end_col": 26
+    },
+    {
+      "kind": "command",
+      "start_line": 93,
+      "start_col": 3,
+      "end_line": 93,
+      "end_col": 28
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 95,
+      "start_col": 3,
+      "end_line": 95,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 95,
+      "start_col": 6,
+      "end_line": 95,
+      "end_col": 8
+    },
+    {
+      "kind": "test-operator",
+      "op": "!",
+      "start_line": 95,
+      "start_col": 9,
+      "end_line": 95,
+      "end_col": 10
+    },
+    {
+      "kind": "test-operator",
+      "op": "-x",
+      "start_line": 95,
+      "start_col": 11,
+      "end_line": 95,
+      "end_col": 13
+    },
+    {
+      "kind": "test-operator",
+      "op": "||",
+      "start_line": 95,
+      "start_col": 39,
+      "end_line": 95,
+      "end_col": 41
+    },
+    {
+      "kind": "test-operator",
+      "op": "!",
+      "start_line": 95,
+      "start_col": 42,
+      "end_line": 95,
+      "end_col": 43
+    },
+    {
+      "kind": "test-operator",
+      "op": "-f",
+      "start_line": 95,
+      "start_col": 44,
+      "end_line": 95,
+      "end_col": 46
+    },
+    {
+      "kind": "test-operator",
+      "op": "||",
+      "start_line": 95,
+      "start_col": 77,
+      "end_line": 95,
+      "end_col": 79
+    },
+    {
+      "kind": "test-operator",
+      "op": "!",
+      "start_line": 96,
+      "start_col": 5,
+      "end_line": 96,
+      "end_col": 6
+    },
+    {
+      "kind": "test-operator",
+      "op": "-f",
+      "start_line": 96,
+      "start_col": 7,
+      "end_line": 96,
+      "end_col": 9
+    },
+    {
+      "kind": "test-operator",
+      "op": "||",
+      "start_line": 96,
+      "start_col": 48,
+      "end_line": 96,
+      "end_col": 50
+    },
+    {
+      "kind": "test-operator",
+      "op": "!",
+      "start_line": 96,
+      "start_col": 51,
+      "end_line": 96,
+      "end_col": 52
+    },
+    {
+      "kind": "test-operator",
+      "op": "-d",
+      "start_line": 96,
+      "start_col": 53,
+      "end_line": 96,
+      "end_col": 55
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 96,
+      "start_col": 75,
+      "end_line": 96,
+      "end_col": 77
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 96,
+      "start_col": 77,
+      "end_line": 96,
+      "end_col": 78
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 96,
+      "start_col": 79,
+      "end_line": 96,
+      "end_col": 83
+    },
+    {
+      "kind": "command",
+      "start_line": 97,
+      "start_col": 5,
+      "end_line": 97,
+      "end_col": 14
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 97,
+      "start_col": 15,
+      "end_line": 97,
+      "end_col": 54
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 97,
+      "start_col": 28,
+      "end_line": 97,
+      "end_col": 34
+    },
+    {
+      "kind": "command",
+      "start_line": 98,
+      "start_col": 5,
+      "end_line": 98,
+      "end_col": 11
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 99,
+      "start_col": 3,
+      "end_line": 99,
+      "end_col": 5
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 101,
+      "start_col": 3,
+      "end_line": 101,
+      "end_col": 8
+    },
+    {
+      "kind": "var-name",
+      "start_line": 101,
+      "start_col": 9,
+      "end_line": 101,
+      "end_col": 13
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 101,
+      "start_col": 9,
+      "end_line": 101,
+      "end_col": 13
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 101,
+      "start_col": 14,
+      "end_line": 101,
+      "end_col": 20
+    },
+    {
+      "kind": "var-name",
+      "start_line": 101,
+      "start_col": 14,
+      "end_line": 101,
+      "end_col": 20
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 102,
+      "start_col": 3,
+      "end_line": 102,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 102,
+      "start_col": 6,
+      "end_line": 102,
+      "end_col": 26
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 102,
+      "start_col": 56,
+      "end_line": 102,
+      "end_col": 57
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 102,
+      "start_col": 58,
+      "end_line": 102,
+      "end_col": 62
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 103,
+      "start_col": 5,
+      "end_line": 103,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 103,
+      "start_col": 5,
+      "end_line": 103,
+      "end_col": 9
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 103,
+      "start_col": 10,
+      "end_line": 103,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 103,
+      "start_col": 12,
+      "end_line": 103,
+      "end_col": 27
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 103,
+      "start_col": 29,
+      "end_line": 103,
+      "end_col": 31
+    },
+    {
+      "kind": "command",
+      "start_line": 103,
+      "start_col": 32,
+      "end_line": 103,
+      "end_col": 38
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 103,
+      "start_col": 39,
+      "end_line": 103,
+      "end_col": 41
+    },
+    {
+      "kind": "command",
+      "start_line": 104,
+      "start_col": 5,
+      "end_line": 104,
+      "end_col": 30
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 104,
+      "start_col": 61,
+      "end_line": 104,
+      "end_col": 84
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 104,
+      "start_col": 62,
+      "end_line": 104,
+      "end_col": 83
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 105,
+      "start_col": 7,
+      "end_line": 105,
+      "end_col": 41
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 105,
+      "start_col": 26,
+      "end_line": 105,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 105,
+      "start_col": 52,
+      "end_line": 105,
+      "end_col": 54
+    },
+    {
+      "kind": "command",
+      "start_line": 105,
+      "start_col": 55,
+      "end_line": 105,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 105,
+      "start_col": 62,
+      "end_line": 105,
+      "end_col": 64
+    },
+    {
+      "kind": "command",
+      "start_line": 106,
+      "start_col": 5,
+      "end_line": 106,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 106,
+      "start_col": 14,
+      "end_line": 106,
+      "end_col": 44
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 107,
+      "start_col": 5,
+      "end_line": 107,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 107,
+      "start_col": 10,
+      "end_line": 107,
+      "end_col": 19
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 107,
+      "start_col": 46,
+      "end_line": 107,
+      "end_col": 48
+    },
+    {
+      "kind": "command",
+      "start_line": 107,
+      "start_col": 49,
+      "end_line": 107,
+      "end_col": 55
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 107,
+      "start_col": 56,
+      "end_line": 107,
+      "end_col": 58
+    },
+    {
+      "kind": "command",
+      "start_line": 108,
+      "start_col": 5,
+      "end_line": 108,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 108,
+      "start_col": 12,
+      "end_line": 108,
+      "end_col": 31
+    },
+    {
+      "kind": "keyword",
+      "op": "else",
+      "start_line": 109,
+      "start_col": 3,
+      "end_line": 109,
+      "end_col": 7
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 110,
+      "start_col": 5,
+      "end_line": 110,
+      "end_col": 14
+    },
+    {
+      "kind": "var-name",
+      "start_line": 110,
+      "start_col": 5,
+      "end_line": 110,
+      "end_col": 11
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 110,
+      "start_col": 12,
+      "end_line": 110,
+      "end_col": 14
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 111,
+      "start_col": 5,
+      "end_line": 111,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 111,
+      "start_col": 8,
+      "end_line": 111,
+      "end_col": 17
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 111,
+      "start_col": 9,
+      "end_line": 111,
+      "end_col": 16
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 111,
+      "start_col": 18,
+      "end_line": 111,
+      "end_col": 20
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 111,
+      "start_col": 23,
+      "end_line": 111,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 111,
+      "start_col": 26,
+      "end_line": 111,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 111,
+      "start_col": 29,
+      "end_line": 111,
+      "end_col": 35
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 111,
+      "start_col": 36,
+      "end_line": 111,
+      "end_col": 45
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 111,
+      "start_col": 37,
+      "end_line": 111,
+      "end_col": 44
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 112,
+      "start_col": 3,
+      "end_line": 112,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 113,
+      "start_col": 1,
+      "end_line": 113,
+      "end_col": 2
+    },
+    {
+      "kind": "comment",
+      "start_line": 115,
+      "start_col": 1,
+      "end_line": 115,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 116,
+      "start_col": 1,
+      "end_line": 116,
+      "end_col": 7
+    },
+    {
+      "kind": "proc-subst",
+      "start_line": 116,
+      "start_col": 8,
+      "end_line": 116,
+      "end_col": 53
+    },
+    {
+      "kind": "command",
+      "start_line": 116,
+      "start_col": 10,
+      "end_line": 116,
+      "end_col": 14
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 116,
+      "start_col": 21,
+      "end_line": 116,
+      "end_col": 52
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 116,
+      "start_col": 22,
+      "end_line": 116,
+      "end_col": 32
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 116,
+      "start_col": 66,
+      "end_line": 116,
+      "end_col": 77
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 116,
+      "start_col": 81,
+      "end_line": 116,
+      "end_col": 85
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 116,
+      "start_col": 82,
+      "end_line": 116,
+      "end_col": 84
+    }
+  ],
+  "bootstrap_line": 116,
+  "hooks": {
+    "header_info": false,
+    "install_script": true,
+    "post_build_script": false,
+    "post_install_script": true,
+    "pre_build_script": false,
+    "uninstall_script": false,
+    "update_script": true
+  },
+  "hook_order": [
+    "install_script",
+    "post_install_script",
+    "update_script"
+  ],
+  "flags": {
+    "docker": false,
+    "podman": false,
+    "npm": false,
+    "yarn": false,
+    "pnpm": false,
+    "pip": false,
+    "cargo": false,
+    "go": false,
+    "git": false,
+    "sudo": false,
+    "eval": false
+  },
+  "has_download": false,
+  "has_piped_download": false,
+  "has_external": false,
+  "has_eval": false,
+  "has_global": false,
+  "has_bootstrap": true,
+  "systemd_services": [
+    {
+      "name": "unpackerr.service",
+      "path": "/etc/systemd/system/unpackerr.service",
+      "user": "unpackerr",
+      "required": true
+    }
+  ],
+  "openrc_services": [],
+  "service_managers": [
+    "systemd"
+  ],
+  "users": [
+    {
+      "name": "unpackerr",
+      "source": "useradd",
+      "line": 26
+    }
+  ],
+  "interactive_prompts": []
+}
