@@ -1,7 +1,7 @@
 {
   "meta": {
-    "generated_at": "2026-12-14T07:37:30Z",
-    "total": 651
+    "generated_at": "2026-12-16T11:44:22Z",
+    "total": 652
   },
   "commands": [
     "github"
@@ -28826,6 +28826,107 @@
         {
           "name": "root",
           "source": "implicit"
+        }
+      ],
+      "interactive_prompts": [
+
+      ]
+    },
+    {
+      "slug": "mailpit",
+      "title": "Mailpit",
+      "type": "lxc",
+      "tags": [
+        "email",
+        "development",
+        "developer-tools"
+      ],
+      "by": "CanbiZ",
+      "co_author": [
+        "alexindigo"
+      ],
+      "repo": "https://github.com/axllent/mailpit",
+      "site": "https://mailpit.axllent.org/",
+      "port": 80,
+      "cpu": 1,
+      "ram": 512,
+      "disk": 2,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/mailpit.webp",
+      "description": "Capture emails from development and test applications in an SMTP server with a web inbox and API.",
+      "page": "/lxc/mailpit/",
+      "script": "/scripts/lxc/mailpit.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/mailpit.sh'"
+      },
+      "created_at": "2026-12-16T02:41:06-08:00",
+      "updated_at": "2026-12-16T03:36:38-08:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": false,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_arm64",
+        "var_cpu",
+        "var_disk",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+        {
+          "name": "mailpit.service",
+          "path": "/etc/systemd/system/mailpit.service",
+          "user": "mailpit",
+          "required": true
+        }
+      ],
+      "openrc_services": [
+
+      ],
+      "service_managers": [
+        "systemd"
+      ],
+      "users": [
+        {
+          "name": "mailpit",
+          "source": "useradd",
+          "line": 27
         }
       ],
       "interactive_prompts": [
@@ -60472,7 +60573,7 @@
         "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/pve/proxmox-mcp.sh'"
       },
       "created_at": "2026-12-03T18:59:28-08:00",
-      "updated_at": "2026-12-13T21:04:04-08:00",
+      "updated_at": "2026-12-13T23:39:03-08:00",
       "hooks": {
         "header_info": true,
         "install_script": false,
