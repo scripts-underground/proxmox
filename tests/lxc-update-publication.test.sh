@@ -26,6 +26,9 @@ if [[ ${1:-} == --child ]]; then
     cleanup_lxc() { printf 'cleanup\n' >> "$CASE_ROOT/events"; }
     [[ "$APP/$NSAPP/$LXC_SCRIPT_ID/$LXC_REQUIRED_CPU/$LXC_REQUIRED_RAM" == 'Publisher Probe/publisher/source-probe/2/128' ]] || return 81
     [[ "$TMPDIR" == "$CASE_ROOT/receiver scratch" && "$var_lxc_public" == 'literal $value with spaces' ]] || return 82
+    env | grep -Fx 'HOME=/root' > /dev/null || return 83
+    env | grep -Fx 'USER=root' > /dev/null || return 83
+    env | grep -Fx 'LOGNAME=root' > /dev/null || return 83
     printf 'pending=%s force=%s\n' "$(< "$CASE_ROOT/pending/publisher")" "${FORCE_DEPLOY:-0}" >> "$CASE_ROOT/events"
     (app_maintenance_acquire "$NSAPP") || return $?
     [[ ${COLD_FAIL:-no} != yes ]] || return 57
@@ -44,6 +47,19 @@ if [[ ${1:-} == --child ]]; then
       printf '%s\n' "$rc" > "$CASE_ROOT/contention"
     fi
     command curl "$@"
+  }
+  sha256sum() {
+    case "$fault" in
+      digest-failed) return 58 ;;
+      digest-empty) return 0 ;;
+    esac
+    command sha256sum
+  }
+  mktemp() {
+    if [[ "${!#}" == "$CASE_ROOT/sbin/update."* ]]; then
+      printf 'command stage\n' >> "$CASE_ROOT/events"
+    fi
+    command mktemp "$@"
   }
   cat() {
     [[ $fault != emit || ${1-} != */tools.func ]] || return 47
@@ -67,6 +83,27 @@ if [[ ${1:-} == --child ]]; then
   }
   args=(update_script --script-id source-probe -- --requirements 2 128 --)
   case "$fault" in
+    digest-match | digest-previous | digest-comment | digest-failed | digest-empty)
+      admitted=$(command sha256sum < "$ROOT/misc/install.func")
+      args=(--install-helper-sha256 "${admitted%% *}" "${args[@]}")
+      if [[ "$fault" == digest-previous ]]; then
+        if [[ -n ${LXC_UPDATE_PREVIOUS_INSTALL_HELPER:-} ]]; then
+          cp -- "$LXC_UPDATE_PREVIOUS_INSTALL_HELPER" "$CASE_ROOT/repo/misc/install.func"
+        else
+          printf '\n# Previous helper revision.\n' >> "$CASE_ROOT/repo/misc/install.func"
+        fi
+      elif [[ "$fault" == digest-comment ]]; then
+        printf '\n# Different helper revision with identical capabilities.\n' >> "$CASE_ROOT/repo/misc/install.func"
+      fi
+      ;;
+    digest-missing) args=(--install-helper-sha256) ;;
+    digest-invalid) args=(--install-helper-sha256 not-a-hash "${args[@]}") ;;
+    digest-uppercase)
+      admitted=$(command sha256sum < "$ROOT/misc/install.func")
+      admitted=${admitted%% *}
+      args=(--install-helper-sha256 "${admitted^^}" "${args[@]}")
+      shopt -s nocasematch
+      ;;
     empty) _bundle_contents() { :; } ;;
     syntax) printf '\nif\n' >> "$CASE_ROOT/repo/misc/tools.func" ;;
     source) args[2]=../wrong.sh ;;
@@ -116,10 +153,12 @@ check() {
 }
 snapshot() { stat -c '%i:%a:%F' "$1" 2> /dev/null || printf 'absent'; }
 for style in plain conditional; do
-  for spec in fetch:42 emit:47 empty:1 syntax:2 mode:54 alias:69 alias-newline:69 alias-create:53 rename:55 rename-no-alias:55 parent:56 source:65 requirements:65 options:65 tmpctx:65 tmpctx-link:65 no-hook:65 wrong-owner:70 pending-publication:42 success:0 borrow:0 missing-alias:0; do
+  for spec in fetch:42 emit:47 empty:1 syntax:2 mode:54 alias:69 alias-newline:69 alias-create:53 rename:55 rename-no-alias:55 parent:56 source:65 requirements:65 options:65 tmpctx:65 tmpctx-link:65 no-hook:65 wrong-owner:70 pending-publication:42 success:0 borrow:0 missing-alias:0 \
+    digest-match:0 digest-previous:1 digest-comment:1 digest-failed:58 digest-empty:1 digest-missing:65 digest-invalid:65 digest-uppercase:65; do
     fault=${spec%:*} expected=${spec#*:}
     c="$work/$style-$fault"
     mkdir -p "$c/sbin" "$c/bin" "$c/repo/misc" "$c/home" "$c/scratch"
+    if [[ "$fault" == digest-* ]]; then : > "$c/events"; fi
     export CASE_ROOT="$c"
     # Already owned disk fixture is the trusted prefix for the real lock walk.
     # This avoids using the VM's live maintenance namespace or projecting flock.
@@ -152,6 +191,16 @@ for style in plain conditional; do
     if [[ -d "$c/receiver scratch" && ! -L "$c/receiver scratch" ]]; then
       check "$(find "$c/receiver scratch" -mindepth 1 -print)" '' "$style/$fault no abandoned framework cache"
     fi
+    if [[ "$fault" == digest-* ]]; then
+      case "$fault" in
+        digest-missing | digest-invalid | digest-uppercase) fetches=0 ;;
+        *) fetches=6 ;;
+      esac
+      check "$(grep -c '^fetch$' "$c/events" || true)" "$fetches" "$style/$fault fetch boundary"
+      stages=0
+      if [[ $fault == digest-match ]]; then stages=1; fi
+      check "$(grep -c '^command stage$' "$c/events" || true)" "$stages" "$style/$fault command staging boundary"
+    fi
     if [[ $expected != 0 ]]; then
       check "$(cmp -s "$c/legacy" "$c/sbin/update" && printf unchanged)" unchanged "$style/$fault previous bytes"
       check "$(snapshot "$c/sbin/update")" "$old" "$style/$fault previous inode/mode"
@@ -169,6 +218,9 @@ for style in plain conditional; do
       [[ $fault == missing-alias ]] || check "$(snapshot "$c/bin/update")" "$alias" "$style/$fault retains owned alias inode"
       check "$(tail -n 1 "$c/sbin/update")" 'run_update_script "$@"' "$style/$fault normal runner footer"
       check "$(grep -c 'not-for-frozen-context\|^declare -- _APP_MAINTENANCE_' "$c/sbin/update" || true)" 0 "$style/$fault no private context or owner state"
+      if [[ $fault == digest-match ]]; then
+        check "$(grep -cFx 'svc_activation_probe_contents() {' "$c/sbin/update" || true)" 1 "$style/$fault frozen updater carries the admitted helper"
+      fi
       if [[ $fault == borrow ]]; then
         check "$(cat "$c/contention")" 75 "$style/$fault source owner covers actual fetch"
       fi
@@ -176,7 +228,7 @@ for style in plain conditional; do
         bash -n "$c/sbin/update"
         mv "$c/repo" "$c/offline-repo"
         : > "$c/events"
-        cold=(env -i PATH="$PATH" HOME="$c/home" TMPDIR="$c/scratch" CASE_ROOT="$c" LOCAL_IP=10.20.30.40 BUILD_LOG="$c/active.log" DEBUG_LOGFILE="$c/error.log" PHS_SILENT=1)
+        cold=(env -i PATH="$PATH" TMPDIR="$c/scratch" CASE_ROOT="$c" LOCAL_IP=10.20.30.40 BUILD_LOG="$c/active.log" DEBUG_LOGFILE="$c/error.log" PHS_SILENT=1)
         for invocation in bad fail retry clean; do
           args=() wanted=0 cold_fail=no
           case $invocation in
@@ -194,11 +246,15 @@ for style in plain conditional; do
             check "$(snapshot "$c/pending/publisher")" absent "$style/offline $invocation leaves no pending"
           fi
         done
-        check "$(cat "$c/events")" $'pending=normal force=0\npending=normal force=1\ndeployed\ncleanup\npending=clean force=1\ndeployed\ncleanup' "$style/offline real force/retry and cleanup"
+        check "$(cat "$c/events")" $'pending=normal force=0\npending=normal force=1\ndeployed\ncleanup\npending=clean force=1\ndeployed\ncleanup' "$style/offline frozen root identity, real force/retry and cleanup"
       fi
+    fi
+    if [[ "$fault" == digest-* ]] && ((failures == before)); then
+      printf 'PASS publish_lxc_update_bundle %s/%s\n' "$style" "$fault"
     fi
     if ((failures > before)); then tail -n 8 "$c/output" >&2; fi
   done
 done
+bash "$ROOT/tests/lxc-update-helpers.test.sh"
 printf '%s checks; %s failure(s)\n' "$checks" "$failures"
 [[ $failures == 0 ]]

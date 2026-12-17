@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "mailpit",
   "type": "lxc",
-  "total_lines": 113,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://mailpit.axllent.org/\n\n# shellcheck disable=SC2034\nAPP=\"Mailpit\"\nvar_tags=\"${var_tags:-email;development;developer-tools}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-2}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  local arch\n  arch=$(get_system_arch)\n\n  msg_info \"Preparing Mailpit Account and State\"\n  if ! id -u mailpit \u003e /dev/null 2\u003e\u00261; then\n    useradd --system --user-group --home-dir /var/lib/mailpit --shell /usr/sbin/nologin mailpit\n  fi\n  install -d -m 0750 -o mailpit -g mailpit /var/lib/mailpit /var/lib/mailpit/tmp\n  install -d -m 0750 -o root -g root /etc/mailpit\n  msg_ok \"Prepared Mailpit Account and State\"\n\n  install -d -m 0755 -o root -g root /opt/mailpit\n  _gh_deploy_archive_binary mailpit axllent/mailpit latest /opt/mailpit/mailpit \\\n    \"mailpit-linux-${arch}.tar.gz\" mailpit\n\n  msg_info \"Creating Mailpit Service\"\n  if [[ ! -e /etc/mailpit/mailpit.env ]]; then\n    (\n      umask 027\n      cat \u003c\u003c 'EOF' \u003e /etc/mailpit/mailpit.env\nMP_DATABASE=/var/lib/mailpit/mailpit.db\nMP_UI_BIND_ADDR=0.0.0.0:80\nMP_SMTP_BIND_ADDR=0.0.0.0:25\nMP_DISABLE_VERSION_CHECK=true\nEOF\n    )\n  fi\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/mailpit.service\n[Unit]\nDescription=Mailpit SMTP capture server\nAfter=network.target\n\n[Service]\nUser=mailpit\nGroup=mailpit\nWorkingDirectory=/var/lib/mailpit\nEnvironment=TMPDIR=/var/lib/mailpit/tmp\nEnvironmentFile=/etc/mailpit/mailpit.env\nExecStart=/opt/mailpit/mailpit\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nNoNewPrivileges=true\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  # The stock Debian template enables loopback-only Postfix on SMTP port 25.\n  if [[ $(dpkg-query -W -f='${db:Status-Status}' postfix 2\u003e /dev/null) == installed ]]; then\n    local postfix_interfaces\n    postfix_interfaces=$(postconf -h inet_interfaces)\n    if [[ \"$postfix_interfaces\" == loopback-only ]]; then\n      systemctl disable --now postfix.service\n    fi\n  fi\n  systemctl enable -q --now mailpit\n  msg_ok \"Created Mailpit Service\"\n}\n\nfunction post_install_script() {\n  echo -e \"${INFO}${YW}Mailpit web inbox:${CL} ${GATEWAY}${BGN}http://${IP}${CL}\"\n  echo -e \"${INFO}${YW}SMTP server:${CL} ${GATEWAY}${BGN}${IP}:25${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/mailpit || ! -f /etc/mailpit/mailpit.env ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    return 1\n  fi\n\n  if check_for_gh_release \"mailpit\" \"axllent/mailpit\"; then\n    local arch\n    arch=$(get_system_arch)\n    _gh_deploy_archive_binary mailpit axllent/mailpit \"$CHECK_UPDATE_RELEASE\" /opt/mailpit/mailpit \\\n      \"mailpit-linux-${arch}.tar.gz\" mailpit\n\n    msg_info \"Restarting Mailpit\"\n    systemctl restart mailpit\n    msg_ok \"Updated Mailpit\"\n  else\n    local status=$?\n    [[ \"$status\" == 1 ]] || return \"$status\"\n  fi\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"mailpit\" -- \"$@\"\n",
+  "total_lines": 763,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://mailpit.axllent.org/\n\n# shellcheck disable=SC2034\nAPP=\"Mailpit\"\nvar_tags=\"${var_tags:-email;development;developer-tools}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-2}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\n# Install and frozen update both carry the same definition-only app recipe.\nvar_lxc_mailpit_recipe=$(\n  cat \u003c\u003c 'MAILPIT_RECIPE'\n#!/usr/bin/env bash\n\nmailpit_checker_contents() {\n  local shared\n  shared=$(svc_activation_probe_contents) || return \"$?\"\n  if [[ \"$shared\" != *$'\\n# End svc_activation_probe_contents' ]]; then\n    printf 'Mailpit activation: incomplete shared probe definitions.\\n' \u003e\u00262\n    return 65\n  fi\n  printf '%s\\n' \"$shared\" || return \"$?\"\n  cat \u003c\u003c 'MAILPIT_CHECKER'\nfrom contextlib import nullcontext\nfrom functools import partial\nimport datetime\nimport http.client\nfrom typing import Literal, NamedTuple\nfrom unicodedata import normalize\nfrom urllib.parse import urlsplit\n\n\n# cmd/root.go, v1.35.1: flags consume native environment defaults, then\n# pflag applies the last occurrence (without splitting a single argv element).\nSETTINGS = {\n    \"listen\": (\"MP_UI_BIND_ADDR\", \"[::]:8025\"),\n    \"smtp\": (\"MP_SMTP_BIND_ADDR\", \"[::]:1025\"),\n    \"pop3\": (\"MP_POP3_BIND_ADDR\", \"[::]:1110\"),\n    \"webroot\": (\"MP_WEBROOT\", \"/\"),\n    \"allowed-hosts\": (\"MP_ALLOWED_HOSTS\", \"\"),\n    \"ui-tls-cert\": (\"MP_UI_TLS_CERT\", \"\"),\n    \"ui-tls-key\": (\"MP_UI_TLS_KEY\", \"\"),\n    \"smtp-tls-cert\": (\"MP_SMTP_TLS_CERT\", \"\"),\n    \"smtp-tls-key\": (\"MP_SMTP_TLS_KEY\", \"\"),\n    \"smtp-require-tls\": (\"MP_SMTP_REQUIRE_TLS\", False),\n    \"smtp-require-starttls\": (\"MP_SMTP_REQUIRE_STARTTLS\", False),\n    \"smtp-auth-file\": (\"MP_SMTP_AUTH_FILE\", \"\"),\n    \"smtp-auth-allow-insecure\": (\"MP_SMTP_AUTH_ALLOW_INSECURE\", False),\n    \"pop3-auth-file\": (\"MP_POP3_AUTH_FILE\", \"\"),\n    \"pop3-tls-cert\": (\"MP_POP3_TLS_CERT\", \"\"),\n    \"pop3-tls-key\": (\"MP_POP3_TLS_KEY\", \"\"),\n    \"enable-prometheus\": (\"MP_ENABLE_PROMETHEUS\", \"\"),\n}\nOTHER_BOOLS = frozenset(\"\"\"\n    disable-wal disable-version-check disable-auto-vacuum use-message-dates\n    ignore-duplicate-ids quiet verbose help block-remote-css-and-fonts\n    allow-internal-http-requests disable-link-check-rate-limit\n    allow-untrusted-tls disable-http-compression hide-delete-all-button\n    send-api-auth-accept-any smtp-auth-accept-any smtp-tls-session-tickets\n    smtp-strict-rfc-headers smtp-ignore-rejected-recipients smtp-disable-rdns\n    smtp-relay-all enable-chaos tags-title-case tags-username\n\"\"\".split())\nOTHER_VALUES = frozenset(\"\"\"\n    database compression label tenant-id max max-age max-message-size log-file\n    ui-auth-file api-cors enable-spamassassin enable-rspamd send-api-auth-file\n    smtp-max-recipients smtp-allowed-recipients smtp-relay-config\n    smtp-relay-matching smtp-forward-config chaos-triggers tag tags-config\n    tags-disable webhook-url webhook-limit webhook-delay\n\"\"\".split())\nSHORTS = dict(zip(\"hldmqvst\", (\"help\", \"listen\", \"database\", \"max\",\n                              \"quiet\", \"verbose\", \"smtp\", \"tag\")))\n\n\ndef cli_boolean(value):\n    if value in (\"1\", \"t\", \"T\", \"true\", \"TRUE\", \"True\"):\n        return True\n    if value in (\"0\", \"f\", \"F\", \"false\", \"FALSE\", \"False\"):\n        return False\n    raise Inconclusive(\"invalid native boolean\")\n\n\ndef cli_flag(name, value, args, result):\n    boolean = name in OTHER_BOOLS or isinstance(result.get(name), bool)\n    if not boolean and name not in result and name not in OTHER_VALUES:\n        raise Inconclusive(\"unrecognized native argument\")\n    if value is None:\n        value = \"true\" if boolean else next(args, None)\n    if value is None:\n        raise Inconclusive(\"missing native argument\")\n    if name in result:\n        result[name] = cli_boolean(value) if boolean else value\n\n\ndef effective_settings(argv, env):\n    result = {\n        flag: (env.get(key, \"\").lower() in {\"1\", \"true\", \"yes\"}\n               if isinstance(default, bool) else env.get(key) or default)\n        for flag, (key, default) in SETTINGS.items()\n    }\n    args = iter(argv[1:])\n    for arg in args:\n        if arg == \"--\":\n            break\n        if arg.startswith(\"--\"):\n            name, equals, value = arg[2:].partition(\"=\")\n            cli_flag(name, value if equals else None, args, result)\n        elif arg.startswith(\"-\") and arg != \"-\":\n            shorts = arg[1:]\n            while shorts:\n                name = SHORTS.get(shorts[0], \"\")\n                shorts = shorts[1:]\n                if shorts.startswith(\"=\") and len(shorts) \u003e 1:\n                    cli_flag(name, shorts[1:], args, result)\n                    break\n                if name in OTHER_BOOLS:\n                    cli_flag(name, None, args, result)\n                else:\n                    cli_flag(name, shorts or None, args, result)\n                    break\n    return result\n\n\ndef ready_path(value):\n    if not re.fullmatch(r\"[0-9a-zA-Z/_.@-]*\", value):\n        raise Inconclusive(\"invalid webroot\")\n    return clean_path(\"/\" + value).rstrip(\"/\") + \"/readyz\"\n\n\ndef parse_bind(value, unix=True):\n    match = re.fullmatch(r\"unix:(.*):([0-7]{3,4})\", value) if unix else None\n    if match:\n        return clean_path(match[1])\n    host, separator, port = value.rpartition(\":\")\n    if not separator or \":\" in host and not host.startswith(\"[\"):\n        raise Inconclusive(\"invalid listener address\")\n    if host.startswith(\"[\") and host.endswith(\"]\"):\n        host = host[1:-1]\n    try:\n        port = int(port) if re.fullmatch(r\"[0-9]*\", port) and port else (\n            socket.getservbyname(port, \"tcp\") if port else 0)\n    except OSError:\n        raise Inconclusive(\"unknown listener port\") from None\n    if not 0 \u003c= port \u003c= 65535:\n        raise Inconclusive(\"invalid listener port\")\n    return host, port\n\n\ndef native_sans(value):\n    domains = list(dict.fromkeys(part.strip().lower() for part in value[5:].split(\",\") if part.strip()))\n    return tuple((\"IP Address\", ip) if (ip := literal_ip(domain.strip(\"[]\"))) else (\"DNS\", domain)\n                 for domain in domains)\n\n\ndef cert_in_invocation(fd, info, uid, start):\n    if (info.st_uid != uid or not stat.S_ISREG(info.st_mode)\n            or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1\n            or info.st_ctime_ns \u003c start):\n        return False\n    birth = subprocess.run([\"stat\", \"-Lc\", \"%w\", \"--\", f\"/proc/self/fd/{fd}\"],\n                           capture_output=True, timeout=1, pass_fds=(fd,),\n                           text=True, check=True).stdout.strip()\n    if birth == \"-\":\n        raise Inconclusive(\"generated public certificate birth time unavailable\")\n    return int(datetime.datetime.fromisoformat(birth).timestamp() * 10**9) \u003e= start\n\n\ndef generated_candidates(process, configured):\n    expected = tuple(sorted(native_sans(configured), key=lambda name: name[0]))\n    if not expected:\n        raise Inconclusive(\"native generated certificate lacks names\")\n    # Go os.TempDir on Linux returns TMPDIR, or /tmp when unset/empty.\n    path = process.env.get(\"TMPDIR\") or \"/tmp\"\n    boot = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)\n    start = boot + process.start * 10**9 // os.sysconf(\"SC_CLK_TCK\")\n    found = []\n    directory = process.open_path(path, os.O_RDONLY | os.O_DIRECTORY)\n    try:\n        for name in os.listdir(directory):\n            if not re.fullmatch(r\"\\.mailpit-[0-9]+-public\\.pem\", name):\n                continue\n            fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=directory)\n            try:\n                info = os.fstat(fd)\n                if not cert_in_invocation(fd, info, process.uid, start):\n                    continue\n                file = posixpath.join(path, name)\n                pem, identity = public_certificate(process, file, generated=True)\n                if identity != certificate_identity(info):\n                    raise Inconclusive(\"generated public certificate changed\")\n                # Go writes DNS SANs first, then IP SANs in their original order.\n                if cert_sans(pem) == expected:\n                    found.append((file, pem, identity, True))\n            finally:\n                os.close(fd)\n    finally:\n        os.close(directory)\n    if not found:\n        raise Inconclusive(\"cannot attribute generated public certificate to this start\")\n    return found\n\n\nUNSAFE_HTTP_REFERENCE = re.compile(r\"[\\x00-\\x20\\x7f/\\\\?#@]\")\nHTTP_AUTHORITY_SYNTAX = \":[]\"\n# Go's strings.TrimSpace, used by Mailpit before interpreting native entries.\nNATIVE_WHITESPACE = \"\\t\\n\\v\\f\\r \\x85\\xa0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\"\n\n\nclass HTTPReference(NamedTuple):\n    kind: Literal[\"concrete\", \"wildcard\", \"invalid\"]\n    reference: str | None = None\n    authority: str | None = None\n    original: str | None = None\n\n\ndef parse_http_reference(token, *, host_only=False):\n    invalid = HTTPReference(\"invalid\", original=token)\n    authority = token.strip(NATIVE_WHITESPACE)\n    if not host_only:\n        authority = re.sub(r\"^https?://\", \"\", authority, count=1)\n    normalized = normalize(\"NFKC\", authority)\n    if (not authority or UNSAFE_HTTP_REFERENCE.search(authority)\n            or UNSAFE_HTTP_REFERENCE.search(normalized)\n            or any(normalized.count(char) != authority.count(char)\n                   for char in HTTP_AUTHORITY_SYNTAX)):\n        return invalid\n\n    # Bare IPv6 contains URL structural colons but is a native host form.\n    try:\n        ip = ipaddress.ip_address(authority)\n    except ValueError:\n        ip = None\n    host = authority\n    if ip is None:\n        try:\n            parsed = urlsplit(\"//\" + authority)\n            port = parsed.port\n            host = parsed.hostname\n            if (not host or parsed.netloc != authority or parsed.username is not None\n                    or (host_only and port is not None)):\n                return invalid\n            bracketed = authority.startswith(\"[\")\n            complete = f\"[{host}]\" if bracketed else host\n            if port is not None:\n                complete += \":\" + authority.rpartition(\":\")[2]\n            # Require every byte to belong to the parsed host or numeric port.\n            # In particular, an empty port or a stray bracket suffix is not absent.\n            if complete.lower() != authority.lower():\n                return invalid\n            if bracketed:\n                ip = ipaddress.IPv6Address(host)\n        except ValueError:\n            return invalid\n    if ip is not None:\n        # ipaddress permits opaque IPv6 scope IDs. Check their framing before\n        # literal_ip drops the scope for certificate matching.\n        zone = normalize(\"NFKC\", host.partition(\"%\")[2])\n        if any(char in zone for char in HTTP_AUTHORITY_SYNTAX + \"%*\"):\n            return invalid\n        name = literal_ip(host)\n        return HTTPReference(\"concrete\", name, f\"[{name}]\" if \":\" in name else name)\n\n    try:\n        name = host.encode(\"idna\").decode(\"ascii\").lower().rstrip(\".\")\n    except UnicodeError:\n        return invalid\n    if not name or UNSAFE_HTTP_REFERENCE.search(name) or any(char in name for char in HTTP_AUTHORITY_SYNTAX):\n        return invalid\n    if \"*\" in host:\n        return HTTPReference(\"wildcard\")\n    if \"*\" in name:\n        return invalid\n    return HTTPReference(\"concrete\", name, name)\n\n\ndef reference_names(allowed, configured):\n    references = [parse_http_reference(token) for token in re.split(\"[, ]\", allowed)\n                  if token.strip(NATIVE_WHITESPACE)]\n    if all(ref.kind == \"wildcard\" for ref in references) and configured.startswith(\"sans:\"):\n        references = [parse_http_reference(token, host_only=True) for token in configured[5:].split(\",\")\n                      if token.strip(NATIVE_WHITESPACE)]\n    return tuple(dict.fromkeys(ref for ref in references if ref.kind != \"wildcard\"))\n\n\ndef native_reference_names(configured):\n    if not configured.startswith(\"sans:\"):\n        return ()\n    return tuple(dict.fromkeys(name for _, name in native_sans(configured) if \"*\" not in name))\n\n\n@contextmanager\ndef protocol_probes(process, configured, names, probe, **kwargs):\n    if not configured:\n        yield (partial(probe, tls=None, name=None, **kwargs),), None\n        return\n    configured = os.fspath(configured)\n    if configured.startswith(\"sans:\"):\n        candidates = generated_candidates(process, configured)\n    else:\n        # Mailpit applies filepath.Clean to its explicit TLS paths.\n        configured = clean_path(configured)\n        pem, identity = public_certificate(process, configured)\n        candidates = [(configured, pem, identity, False)]\n    with (public_trust_view(process) if names else nullcontext()) as trust:\n        tls = TLSProbe(process, candidates, trust)\n        yield tuple(partial(probe, tls=tls, name=name, **kwargs) for name in (names or (None,))), tls\n\n\ndef probe_http(sock, path, host):\n    sock.sendall(f\"GET {path} HTTP/1.1\\r\\nHost: {host}\\r\\nConnection: close\\r\\n\\r\\n\".encode(\"ascii\"))\n    with http.client.HTTPResponse(sock) as response:\n        response.begin()\n        if response.status != 200 or response.read(1):\n            raise NotReady(\"HTTP readiness did not return the native empty 200 response\")\n\n\ndef smtp_reply(readline, expected):\n    extensions = []\n    code = str(expected).encode(\"ascii\")\n    while True:\n        line = readline(513)\n        if (len(line) \u003e 512 or not line.endswith(b\"\\r\\n\") or line[:3] != code\n                or line[3:4] not in (b\" \", b\"-\")):\n            raise NotReady(\"SMTP response has unexpected framing or status\")\n        extensions.append(line[4:-2].split(None, 1)[0].upper() if line[4:-2].strip() else b\"\")\n        if line[3:4] == b\" \":\n            return extensions\n\n\ndef smtp_session(sock, starttls):\n    with sock.makefile(\"rb\") as reader:\n        smtp_reply(reader.readline, 220)\n        sock.sendall(b\"EHLO localhost\\r\\n\")\n        extensions = smtp_reply(reader.readline, 250)\n        if starttls:\n            if b\"STARTTLS\" not in extensions[1:]:\n                raise NotReady(\"SMTP did not offer configured STARTTLS\")\n            sock.sendall(b\"STARTTLS\\r\\n\")\n            smtp_reply(reader.readline, 220)\n        else:\n            sock.sendall(b\"QUIT\\r\\n\")\n            smtp_reply(reader.readline, 221)\n\n\ndef probe_smtp(sock, tls, name, starttls):\n    if tls and not starttls:\n        with tls.wrap(sock, name) as stream:\n            smtp_session(stream, False)\n    else:\n        smtp_session(sock, starttls)\n        if starttls:\n            with tls.wrap(sock, name) as stream, stream.makefile(\"rb\") as reader:\n                stream.sendall(b\"EHLO localhost\\r\\n\")\n                smtp_reply(reader.readline, 250)\n                stream.sendall(b\"QUIT\\r\\n\")\n                smtp_reply(reader.readline, 221)\n\n\ndef pop3_reply(reader):\n    reply = reader.readline()\n    if not reply.endswith(b\"\\r\\n\"):\n        raise NotReady(\"POP3 response has unexpected framing\")\n    return reply[:-2]\n\n\ndef pop3_session(sock):\n    with sock.makefile(\"rb\") as reader:\n        if not re.fullmatch(rb\"\\+OK Mailpit(?: \\([^\\r\\n]*\\))? POP3 server\", pop3_reply(reader)):\n            raise NotReady(\"POP3 greeting is not Mailpit's\")\n        sock.sendall(b\"CAPA\\r\\n\")\n        if pop3_reply(reader) != b\"+OK capability list follows\":\n            raise NotReady(\"POP3 CAPA was not accepted\")\n        implementation = False\n        while (capability := pop3_reply(reader)) != b\".\":\n            implementation |= capability == b\"IMPLEMENTATION Mailpit\"\n        if not implementation:\n            raise NotReady(\"POP3 does not identify Mailpit in CAPA\")\n        sock.sendall(b\"QUIT\\r\\n\")\n        if pop3_reply(reader) != b\"+OK goodbye\":\n            raise NotReady(\"POP3 QUIT was not accepted\")\n\n\ndef probe_pop3(sock, tls, name):\n    if tls:\n        with tls.wrap(sock, name) as stream:\n            pop3_session(stream)\n    else:\n        pop3_session(sock)\n\n\ndef probe_metrics(sock):\n    sock.sendall(b\"GET /metrics HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\")\n    with http.client.HTTPResponse(sock) as response:\n        response.begin()\n        if (response.status != 200\n                or response.getheader(\"Content-Type\") != \"text/plain; version=0.0.4; charset=utf-8\"):\n            raise NotReady(\"Prometheus did not return Mailpit's metrics response\")\n        for line in response:\n            if re.fullmatch(rb\"mailpit_uptime_seconds [^ \\r\\n]+\\n\", line):\n                return\n    raise NotReady(\"Prometheus did not expose the Mailpit uptime metric\")\n\n\ndef terminal_probe_error(error):\n    if isinstance(error, (Inconclusive, ssl.SSLCertVerificationError)):\n        return True\n    # A plaintext sibling or a peer that closed before speaking TLS is a\n    # candidate miss. Other TLS failures may describe the configured role.\n    return (isinstance(error, ssl.SSLError) and not isinstance(error, ssl.SSLEOFError)\n            and error.reason not in (\"WRONG_VERSION_NUMBER\", \"HTTP_REQUEST\", \"UNKNOWN_PROTOCOL\"))\n\n\ndef verify_unix_listener(process, path, identity):\n    fd = process.open_path(path, os.O_PATH)\n    try:\n        info = os.fstat(fd)\n    finally:\n        os.close(fd)\n    if identity != (info.st_dev, info.st_ino):\n        raise NotReady(\"Unix listener changed\")\n\n\ndef probe_listener(process, bind, probes, excluded):\n    unix = isinstance(bind, str)\n    candidates = (None,) if unix else tcp_candidates(process, bind)\n    terminal, miss = None, None\n    for candidate in candidates:\n        if not unix and candidate[2] in excluded:\n            continue\n        for probe in probes:\n            try:\n                if unix:\n                    sock, identity = connect_unix(process, bind)\n                else:\n                    sock = connect_tcp(process, candidate)\n                with sock:\n                    probe(sock)\n            except (NotReady, ConnectionError, TimeoutError, http.client.HTTPException,\n                    Inconclusive, ssl.SSLError) as error:\n                if terminal is None and terminal_probe_error(error):\n                    terminal = error\n                miss = error\n                continue\n            if unix:\n                verify_unix_listener(process, bind, identity)\n                return None\n            if candidate not in tcp_candidates(process, bind):\n                raise NotReady(\"TCP listener changed\")\n            return candidate[2]\n    if terminal is not None:\n        raise terminal\n    if unix and miss is not None:\n        if isinstance(miss, ssl.SSLError):\n            raise NotReady(\"Unix listener did not complete the configured TLS protocol\") from None\n        raise miss\n    raise NotReady(\"no owned listener completed the configured protocol\")\n\n\ndef http_authority(reference):\n    if reference is None:\n        return None, \"localhost\"\n    if reference.kind != \"concrete\":\n        raise Inconclusive(\"invalid HTTP TLS authority\")\n    return reference.reference, reference.authority\n\n\ndef http_probe(sock, tls, name, path):\n    reference, host = http_authority(name)\n    if tls:\n        with tls.wrap(sock, reference) as stream:\n            probe_http(stream, path, host)\n    else:\n        probe_http(sock, path, host)\n\n\ndef verify_ancillary(process, settings, excluded):\n    pop3 = None\n    if settings[\"pop3\"] and (settings[\"pop3-auth-file\"] or process.env.get(\"MP_POP3_AUTH\")):\n        pop3 = parse_bind(settings[\"pop3\"], unix=False)\n        if not tcp_candidates(process, pop3):\n            raise NotReady(\"configured POP3 listener is not bound\")\n    configured = settings[\"pop3-tls-cert\"] if pop3 else \"\"\n    roles, modes = [], []\n    with protocol_probes(process, configured, native_reference_names(configured), probe_pop3) as (pop3_probes, pop3_tls):\n        if pop3:\n            excluded.add(probe_listener(process, pop3, pop3_probes, excluded))\n            roles.append(\"POP3\")\n        if settings[\"enable-prometheus\"].strip().lower() not in (\"\", \"false\", \"true\"):\n            metrics = parse_bind(settings[\"enable-prometheus\"], unix=False)\n            excluded.add(probe_listener(process, metrics, (probe_metrics,), excluded))\n            roles.append(\"Prometheus\")\n        if pop3_tls:\n            pop3_tls.verify_files()\n            modes.append(tls_mode(pop3_tls))\n    return roles, modes\n\n\ndef tls_mode(tls):\n    return \"hostname\" if tls.context.check_hostname else \"local certificate pin\"\n\n\ndef check_process(process):\n    settings = effective_settings(process.argv, process.env)\n    http = parse_bind(settings[\"listen\"], unix=not settings[\"ui-tls-cert\"])\n    smtp = parse_bind(settings[\"smtp\"])\n    path = ready_path(settings[\"webroot\"])\n    process.enter_network()\n    # Native config (including certificate generation) precedes listener\n    # creation. Wait for those binds before reading the public inputs.\n    for bind in (http, smtp):\n        if not isinstance(bind, str) and not tcp_candidates(process, bind):\n            raise NotReady(\"configured TCP listener is not bound\")\n    http_cert, smtp_cert = settings[\"ui-tls-cert\"], settings[\"smtp-tls-cert\"]\n    http_names = reference_names(settings[\"allowed-hosts\"], http_cert) if http_cert else ()\n    smtp_names = native_reference_names(smtp_cert)\n    # Mailpit supports optional STARTTLS when a cert is supplied. Observing\n    # that configured TLS transport requires an upgrade even in optional mode.\n    starttls = bool(smtp_cert and not settings[\"smtp-require-tls\"])\n    with (protocol_probes(process, http_cert, http_names, http_probe, path=path) as (http_probes, http_tls),\n          protocol_probes(process, smtp_cert, smtp_names, probe_smtp, starttls=starttls) as (smtp_probes, smtp_tls)):\n        http_id = probe_listener(process, http, http_probes, set())\n        smtp_id = probe_listener(process, smtp, smtp_probes, {http_id})\n        roles, ancillary_modes = verify_ancillary(process, settings, {http_id, smtp_id})\n        modes = []\n        for tls in (http_tls, smtp_tls):\n            if tls:\n                tls.verify_files()\n                modes.append(tls_mode(tls))\n        process.stable()\n    result = \"Mailpit HTTP/DB and SMTP verified\"\n    if roles:\n        result += f\" (also verified: {', '.join(roles)})\"\n    modes.extend(ancillary_modes)\n    return result + (f\" (TLS: {', '.join(modes)})\" if modes else \"\")\n\n\ndef main():\n    try:\n        print(check_process(Process(int(sys.argv[1]), sys.argv[2])))\n        return 0\n    except (NotReady, TimeoutError, ConnectionError, http.client.HTTPException) as error:\n        # Do not expose exception operands from socket or server input.\n        detail = str(error) if isinstance(error, NotReady) else \"protocol unavailable\"\n        print(f\"Mailpit activation: {detail}\", file=sys.stderr)\n        return 1\n    except FileNotFoundError:\n        if not Path(\"/proc\", sys.argv[1]).exists():\n            return 1\n        print(\"Mailpit activation: required local evidence unavailable\", file=sys.stderr)\n        return 65\n    except (Inconclusive, OSError, ValueError, subprocess.SubprocessError, IndexError) as error:\n        detail = str(error) if isinstance(error, Inconclusive) else \"cannot verify local process or TLS configuration\"\n        print(f\"Mailpit activation: {detail}\", file=sys.stderr)\n        return 65\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\nMAILPIT_CHECKER\n}\n\nmailpit_publish_file() (\n  local path=$1 kind=$2 stage\n  stage=$(mktemp \"${path}.XXXXXXXX\") || return \"$?\"\n  trap 'rm -f -- \"$stage\"' EXIT\n  cat \u003e \"$stage\" || return \"$?\"\n  [[ -s \"$stage\" ]] || return 65\n  case \"$kind\" in\n    recipe)\n      bash -n \"$stage\" || return \"$?\"\n      bash -c 'source \"$1\" \u0026\u0026 declare -F mailpit_activation_probe \u003e/dev/null' bash \"$stage\" || return \"$?\"\n      ;;\n    checker)\n      /usr/bin/python3 -I -c 'import sys; compile(open(sys.argv[1], \"rb\").read(), sys.argv[1], \"exec\")' \"$stage\" || return \"$?\"\n      ;;\n  esac\n  if [[ -f \"$path\" \u0026\u0026 ! -L \"$path\" ]] \u0026\u0026 [[ $(stat -c '%u:%g:%a:%h' \"$path\") == 0:0:644:1 ]] \u0026\u0026\n    cmp -s -- \"$path\" \"$stage\"; then\n    return 0\n  fi\n  chmod 0644 -- \"$stage\" || return \"$?\"\n  mv -Tf -- \"$stage\" \"$path\"\n)\n\nmailpit_prepare_activation() {\n  local manual checker\n  checker=$(mailpit_checker_contents) || return \"$?\"\n  manual=$(apt-mark showmanual python3 openssl) || return \"$?\"\n  if [[ \"$manual\" != *python3* || \"$manual\" != *openssl* ]]; then\n    $STD apt install -y python3 openssl || return \"$?\"\n  fi\n  install -d -- /usr/local/lib || return \"$?\"\n  mailpit_publish_file /usr/local/lib/mailpit-activation.py checker \u003c\u003c\u003c \"$checker\" || return \"$?\"\n  mailpit_publish_file /usr/local/lib/mailpit-activation.sh recipe \u003c\u003c\u003c \"$var_lxc_mailpit_recipe\" || return \"$?\"\n}\n\nmailpit_activation_probe() {\n  local status=0 cleanup=0 scratch verdict\n  mailpit_probe_verdict=''\n  scratch=$(mktemp -d -- \"${TMPDIR:-/tmp}/mailpit-probe.XXXXXXXX\") || {\n    status=$?\n    printf 'Mailpit activation: cannot create probe scratch (status %s).\\n' \"$status\" \u003e\u00262\n    if [[ \"$status\" == 1 ]]; then return 69; fi\n    return \"$status\"\n  }\n  verdict=$(TMPDIR=\"$scratch\" timeout -k1s \"${3}s\" /usr/bin/python3 -I /usr/local/lib/mailpit-activation.py \"$1\" \"$2\") || status=$?\n  # The timed child cannot unwind its trust view when killed. Its caller owns\n  # this exact directory and removes it only after timeout has returned.\n  rm -rf -- \"$scratch\" 2\u003e /dev/null || cleanup=$?\n  if [[ \"$cleanup\" != 0 ]]; then\n    printf 'Mailpit activation: probe scratch removal failed (child status %s; cleanup status %s).\\n' \"$status\" \"$cleanup\" \u003e\u00262\n    if [[ \"$cleanup\" == 1 ]]; then return 69; fi\n    return \"$cleanup\"\n  fi\n  [[ \"$status\" != 124 ]] || return 1\n  if [[ \"$status\" == 0 ]]; then mailpit_probe_verdict=$verdict; fi\n  return \"$status\"\n}\nMAILPIT_RECIPE\n)\n\n# Present only in current source, never as a dependency of a frozen command.\nmailpit_publish_source_updater() {\n  local install_helper_sha256=''\n  if ! declare -F load_lxc_update_helpers publish_lxc_update_bundle \u003e /dev/null; then\n    msg_error \"Mailpit source update requires matching current source and LXC bundle support.\"\n    return 65\n  fi\n  load_lxc_update_helpers install_helper_sha256 || return \"$?\"\n  if ! declare -F svc_activation_check svc_activation_wait svc_activation_probe_contents \u003e /dev/null; then\n    msg_error \"Mailpit source update requires the LXC activation helpers.\"\n    return 65\n  fi\n  publish_lxc_update_bundle --install-helper-sha256 \"$install_helper_sha256\" update_script --script-id mailpit -- \\\n    --requirements \"$LXC_REQUIRED_CPU\" \"$LXC_REQUIRED_RAM\" --\n}\n\nfunction install_script() {\n  local arch mailpit_probe_verdict\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_mailpit_recipe\" || return \"$?\"\n  mailpit_prepare_activation\n  arch=$(get_system_arch)\n\n  msg_info \"Preparing Mailpit Account and State\"\n  if ! id -u mailpit \u003e /dev/null 2\u003e\u00261; then\n    useradd --system --user-group --home-dir /var/lib/mailpit --shell /usr/sbin/nologin mailpit\n  fi\n  install -d -m 0750 -o mailpit -g mailpit /var/lib/mailpit /var/lib/mailpit/tmp\n  install -d -m 0750 -o root -g root /etc/mailpit\n  msg_ok \"Prepared Mailpit Account and State\"\n\n  install -d -m 0755 -o root -g root /opt/mailpit\n  _gh_deploy_archive_binary mailpit axllent/mailpit latest /opt/mailpit/mailpit \\\n    \"mailpit-linux-${arch}.tar.gz\" mailpit\n\n  msg_info \"Creating Mailpit Service\"\n  if [[ ! -e /etc/mailpit/mailpit.env ]]; then\n    (\n      umask 027\n      cat \u003c\u003c 'EOF' \u003e /etc/mailpit/mailpit.env\nMP_DATABASE=/var/lib/mailpit/mailpit.db\nMP_UI_BIND_ADDR=0.0.0.0:80\nMP_SMTP_BIND_ADDR=0.0.0.0:25\nMP_DISABLE_VERSION_CHECK=true\nEOF\n    )\n  fi\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/mailpit.service\n[Unit]\nDescription=Mailpit SMTP capture server\nAfter=network.target\n\n[Service]\nUser=mailpit\nGroup=mailpit\nWorkingDirectory=/var/lib/mailpit\nEnvironment=TMPDIR=/var/lib/mailpit/tmp\nEnvironmentFile=/etc/mailpit/mailpit.env\nExecStart=/opt/mailpit/mailpit\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nNoNewPrivileges=true\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  # The stock Debian template enables loopback-only Postfix on SMTP port 25.\n  if [[ $(dpkg-query -W -f='${db:Status-Status}' postfix 2\u003e /dev/null) == installed ]]; then\n    local postfix_interfaces\n    postfix_interfaces=$(postconf -h inet_interfaces)\n    if [[ \"$postfix_interfaces\" == loopback-only ]]; then\n      systemctl disable --now postfix.service\n    fi\n  fi\n  systemctl enable -q --now mailpit\n  svc_activation_wait mailpit.service /opt/mailpit/mailpit mailpit_activation_probe\n  msg_ok \"$mailpit_probe_verdict\"\n  msg_ok \"Created Mailpit Service\"\n}\n\nfunction post_install_script() {\n  echo -e \"${INFO}${YW}Mailpit web inbox:${CL} ${GATEWAY}${BGN}http://${IP}${CL}\"\n  echo -e \"${INFO}${YW}SMTP server:${CL} ${GATEWAY}${BGN}${IP}:25${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage || return \"$?\"\n  check_container_resources || return \"$?\"\n\n  if [[ ! -d /opt/mailpit || ! -f /etc/mailpit/mailpit.env ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    return 1\n  fi\n\n  if declare -F mailpit_publish_source_updater \u003e /dev/null; then\n    mailpit_publish_source_updater || return \"$?\"\n  fi\n\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_mailpit_recipe\" || return \"$?\"\n  mailpit_prepare_activation || return \"$?\"\n  local arch status=0 mailpit_probe_verdict\n  local UPDATE_FORCE=\"${UPDATE_FORCE:-0}\" FORCE_DEPLOY=\"${FORCE_DEPLOY:-0}\"\n  if svc_activation_check mailpit.service /opt/mailpit/mailpit mailpit_activation_probe; then\n    :\n  else\n    status=$?\n    [[ \"$status\" == 1 ]] || return \"$status\"\n    UPDATE_FORCE=1 FORCE_DEPLOY=1\n  fi\n  if check_for_gh_release \"mailpit\" \"axllent/mailpit\"; then\n    arch=$(get_system_arch) || return \"$?\"\n    _gh_deploy_archive_binary mailpit axllent/mailpit \"$CHECK_UPDATE_RELEASE\" /opt/mailpit/mailpit \\\n      \"mailpit-linux-${arch}.tar.gz\" mailpit || return \"$?\"\n\n    msg_info \"Restarting Mailpit\"\n    systemctl restart mailpit || return \"$?\"\n    svc_activation_wait mailpit.service /opt/mailpit/mailpit mailpit_activation_probe || return \"$?\"\n    msg_ok \"$mailpit_probe_verdict\"\n    msg_ok \"Updated Mailpit\"\n  else\n    status=$?\n    [[ \"$status\" == 1 ]] || return \"$status\"\n    svc_activation_check mailpit.service /opt/mailpit/mailpit mailpit_activation_probe || return \"$?\"\n  fi\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"mailpit\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -25,8 +25,638 @@
     "var_arm64=\"${var_arm64:-yes}\"",
     "var_unprivileged=\"${var_unprivileged:-1}\"",
     "",
+    "# Install and frozen update both carry the same definition-only app recipe.",
+    "var_lxc_mailpit_recipe=$(",
+    "  cat \u003c\u003c 'MAILPIT_RECIPE'",
+    "#!/usr/bin/env bash",
+    "",
+    "mailpit_checker_contents() {",
+    "  local shared",
+    "  shared=$(svc_activation_probe_contents) || return \"$?\"",
+    "  if [[ \"$shared\" != *$'\\n# End svc_activation_probe_contents' ]]; then",
+    "    printf 'Mailpit activation: incomplete shared probe definitions.\\n' \u003e\u00262",
+    "    return 65",
+    "  fi",
+    "  printf '%s\\n' \"$shared\" || return \"$?\"",
+    "  cat \u003c\u003c 'MAILPIT_CHECKER'",
+    "from contextlib import nullcontext",
+    "from functools import partial",
+    "import datetime",
+    "import http.client",
+    "from typing import Literal, NamedTuple",
+    "from unicodedata import normalize",
+    "from urllib.parse import urlsplit",
+    "",
+    "",
+    "# cmd/root.go, v1.35.1: flags consume native environment defaults, then",
+    "# pflag applies the last occurrence (without splitting a single argv element).",
+    "SETTINGS = {",
+    "    \"listen\": (\"MP_UI_BIND_ADDR\", \"[::]:8025\"),",
+    "    \"smtp\": (\"MP_SMTP_BIND_ADDR\", \"[::]:1025\"),",
+    "    \"pop3\": (\"MP_POP3_BIND_ADDR\", \"[::]:1110\"),",
+    "    \"webroot\": (\"MP_WEBROOT\", \"/\"),",
+    "    \"allowed-hosts\": (\"MP_ALLOWED_HOSTS\", \"\"),",
+    "    \"ui-tls-cert\": (\"MP_UI_TLS_CERT\", \"\"),",
+    "    \"ui-tls-key\": (\"MP_UI_TLS_KEY\", \"\"),",
+    "    \"smtp-tls-cert\": (\"MP_SMTP_TLS_CERT\", \"\"),",
+    "    \"smtp-tls-key\": (\"MP_SMTP_TLS_KEY\", \"\"),",
+    "    \"smtp-require-tls\": (\"MP_SMTP_REQUIRE_TLS\", False),",
+    "    \"smtp-require-starttls\": (\"MP_SMTP_REQUIRE_STARTTLS\", False),",
+    "    \"smtp-auth-file\": (\"MP_SMTP_AUTH_FILE\", \"\"),",
+    "    \"smtp-auth-allow-insecure\": (\"MP_SMTP_AUTH_ALLOW_INSECURE\", False),",
+    "    \"pop3-auth-file\": (\"MP_POP3_AUTH_FILE\", \"\"),",
+    "    \"pop3-tls-cert\": (\"MP_POP3_TLS_CERT\", \"\"),",
+    "    \"pop3-tls-key\": (\"MP_POP3_TLS_KEY\", \"\"),",
+    "    \"enable-prometheus\": (\"MP_ENABLE_PROMETHEUS\", \"\"),",
+    "}",
+    "OTHER_BOOLS = frozenset(\"\"\"",
+    "    disable-wal disable-version-check disable-auto-vacuum use-message-dates",
+    "    ignore-duplicate-ids quiet verbose help block-remote-css-and-fonts",
+    "    allow-internal-http-requests disable-link-check-rate-limit",
+    "    allow-untrusted-tls disable-http-compression hide-delete-all-button",
+    "    send-api-auth-accept-any smtp-auth-accept-any smtp-tls-session-tickets",
+    "    smtp-strict-rfc-headers smtp-ignore-rejected-recipients smtp-disable-rdns",
+    "    smtp-relay-all enable-chaos tags-title-case tags-username",
+    "\"\"\".split())",
+    "OTHER_VALUES = frozenset(\"\"\"",
+    "    database compression label tenant-id max max-age max-message-size log-file",
+    "    ui-auth-file api-cors enable-spamassassin enable-rspamd send-api-auth-file",
+    "    smtp-max-recipients smtp-allowed-recipients smtp-relay-config",
+    "    smtp-relay-matching smtp-forward-config chaos-triggers tag tags-config",
+    "    tags-disable webhook-url webhook-limit webhook-delay",
+    "\"\"\".split())",
+    "SHORTS = dict(zip(\"hldmqvst\", (\"help\", \"listen\", \"database\", \"max\",",
+    "                              \"quiet\", \"verbose\", \"smtp\", \"tag\")))",
+    "",
+    "",
+    "def cli_boolean(value):",
+    "    if value in (\"1\", \"t\", \"T\", \"true\", \"TRUE\", \"True\"):",
+    "        return True",
+    "    if value in (\"0\", \"f\", \"F\", \"false\", \"FALSE\", \"False\"):",
+    "        return False",
+    "    raise Inconclusive(\"invalid native boolean\")",
+    "",
+    "",
+    "def cli_flag(name, value, args, result):",
+    "    boolean = name in OTHER_BOOLS or isinstance(result.get(name), bool)",
+    "    if not boolean and name not in result and name not in OTHER_VALUES:",
+    "        raise Inconclusive(\"unrecognized native argument\")",
+    "    if value is None:",
+    "        value = \"true\" if boolean else next(args, None)",
+    "    if value is None:",
+    "        raise Inconclusive(\"missing native argument\")",
+    "    if name in result:",
+    "        result[name] = cli_boolean(value) if boolean else value",
+    "",
+    "",
+    "def effective_settings(argv, env):",
+    "    result = {",
+    "        flag: (env.get(key, \"\").lower() in {\"1\", \"true\", \"yes\"}",
+    "               if isinstance(default, bool) else env.get(key) or default)",
+    "        for flag, (key, default) in SETTINGS.items()",
+    "    }",
+    "    args = iter(argv[1:])",
+    "    for arg in args:",
+    "        if arg == \"--\":",
+    "            break",
+    "        if arg.startswith(\"--\"):",
+    "            name, equals, value = arg[2:].partition(\"=\")",
+    "            cli_flag(name, value if equals else None, args, result)",
+    "        elif arg.startswith(\"-\") and arg != \"-\":",
+    "            shorts = arg[1:]",
+    "            while shorts:",
+    "                name = SHORTS.get(shorts[0], \"\")",
+    "                shorts = shorts[1:]",
+    "                if shorts.startswith(\"=\") and len(shorts) \u003e 1:",
+    "                    cli_flag(name, shorts[1:], args, result)",
+    "                    break",
+    "                if name in OTHER_BOOLS:",
+    "                    cli_flag(name, None, args, result)",
+    "                else:",
+    "                    cli_flag(name, shorts or None, args, result)",
+    "                    break",
+    "    return result",
+    "",
+    "",
+    "def ready_path(value):",
+    "    if not re.fullmatch(r\"[0-9a-zA-Z/_.@-]*\", value):",
+    "        raise Inconclusive(\"invalid webroot\")",
+    "    return clean_path(\"/\" + value).rstrip(\"/\") + \"/readyz\"",
+    "",
+    "",
+    "def parse_bind(value, unix=True):",
+    "    match = re.fullmatch(r\"unix:(.*):([0-7]{3,4})\", value) if unix else None",
+    "    if match:",
+    "        return clean_path(match[1])",
+    "    host, separator, port = value.rpartition(\":\")",
+    "    if not separator or \":\" in host and not host.startswith(\"[\"):",
+    "        raise Inconclusive(\"invalid listener address\")",
+    "    if host.startswith(\"[\") and host.endswith(\"]\"):",
+    "        host = host[1:-1]",
+    "    try:",
+    "        port = int(port) if re.fullmatch(r\"[0-9]*\", port) and port else (",
+    "            socket.getservbyname(port, \"tcp\") if port else 0)",
+    "    except OSError:",
+    "        raise Inconclusive(\"unknown listener port\") from None",
+    "    if not 0 \u003c= port \u003c= 65535:",
+    "        raise Inconclusive(\"invalid listener port\")",
+    "    return host, port",
+    "",
+    "",
+    "def native_sans(value):",
+    "    domains = list(dict.fromkeys(part.strip().lower() for part in value[5:].split(\",\") if part.strip()))",
+    "    return tuple((\"IP Address\", ip) if (ip := literal_ip(domain.strip(\"[]\"))) else (\"DNS\", domain)",
+    "                 for domain in domains)",
+    "",
+    "",
+    "def cert_in_invocation(fd, info, uid, start):",
+    "    if (info.st_uid != uid or not stat.S_ISREG(info.st_mode)",
+    "            or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1",
+    "            or info.st_ctime_ns \u003c start):",
+    "        return False",
+    "    birth = subprocess.run([\"stat\", \"-Lc\", \"%w\", \"--\", f\"/proc/self/fd/{fd}\"],",
+    "                           capture_output=True, timeout=1, pass_fds=(fd,),",
+    "                           text=True, check=True).stdout.strip()",
+    "    if birth == \"-\":",
+    "        raise Inconclusive(\"generated public certificate birth time unavailable\")",
+    "    return int(datetime.datetime.fromisoformat(birth).timestamp() * 10**9) \u003e= start",
+    "",
+    "",
+    "def generated_candidates(process, configured):",
+    "    expected = tuple(sorted(native_sans(configured), key=lambda name: name[0]))",
+    "    if not expected:",
+    "        raise Inconclusive(\"native generated certificate lacks names\")",
+    "    # Go os.TempDir on Linux returns TMPDIR, or /tmp when unset/empty.",
+    "    path = process.env.get(\"TMPDIR\") or \"/tmp\"",
+    "    boot = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)",
+    "    start = boot + process.start * 10**9 // os.sysconf(\"SC_CLK_TCK\")",
+    "    found = []",
+    "    directory = process.open_path(path, os.O_RDONLY | os.O_DIRECTORY)",
+    "    try:",
+    "        for name in os.listdir(directory):",
+    "            if not re.fullmatch(r\"\\.mailpit-[0-9]+-public\\.pem\", name):",
+    "                continue",
+    "            fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=directory)",
+    "            try:",
+    "                info = os.fstat(fd)",
+    "                if not cert_in_invocation(fd, info, process.uid, start):",
+    "                    continue",
+    "                file = posixpath.join(path, name)",
+    "                pem, identity = public_certificate(process, file, generated=True)",
+    "                if identity != certificate_identity(info):",
+    "                    raise Inconclusive(\"generated public certificate changed\")",
+    "                # Go writes DNS SANs first, then IP SANs in their original order.",
+    "                if cert_sans(pem) == expected:",
+    "                    found.append((file, pem, identity, True))",
+    "            finally:",
+    "                os.close(fd)",
+    "    finally:",
+    "        os.close(directory)",
+    "    if not found:",
+    "        raise Inconclusive(\"cannot attribute generated public certificate to this start\")",
+    "    return found",
+    "",
+    "",
+    "UNSAFE_HTTP_REFERENCE = re.compile(r\"[\\x00-\\x20\\x7f/\\\\?#@]\")",
+    "HTTP_AUTHORITY_SYNTAX = \":[]\"",
+    "# Go's strings.TrimSpace, used by Mailpit before interpreting native entries.",
+    "NATIVE_WHITESPACE = \"\\t\\n\\v\\f\\r \\x85\\xa0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\"",
+    "",
+    "",
+    "class HTTPReference(NamedTuple):",
+    "    kind: Literal[\"concrete\", \"wildcard\", \"invalid\"]",
+    "    reference: str | None = None",
+    "    authority: str | None = None",
+    "    original: str | None = None",
+    "",
+    "",
+    "def parse_http_reference(token, *, host_only=False):",
+    "    invalid = HTTPReference(\"invalid\", original=token)",
+    "    authority = token.strip(NATIVE_WHITESPACE)",
+    "    if not host_only:",
+    "        authority = re.sub(r\"^https?://\", \"\", authority, count=1)",
+    "    normalized = normalize(\"NFKC\", authority)",
+    "    if (not authority or UNSAFE_HTTP_REFERENCE.search(authority)",
+    "            or UNSAFE_HTTP_REFERENCE.search(normalized)",
+    "            or any(normalized.count(char) != authority.count(char)",
+    "                   for char in HTTP_AUTHORITY_SYNTAX)):",
+    "        return invalid",
+    "",
+    "    # Bare IPv6 contains URL structural colons but is a native host form.",
+    "    try:",
+    "        ip = ipaddress.ip_address(authority)",
+    "    except ValueError:",
+    "        ip = None",
+    "    host = authority",
+    "    if ip is None:",
+    "        try:",
+    "            parsed = urlsplit(\"//\" + authority)",
+    "            port = parsed.port",
+    "            host = parsed.hostname",
+    "            if (not host or parsed.netloc != authority or parsed.username is not None",
+    "                    or (host_only and port is not None)):",
+    "                return invalid",
+    "            bracketed = authority.startswith(\"[\")",
+    "            complete = f\"[{host}]\" if bracketed else host",
+    "            if port is not None:",
+    "                complete += \":\" + authority.rpartition(\":\")[2]",
+    "            # Require every byte to belong to the parsed host or numeric port.",
+    "            # In particular, an empty port or a stray bracket suffix is not absent.",
+    "            if complete.lower() != authority.lower():",
+    "                return invalid",
+    "            if bracketed:",
+    "                ip = ipaddress.IPv6Address(host)",
+    "        except ValueError:",
+    "            return invalid",
+    "    if ip is not None:",
+    "        # ipaddress permits opaque IPv6 scope IDs. Check their framing before",
+    "        # literal_ip drops the scope for certificate matching.",
+    "        zone = normalize(\"NFKC\", host.partition(\"%\")[2])",
+    "        if any(char in zone for char in HTTP_AUTHORITY_SYNTAX + \"%*\"):",
+    "            return invalid",
+    "        name = literal_ip(host)",
+    "        return HTTPReference(\"concrete\", name, f\"[{name}]\" if \":\" in name else name)",
+    "",
+    "    try:",
+    "        name = host.encode(\"idna\").decode(\"ascii\").lower().rstrip(\".\")",
+    "    except UnicodeError:",
+    "        return invalid",
+    "    if not name or UNSAFE_HTTP_REFERENCE.search(name) or any(char in name for char in HTTP_AUTHORITY_SYNTAX):",
+    "        return invalid",
+    "    if \"*\" in host:",
+    "        return HTTPReference(\"wildcard\")",
+    "    if \"*\" in name:",
+    "        return invalid",
+    "    return HTTPReference(\"concrete\", name, name)",
+    "",
+    "",
+    "def reference_names(allowed, configured):",
+    "    references = [parse_http_reference(token) for token in re.split(\"[, ]\", allowed)",
+    "                  if token.strip(NATIVE_WHITESPACE)]",
+    "    if all(ref.kind == \"wildcard\" for ref in references) and configured.startswith(\"sans:\"):",
+    "        references = [parse_http_reference(token, host_only=True) for token in configured[5:].split(\",\")",
+    "                      if token.strip(NATIVE_WHITESPACE)]",
+    "    return tuple(dict.fromkeys(ref for ref in references if ref.kind != \"wildcard\"))",
+    "",
+    "",
+    "def native_reference_names(configured):",
+    "    if not configured.startswith(\"sans:\"):",
+    "        return ()",
+    "    return tuple(dict.fromkeys(name for _, name in native_sans(configured) if \"*\" not in name))",
+    "",
+    "",
+    "@contextmanager",
+    "def protocol_probes(process, configured, names, probe, **kwargs):",
+    "    if not configured:",
+    "        yield (partial(probe, tls=None, name=None, **kwargs),), None",
+    "        return",
+    "    configured = os.fspath(configured)",
+    "    if configured.startswith(\"sans:\"):",
+    "        candidates = generated_candidates(process, configured)",
+    "    else:",
+    "        # Mailpit applies filepath.Clean to its explicit TLS paths.",
+    "        configured = clean_path(configured)",
+    "        pem, identity = public_certificate(process, configured)",
+    "        candidates = [(configured, pem, identity, False)]",
+    "    with (public_trust_view(process) if names else nullcontext()) as trust:",
+    "        tls = TLSProbe(process, candidates, trust)",
+    "        yield tuple(partial(probe, tls=tls, name=name, **kwargs) for name in (names or (None,))), tls",
+    "",
+    "",
+    "def probe_http(sock, path, host):",
+    "    sock.sendall(f\"GET {path} HTTP/1.1\\r\\nHost: {host}\\r\\nConnection: close\\r\\n\\r\\n\".encode(\"ascii\"))",
+    "    with http.client.HTTPResponse(sock) as response:",
+    "        response.begin()",
+    "        if response.status != 200 or response.read(1):",
+    "            raise NotReady(\"HTTP readiness did not return the native empty 200 response\")",
+    "",
+    "",
+    "def smtp_reply(readline, expected):",
+    "    extensions = []",
+    "    code = str(expected).encode(\"ascii\")",
+    "    while True:",
+    "        line = readline(513)",
+    "        if (len(line) \u003e 512 or not line.endswith(b\"\\r\\n\") or line[:3] != code",
+    "                or line[3:4] not in (b\" \", b\"-\")):",
+    "            raise NotReady(\"SMTP response has unexpected framing or status\")",
+    "        extensions.append(line[4:-2].split(None, 1)[0].upper() if line[4:-2].strip() else b\"\")",
+    "        if line[3:4] == b\" \":",
+    "            return extensions",
+    "",
+    "",
+    "def smtp_session(sock, starttls):",
+    "    with sock.makefile(\"rb\") as reader:",
+    "        smtp_reply(reader.readline, 220)",
+    "        sock.sendall(b\"EHLO localhost\\r\\n\")",
+    "        extensions = smtp_reply(reader.readline, 250)",
+    "        if starttls:",
+    "            if b\"STARTTLS\" not in extensions[1:]:",
+    "                raise NotReady(\"SMTP did not offer configured STARTTLS\")",
+    "            sock.sendall(b\"STARTTLS\\r\\n\")",
+    "            smtp_reply(reader.readline, 220)",
+    "        else:",
+    "            sock.sendall(b\"QUIT\\r\\n\")",
+    "            smtp_reply(reader.readline, 221)",
+    "",
+    "",
+    "def probe_smtp(sock, tls, name, starttls):",
+    "    if tls and not starttls:",
+    "        with tls.wrap(sock, name) as stream:",
+    "            smtp_session(stream, False)",
+    "    else:",
+    "        smtp_session(sock, starttls)",
+    "        if starttls:",
+    "            with tls.wrap(sock, name) as stream, stream.makefile(\"rb\") as reader:",
+    "                stream.sendall(b\"EHLO localhost\\r\\n\")",
+    "                smtp_reply(reader.readline, 250)",
+    "                stream.sendall(b\"QUIT\\r\\n\")",
+    "                smtp_reply(reader.readline, 221)",
+    "",
+    "",
+    "def pop3_reply(reader):",
+    "    reply = reader.readline()",
+    "    if not reply.endswith(b\"\\r\\n\"):",
+    "        raise NotReady(\"POP3 response has unexpected framing\")",
+    "    return reply[:-2]",
+    "",
+    "",
+    "def pop3_session(sock):",
+    "    with sock.makefile(\"rb\") as reader:",
+    "        if not re.fullmatch(rb\"\\+OK Mailpit(?: \\([^\\r\\n]*\\))? POP3 server\", pop3_reply(reader)):",
+    "            raise NotReady(\"POP3 greeting is not Mailpit's\")",
+    "        sock.sendall(b\"CAPA\\r\\n\")",
+    "        if pop3_reply(reader) != b\"+OK capability list follows\":",
+    "            raise NotReady(\"POP3 CAPA was not accepted\")",
+    "        implementation = False",
+    "        while (capability := pop3_reply(reader)) != b\".\":",
+    "            implementation |= capability == b\"IMPLEMENTATION Mailpit\"",
+    "        if not implementation:",
+    "            raise NotReady(\"POP3 does not identify Mailpit in CAPA\")",
+    "        sock.sendall(b\"QUIT\\r\\n\")",
+    "        if pop3_reply(reader) != b\"+OK goodbye\":",
+    "            raise NotReady(\"POP3 QUIT was not accepted\")",
+    "",
+    "",
+    "def probe_pop3(sock, tls, name):",
+    "    if tls:",
+    "        with tls.wrap(sock, name) as stream:",
+    "            pop3_session(stream)",
+    "    else:",
+    "        pop3_session(sock)",
+    "",
+    "",
+    "def probe_metrics(sock):",
+    "    sock.sendall(b\"GET /metrics HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\")",
+    "    with http.client.HTTPResponse(sock) as response:",
+    "        response.begin()",
+    "        if (response.status != 200",
+    "                or response.getheader(\"Content-Type\") != \"text/plain; version=0.0.4; charset=utf-8\"):",
+    "            raise NotReady(\"Prometheus did not return Mailpit's metrics response\")",
+    "        for line in response:",
+    "            if re.fullmatch(rb\"mailpit_uptime_seconds [^ \\r\\n]+\\n\", line):",
+    "                return",
+    "    raise NotReady(\"Prometheus did not expose the Mailpit uptime metric\")",
+    "",
+    "",
+    "def terminal_probe_error(error):",
+    "    if isinstance(error, (Inconclusive, ssl.SSLCertVerificationError)):",
+    "        return True",
+    "    # A plaintext sibling or a peer that closed before speaking TLS is a",
+    "    # candidate miss. Other TLS failures may describe the configured role.",
+    "    return (isinstance(error, ssl.SSLError) and not isinstance(error, ssl.SSLEOFError)",
+    "            and error.reason not in (\"WRONG_VERSION_NUMBER\", \"HTTP_REQUEST\", \"UNKNOWN_PROTOCOL\"))",
+    "",
+    "",
+    "def verify_unix_listener(process, path, identity):",
+    "    fd = process.open_path(path, os.O_PATH)",
+    "    try:",
+    "        info = os.fstat(fd)",
+    "    finally:",
+    "        os.close(fd)",
+    "    if identity != (info.st_dev, info.st_ino):",
+    "        raise NotReady(\"Unix listener changed\")",
+    "",
+    "",
+    "def probe_listener(process, bind, probes, excluded):",
+    "    unix = isinstance(bind, str)",
+    "    candidates = (None,) if unix else tcp_candidates(process, bind)",
+    "    terminal, miss = None, None",
+    "    for candidate in candidates:",
+    "        if not unix and candidate[2] in excluded:",
+    "            continue",
+    "        for probe in probes:",
+    "            try:",
+    "                if unix:",
+    "                    sock, identity = connect_unix(process, bind)",
+    "                else:",
+    "                    sock = connect_tcp(process, candidate)",
+    "                with sock:",
+    "                    probe(sock)",
+    "            except (NotReady, ConnectionError, TimeoutError, http.client.HTTPException,",
+    "                    Inconclusive, ssl.SSLError) as error:",
+    "                if terminal is None and terminal_probe_error(error):",
+    "                    terminal = error",
+    "                miss = error",
+    "                continue",
+    "            if unix:",
+    "                verify_unix_listener(process, bind, identity)",
+    "                return None",
+    "            if candidate not in tcp_candidates(process, bind):",
+    "                raise NotReady(\"TCP listener changed\")",
+    "            return candidate[2]",
+    "    if terminal is not None:",
+    "        raise terminal",
+    "    if unix and miss is not None:",
+    "        if isinstance(miss, ssl.SSLError):",
+    "            raise NotReady(\"Unix listener did not complete the configured TLS protocol\") from None",
+    "        raise miss",
+    "    raise NotReady(\"no owned listener completed the configured protocol\")",
+    "",
+    "",
+    "def http_authority(reference):",
+    "    if reference is None:",
+    "        return None, \"localhost\"",
+    "    if reference.kind != \"concrete\":",
+    "        raise Inconclusive(\"invalid HTTP TLS authority\")",
+    "    return reference.reference, reference.authority",
+    "",
+    "",
+    "def http_probe(sock, tls, name, path):",
+    "    reference, host = http_authority(name)",
+    "    if tls:",
+    "        with tls.wrap(sock, reference) as stream:",
+    "            probe_http(stream, path, host)",
+    "    else:",
+    "        probe_http(sock, path, host)",
+    "",
+    "",
+    "def verify_ancillary(process, settings, excluded):",
+    "    pop3 = None",
+    "    if settings[\"pop3\"] and (settings[\"pop3-auth-file\"] or process.env.get(\"MP_POP3_AUTH\")):",
+    "        pop3 = parse_bind(settings[\"pop3\"], unix=False)",
+    "        if not tcp_candidates(process, pop3):",
+    "            raise NotReady(\"configured POP3 listener is not bound\")",
+    "    configured = settings[\"pop3-tls-cert\"] if pop3 else \"\"",
+    "    roles, modes = [], []",
+    "    with protocol_probes(process, configured, native_reference_names(configured), probe_pop3) as (pop3_probes, pop3_tls):",
+    "        if pop3:",
+    "            excluded.add(probe_listener(process, pop3, pop3_probes, excluded))",
+    "            roles.append(\"POP3\")",
+    "        if settings[\"enable-prometheus\"].strip().lower() not in (\"\", \"false\", \"true\"):",
+    "            metrics = parse_bind(settings[\"enable-prometheus\"], unix=False)",
+    "            excluded.add(probe_listener(process, metrics, (probe_metrics,), excluded))",
+    "            roles.append(\"Prometheus\")",
+    "        if pop3_tls:",
+    "            pop3_tls.verify_files()",
+    "            modes.append(tls_mode(pop3_tls))",
+    "    return roles, modes",
+    "",
+    "",
+    "def tls_mode(tls):",
+    "    return \"hostname\" if tls.context.check_hostname else \"local certificate pin\"",
+    "",
+    "",
+    "def check_process(process):",
+    "    settings = effective_settings(process.argv, process.env)",
+    "    http = parse_bind(settings[\"listen\"], unix=not settings[\"ui-tls-cert\"])",
+    "    smtp = parse_bind(settings[\"smtp\"])",
+    "    path = ready_path(settings[\"webroot\"])",
+    "    process.enter_network()",
+    "    # Native config (including certificate generation) precedes listener",
+    "    # creation. Wait for those binds before reading the public inputs.",
+    "    for bind in (http, smtp):",
+    "        if not isinstance(bind, str) and not tcp_candidates(process, bind):",
+    "            raise NotReady(\"configured TCP listener is not bound\")",
+    "    http_cert, smtp_cert = settings[\"ui-tls-cert\"], settings[\"smtp-tls-cert\"]",
+    "    http_names = reference_names(settings[\"allowed-hosts\"], http_cert) if http_cert else ()",
+    "    smtp_names = native_reference_names(smtp_cert)",
+    "    # Mailpit supports optional STARTTLS when a cert is supplied. Observing",
+    "    # that configured TLS transport requires an upgrade even in optional mode.",
+    "    starttls = bool(smtp_cert and not settings[\"smtp-require-tls\"])",
+    "    with (protocol_probes(process, http_cert, http_names, http_probe, path=path) as (http_probes, http_tls),",
+    "          protocol_probes(process, smtp_cert, smtp_names, probe_smtp, starttls=starttls) as (smtp_probes, smtp_tls)):",
+    "        http_id = probe_listener(process, http, http_probes, set())",
+    "        smtp_id = probe_listener(process, smtp, smtp_probes, {http_id})",
+    "        roles, ancillary_modes = verify_ancillary(process, settings, {http_id, smtp_id})",
+    "        modes = []",
+    "        for tls in (http_tls, smtp_tls):",
+    "            if tls:",
+    "                tls.verify_files()",
+    "                modes.append(tls_mode(tls))",
+    "        process.stable()",
+    "    result = \"Mailpit HTTP/DB and SMTP verified\"",
+    "    if roles:",
+    "        result += f\" (also verified: {', '.join(roles)})\"",
+    "    modes.extend(ancillary_modes)",
+    "    return result + (f\" (TLS: {', '.join(modes)})\" if modes else \"\")",
+    "",
+    "",
+    "def main():",
+    "    try:",
+    "        print(check_process(Process(int(sys.argv[1]), sys.argv[2])))",
+    "        return 0",
+    "    except (NotReady, TimeoutError, ConnectionError, http.client.HTTPException) as error:",
+    "        # Do not expose exception operands from socket or server input.",
+    "        detail = str(error) if isinstance(error, NotReady) else \"protocol unavailable\"",
+    "        print(f\"Mailpit activation: {detail}\", file=sys.stderr)",
+    "        return 1",
+    "    except FileNotFoundError:",
+    "        if not Path(\"/proc\", sys.argv[1]).exists():",
+    "            return 1",
+    "        print(\"Mailpit activation: required local evidence unavailable\", file=sys.stderr)",
+    "        return 65",
+    "    except (Inconclusive, OSError, ValueError, subprocess.SubprocessError, IndexError) as error:",
+    "        detail = str(error) if isinstance(error, Inconclusive) else \"cannot verify local process or TLS configuration\"",
+    "        print(f\"Mailpit activation: {detail}\", file=sys.stderr)",
+    "        return 65",
+    "",
+    "",
+    "if __name__ == \"__main__\":",
+    "    sys.exit(main())",
+    "MAILPIT_CHECKER",
+    "}",
+    "",
+    "mailpit_publish_file() (",
+    "  local path=$1 kind=$2 stage",
+    "  stage=$(mktemp \"${path}.XXXXXXXX\") || return \"$?\"",
+    "  trap 'rm -f -- \"$stage\"' EXIT",
+    "  cat \u003e \"$stage\" || return \"$?\"",
+    "  [[ -s \"$stage\" ]] || return 65",
+    "  case \"$kind\" in",
+    "    recipe)",
+    "      bash -n \"$stage\" || return \"$?\"",
+    "      bash -c 'source \"$1\" \u0026\u0026 declare -F mailpit_activation_probe \u003e/dev/null' bash \"$stage\" || return \"$?\"",
+    "      ;;",
+    "    checker)",
+    "      /usr/bin/python3 -I -c 'import sys; compile(open(sys.argv[1], \"rb\").read(), sys.argv[1], \"exec\")' \"$stage\" || return \"$?\"",
+    "      ;;",
+    "  esac",
+    "  if [[ -f \"$path\" \u0026\u0026 ! -L \"$path\" ]] \u0026\u0026 [[ $(stat -c '%u:%g:%a:%h' \"$path\") == 0:0:644:1 ]] \u0026\u0026",
+    "    cmp -s -- \"$path\" \"$stage\"; then",
+    "    return 0",
+    "  fi",
+    "  chmod 0644 -- \"$stage\" || return \"$?\"",
+    "  mv -Tf -- \"$stage\" \"$path\"",
+    ")",
+    "",
+    "mailpit_prepare_activation() {",
+    "  local manual checker",
+    "  checker=$(mailpit_checker_contents) || return \"$?\"",
+    "  manual=$(apt-mark showmanual python3 openssl) || return \"$?\"",
+    "  if [[ \"$manual\" != *python3* || \"$manual\" != *openssl* ]]; then",
+    "    $STD apt install -y python3 openssl || return \"$?\"",
+    "  fi",
+    "  install -d -- /usr/local/lib || return \"$?\"",
+    "  mailpit_publish_file /usr/local/lib/mailpit-activation.py checker \u003c\u003c\u003c \"$checker\" || return \"$?\"",
+    "  mailpit_publish_file /usr/local/lib/mailpit-activation.sh recipe \u003c\u003c\u003c \"$var_lxc_mailpit_recipe\" || return \"$?\"",
+    "}",
+    "",
+    "mailpit_activation_probe() {",
+    "  local status=0 cleanup=0 scratch verdict",
+    "  mailpit_probe_verdict=''",
+    "  scratch=$(mktemp -d -- \"${TMPDIR:-/tmp}/mailpit-probe.XXXXXXXX\") || {",
+    "    status=$?",
+    "    printf 'Mailpit activation: cannot create probe scratch (status %s).\\n' \"$status\" \u003e\u00262",
+    "    if [[ \"$status\" == 1 ]]; then return 69; fi",
+    "    return \"$status\"",
+    "  }",
+    "  verdict=$(TMPDIR=\"$scratch\" timeout -k1s \"${3}s\" /usr/bin/python3 -I /usr/local/lib/mailpit-activation.py \"$1\" \"$2\") || status=$?",
+    "  # The timed child cannot unwind its trust view when killed. Its caller owns",
+    "  # this exact directory and removes it only after timeout has returned.",
+    "  rm -rf -- \"$scratch\" 2\u003e /dev/null || cleanup=$?",
+    "  if [[ \"$cleanup\" != 0 ]]; then",
+    "    printf 'Mailpit activation: probe scratch removal failed (child status %s; cleanup status %s).\\n' \"$status\" \"$cleanup\" \u003e\u00262",
+    "    if [[ \"$cleanup\" == 1 ]]; then return 69; fi",
+    "    return \"$cleanup\"",
+    "  fi",
+    "  [[ \"$status\" != 124 ]] || return 1",
+    "  if [[ \"$status\" == 0 ]]; then mailpit_probe_verdict=$verdict; fi",
+    "  return \"$status\"",
+    "}",
+    "MAILPIT_RECIPE",
+    ")",
+    "",
+    "# Present only in current source, never as a dependency of a frozen command.",
+    "mailpit_publish_source_updater() {",
+    "  local install_helper_sha256=''",
+    "  if ! declare -F load_lxc_update_helpers publish_lxc_update_bundle \u003e /dev/null; then",
+    "    msg_error \"Mailpit source update requires matching current source and LXC bundle support.\"",
+    "    return 65",
+    "  fi",
+    "  load_lxc_update_helpers install_helper_sha256 || return \"$?\"",
+    "  if ! declare -F svc_activation_check svc_activation_wait svc_activation_probe_contents \u003e /dev/null; then",
+    "    msg_error \"Mailpit source update requires the LXC activation helpers.\"",
+    "    return 65",
+    "  fi",
+    "  publish_lxc_update_bundle --install-helper-sha256 \"$install_helper_sha256\" update_script --script-id mailpit -- \\",
+    "    --requirements \"$LXC_REQUIRED_CPU\" \"$LXC_REQUIRED_RAM\" --",
+    "}",
+    "",
     "function install_script() {",
-    "  local arch",
+    "  local arch mailpit_probe_verdict",
+    "  # shellcheck source=/dev/null",
+    "  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_mailpit_recipe\" || return \"$?\"",
+    "  mailpit_prepare_activation",
     "  arch=$(get_system_arch)",
     "",
     "  msg_info \"Preparing Mailpit Account and State\"",
@@ -82,6 +712,8 @@
     "    fi",
     "  fi",
     "  systemctl enable -q --now mailpit",
+    "  svc_activation_wait mailpit.service /opt/mailpit/mailpit mailpit_activation_probe",
+    "  msg_ok \"$mailpit_probe_verdict\"",
     "  msg_ok \"Created Mailpit Service\"",
     "}",
     "",
@@ -92,26 +724,44 @@
     "",
     "function update_script() {",
     "  header_info",
-    "  check_container_storage",
-    "  check_container_resources",
+    "  check_container_storage || return \"$?\"",
+    "  check_container_resources || return \"$?\"",
     "",
     "  if [[ ! -d /opt/mailpit || ! -f /etc/mailpit/mailpit.env ]]; then",
     "    msg_error \"No ${APP} Installation Found!\"",
     "    return 1",
     "  fi",
     "",
+    "  if declare -F mailpit_publish_source_updater \u003e /dev/null; then",
+    "    mailpit_publish_source_updater || return \"$?\"",
+    "  fi",
+    "",
+    "  # shellcheck source=/dev/null",
+    "  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_mailpit_recipe\" || return \"$?\"",
+    "  mailpit_prepare_activation || return \"$?\"",
+    "  local arch status=0 mailpit_probe_verdict",
+    "  local UPDATE_FORCE=\"${UPDATE_FORCE:-0}\" FORCE_DEPLOY=\"${FORCE_DEPLOY:-0}\"",
+    "  if svc_activation_check mailpit.service /opt/mailpit/mailpit mailpit_activation_probe; then",
+    "    :",
+    "  else",
+    "    status=$?",
+    "    [[ \"$status\" == 1 ]] || return \"$status\"",
+    "    UPDATE_FORCE=1 FORCE_DEPLOY=1",
+    "  fi",
     "  if check_for_gh_release \"mailpit\" \"axllent/mailpit\"; then",
-    "    local arch",
-    "    arch=$(get_system_arch)",
+    "    arch=$(get_system_arch) || return \"$?\"",
     "    _gh_deploy_archive_binary mailpit axllent/mailpit \"$CHECK_UPDATE_RELEASE\" /opt/mailpit/mailpit \\",
-    "      \"mailpit-linux-${arch}.tar.gz\" mailpit",
+    "      \"mailpit-linux-${arch}.tar.gz\" mailpit || return \"$?\"",
     "",
     "    msg_info \"Restarting Mailpit\"",
-    "    systemctl restart mailpit",
+    "    systemctl restart mailpit || return \"$?\"",
+    "    svc_activation_wait mailpit.service /opt/mailpit/mailpit mailpit_activation_probe || return \"$?\"",
+    "    msg_ok \"$mailpit_probe_verdict\"",
     "    msg_ok \"Updated Mailpit\"",
     "  else",
-    "    local status=$?",
+    "    status=$?",
     "    [[ \"$status\" == 1 ]] || return \"$status\"",
+    "    svc_activation_check mailpit.service /opt/mailpit/mailpit mailpit_activation_probe || return \"$?\"",
     "  fi",
     "}",
     "",
@@ -121,37 +771,97 @@
   ],
   "functions": [
     {
-      "name": "install_script",
-      "start_line": 21,
-      "end_line": 79,
+      "name": "mailpit_checker_contents",
+      "start_line": 26,
+      "end_line": 570,
       "name_span": {
-        "start_line": 21,
+        "start_line": 26,
+        "start_col": 1,
+        "end_line": 26,
+        "end_col": 25,
+        "kind": ""
+      }
+    },
+    {
+      "name": "mailpit_publish_file",
+      "start_line": 572,
+      "end_line": 593,
+      "name_span": {
+        "start_line": 572,
+        "start_col": 1,
+        "end_line": 572,
+        "end_col": 21,
+        "kind": ""
+      }
+    },
+    {
+      "name": "mailpit_prepare_activation",
+      "start_line": 595,
+      "end_line": 605,
+      "name_span": {
+        "start_line": 595,
+        "start_col": 1,
+        "end_line": 595,
+        "end_col": 27,
+        "kind": ""
+      }
+    },
+    {
+      "name": "mailpit_activation_probe",
+      "start_line": 607,
+      "end_line": 628,
+      "name_span": {
+        "start_line": 607,
+        "start_col": 1,
+        "end_line": 607,
+        "end_col": 25,
+        "kind": ""
+      }
+    },
+    {
+      "name": "mailpit_publish_source_updater",
+      "start_line": 633,
+      "end_line": 646,
+      "name_span": {
+        "start_line": 633,
+        "start_col": 1,
+        "end_line": 633,
+        "end_col": 31,
+        "kind": ""
+      }
+    },
+    {
+      "name": "install_script",
+      "start_line": 648,
+      "end_line": 711,
+      "name_span": {
+        "start_line": 648,
         "start_col": 10,
-        "end_line": 21,
+        "end_line": 648,
         "end_col": 24,
         "kind": ""
       }
     },
     {
       "name": "post_install_script",
-      "start_line": 81,
-      "end_line": 84,
+      "start_line": 713,
+      "end_line": 716,
       "name_span": {
-        "start_line": 81,
+        "start_line": 713,
         "start_col": 10,
-        "end_line": 81,
+        "end_line": 713,
         "end_col": 29,
         "kind": ""
       }
     },
     {
       "name": "update_script",
-      "start_line": 86,
-      "end_line": 109,
+      "start_line": 718,
+      "end_line": 759,
       "name_span": {
-        "start_line": 86,
+        "start_line": 718,
         "start_col": 10,
-        "end_line": 86,
+        "end_line": 718,
         "end_col": 23,
         "kind": ""
       }
@@ -297,56 +1007,121 @@
       "default_operator": ":-",
       "default_value": "1",
       "default_is_literal": true
+    },
+    {
+      "name": "var_lxc_mailpit_recipe",
+      "line": 22,
+      "end_line": 630,
+      "start_col": 1,
+      "end_col": 2,
+      "value_has_cmdsubst": true,
+      "is_repo_base": false,
+      "in_bootstrap_zone": false,
+      "value_is_param_default": false,
+      "default_operator": "",
+      "default_value": "",
+      "default_is_literal": false
     }
   ],
   "global_ranges": [],
   "heredocs": [
     {
       "op": {
-        "line": 41,
-        "col": 11,
+        "line": 23,
+        "col": 7,
         "kind": "\u003c\u003c"
       },
       "marker_start": {
-        "line": 41,
-        "start_col": 14,
-        "end_col": 19,
-        "text": "EOF"
+        "line": 23,
+        "start_col": 10,
+        "end_col": 26,
+        "text": "MAILPIT_RECIPE"
       },
       "marker_end": {
-        "line": 46,
+        "line": 629,
         "start_col": 1,
-        "end_col": 4,
-        "text": "EOF"
+        "end_col": 15,
+        "text": "MAILPIT_RECIPE"
       },
       "body": {
-        "start_line": 42,
-        "end_line": 45
+        "start_line": 24,
+        "end_line": 628
+      },
+      "expand": false,
+      "strip_tabs": false,
+      "code": true
+    },
+    {
+      "op": {
+        "line": 34,
+        "col": 7,
+        "kind": "\u003c\u003c"
+      },
+      "marker_start": {
+        "line": 34,
+        "start_col": 10,
+        "end_col": 27,
+        "text": "MAILPIT_CHECKER"
+      },
+      "marker_end": {
+        "line": 569,
+        "start_col": 1,
+        "end_col": 16,
+        "text": "MAILPIT_CHECKER"
+      },
+      "body": {
+        "start_line": 35,
+        "end_line": 568
       },
       "expand": false,
       "strip_tabs": false
     },
     {
       "op": {
-        "line": 49,
-        "col": 7,
+        "line": 671,
+        "col": 11,
         "kind": "\u003c\u003c"
       },
       "marker_start": {
-        "line": 49,
-        "start_col": 10,
-        "end_col": 15,
+        "line": 671,
+        "start_col": 14,
+        "end_col": 19,
         "text": "EOF"
       },
       "marker_end": {
-        "line": 68,
+        "line": 676,
         "start_col": 1,
         "end_col": 4,
         "text": "EOF"
       },
       "body": {
-        "start_line": 50,
-        "end_line": 67
+        "start_line": 672,
+        "end_line": 675
+      },
+      "expand": false,
+      "strip_tabs": false
+    },
+    {
+      "op": {
+        "line": 679,
+        "col": 7,
+        "kind": "\u003c\u003c"
+      },
+      "marker_start": {
+        "line": 679,
+        "start_col": 10,
+        "end_col": 15,
+        "text": "EOF"
+      },
+      "marker_end": {
+        "line": 698,
+        "start_col": 1,
+        "end_col": 4,
+        "text": "EOF"
+      },
+      "body": {
+        "start_line": 680,
+        "end_line": 697
       },
       "expand": false,
       "strip_tabs": false
@@ -689,1329 +1464,5126 @@
       "end_col": 41
     },
     {
-      "kind": "keyword",
-      "op": "function",
+      "kind": "comment",
       "start_line": 21,
       "start_col": 1,
       "end_line": 21,
+      "end_col": 76
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 22,
+      "start_col": 1,
+      "end_line": 630,
+      "end_col": 2
+    },
+    {
+      "kind": "var-name",
+      "start_line": 22,
+      "start_col": 1,
+      "end_line": 22,
+      "end_col": 23
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 22,
+      "start_col": 24,
+      "end_line": 630,
+      "end_col": 2
+    },
+    {
+      "kind": "command",
+      "start_line": 23,
+      "start_col": 3,
+      "end_line": 23,
+      "end_col": 6
+    },
+    {
+      "kind": "operator",
+      "op": "\u003c\u003c",
+      "start_line": 23,
+      "start_col": 7,
+      "end_line": 23,
       "end_col": 9
     },
     {
-      "kind": "function-name",
-      "start_line": 21,
+      "kind": "heredoc-delim",
+      "start_line": 23,
       "start_col": 10,
-      "end_line": 21,
-      "end_col": 24
+      "end_line": 23,
+      "end_col": 26
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 23,
+      "start_col": 10,
+      "end_line": 23,
+      "end_col": 26
+    },
+    {
+      "kind": "comment",
+      "start_line": 24,
+      "start_col": 1,
+      "end_line": 24,
+      "end_col": 20
+    },
+    {
+      "kind": "function-name",
+      "start_line": 26,
+      "start_col": 1,
+      "end_line": 26,
+      "end_col": 25
     },
     {
       "kind": "operator",
       "op": "{",
-      "start_line": 21,
-      "start_col": 27,
-      "end_line": 21,
-      "end_col": 28
+      "start_line": 26,
+      "start_col": 28,
+      "end_line": 26,
+      "end_col": 29
     },
     {
       "kind": "keyword",
       "op": "local",
-      "start_line": 22,
+      "start_line": 27,
       "start_col": 3,
-      "end_line": 22,
+      "end_line": 27,
       "end_col": 8
     },
     {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 22,
-      "start_col": 9,
-      "end_line": 22,
-      "end_col": 13
-    },
-    {
       "kind": "var-name",
-      "start_line": 22,
+      "start_line": 27,
       "start_col": 9,
-      "end_line": 22,
-      "end_col": 13
+      "end_line": 27,
+      "end_col": 15
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 23,
+      "start_line": 27,
+      "start_col": 9,
+      "end_line": 27,
+      "end_col": 15
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 28,
       "start_col": 3,
-      "end_line": 23,
-      "end_col": 26
+      "end_line": 28,
+      "end_col": 42
     },
     {
       "kind": "var-name",
-      "start_line": 23,
+      "start_line": 28,
       "start_col": 3,
-      "end_line": 23,
-      "end_col": 7
+      "end_line": 28,
+      "end_col": 9
     },
     {
       "kind": "cmd-subst",
-      "start_line": 23,
-      "start_col": 8,
-      "end_line": 23,
-      "end_col": 26
-    },
-    {
-      "kind": "command",
-      "start_line": 23,
+      "start_line": 28,
       "start_col": 10,
-      "end_line": 23,
-      "end_col": 25
+      "end_line": 28,
+      "end_col": 42
     },
     {
       "kind": "command",
-      "start_line": 25,
-      "start_col": 3,
-      "end_line": 25,
-      "end_col": 11
+      "start_line": 28,
+      "start_col": 12,
+      "end_line": 28,
+      "end_col": 41
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 28,
+      "start_col": 43,
+      "end_line": 28,
+      "end_col": 45
+    },
+    {
+      "kind": "command",
+      "start_line": 28,
+      "start_col": 46,
+      "end_line": 28,
+      "end_col": 52
     },
     {
       "kind": "string-dq",
-      "start_line": 25,
-      "start_col": 12,
-      "end_line": 25,
-      "end_col": 49
+      "start_line": 28,
+      "start_col": 53,
+      "end_line": 28,
+      "end_col": 57
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 28,
+      "start_col": 54,
+      "end_line": 28,
+      "end_col": 56
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 26,
+      "start_line": 29,
       "start_col": 3,
-      "end_line": 26,
+      "end_line": 29,
       "end_col": 5
     },
     {
       "kind": "operator",
-      "op": "!",
-      "start_line": 26,
+      "op": "[[",
+      "start_line": 29,
       "start_col": 6,
-      "end_line": 26,
-      "end_col": 7
+      "end_line": 29,
+      "end_col": 8
     },
     {
-      "kind": "command",
-      "start_line": 26,
-      "start_col": 8,
-      "end_line": 26,
-      "end_col": 10
+      "kind": "string-dq",
+      "start_line": 29,
+      "start_col": 9,
+      "end_line": 29,
+      "end_col": 18
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 29,
+      "start_col": 10,
+      "end_line": 29,
+      "end_col": 17
+    },
+    {
+      "kind": "test-operator",
+      "op": "!=",
+      "start_line": 29,
+      "start_col": 19,
+      "end_line": 29,
+      "end_col": 21
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 29,
+      "start_col": 23,
+      "end_line": 29,
+      "end_col": 63
     },
     {
       "kind": "operator",
-      "op": "\u003e",
-      "start_line": 26,
-      "start_col": 22,
-      "end_line": 26,
-      "end_col": 23
-    },
-    {
-      "kind": "operator",
-      "op": "\u003e\u0026",
-      "start_line": 26,
-      "start_col": 35,
-      "end_line": 26,
-      "end_col": 37
+      "op": "]]",
+      "start_line": 29,
+      "start_col": 64,
+      "end_line": 29,
+      "end_col": 66
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 26,
-      "start_col": 38,
-      "end_line": 26,
-      "end_col": 39
+      "start_line": 29,
+      "start_col": 66,
+      "end_line": 29,
+      "end_col": 67
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 26,
-      "start_col": 40,
-      "end_line": 26,
-      "end_col": 44
-    },
-    {
-      "kind": "command",
-      "start_line": 27,
-      "start_col": 5,
-      "end_line": 27,
-      "end_col": 12
-    },
-    {
-      "kind": "keyword",
-      "op": "fi",
-      "start_line": 28,
-      "start_col": 3,
-      "end_line": 28,
-      "end_col": 5
-    },
-    {
-      "kind": "command",
       "start_line": 29,
-      "start_col": 3,
+      "start_col": 68,
       "end_line": 29,
-      "end_col": 10
+      "end_col": 72
     },
     {
       "kind": "command",
       "start_line": 30,
-      "start_col": 3,
+      "start_col": 5,
       "end_line": 30,
-      "end_col": 10
+      "end_col": 11
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 30,
+      "start_col": 12,
+      "end_line": 30,
+      "end_col": 72
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e\u0026",
+      "start_line": 30,
+      "start_col": 73,
+      "end_line": 30,
+      "end_col": 75
     },
     {
       "kind": "command",
       "start_line": 31,
-      "start_col": 3,
+      "start_col": 5,
       "end_line": 31,
-      "end_col": 9
+      "end_col": 11
     },
     {
-      "kind": "string-dq",
-      "start_line": 31,
-      "start_col": 10,
-      "end_line": 31,
-      "end_col": 46
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 32,
+      "start_col": 3,
+      "end_line": 32,
+      "end_col": 5
     },
     {
       "kind": "command",
       "start_line": 33,
       "start_col": 3,
       "end_line": 33,
-      "end_col": 10
+      "end_col": 9
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 33,
+      "start_col": 10,
+      "end_line": 33,
+      "end_col": 16
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 33,
+      "start_col": 17,
+      "end_line": 33,
+      "end_col": 26
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 33,
+      "start_col": 18,
+      "end_line": 33,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 33,
+      "start_col": 27,
+      "end_line": 33,
+      "end_col": 29
+    },
+    {
+      "kind": "command",
+      "start_line": 33,
+      "start_col": 30,
+      "end_line": 33,
+      "end_col": 36
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 33,
+      "start_col": 37,
+      "end_line": 33,
+      "end_col": 41
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 33,
+      "start_col": 38,
+      "end_line": 33,
+      "end_col": 40
     },
     {
       "kind": "command",
       "start_line": 34,
       "start_col": 3,
       "end_line": 34,
-      "end_col": 28
+      "end_col": 6
     },
     {
-      "kind": "string-dq",
-      "start_line": 35,
-      "start_col": 5,
-      "end_line": 35,
-      "end_col": 35
+      "kind": "operator",
+      "op": "\u003c\u003c",
+      "start_line": 34,
+      "start_col": 7,
+      "end_line": 34,
+      "end_col": 9
+    },
+    {
+      "kind": "heredoc-delim",
+      "start_line": 34,
+      "start_col": 10,
+      "end_line": 34,
+      "end_col": 27
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 34,
+      "start_col": 10,
+      "end_line": 34,
+      "end_col": 27
+    },
+    {
+      "kind": "heredoc-delim",
+      "start_line": 569,
+      "start_col": 1,
+      "end_line": 569,
+      "end_col": 16
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 570,
+      "start_col": 1,
+      "end_line": 570,
+      "end_col": 2
+    },
+    {
+      "kind": "function-name",
+      "start_line": 572,
+      "start_col": 1,
+      "end_line": 572,
+      "end_col": 21
+    },
+    {
+      "kind": "operator",
+      "op": "(",
+      "start_line": 572,
+      "start_col": 24,
+      "end_line": 572,
+      "end_col": 25
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 573,
+      "start_col": 3,
+      "end_line": 573,
+      "end_col": 8
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 573,
+      "start_col": 9,
+      "end_line": 573,
+      "end_col": 16
+    },
+    {
+      "kind": "var-name",
+      "start_line": 573,
+      "start_col": 9,
+      "end_line": 573,
+      "end_col": 13
     },
     {
       "kind": "param-exp",
-      "start_line": 35,
-      "start_col": 20,
-      "end_line": 35,
+      "start_line": 573,
+      "start_col": 14,
+      "end_line": 573,
+      "end_col": 16
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 573,
+      "start_col": 17,
+      "end_line": 573,
+      "end_col": 24
+    },
+    {
+      "kind": "var-name",
+      "start_line": 573,
+      "start_col": 17,
+      "end_line": 573,
+      "end_col": 21
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 573,
+      "start_col": 22,
+      "end_line": 573,
+      "end_col": 24
+    },
+    {
+      "kind": "var-name",
+      "start_line": 573,
+      "start_col": 25,
+      "end_line": 573,
+      "end_col": 30
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 573,
+      "start_col": 25,
+      "end_line": 573,
+      "end_col": 30
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 574,
+      "start_col": 3,
+      "end_line": 574,
+      "end_col": 37
+    },
+    {
+      "kind": "var-name",
+      "start_line": 574,
+      "start_col": 3,
+      "end_line": 574,
+      "end_col": 8
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 574,
+      "start_col": 9,
+      "end_line": 574,
+      "end_col": 37
+    },
+    {
+      "kind": "command",
+      "start_line": 574,
+      "start_col": 11,
+      "end_line": 574,
+      "end_col": 17
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 574,
+      "start_col": 18,
+      "end_line": 574,
+      "end_col": 36
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 574,
+      "start_col": 19,
+      "end_line": 574,
+      "end_col": 26
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 574,
+      "start_col": 38,
+      "end_line": 574,
+      "end_col": 40
+    },
+    {
+      "kind": "command",
+      "start_line": 574,
+      "start_col": 41,
+      "end_line": 574,
+      "end_col": 47
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 574,
+      "start_col": 48,
+      "end_line": 574,
+      "end_col": 52
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 574,
+      "start_col": 49,
+      "end_line": 574,
+      "end_col": 51
+    },
+    {
+      "kind": "command",
+      "start_line": 575,
+      "start_col": 3,
+      "end_line": 575,
+      "end_col": 7
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 575,
+      "start_col": 8,
+      "end_line": 575,
       "end_col": 27
     },
     {
       "kind": "command",
-      "start_line": 37,
+      "start_line": 576,
       "start_col": 3,
-      "end_line": 37,
+      "end_line": 576,
+      "end_col": 6
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 576,
+      "start_col": 7,
+      "end_line": 576,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 576,
+      "start_col": 9,
+      "end_line": 576,
+      "end_col": 17
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 576,
+      "start_col": 10,
+      "end_line": 576,
+      "end_col": 16
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 576,
+      "start_col": 18,
+      "end_line": 576,
+      "end_col": 20
+    },
+    {
+      "kind": "command",
+      "start_line": 576,
+      "start_col": 21,
+      "end_line": 576,
+      "end_col": 27
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 576,
+      "start_col": 28,
+      "end_line": 576,
+      "end_col": 32
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 576,
+      "start_col": 29,
+      "end_line": 576,
+      "end_col": 31
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 577,
+      "start_col": 3,
+      "end_line": 577,
+      "end_col": 5
+    },
+    {
+      "kind": "test-operator",
+      "op": "-s",
+      "start_line": 577,
+      "start_col": 6,
+      "end_line": 577,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 577,
+      "start_col": 9,
+      "end_line": 577,
+      "end_col": 17
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 577,
+      "start_col": 10,
+      "end_line": 577,
+      "end_col": 16
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 577,
+      "start_col": 18,
+      "end_line": 577,
+      "end_col": 20
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 577,
+      "start_col": 21,
+      "end_line": 577,
+      "end_col": 23
+    },
+    {
+      "kind": "command",
+      "start_line": 577,
+      "start_col": 24,
+      "end_line": 577,
+      "end_col": 30
+    },
+    {
+      "kind": "keyword",
+      "op": "case",
+      "start_line": 578,
+      "start_col": 3,
+      "end_line": 578,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 578,
+      "start_col": 8,
+      "end_line": 578,
+      "end_col": 15
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 578,
+      "start_col": 9,
+      "end_line": 578,
+      "end_col": 14
+    },
+    {
+      "kind": "keyword",
+      "op": "in",
+      "start_line": 578,
+      "start_col": 16,
+      "end_line": 578,
+      "end_col": 18
+    },
+    {
+      "kind": "command",
+      "start_line": 580,
+      "start_col": 7,
+      "end_line": 580,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 37,
+      "start_line": 580,
+      "start_col": 15,
+      "end_line": 580,
+      "end_col": 23
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 580,
+      "start_col": 16,
+      "end_line": 580,
+      "end_col": 22
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 580,
+      "start_col": 24,
+      "end_line": 580,
+      "end_col": 26
+    },
+    {
+      "kind": "command",
+      "start_line": 580,
+      "start_col": 27,
+      "end_line": 580,
+      "end_col": 33
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 580,
+      "start_col": 34,
+      "end_line": 580,
+      "end_col": 38
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 580,
+      "start_col": 35,
+      "end_line": 580,
+      "end_col": 37
+    },
+    {
+      "kind": "command",
+      "start_line": 581,
+      "start_col": 7,
+      "end_line": 581,
+      "end_col": 11
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 581,
+      "start_col": 15,
+      "end_line": 581,
+      "end_col": 78
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 581,
+      "start_col": 84,
+      "end_line": 581,
+      "end_col": 92
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 581,
+      "start_col": 85,
+      "end_line": 581,
+      "end_col": 91
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 581,
+      "start_col": 93,
+      "end_line": 581,
+      "end_col": 95
+    },
+    {
+      "kind": "command",
+      "start_line": 581,
+      "start_col": 96,
+      "end_line": 581,
+      "end_col": 102
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 581,
+      "start_col": 103,
+      "end_line": 581,
+      "end_col": 107
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 581,
+      "start_col": 104,
+      "end_line": 581,
+      "end_col": 106
+    },
+    {
+      "kind": "operator",
+      "op": ";;",
+      "start_line": 582,
+      "start_col": 7,
+      "end_line": 582,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 584,
+      "start_col": 7,
+      "end_line": 584,
+      "end_col": 23
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 584,
+      "start_col": 30,
+      "end_line": 584,
+      "end_col": 104
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 584,
+      "start_col": 105,
+      "end_line": 584,
+      "end_col": 113
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 584,
+      "start_col": 106,
+      "end_line": 584,
+      "end_col": 112
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 584,
+      "start_col": 114,
+      "end_line": 584,
+      "end_col": 116
+    },
+    {
+      "kind": "command",
+      "start_line": 584,
+      "start_col": 117,
+      "end_line": 584,
+      "end_col": 123
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 584,
+      "start_col": 124,
+      "end_line": 584,
+      "end_col": 128
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 584,
+      "start_col": 125,
+      "end_line": 584,
+      "end_col": 127
+    },
+    {
+      "kind": "operator",
+      "op": ";;",
+      "start_line": 585,
+      "start_col": 7,
+      "end_line": 585,
+      "end_col": 9
+    },
+    {
+      "kind": "keyword",
+      "op": "esac",
+      "start_line": 586,
+      "start_col": 3,
+      "end_line": 586,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 587,
+      "start_col": 3,
+      "end_line": 587,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 587,
+      "start_col": 6,
+      "end_line": 587,
+      "end_col": 8
+    },
+    {
+      "kind": "test-operator",
+      "op": "-f",
+      "start_line": 587,
+      "start_col": 9,
+      "end_line": 587,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 587,
       "start_col": 12,
-      "end_line": 37,
+      "end_line": 587,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 587,
+      "start_col": 13,
+      "end_line": 587,
+      "end_col": 18
+    },
+    {
+      "kind": "test-operator",
+      "op": "\u0026\u0026",
+      "start_line": 587,
+      "start_col": 20,
+      "end_line": 587,
+      "end_col": 22
+    },
+    {
+      "kind": "test-operator",
+      "op": "!",
+      "start_line": 587,
+      "start_col": 23,
+      "end_line": 587,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "-L",
+      "start_line": 587,
+      "start_col": 25,
+      "end_line": 587,
+      "end_col": 27
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 587,
+      "start_col": 28,
+      "end_line": 587,
+      "end_col": 35
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 587,
+      "start_col": 29,
+      "end_line": 587,
+      "end_col": 34
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 587,
+      "start_col": 36,
+      "end_line": 587,
+      "end_col": 38
+    },
+    {
+      "kind": "operator",
+      "op": "\u0026\u0026",
+      "start_line": 587,
+      "start_col": 39,
+      "end_line": 587,
+      "end_col": 41
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 587,
+      "start_col": 42,
+      "end_line": 587,
+      "end_col": 44
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 587,
+      "start_col": 45,
+      "end_line": 587,
+      "end_col": 77
+    },
+    {
+      "kind": "command",
+      "start_line": 587,
+      "start_col": 47,
+      "end_line": 587,
+      "end_col": 51
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 587,
+      "start_col": 55,
+      "end_line": 587,
+      "end_col": 68
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 587,
+      "start_col": 69,
+      "end_line": 587,
+      "end_col": 76
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 587,
+      "start_col": 70,
+      "end_line": 587,
+      "end_col": 75
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 587,
+      "start_col": 78,
+      "end_line": 587,
+      "end_col": 80
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 587,
+      "start_col": 91,
+      "end_line": 587,
+      "end_col": 93
+    },
+    {
+      "kind": "operator",
+      "op": "\u0026\u0026",
+      "start_line": 587,
+      "start_col": 94,
+      "end_line": 587,
+      "end_col": 96
+    },
+    {
+      "kind": "command",
+      "start_line": 588,
+      "start_col": 5,
+      "end_line": 588,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 588,
+      "start_col": 15,
+      "end_line": 588,
+      "end_col": 22
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 588,
+      "start_col": 16,
+      "end_line": 588,
+      "end_col": 21
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 588,
+      "start_col": 23,
+      "end_line": 588,
+      "end_col": 31
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 588,
+      "start_col": 24,
+      "end_line": 588,
+      "end_col": 30
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 588,
+      "start_col": 31,
+      "end_line": 588,
+      "end_col": 32
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 588,
+      "start_col": 33,
+      "end_line": 588,
+      "end_col": 37
+    },
+    {
+      "kind": "command",
+      "start_line": 589,
+      "start_col": 5,
+      "end_line": 589,
+      "end_col": 11
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 590,
+      "start_col": 3,
+      "end_line": 590,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 591,
+      "start_col": 3,
+      "end_line": 591,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 591,
+      "start_col": 17,
+      "end_line": 591,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 591,
+      "start_col": 18,
+      "end_line": 591,
+      "end_col": 24
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 591,
+      "start_col": 26,
+      "end_line": 591,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 591,
+      "start_col": 29,
+      "end_line": 591,
+      "end_col": 35
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 591,
+      "start_col": 36,
+      "end_line": 591,
+      "end_col": 40
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 591,
+      "start_col": 37,
+      "end_line": 591,
+      "end_col": 39
+    },
+    {
+      "kind": "command",
+      "start_line": 592,
+      "start_col": 3,
+      "end_line": 592,
+      "end_col": 5
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 592,
+      "start_col": 13,
+      "end_line": 592,
+      "end_col": 21
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 592,
+      "start_col": 14,
+      "end_line": 592,
+      "end_col": 20
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 592,
+      "start_col": 22,
+      "end_line": 592,
+      "end_col": 29
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 592,
+      "start_col": 23,
+      "end_line": 592,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": ")",
+      "start_line": 593,
+      "start_col": 1,
+      "end_line": 593,
+      "end_col": 2
+    },
+    {
+      "kind": "function-name",
+      "start_line": 595,
+      "start_col": 1,
+      "end_line": 595,
+      "end_col": 27
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 595,
+      "start_col": 30,
+      "end_line": 595,
+      "end_col": 31
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 596,
+      "start_col": 3,
+      "end_line": 596,
+      "end_col": 8
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 596,
+      "start_col": 9,
+      "end_line": 596,
+      "end_col": 15
+    },
+    {
+      "kind": "var-name",
+      "start_line": 596,
+      "start_col": 9,
+      "end_line": 596,
+      "end_col": 15
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 596,
+      "start_col": 16,
+      "end_line": 596,
+      "end_col": 23
+    },
+    {
+      "kind": "var-name",
+      "start_line": 596,
+      "start_col": 16,
+      "end_line": 596,
+      "end_col": 23
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 597,
+      "start_col": 3,
+      "end_line": 597,
+      "end_col": 38
+    },
+    {
+      "kind": "var-name",
+      "start_line": 597,
+      "start_col": 3,
+      "end_line": 597,
+      "end_col": 10
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 597,
+      "start_col": 11,
+      "end_line": 597,
+      "end_col": 38
+    },
+    {
+      "kind": "function-call",
+      "start_line": 597,
+      "start_col": 13,
+      "end_line": 597,
+      "end_col": 37
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 597,
+      "start_col": 39,
+      "end_line": 597,
+      "end_col": 41
+    },
+    {
+      "kind": "command",
+      "start_line": 597,
+      "start_col": 42,
+      "end_line": 597,
+      "end_col": 48
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 597,
+      "start_col": 49,
+      "end_line": 597,
+      "end_col": 53
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 597,
+      "start_col": 50,
+      "end_line": 597,
+      "end_col": 52
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 598,
+      "start_col": 3,
+      "end_line": 598,
+      "end_col": 48
+    },
+    {
+      "kind": "var-name",
+      "start_line": 598,
+      "start_col": 3,
+      "end_line": 598,
+      "end_col": 9
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 598,
+      "start_col": 10,
+      "end_line": 598,
+      "end_col": 48
+    },
+    {
+      "kind": "command",
+      "start_line": 598,
+      "start_col": 12,
+      "end_line": 598,
+      "end_col": 20
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 598,
+      "start_col": 49,
+      "end_line": 598,
+      "end_col": 51
+    },
+    {
+      "kind": "command",
+      "start_line": 598,
+      "start_col": 52,
+      "end_line": 598,
+      "end_col": 58
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 598,
+      "start_col": 59,
+      "end_line": 598,
+      "end_col": 63
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 598,
+      "start_col": 60,
+      "end_line": 598,
+      "end_col": 62
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 599,
+      "start_col": 3,
+      "end_line": 599,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 599,
+      "start_col": 6,
+      "end_line": 599,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 599,
+      "start_col": 9,
+      "end_line": 599,
+      "end_col": 18
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 599,
+      "start_col": 10,
+      "end_line": 599,
+      "end_col": 17
+    },
+    {
+      "kind": "test-operator",
+      "op": "!=",
+      "start_line": 599,
+      "start_col": 19,
+      "end_line": 599,
+      "end_col": 21
+    },
+    {
+      "kind": "test-operator",
+      "op": "||",
+      "start_line": 599,
+      "start_col": 32,
+      "end_line": 599,
+      "end_col": 34
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 599,
+      "start_col": 35,
+      "end_line": 599,
+      "end_col": 44
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 599,
+      "start_col": 36,
+      "end_line": 599,
+      "end_col": 43
+    },
+    {
+      "kind": "test-operator",
+      "op": "!=",
+      "start_line": 599,
+      "start_col": 45,
+      "end_line": 599,
+      "end_col": 47
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 599,
+      "start_col": 58,
+      "end_line": 599,
+      "end_col": 60
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 599,
+      "start_col": 60,
+      "end_line": 599,
+      "end_col": 61
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 599,
+      "start_col": 62,
+      "end_line": 599,
+      "end_col": 66
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 600,
+      "start_col": 5,
+      "end_line": 600,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 600,
+      "start_col": 10,
+      "end_line": 600,
+      "end_col": 13
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 600,
+      "start_col": 41,
+      "end_line": 600,
+      "end_col": 43
+    },
+    {
+      "kind": "command",
+      "start_line": 600,
+      "start_col": 44,
+      "end_line": 600,
+      "end_col": 50
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 600,
+      "start_col": 51,
+      "end_line": 600,
+      "end_col": 55
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 600,
+      "start_col": 52,
+      "end_line": 600,
+      "end_col": 54
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 601,
+      "start_col": 3,
+      "end_line": 601,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 602,
+      "start_col": 3,
+      "end_line": 602,
+      "end_col": 10
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 602,
+      "start_col": 32,
+      "end_line": 602,
+      "end_col": 34
+    },
+    {
+      "kind": "command",
+      "start_line": 602,
+      "start_col": 35,
+      "end_line": 602,
+      "end_col": 41
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 602,
+      "start_col": 42,
+      "end_line": 602,
+      "end_col": 46
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 602,
+      "start_col": 43,
+      "end_line": 602,
+      "end_col": 45
+    },
+    {
+      "kind": "function-call",
+      "start_line": 603,
+      "start_col": 3,
+      "end_line": 603,
+      "end_col": 23
+    },
+    {
+      "kind": "operator",
+      "op": "\u003c\u003c\u003c",
+      "start_line": 603,
+      "start_col": 69,
+      "end_line": 603,
+      "end_col": 72
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 603,
+      "start_col": 73,
+      "end_line": 603,
+      "end_col": 83
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 603,
+      "start_col": 74,
+      "end_line": 603,
+      "end_col": 82
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 603,
+      "start_col": 84,
+      "end_line": 603,
+      "end_col": 86
+    },
+    {
+      "kind": "command",
+      "start_line": 603,
+      "start_col": 87,
+      "end_line": 603,
+      "end_col": 93
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 603,
+      "start_col": 94,
+      "end_line": 603,
+      "end_col": 98
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 603,
+      "start_col": 95,
+      "end_line": 603,
+      "end_col": 97
+    },
+    {
+      "kind": "function-call",
+      "start_line": 604,
+      "start_col": 3,
+      "end_line": 604,
+      "end_col": 23
+    },
+    {
+      "kind": "operator",
+      "op": "\u003c\u003c\u003c",
+      "start_line": 604,
+      "start_col": 68,
+      "end_line": 604,
+      "end_col": 71
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 604,
+      "start_col": 72,
+      "end_line": 604,
+      "end_col": 97
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 604,
+      "start_col": 73,
+      "end_line": 604,
+      "end_col": 96
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 604,
+      "start_col": 98,
+      "end_line": 604,
+      "end_col": 100
+    },
+    {
+      "kind": "command",
+      "start_line": 604,
+      "start_col": 101,
+      "end_line": 604,
+      "end_col": 107
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 604,
+      "start_col": 108,
+      "end_line": 604,
+      "end_col": 112
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 604,
+      "start_col": 109,
+      "end_line": 604,
+      "end_col": 111
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 605,
+      "start_col": 1,
+      "end_line": 605,
+      "end_col": 2
+    },
+    {
+      "kind": "function-name",
+      "start_line": 607,
+      "start_col": 1,
+      "end_line": 607,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 607,
+      "start_col": 28,
+      "end_line": 607,
+      "end_col": 29
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 608,
+      "start_col": 3,
+      "end_line": 608,
+      "end_col": 8
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 608,
+      "start_col": 9,
+      "end_line": 608,
+      "end_col": 17
+    },
+    {
+      "kind": "var-name",
+      "start_line": 608,
+      "start_col": 9,
+      "end_line": 608,
+      "end_col": 15
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 608,
+      "start_col": 18,
+      "end_line": 608,
+      "end_col": 27
+    },
+    {
+      "kind": "var-name",
+      "start_line": 608,
+      "start_col": 18,
+      "end_line": 608,
+      "end_col": 25
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 608,
+      "start_col": 28,
+      "end_line": 608,
+      "end_col": 35
+    },
+    {
+      "kind": "var-name",
+      "start_line": 608,
+      "start_col": 28,
+      "end_line": 608,
+      "end_col": 35
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 608,
+      "start_col": 36,
+      "end_line": 608,
+      "end_col": 43
+    },
+    {
+      "kind": "var-name",
+      "start_line": 608,
+      "start_col": 36,
+      "end_line": 608,
+      "end_col": 43
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 609,
+      "start_col": 3,
+      "end_line": 609,
+      "end_col": 27
+    },
+    {
+      "kind": "var-name",
+      "start_line": 609,
+      "start_col": 3,
+      "end_line": 609,
+      "end_col": 24
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 609,
+      "start_col": 25,
+      "end_line": 609,
+      "end_col": 27
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 610,
+      "start_col": 3,
+      "end_line": 610,
+      "end_col": 67
+    },
+    {
+      "kind": "var-name",
+      "start_line": 610,
+      "start_col": 3,
+      "end_line": 610,
+      "end_col": 10
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 610,
+      "start_col": 11,
+      "end_line": 610,
+      "end_col": 67
+    },
+    {
+      "kind": "command",
+      "start_line": 610,
+      "start_col": 13,
+      "end_line": 610,
+      "end_col": 19
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 610,
+      "start_col": 26,
+      "end_line": 610,
+      "end_col": 66
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 610,
+      "start_col": 27,
+      "end_line": 610,
+      "end_col": 42
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 610,
+      "start_col": 68,
+      "end_line": 610,
+      "end_col": 70
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 610,
+      "start_col": 71,
+      "end_line": 610,
+      "end_col": 72
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 611,
+      "start_col": 5,
+      "end_line": 611,
+      "end_col": 14
+    },
+    {
+      "kind": "var-name",
+      "start_line": 611,
+      "start_col": 5,
+      "end_line": 611,
+      "end_col": 11
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 611,
+      "start_col": 12,
+      "end_line": 611,
+      "end_col": 14
+    },
+    {
+      "kind": "command",
+      "start_line": 612,
+      "start_col": 5,
+      "end_line": 612,
+      "end_col": 11
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 612,
+      "start_col": 12,
+      "end_line": 612,
+      "end_col": 76
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 612,
+      "start_col": 77,
+      "end_line": 612,
+      "end_col": 86
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 612,
+      "start_col": 78,
+      "end_line": 612,
+      "end_col": 85
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e\u0026",
+      "start_line": 612,
+      "start_col": 87,
+      "end_line": 612,
+      "end_col": 89
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 613,
+      "start_col": 5,
+      "end_line": 613,
+      "end_col": 7
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 613,
+      "start_col": 8,
+      "end_line": 613,
+      "end_col": 10
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 613,
+      "start_col": 11,
+      "end_line": 613,
+      "end_col": 20
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 613,
+      "start_col": 12,
+      "end_line": 613,
+      "end_col": 19
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 613,
+      "start_col": 21,
+      "end_line": 613,
+      "end_col": 23
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 613,
+      "start_col": 26,
+      "end_line": 613,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 613,
+      "start_col": 28,
+      "end_line": 613,
+      "end_col": 29
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 613,
+      "start_col": 30,
+      "end_line": 613,
+      "end_col": 34
+    },
+    {
+      "kind": "command",
+      "start_line": 613,
+      "start_col": 35,
+      "end_line": 613,
+      "end_col": 41
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 613,
+      "start_col": 44,
+      "end_line": 613,
+      "end_col": 45
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 613,
+      "start_col": 46,
+      "end_line": 613,
+      "end_col": 48
+    },
+    {
+      "kind": "command",
+      "start_line": 614,
+      "start_col": 5,
+      "end_line": 614,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 614,
+      "start_col": 12,
+      "end_line": 614,
+      "end_col": 21
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 614,
+      "start_col": 13,
+      "end_line": 614,
+      "end_col": 20
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 615,
+      "start_col": 3,
+      "end_line": 615,
+      "end_col": 4
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 616,
+      "start_col": 3,
+      "end_line": 616,
+      "end_col": 119
+    },
+    {
+      "kind": "var-name",
+      "start_line": 616,
+      "start_col": 3,
+      "end_line": 616,
+      "end_col": 10
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 616,
+      "start_col": 11,
+      "end_line": 616,
+      "end_col": 119
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 616,
+      "start_col": 13,
+      "end_line": 616,
+      "end_col": 30
+    },
+    {
+      "kind": "var-name",
+      "start_line": 616,
+      "start_col": 13,
+      "end_line": 616,
+      "end_col": 19
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 616,
+      "start_col": 20,
+      "end_line": 616,
+      "end_col": 30
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 616,
+      "start_col": 21,
+      "end_line": 616,
+      "end_col": 29
+    },
+    {
+      "kind": "command",
+      "start_line": 616,
+      "start_col": 31,
+      "end_line": 616,
+      "end_col": 38
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 616,
+      "start_col": 44,
+      "end_line": 616,
+      "end_col": 51
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 616,
+      "start_col": 45,
+      "end_line": 616,
+      "end_col": 49
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 616,
+      "start_col": 109,
+      "end_line": 616,
+      "end_col": 113
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 616,
+      "start_col": 110,
+      "end_line": 616,
+      "end_col": 112
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 616,
+      "start_col": 114,
+      "end_line": 616,
+      "end_col": 118
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 616,
+      "start_col": 115,
+      "end_line": 616,
+      "end_col": 117
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 616,
+      "start_col": 120,
+      "end_line": 616,
+      "end_col": 122
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 616,
+      "start_col": 123,
+      "end_line": 616,
+      "end_col": 132
+    },
+    {
+      "kind": "var-name",
+      "start_line": 616,
+      "start_col": 123,
+      "end_line": 616,
+      "end_col": 129
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 616,
+      "start_col": 130,
+      "end_line": 616,
+      "end_col": 132
+    },
+    {
+      "kind": "comment",
+      "start_line": 617,
+      "start_col": 3,
+      "end_line": 617,
+      "end_col": 78
+    },
+    {
+      "kind": "comment",
+      "start_line": 618,
+      "start_col": 3,
+      "end_line": 618,
+      "end_col": 73
+    },
+    {
+      "kind": "command",
+      "start_line": 619,
+      "start_col": 3,
+      "end_line": 619,
+      "end_col": 5
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 619,
+      "start_col": 13,
+      "end_line": 619,
+      "end_col": 23
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 619,
+      "start_col": 14,
+      "end_line": 619,
+      "end_col": 22
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 619,
+      "start_col": 25,
+      "end_line": 619,
+      "end_col": 26
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 619,
+      "start_col": 37,
+      "end_line": 619,
+      "end_col": 39
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 619,
+      "start_col": 40,
+      "end_line": 619,
+      "end_col": 50
+    },
+    {
+      "kind": "var-name",
+      "start_line": 619,
+      "start_col": 40,
+      "end_line": 619,
+      "end_col": 47
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 619,
+      "start_col": 48,
+      "end_line": 619,
+      "end_col": 50
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 620,
+      "start_col": 3,
+      "end_line": 620,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 620,
+      "start_col": 6,
+      "end_line": 620,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 620,
+      "start_col": 9,
+      "end_line": 620,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 620,
+      "start_col": 10,
+      "end_line": 620,
+      "end_col": 18
+    },
+    {
+      "kind": "test-operator",
+      "op": "!=",
+      "start_line": 620,
+      "start_col": 20,
+      "end_line": 620,
+      "end_col": 22
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 620,
+      "start_col": 25,
+      "end_line": 620,
+      "end_col": 27
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 620,
+      "start_col": 27,
+      "end_line": 620,
+      "end_col": 28
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 620,
+      "start_col": 29,
+      "end_line": 620,
+      "end_col": 33
+    },
+    {
+      "kind": "command",
+      "start_line": 621,
+      "start_col": 5,
+      "end_line": 621,
+      "end_col": 11
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 621,
+      "start_col": 12,
+      "end_line": 621,
+      "end_col": 102
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 621,
+      "start_col": 103,
+      "end_line": 621,
+      "end_col": 112
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 621,
+      "start_col": 104,
+      "end_line": 621,
+      "end_col": 111
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 621,
+      "start_col": 113,
+      "end_line": 621,
+      "end_col": 123
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 621,
+      "start_col": 114,
+      "end_line": 621,
+      "end_col": 122
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e\u0026",
+      "start_line": 621,
+      "start_col": 124,
+      "end_line": 621,
+      "end_col": 126
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 622,
+      "start_col": 5,
+      "end_line": 622,
+      "end_col": 7
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 622,
+      "start_col": 8,
+      "end_line": 622,
+      "end_col": 10
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 622,
+      "start_col": 11,
+      "end_line": 622,
+      "end_col": 21
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 622,
+      "start_col": 12,
+      "end_line": 622,
+      "end_col": 20
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 622,
+      "start_col": 22,
+      "end_line": 622,
+      "end_col": 24
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 622,
+      "start_col": 27,
+      "end_line": 622,
+      "end_col": 29
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 622,
+      "start_col": 29,
+      "end_line": 622,
+      "end_col": 30
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 622,
+      "start_col": 31,
+      "end_line": 622,
+      "end_col": 35
+    },
+    {
+      "kind": "command",
+      "start_line": 622,
+      "start_col": 36,
+      "end_line": 622,
+      "end_col": 42
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 622,
+      "start_col": 45,
+      "end_line": 622,
+      "end_col": 46
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 622,
+      "start_col": 47,
+      "end_line": 622,
+      "end_col": 49
+    },
+    {
+      "kind": "command",
+      "start_line": 623,
+      "start_col": 5,
+      "end_line": 623,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 623,
+      "start_col": 12,
+      "end_line": 623,
+      "end_col": 22
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 623,
+      "start_col": 13,
+      "end_line": 623,
+      "end_col": 21
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 624,
+      "start_col": 3,
+      "end_line": 624,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 625,
+      "start_col": 3,
+      "end_line": 625,
+      "end_col": 5
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 625,
+      "start_col": 6,
+      "end_line": 625,
+      "end_col": 15
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 625,
+      "start_col": 7,
+      "end_line": 625,
+      "end_col": 14
+    },
+    {
+      "kind": "test-operator",
+      "op": "!=",
+      "start_line": 625,
+      "start_col": 16,
+      "end_line": 625,
+      "end_col": 18
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 625,
+      "start_col": 23,
+      "end_line": 625,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 625,
+      "start_col": 26,
+      "end_line": 625,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 625,
+      "start_col": 29,
+      "end_line": 625,
+      "end_col": 35
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 626,
+      "start_col": 3,
+      "end_line": 626,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 626,
+      "start_col": 6,
+      "end_line": 626,
+      "end_col": 8
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 626,
+      "start_col": 9,
+      "end_line": 626,
+      "end_col": 18
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 626,
+      "start_col": 10,
+      "end_line": 626,
+      "end_col": 17
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 626,
+      "start_col": 19,
+      "end_line": 626,
+      "end_col": 21
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 626,
+      "start_col": 24,
+      "end_line": 626,
+      "end_col": 26
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 626,
+      "start_col": 26,
+      "end_line": 626,
+      "end_col": 27
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 626,
+      "start_col": 28,
+      "end_line": 626,
+      "end_col": 32
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 626,
+      "start_col": 33,
+      "end_line": 626,
+      "end_col": 63
+    },
+    {
+      "kind": "var-name",
+      "start_line": 626,
+      "start_col": 33,
+      "end_line": 626,
+      "end_col": 54
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 626,
+      "start_col": 55,
+      "end_line": 626,
+      "end_col": 63
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 626,
+      "start_col": 63,
+      "end_line": 626,
+      "end_col": 64
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 626,
+      "start_col": 65,
+      "end_line": 626,
+      "end_col": 67
+    },
+    {
+      "kind": "command",
+      "start_line": 627,
+      "start_col": 3,
+      "end_line": 627,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 627,
+      "start_col": 10,
+      "end_line": 627,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 627,
+      "start_col": 11,
+      "end_line": 627,
+      "end_col": 18
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 628,
+      "start_col": 1,
+      "end_line": 628,
+      "end_col": 2
+    },
+    {
+      "kind": "heredoc-delim",
+      "start_line": 629,
+      "start_col": 1,
+      "end_line": 629,
+      "end_col": 15
+    },
+    {
+      "kind": "comment",
+      "start_line": 632,
+      "start_col": 1,
+      "end_line": 632,
+      "end_col": 77
+    },
+    {
+      "kind": "function-name",
+      "start_line": 633,
+      "start_col": 1,
+      "end_line": 633,
+      "end_col": 31
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 633,
+      "start_col": 34,
+      "end_line": 633,
+      "end_col": 35
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 634,
+      "start_col": 3,
+      "end_line": 634,
+      "end_col": 8
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 634,
+      "start_col": 9,
+      "end_line": 634,
+      "end_col": 33
+    },
+    {
+      "kind": "var-name",
+      "start_line": 634,
+      "start_col": 9,
+      "end_line": 634,
+      "end_col": 30
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 634,
+      "start_col": 31,
+      "end_line": 634,
+      "end_col": 33
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 635,
+      "start_col": 3,
+      "end_line": 635,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "!",
+      "start_line": 635,
+      "start_col": 6,
+      "end_line": 635,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "declare",
+      "start_line": 635,
+      "start_col": 8,
+      "end_line": 635,
+      "end_col": 15
+    },
+    {
+      "kind": "var-name",
+      "start_line": 635,
+      "start_col": 19,
+      "end_line": 635,
+      "end_col": 42
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 635,
+      "start_col": 19,
+      "end_line": 635,
+      "end_col": 42
+    },
+    {
+      "kind": "var-name",
+      "start_line": 635,
+      "start_col": 43,
+      "end_line": 635,
+      "end_col": 68
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 635,
+      "start_col": 43,
+      "end_line": 635,
+      "end_col": 68
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 635,
+      "start_col": 69,
+      "end_line": 635,
+      "end_col": 70
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 635,
+      "start_col": 80,
+      "end_line": 635,
+      "end_col": 81
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 635,
+      "start_col": 82,
+      "end_line": 635,
+      "end_col": 86
+    },
+    {
+      "kind": "command",
+      "start_line": 636,
+      "start_col": 5,
+      "end_line": 636,
+      "end_col": 14
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 636,
+      "start_col": 15,
+      "end_line": 636,
+      "end_col": 95
+    },
+    {
+      "kind": "command",
+      "start_line": 637,
+      "start_col": 5,
+      "end_line": 637,
+      "end_col": 11
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 638,
+      "start_col": 3,
+      "end_line": 638,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 639,
+      "start_col": 3,
+      "end_line": 639,
+      "end_col": 26
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 639,
+      "start_col": 49,
+      "end_line": 639,
+      "end_col": 51
+    },
+    {
+      "kind": "command",
+      "start_line": 639,
+      "start_col": 52,
+      "end_line": 639,
+      "end_col": 58
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 639,
+      "start_col": 59,
+      "end_line": 639,
+      "end_col": 63
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 639,
+      "start_col": 60,
+      "end_line": 639,
+      "end_col": 62
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 640,
+      "start_col": 3,
+      "end_line": 640,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "!",
+      "start_line": 640,
+      "start_col": 6,
+      "end_line": 640,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "declare",
+      "start_line": 640,
+      "start_col": 8,
+      "end_line": 640,
+      "end_col": 15
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 640,
+      "start_col": 19,
+      "end_line": 640,
+      "end_col": 39
+    },
+    {
+      "kind": "var-name",
+      "start_line": 640,
+      "start_col": 19,
+      "end_line": 640,
+      "end_col": 39
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 640,
+      "start_col": 40,
+      "end_line": 640,
+      "end_col": 59
+    },
+    {
+      "kind": "var-name",
+      "start_line": 640,
+      "start_col": 40,
+      "end_line": 640,
+      "end_col": 59
+    },
+    {
+      "kind": "var-name",
+      "start_line": 640,
+      "start_col": 60,
+      "end_line": 640,
+      "end_col": 89
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 640,
+      "start_col": 60,
+      "end_line": 640,
+      "end_col": 89
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 640,
+      "start_col": 90,
+      "end_line": 640,
+      "end_col": 91
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 640,
+      "start_col": 101,
+      "end_line": 640,
+      "end_col": 102
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 640,
+      "start_col": 103,
+      "end_line": 640,
+      "end_col": 107
+    },
+    {
+      "kind": "command",
+      "start_line": 641,
+      "start_col": 5,
+      "end_line": 641,
+      "end_col": 14
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 641,
+      "start_col": 15,
+      "end_line": 641,
+      "end_col": 75
+    },
+    {
+      "kind": "command",
+      "start_line": 642,
+      "start_col": 5,
+      "end_line": 642,
+      "end_col": 11
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 643,
+      "start_col": 3,
+      "end_line": 643,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 644,
+      "start_col": 3,
+      "end_line": 644,
+      "end_col": 28
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 644,
+      "start_col": 53,
+      "end_line": 644,
+      "end_col": 77
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 644,
+      "start_col": 54,
+      "end_line": 644,
+      "end_col": 76
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 645,
+      "start_col": 20,
+      "end_line": 645,
+      "end_col": 39
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 645,
+      "start_col": 21,
+      "end_line": 645,
+      "end_col": 38
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 645,
+      "start_col": 40,
+      "end_line": 645,
+      "end_col": 59
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 645,
+      "start_col": 41,
+      "end_line": 645,
+      "end_col": 58
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 646,
+      "start_col": 1,
+      "end_line": 646,
+      "end_col": 2
+    },
+    {
+      "kind": "keyword",
+      "op": "function",
+      "start_line": 648,
+      "start_col": 1,
+      "end_line": 648,
+      "end_col": 9
+    },
+    {
+      "kind": "function-name",
+      "start_line": 648,
+      "start_col": 10,
+      "end_line": 648,
+      "end_col": 24
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 648,
+      "start_col": 27,
+      "end_line": 648,
+      "end_col": 28
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 649,
+      "start_col": 3,
+      "end_line": 649,
+      "end_col": 8
+    },
+    {
+      "kind": "var-name",
+      "start_line": 649,
+      "start_col": 9,
+      "end_line": 649,
+      "end_col": 13
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 649,
+      "start_col": 9,
+      "end_line": 649,
+      "end_col": 13
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 649,
+      "start_col": 14,
+      "end_line": 649,
+      "end_col": 35
+    },
+    {
+      "kind": "var-name",
+      "start_line": 649,
+      "start_col": 14,
+      "end_line": 649,
+      "end_col": 35
+    },
+    {
+      "kind": "comment",
+      "start_line": 650,
+      "start_col": 3,
+      "end_line": 650,
+      "end_col": 32
+    },
+    {
+      "kind": "command",
+      "start_line": 651,
+      "start_col": 3,
+      "end_line": 651,
+      "end_col": 9
+    },
+    {
+      "kind": "operator",
+      "op": "\u003c\u003c\u003c",
+      "start_line": 651,
+      "start_col": 21,
+      "end_line": 651,
+      "end_col": 24
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 651,
+      "start_col": 25,
+      "end_line": 651,
+      "end_col": 50
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 651,
+      "start_col": 26,
+      "end_line": 651,
+      "end_col": 49
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 651,
+      "start_col": 51,
+      "end_line": 651,
+      "end_col": 53
+    },
+    {
+      "kind": "command",
+      "start_line": 651,
+      "start_col": 54,
+      "end_line": 651,
+      "end_col": 60
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 651,
+      "start_col": 61,
+      "end_line": 651,
+      "end_col": 65
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 651,
+      "start_col": 62,
+      "end_line": 651,
+      "end_col": 64
+    },
+    {
+      "kind": "function-call",
+      "start_line": 652,
+      "start_col": 3,
+      "end_line": 652,
+      "end_col": 29
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 653,
+      "start_col": 3,
+      "end_line": 653,
+      "end_col": 26
+    },
+    {
+      "kind": "var-name",
+      "start_line": 653,
+      "start_col": 3,
+      "end_line": 653,
+      "end_col": 7
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 653,
+      "start_col": 8,
+      "end_line": 653,
+      "end_col": 26
+    },
+    {
+      "kind": "command",
+      "start_line": 653,
+      "start_col": 10,
+      "end_line": 653,
+      "end_col": 25
+    },
+    {
+      "kind": "command",
+      "start_line": 655,
+      "start_col": 3,
+      "end_line": 655,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 655,
+      "start_col": 12,
+      "end_line": 655,
+      "end_col": 49
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 656,
+      "start_col": 3,
+      "end_line": 656,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "!",
+      "start_line": 656,
+      "start_col": 6,
+      "end_line": 656,
+      "end_col": 7
+    },
+    {
+      "kind": "command",
+      "start_line": 656,
+      "start_col": 8,
+      "end_line": 656,
+      "end_col": 10
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 656,
+      "start_col": 22,
+      "end_line": 656,
+      "end_col": 23
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e\u0026",
+      "start_line": 656,
+      "start_col": 35,
+      "end_line": 656,
+      "end_col": 37
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 656,
+      "start_col": 38,
+      "end_line": 656,
+      "end_col": 39
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 656,
+      "start_col": 40,
+      "end_line": 656,
+      "end_col": 44
+    },
+    {
+      "kind": "command",
+      "start_line": 657,
+      "start_col": 5,
+      "end_line": 657,
+      "end_col": 12
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 658,
+      "start_col": 3,
+      "end_line": 658,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 659,
+      "start_col": 3,
+      "end_line": 659,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 660,
+      "start_col": 3,
+      "end_line": 660,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 661,
+      "start_col": 3,
+      "end_line": 661,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 661,
+      "start_col": 10,
+      "end_line": 661,
+      "end_col": 46
+    },
+    {
+      "kind": "command",
+      "start_line": 663,
+      "start_col": 3,
+      "end_line": 663,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 664,
+      "start_col": 3,
+      "end_line": 664,
+      "end_col": 28
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 665,
+      "start_col": 5,
+      "end_line": 665,
+      "end_col": 35
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 665,
+      "start_col": 20,
+      "end_line": 665,
+      "end_col": 27
+    },
+    {
+      "kind": "command",
+      "start_line": 667,
+      "start_col": 3,
+      "end_line": 667,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 667,
+      "start_col": 12,
+      "end_line": 667,
       "end_col": 38
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 38,
+      "start_line": 668,
       "start_col": 3,
-      "end_line": 38,
+      "end_line": 668,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 38,
+      "start_line": 668,
       "start_col": 6,
-      "end_line": 38,
+      "end_line": 668,
       "end_col": 8
     },
     {
       "kind": "test-operator",
       "op": "!",
-      "start_line": 38,
+      "start_line": 668,
       "start_col": 9,
-      "end_line": 38,
+      "end_line": 668,
       "end_col": 10
     },
     {
       "kind": "test-operator",
       "op": "-e",
-      "start_line": 38,
+      "start_line": 668,
       "start_col": 11,
-      "end_line": 38,
+      "end_line": 668,
       "end_col": 13
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 38,
+      "start_line": 668,
       "start_col": 39,
-      "end_line": 38,
+      "end_line": 668,
       "end_col": 41
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 38,
+      "start_line": 668,
       "start_col": 41,
-      "end_line": 38,
+      "end_line": 668,
       "end_col": 42
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 38,
+      "start_line": 668,
       "start_col": 43,
-      "end_line": 38,
+      "end_line": 668,
       "end_col": 47
     },
     {
       "kind": "operator",
       "op": "(",
-      "start_line": 39,
+      "start_line": 669,
       "start_col": 5,
-      "end_line": 39,
+      "end_line": 669,
       "end_col": 6
     },
     {
       "kind": "command",
-      "start_line": 40,
+      "start_line": 670,
       "start_col": 7,
-      "end_line": 40,
+      "end_line": 670,
       "end_col": 12
     },
     {
       "kind": "command",
-      "start_line": 41,
+      "start_line": 671,
       "start_col": 7,
-      "end_line": 41,
+      "end_line": 671,
       "end_col": 10
     },
     {
       "kind": "operator",
       "op": "\u003c\u003c",
-      "start_line": 41,
+      "start_line": 671,
       "start_col": 11,
-      "end_line": 41,
+      "end_line": 671,
       "end_col": 13
     },
     {
-      "kind": "heredoc-delim",
-      "start_line": 41,
+      "kind": "string-sq",
+      "start_line": 671,
       "start_col": 14,
-      "end_line": 41,
+      "end_line": 671,
       "end_col": 19
     },
     {
-      "kind": "string-sq",
-      "start_line": 41,
+      "kind": "heredoc-delim",
+      "start_line": 671,
       "start_col": 14,
-      "end_line": 41,
+      "end_line": 671,
       "end_col": 19
     },
     {
       "kind": "operator",
       "op": "\u003e",
-      "start_line": 41,
+      "start_line": 671,
       "start_col": 20,
-      "end_line": 41,
+      "end_line": 671,
       "end_col": 21
     },
     {
       "kind": "heredoc-delim",
-      "start_line": 46,
+      "start_line": 676,
       "start_col": 1,
-      "end_line": 46,
+      "end_line": 676,
       "end_col": 4
     },
     {
       "kind": "operator",
       "op": ")",
-      "start_line": 47,
+      "start_line": 677,
       "start_col": 5,
-      "end_line": 47,
+      "end_line": 677,
       "end_col": 6
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 48,
+      "start_line": 678,
       "start_col": 3,
-      "end_line": 48,
+      "end_line": 678,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 49,
+      "start_line": 679,
       "start_col": 3,
-      "end_line": 49,
+      "end_line": 679,
       "end_col": 6
     },
     {
       "kind": "operator",
       "op": "\u003c\u003c",
-      "start_line": 49,
+      "start_line": 679,
       "start_col": 7,
-      "end_line": 49,
+      "end_line": 679,
       "end_col": 9
     },
     {
-      "kind": "heredoc-delim",
-      "start_line": 49,
+      "kind": "string-sq",
+      "start_line": 679,
       "start_col": 10,
-      "end_line": 49,
+      "end_line": 679,
       "end_col": 15
     },
     {
-      "kind": "string-sq",
-      "start_line": 49,
+      "kind": "heredoc-delim",
+      "start_line": 679,
       "start_col": 10,
-      "end_line": 49,
+      "end_line": 679,
       "end_col": 15
     },
     {
       "kind": "operator",
       "op": "\u003e",
-      "start_line": 49,
+      "start_line": 679,
       "start_col": 16,
-      "end_line": 49,
+      "end_line": 679,
       "end_col": 17
     },
     {
       "kind": "heredoc-delim",
-      "start_line": 68,
+      "start_line": 698,
       "start_col": 1,
-      "end_line": 68,
+      "end_line": 698,
       "end_col": 4
     },
     {
       "kind": "comment",
-      "start_line": 69,
+      "start_line": 699,
       "start_col": 3,
-      "end_line": 69,
+      "end_line": 699,
       "end_col": 77
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 70,
+      "start_line": 700,
       "start_col": 3,
-      "end_line": 70,
+      "end_line": 700,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 70,
+      "start_line": 700,
       "start_col": 6,
-      "end_line": 70,
+      "end_line": 700,
       "end_col": 8
     },
     {
       "kind": "cmd-subst",
-      "start_line": 70,
+      "start_line": 700,
       "start_col": 9,
-      "end_line": 70,
+      "end_line": 700,
       "end_col": 71
     },
     {
       "kind": "command",
-      "start_line": 70,
+      "start_line": 700,
       "start_col": 11,
-      "end_line": 70,
+      "end_line": 700,
       "end_col": 21
     },
     {
       "kind": "string-sq",
-      "start_line": 70,
+      "start_line": 700,
       "start_col": 28,
-      "end_line": 70,
+      "end_line": 700,
       "end_col": 49
     },
     {
       "kind": "operator",
       "op": "\u003e",
-      "start_line": 70,
+      "start_line": 700,
       "start_col": 59,
-      "end_line": 70,
+      "end_line": 700,
       "end_col": 60
     },
     {
       "kind": "test-operator",
       "op": "==",
-      "start_line": 70,
+      "start_line": 700,
       "start_col": 72,
-      "end_line": 70,
+      "end_line": 700,
       "end_col": 74
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 70,
+      "start_line": 700,
       "start_col": 85,
-      "end_line": 70,
+      "end_line": 700,
       "end_col": 87
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 70,
+      "start_line": 700,
       "start_col": 87,
-      "end_line": 70,
+      "end_line": 700,
       "end_col": 88
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 70,
+      "start_line": 700,
       "start_col": 89,
-      "end_line": 70,
+      "end_line": 700,
       "end_col": 93
     },
     {
       "kind": "keyword",
       "op": "local",
-      "start_line": 71,
+      "start_line": 701,
       "start_col": 5,
-      "end_line": 71,
+      "end_line": 701,
       "end_col": 10
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 71,
+      "start_line": 701,
       "start_col": 11,
-      "end_line": 71,
+      "end_line": 701,
       "end_col": 29
     },
     {
       "kind": "var-name",
-      "start_line": 71,
+      "start_line": 701,
       "start_col": 11,
-      "end_line": 71,
+      "end_line": 701,
       "end_col": 29
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 72,
+      "start_line": 702,
       "start_col": 5,
-      "end_line": 72,
+      "end_line": 702,
       "end_col": 54
     },
     {
       "kind": "var-name",
-      "start_line": 72,
+      "start_line": 702,
       "start_col": 5,
-      "end_line": 72,
+      "end_line": 702,
       "end_col": 23
     },
     {
       "kind": "cmd-subst",
-      "start_line": 72,
+      "start_line": 702,
       "start_col": 24,
-      "end_line": 72,
+      "end_line": 702,
       "end_col": 54
     },
     {
       "kind": "command",
-      "start_line": 72,
+      "start_line": 702,
       "start_col": 26,
-      "end_line": 72,
+      "end_line": 702,
       "end_col": 34
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 73,
+      "start_line": 703,
       "start_col": 5,
-      "end_line": 73,
+      "end_line": 703,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 73,
+      "start_line": 703,
       "start_col": 8,
-      "end_line": 73,
+      "end_line": 703,
       "end_col": 10
     },
     {
       "kind": "string-dq",
-      "start_line": 73,
+      "start_line": 703,
       "start_col": 11,
-      "end_line": 73,
+      "end_line": 703,
       "end_col": 32
     },
     {
       "kind": "param-exp",
-      "start_line": 73,
+      "start_line": 703,
       "start_col": 12,
-      "end_line": 73,
+      "end_line": 703,
       "end_col": 31
     },
     {
       "kind": "test-operator",
       "op": "==",
-      "start_line": 73,
+      "start_line": 703,
       "start_col": 33,
-      "end_line": 73,
+      "end_line": 703,
       "end_col": 35
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 73,
+      "start_line": 703,
       "start_col": 50,
-      "end_line": 73,
+      "end_line": 703,
       "end_col": 52
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 73,
+      "start_line": 703,
       "start_col": 52,
-      "end_line": 73,
+      "end_line": 703,
       "end_col": 53
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 73,
+      "start_line": 703,
       "start_col": 54,
-      "end_line": 73,
+      "end_line": 703,
       "end_col": 58
     },
     {
       "kind": "command",
-      "start_line": 74,
+      "start_line": 704,
       "start_col": 7,
-      "end_line": 74,
+      "end_line": 704,
       "end_col": 16
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 75,
+      "start_line": 705,
       "start_col": 5,
-      "end_line": 75,
+      "end_line": 705,
       "end_col": 7
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 76,
+      "start_line": 706,
       "start_col": 3,
-      "end_line": 76,
+      "end_line": 706,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 77,
+      "start_line": 707,
       "start_col": 3,
-      "end_line": 77,
+      "end_line": 707,
       "end_col": 12
     },
     {
       "kind": "command",
-      "start_line": 78,
+      "start_line": 708,
       "start_col": 3,
-      "end_line": 78,
+      "end_line": 708,
+      "end_col": 22
+    },
+    {
+      "kind": "command",
+      "start_line": 709,
+      "start_col": 3,
+      "end_line": 709,
       "end_col": 9
     },
     {
       "kind": "string-dq",
-      "start_line": 78,
+      "start_line": 709,
       "start_col": 10,
-      "end_line": 78,
+      "end_line": 709,
+      "end_col": 34
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 709,
+      "start_col": 11,
+      "end_line": 709,
+      "end_col": 33
+    },
+    {
+      "kind": "command",
+      "start_line": 710,
+      "start_col": 3,
+      "end_line": 710,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 710,
+      "start_col": 10,
+      "end_line": 710,
       "end_col": 35
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 79,
+      "start_line": 711,
       "start_col": 1,
-      "end_line": 79,
+      "end_line": 711,
       "end_col": 2
     },
     {
       "kind": "keyword",
       "op": "function",
-      "start_line": 81,
+      "start_line": 713,
       "start_col": 1,
-      "end_line": 81,
+      "end_line": 713,
       "end_col": 9
     },
     {
       "kind": "function-name",
-      "start_line": 81,
+      "start_line": 713,
       "start_col": 10,
-      "end_line": 81,
+      "end_line": 713,
       "end_col": 29
     },
     {
       "kind": "operator",
       "op": "{",
-      "start_line": 81,
+      "start_line": 713,
       "start_col": 32,
-      "end_line": 81,
+      "end_line": 713,
       "end_col": 33
     },
     {
       "kind": "command",
-      "start_line": 82,
+      "start_line": 714,
       "start_col": 3,
-      "end_line": 82,
+      "end_line": 714,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 82,
+      "start_line": 714,
       "start_col": 11,
-      "end_line": 82,
+      "end_line": 714,
       "end_col": 82
     },
     {
       "kind": "param-exp",
-      "start_line": 82,
+      "start_line": 714,
       "start_col": 12,
-      "end_line": 82,
+      "end_line": 714,
       "end_col": 19
     },
     {
       "kind": "param-exp",
-      "start_line": 82,
+      "start_line": 714,
       "start_col": 19,
-      "end_line": 82,
+      "end_line": 714,
       "end_col": 24
     },
     {
       "kind": "param-exp",
-      "start_line": 82,
+      "start_line": 714,
       "start_col": 42,
-      "end_line": 82,
+      "end_line": 714,
       "end_col": 47
     },
     {
       "kind": "param-exp",
-      "start_line": 82,
+      "start_line": 714,
       "start_col": 48,
-      "end_line": 82,
+      "end_line": 714,
       "end_col": 58
     },
     {
       "kind": "param-exp",
-      "start_line": 82,
+      "start_line": 714,
       "start_col": 58,
-      "end_line": 82,
+      "end_line": 714,
       "end_col": 64
     },
     {
       "kind": "param-exp",
-      "start_line": 82,
+      "start_line": 714,
       "start_col": 71,
-      "end_line": 82,
+      "end_line": 714,
       "end_col": 76
     },
     {
       "kind": "param-exp",
-      "start_line": 82,
+      "start_line": 714,
       "start_col": 76,
-      "end_line": 82,
+      "end_line": 714,
       "end_col": 81
     },
     {
       "kind": "command",
-      "start_line": 83,
+      "start_line": 715,
       "start_col": 3,
-      "end_line": 83,
+      "end_line": 715,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 83,
+      "start_line": 715,
       "start_col": 11,
-      "end_line": 83,
+      "end_line": 715,
       "end_col": 72
     },
     {
       "kind": "param-exp",
-      "start_line": 83,
+      "start_line": 715,
       "start_col": 12,
-      "end_line": 83,
+      "end_line": 715,
       "end_col": 19
     },
     {
       "kind": "param-exp",
-      "start_line": 83,
+      "start_line": 715,
       "start_col": 19,
-      "end_line": 83,
+      "end_line": 715,
       "end_col": 24
     },
     {
       "kind": "param-exp",
-      "start_line": 83,
+      "start_line": 715,
       "start_col": 36,
-      "end_line": 83,
+      "end_line": 715,
       "end_col": 41
     },
     {
       "kind": "param-exp",
-      "start_line": 83,
+      "start_line": 715,
       "start_col": 42,
-      "end_line": 83,
+      "end_line": 715,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 83,
+      "start_line": 715,
       "start_col": 52,
-      "end_line": 83,
+      "end_line": 715,
       "end_col": 58
     },
     {
       "kind": "param-exp",
-      "start_line": 83,
+      "start_line": 715,
       "start_col": 58,
-      "end_line": 83,
+      "end_line": 715,
       "end_col": 63
     },
     {
       "kind": "param-exp",
-      "start_line": 83,
+      "start_line": 715,
       "start_col": 66,
-      "end_line": 83,
+      "end_line": 715,
       "end_col": 71
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 84,
+      "start_line": 716,
       "start_col": 1,
-      "end_line": 84,
+      "end_line": 716,
       "end_col": 2
     },
     {
       "kind": "keyword",
       "op": "function",
-      "start_line": 86,
+      "start_line": 718,
       "start_col": 1,
-      "end_line": 86,
+      "end_line": 718,
       "end_col": 9
     },
     {
       "kind": "function-name",
-      "start_line": 86,
+      "start_line": 718,
       "start_col": 10,
-      "end_line": 86,
+      "end_line": 718,
       "end_col": 23
     },
     {
       "kind": "operator",
       "op": "{",
-      "start_line": 86,
+      "start_line": 718,
       "start_col": 26,
-      "end_line": 86,
+      "end_line": 718,
       "end_col": 27
     },
     {
       "kind": "command",
-      "start_line": 87,
+      "start_line": 719,
       "start_col": 3,
-      "end_line": 87,
+      "end_line": 719,
       "end_col": 14
     },
     {
       "kind": "command",
-      "start_line": 88,
+      "start_line": 720,
       "start_col": 3,
-      "end_line": 88,
+      "end_line": 720,
       "end_col": 26
     },
     {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 720,
+      "start_col": 27,
+      "end_line": 720,
+      "end_col": 29
+    },
+    {
       "kind": "command",
-      "start_line": 89,
+      "start_line": 720,
+      "start_col": 30,
+      "end_line": 720,
+      "end_col": 36
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 720,
+      "start_col": 37,
+      "end_line": 720,
+      "end_col": 41
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 720,
+      "start_col": 38,
+      "end_line": 720,
+      "end_col": 40
+    },
+    {
+      "kind": "command",
+      "start_line": 721,
       "start_col": 3,
-      "end_line": 89,
+      "end_line": 721,
       "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 721,
+      "start_col": 29,
+      "end_line": 721,
+      "end_col": 31
+    },
+    {
+      "kind": "command",
+      "start_line": 721,
+      "start_col": 32,
+      "end_line": 721,
+      "end_col": 38
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 721,
+      "start_col": 39,
+      "end_line": 721,
+      "end_col": 43
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 721,
+      "start_col": 40,
+      "end_line": 721,
+      "end_col": 42
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 91,
+      "start_line": 723,
       "start_col": 3,
-      "end_line": 91,
+      "end_line": 723,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 91,
+      "start_line": 723,
       "start_col": 6,
-      "end_line": 91,
+      "end_line": 723,
       "end_col": 8
     },
     {
       "kind": "test-operator",
       "op": "!",
-      "start_line": 91,
+      "start_line": 723,
       "start_col": 9,
-      "end_line": 91,
+      "end_line": 723,
       "end_col": 10
     },
     {
       "kind": "test-operator",
       "op": "-d",
-      "start_line": 91,
+      "start_line": 723,
       "start_col": 11,
-      "end_line": 91,
+      "end_line": 723,
       "end_col": 13
     },
     {
       "kind": "test-operator",
       "op": "||",
-      "start_line": 91,
+      "start_line": 723,
       "start_col": 27,
-      "end_line": 91,
+      "end_line": 723,
       "end_col": 29
     },
     {
       "kind": "test-operator",
       "op": "!",
-      "start_line": 91,
+      "start_line": 723,
       "start_col": 30,
-      "end_line": 91,
+      "end_line": 723,
       "end_col": 31
     },
     {
       "kind": "test-operator",
       "op": "-f",
-      "start_line": 91,
+      "start_line": 723,
       "start_col": 32,
-      "end_line": 91,
+      "end_line": 723,
       "end_col": 34
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 91,
+      "start_line": 723,
       "start_col": 60,
-      "end_line": 91,
+      "end_line": 723,
       "end_col": 62
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 91,
+      "start_line": 723,
       "start_col": 62,
-      "end_line": 91,
+      "end_line": 723,
       "end_col": 63
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 91,
+      "start_line": 723,
       "start_col": 64,
-      "end_line": 91,
+      "end_line": 723,
       "end_col": 68
     },
     {
       "kind": "command",
-      "start_line": 92,
+      "start_line": 724,
       "start_col": 5,
-      "end_line": 92,
+      "end_line": 724,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 92,
+      "start_line": 724,
       "start_col": 15,
-      "end_line": 92,
+      "end_line": 724,
       "end_col": 46
     },
     {
       "kind": "param-exp",
-      "start_line": 92,
+      "start_line": 724,
       "start_col": 19,
-      "end_line": 92,
+      "end_line": 724,
       "end_col": 25
     },
     {
       "kind": "command",
-      "start_line": 93,
+      "start_line": 725,
       "start_col": 5,
-      "end_line": 93,
+      "end_line": 725,
       "end_col": 11
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 94,
+      "start_line": 726,
       "start_col": 3,
-      "end_line": 94,
+      "end_line": 726,
       "end_col": 5
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 96,
+      "start_line": 728,
       "start_col": 3,
-      "end_line": 96,
+      "end_line": 728,
       "end_col": 5
     },
     {
-      "kind": "command",
-      "start_line": 96,
+      "kind": "keyword",
+      "op": "declare",
+      "start_line": 728,
       "start_col": 6,
-      "end_line": 96,
-      "end_col": 26
+      "end_line": 728,
+      "end_col": 13
     },
     {
-      "kind": "string-dq",
-      "start_line": 96,
-      "start_col": 27,
-      "end_line": 96,
-      "end_col": 36
+      "kind": "var-name",
+      "start_line": 728,
+      "start_col": 17,
+      "end_line": 728,
+      "end_col": 47
     },
     {
-      "kind": "string-dq",
-      "start_line": 96,
-      "start_col": 37,
-      "end_line": 96,
-      "end_col": 54
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 728,
+      "start_col": 17,
+      "end_line": 728,
+      "end_col": 47
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 728,
+      "start_col": 48,
+      "end_line": 728,
+      "end_col": 49
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 96,
-      "start_col": 54,
-      "end_line": 96,
-      "end_col": 55
-    },
-    {
-      "kind": "keyword",
-      "op": "then",
-      "start_line": 96,
-      "start_col": 56,
-      "end_line": 96,
+      "start_line": 728,
+      "start_col": 59,
+      "end_line": 728,
       "end_col": 60
     },
     {
       "kind": "keyword",
-      "op": "local",
-      "start_line": 97,
+      "op": "then",
+      "start_line": 728,
+      "start_col": 61,
+      "end_line": 728,
+      "end_col": 65
+    },
+    {
+      "kind": "function-call",
+      "start_line": 729,
       "start_col": 5,
-      "end_line": 97,
-      "end_col": 10
+      "end_line": 729,
+      "end_col": 35
     },
     {
-      "kind": "var-name",
-      "start_line": 97,
-      "start_col": 11,
-      "end_line": 97,
-      "end_col": 15
+      "kind": "operator",
+      "op": "||",
+      "start_line": 729,
+      "start_col": 36,
+      "end_line": 729,
+      "end_col": 38
     },
     {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 97,
-      "start_col": 11,
-      "end_line": 97,
-      "end_col": 15
+      "kind": "command",
+      "start_line": 729,
+      "start_col": 39,
+      "end_line": 729,
+      "end_col": 45
     },
     {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 98,
-      "start_col": 5,
-      "end_line": 98,
-      "end_col": 28
+      "kind": "string-dq",
+      "start_line": 729,
+      "start_col": 46,
+      "end_line": 729,
+      "end_col": 50
     },
     {
-      "kind": "var-name",
-      "start_line": 98,
-      "start_col": 5,
-      "end_line": 98,
+      "kind": "param-exp",
+      "start_line": 729,
+      "start_col": 47,
+      "end_line": 729,
+      "end_col": 49
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 730,
+      "start_col": 3,
+      "end_line": 730,
+      "end_col": 5
+    },
+    {
+      "kind": "comment",
+      "start_line": 732,
+      "start_col": 3,
+      "end_line": 732,
+      "end_col": 32
+    },
+    {
+      "kind": "command",
+      "start_line": 733,
+      "start_col": 3,
+      "end_line": 733,
       "end_col": 9
     },
     {
-      "kind": "cmd-subst",
-      "start_line": 98,
-      "start_col": 10,
-      "end_line": 98,
-      "end_col": 28
-    },
-    {
-      "kind": "command",
-      "start_line": 98,
-      "start_col": 12,
-      "end_line": 98,
-      "end_col": 27
-    },
-    {
-      "kind": "command",
-      "start_line": 99,
-      "start_col": 5,
-      "end_line": 99,
-      "end_col": 30
+      "kind": "operator",
+      "op": "\u003c\u003c\u003c",
+      "start_line": 733,
+      "start_col": 21,
+      "end_line": 733,
+      "end_col": 24
     },
     {
       "kind": "string-dq",
-      "start_line": 99,
-      "start_col": 55,
-      "end_line": 99,
-      "end_col": 78
+      "start_line": 733,
+      "start_col": 25,
+      "end_line": 733,
+      "end_col": 50
     },
     {
       "kind": "param-exp",
-      "start_line": 99,
-      "start_col": 56,
-      "end_line": 99,
-      "end_col": 77
+      "start_line": 733,
+      "start_col": 26,
+      "end_line": 733,
+      "end_col": 49
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 733,
+      "start_col": 51,
+      "end_line": 733,
+      "end_col": 53
+    },
+    {
+      "kind": "command",
+      "start_line": 733,
+      "start_col": 54,
+      "end_line": 733,
+      "end_col": 60
     },
     {
       "kind": "string-dq",
-      "start_line": 100,
-      "start_col": 7,
-      "end_line": 100,
-      "end_col": 37
+      "start_line": 733,
+      "start_col": 61,
+      "end_line": 733,
+      "end_col": 65
     },
     {
       "kind": "param-exp",
-      "start_line": 100,
-      "start_col": 22,
-      "end_line": 100,
+      "start_line": 733,
+      "start_col": 62,
+      "end_line": 733,
+      "end_col": 64
+    },
+    {
+      "kind": "function-call",
+      "start_line": 734,
+      "start_col": 3,
+      "end_line": 734,
       "end_col": 29
     },
     {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 734,
+      "start_col": 30,
+      "end_line": 734,
+      "end_col": 32
+    },
+    {
       "kind": "command",
-      "start_line": 102,
-      "start_col": 5,
-      "end_line": 102,
+      "start_line": 734,
+      "start_col": 33,
+      "end_line": 734,
+      "end_col": 39
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 734,
+      "start_col": 40,
+      "end_line": 734,
+      "end_col": 44
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 734,
+      "start_col": 41,
+      "end_line": 734,
+      "end_col": 43
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 735,
+      "start_col": 3,
+      "end_line": 735,
+      "end_col": 8
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 735,
+      "start_col": 9,
+      "end_line": 735,
       "end_col": 13
     },
     {
-      "kind": "string-dq",
-      "start_line": 102,
+      "kind": "var-name",
+      "start_line": 735,
+      "start_col": 9,
+      "end_line": 735,
+      "end_col": 13
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 735,
       "start_col": 14,
-      "end_line": 102,
-      "end_col": 34
+      "end_line": 735,
+      "end_col": 22
     },
     {
-      "kind": "command",
-      "start_line": 103,
-      "start_col": 5,
-      "end_line": 103,
-      "end_col": 14
+      "kind": "var-name",
+      "start_line": 735,
+      "start_col": 14,
+      "end_line": 735,
+      "end_col": 20
     },
     {
-      "kind": "command",
-      "start_line": 104,
-      "start_col": 5,
-      "end_line": 104,
-      "end_col": 11
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 735,
+      "start_col": 23,
+      "end_line": 735,
+      "end_col": 44
+    },
+    {
+      "kind": "var-name",
+      "start_line": 735,
+      "start_col": 23,
+      "end_line": 735,
+      "end_col": 44
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 736,
+      "start_col": 3,
+      "end_line": 736,
+      "end_col": 8
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 736,
+      "start_col": 9,
+      "end_line": 736,
+      "end_col": 42
+    },
+    {
+      "kind": "var-name",
+      "start_line": 736,
+      "start_col": 9,
+      "end_line": 736,
+      "end_col": 21
     },
     {
       "kind": "string-dq",
-      "start_line": 104,
-      "start_col": 12,
-      "end_line": 104,
-      "end_col": 29
+      "start_line": 736,
+      "start_col": 22,
+      "end_line": 736,
+      "end_col": 42
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 736,
+      "start_col": 23,
+      "end_line": 736,
+      "end_col": 41
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 736,
+      "start_col": 43,
+      "end_line": 736,
+      "end_col": 76
+    },
+    {
+      "kind": "var-name",
+      "start_line": 736,
+      "start_col": 43,
+      "end_line": 736,
+      "end_col": 55
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 736,
+      "start_col": 56,
+      "end_line": 736,
+      "end_col": 76
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 736,
+      "start_col": 57,
+      "end_line": 736,
+      "end_col": 75
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 737,
+      "start_col": 3,
+      "end_line": 737,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 737,
+      "start_col": 6,
+      "end_line": 737,
+      "end_col": 26
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 737,
+      "start_col": 88,
+      "end_line": 737,
+      "end_col": 89
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 737,
+      "start_col": 90,
+      "end_line": 737,
+      "end_col": 94
+    },
+    {
+      "kind": "command",
+      "start_line": 738,
+      "start_col": 5,
+      "end_line": 738,
+      "end_col": 6
     },
     {
       "kind": "keyword",
       "op": "else",
-      "start_line": 105,
+      "start_line": 739,
       "start_col": 3,
-      "end_line": 105,
+      "end_line": 739,
       "end_col": 7
-    },
-    {
-      "kind": "keyword",
-      "op": "local",
-      "start_line": 106,
-      "start_col": 5,
-      "end_line": 106,
-      "end_col": 10
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 106,
-      "start_col": 11,
-      "end_line": 106,
-      "end_col": 20
+      "start_line": 740,
+      "start_col": 5,
+      "end_line": 740,
+      "end_col": 14
     },
     {
       "kind": "var-name",
-      "start_line": 106,
-      "start_col": 11,
-      "end_line": 106,
-      "end_col": 17
+      "start_line": 740,
+      "start_col": 5,
+      "end_line": 740,
+      "end_col": 11
     },
     {
       "kind": "param-exp",
-      "start_line": 106,
-      "start_col": 18,
-      "end_line": 106,
-      "end_col": 20
+      "start_line": 740,
+      "start_col": 12,
+      "end_line": 740,
+      "end_col": 14
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 107,
+      "start_line": 741,
       "start_col": 5,
-      "end_line": 107,
+      "end_line": 741,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 107,
+      "start_line": 741,
       "start_col": 8,
-      "end_line": 107,
+      "end_line": 741,
       "end_col": 17
     },
     {
       "kind": "param-exp",
-      "start_line": 107,
+      "start_line": 741,
       "start_col": 9,
-      "end_line": 107,
+      "end_line": 741,
       "end_col": 16
     },
     {
       "kind": "test-operator",
       "op": "==",
-      "start_line": 107,
+      "start_line": 741,
       "start_col": 18,
-      "end_line": 107,
+      "end_line": 741,
       "end_col": 20
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 107,
+      "start_line": 741,
       "start_col": 23,
-      "end_line": 107,
+      "end_line": 741,
       "end_col": 25
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 107,
+      "start_line": 741,
       "start_col": 26,
-      "end_line": 107,
+      "end_line": 741,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 107,
+      "start_line": 741,
       "start_col": 29,
-      "end_line": 107,
+      "end_line": 741,
       "end_col": 35
     },
     {
       "kind": "string-dq",
-      "start_line": 107,
+      "start_line": 741,
       "start_col": 36,
-      "end_line": 107,
+      "end_line": 741,
       "end_col": 45
     },
     {
       "kind": "param-exp",
-      "start_line": 107,
+      "start_line": 741,
       "start_col": 37,
-      "end_line": 107,
+      "end_line": 741,
       "end_col": 44
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 742,
+      "start_col": 5,
+      "end_line": 742,
+      "end_col": 19
+    },
+    {
+      "kind": "var-name",
+      "start_line": 742,
+      "start_col": 5,
+      "end_line": 742,
+      "end_col": 17
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 742,
+      "start_col": 20,
+      "end_line": 742,
+      "end_col": 34
+    },
+    {
+      "kind": "var-name",
+      "start_line": 742,
+      "start_col": 20,
+      "end_line": 742,
+      "end_col": 32
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 108,
+      "start_line": 743,
       "start_col": 3,
-      "end_line": 108,
+      "end_line": 743,
+      "end_col": 5
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 744,
+      "start_col": 3,
+      "end_line": 744,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 744,
+      "start_col": 6,
+      "end_line": 744,
+      "end_col": 26
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 744,
+      "start_col": 27,
+      "end_line": 744,
+      "end_col": 36
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 744,
+      "start_col": 37,
+      "end_line": 744,
+      "end_col": 54
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 744,
+      "start_col": 54,
+      "end_line": 744,
+      "end_col": 55
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 744,
+      "start_col": 56,
+      "end_line": 744,
+      "end_col": 60
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 745,
+      "start_col": 5,
+      "end_line": 745,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 745,
+      "start_col": 5,
+      "end_line": 745,
+      "end_col": 9
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 745,
+      "start_col": 10,
+      "end_line": 745,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 745,
+      "start_col": 12,
+      "end_line": 745,
+      "end_col": 27
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 745,
+      "start_col": 29,
+      "end_line": 745,
+      "end_col": 31
+    },
+    {
+      "kind": "command",
+      "start_line": 745,
+      "start_col": 32,
+      "end_line": 745,
+      "end_col": 38
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 745,
+      "start_col": 39,
+      "end_line": 745,
+      "end_col": 43
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 745,
+      "start_col": 40,
+      "end_line": 745,
+      "end_col": 42
+    },
+    {
+      "kind": "command",
+      "start_line": 746,
+      "start_col": 5,
+      "end_line": 746,
+      "end_col": 30
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 746,
+      "start_col": 55,
+      "end_line": 746,
+      "end_col": 78
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 746,
+      "start_col": 56,
+      "end_line": 746,
+      "end_col": 77
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 747,
+      "start_col": 7,
+      "end_line": 747,
+      "end_col": 37
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 747,
+      "start_col": 22,
+      "end_line": 747,
+      "end_col": 29
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 747,
+      "start_col": 46,
+      "end_line": 747,
+      "end_col": 48
+    },
+    {
+      "kind": "command",
+      "start_line": 747,
+      "start_col": 49,
+      "end_line": 747,
+      "end_col": 55
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 747,
+      "start_col": 56,
+      "end_line": 747,
+      "end_col": 60
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 747,
+      "start_col": 57,
+      "end_line": 747,
+      "end_col": 59
+    },
+    {
+      "kind": "command",
+      "start_line": 749,
+      "start_col": 5,
+      "end_line": 749,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 749,
+      "start_col": 14,
+      "end_line": 749,
+      "end_col": 34
+    },
+    {
+      "kind": "command",
+      "start_line": 750,
+      "start_col": 5,
+      "end_line": 750,
+      "end_col": 14
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 750,
+      "start_col": 31,
+      "end_line": 750,
+      "end_col": 33
+    },
+    {
+      "kind": "command",
+      "start_line": 750,
+      "start_col": 34,
+      "end_line": 750,
+      "end_col": 40
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 750,
+      "start_col": 41,
+      "end_line": 750,
+      "end_col": 45
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 750,
+      "start_col": 42,
+      "end_line": 750,
+      "end_col": 44
+    },
+    {
+      "kind": "command",
+      "start_line": 751,
+      "start_col": 5,
+      "end_line": 751,
+      "end_col": 24
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 751,
+      "start_col": 87,
+      "end_line": 751,
+      "end_col": 89
+    },
+    {
+      "kind": "command",
+      "start_line": 751,
+      "start_col": 90,
+      "end_line": 751,
+      "end_col": 96
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 751,
+      "start_col": 97,
+      "end_line": 751,
+      "end_col": 101
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 751,
+      "start_col": 98,
+      "end_line": 751,
+      "end_col": 100
+    },
+    {
+      "kind": "command",
+      "start_line": 752,
+      "start_col": 5,
+      "end_line": 752,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 752,
+      "start_col": 12,
+      "end_line": 752,
+      "end_col": 36
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 752,
+      "start_col": 13,
+      "end_line": 752,
+      "end_col": 35
+    },
+    {
+      "kind": "command",
+      "start_line": 753,
+      "start_col": 5,
+      "end_line": 753,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 753,
+      "start_col": 12,
+      "end_line": 753,
+      "end_col": 29
+    },
+    {
+      "kind": "keyword",
+      "op": "else",
+      "start_line": 754,
+      "start_col": 3,
+      "end_line": 754,
+      "end_col": 7
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 755,
+      "start_col": 5,
+      "end_line": 755,
+      "end_col": 14
+    },
+    {
+      "kind": "var-name",
+      "start_line": 755,
+      "start_col": 5,
+      "end_line": 755,
+      "end_col": 11
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 755,
+      "start_col": 12,
+      "end_line": 755,
+      "end_col": 14
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 756,
+      "start_col": 5,
+      "end_line": 756,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 756,
+      "start_col": 8,
+      "end_line": 756,
+      "end_col": 17
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 756,
+      "start_col": 9,
+      "end_line": 756,
+      "end_col": 16
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 756,
+      "start_col": 18,
+      "end_line": 756,
+      "end_col": 20
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 756,
+      "start_col": 23,
+      "end_line": 756,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 756,
+      "start_col": 26,
+      "end_line": 756,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 756,
+      "start_col": 29,
+      "end_line": 756,
+      "end_col": 35
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 756,
+      "start_col": 36,
+      "end_line": 756,
+      "end_col": 45
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 756,
+      "start_col": 37,
+      "end_line": 756,
+      "end_col": 44
+    },
+    {
+      "kind": "command",
+      "start_line": 757,
+      "start_col": 5,
+      "end_line": 757,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 757,
+      "start_col": 88,
+      "end_line": 757,
+      "end_col": 90
+    },
+    {
+      "kind": "command",
+      "start_line": 757,
+      "start_col": 91,
+      "end_line": 757,
+      "end_col": 97
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 757,
+      "start_col": 98,
+      "end_line": 757,
+      "end_col": 102
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 757,
+      "start_col": 99,
+      "end_line": 757,
+      "end_col": 101
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 758,
+      "start_col": 3,
+      "end_line": 758,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 109,
+      "start_line": 759,
       "start_col": 1,
-      "end_line": 109,
+      "end_line": 759,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 111,
+      "start_line": 761,
       "start_col": 1,
-      "end_line": 111,
+      "end_line": 761,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 112,
+      "start_line": 762,
       "start_col": 1,
-      "end_line": 112,
+      "end_line": 762,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 112,
+      "start_line": 762,
       "start_col": 8,
-      "end_line": 112,
+      "end_line": 762,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 112,
+      "start_line": 762,
       "start_col": 10,
-      "end_line": 112,
+      "end_line": 762,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 112,
+      "start_line": 762,
       "start_col": 21,
-      "end_line": 112,
+      "end_line": 762,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 112,
+      "start_line": 762,
       "start_col": 22,
-      "end_line": 112,
+      "end_line": 762,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 112,
+      "start_line": 762,
       "start_col": 66,
-      "end_line": 112,
+      "end_line": 762,
       "end_col": 75
     },
     {
       "kind": "string-dq",
-      "start_line": 112,
+      "start_line": 762,
       "start_col": 79,
-      "end_line": 112,
+      "end_line": 762,
       "end_col": 83
     },
     {
       "kind": "param-exp",
-      "start_line": 112,
+      "start_line": 762,
       "start_col": 80,
-      "end_line": 112,
+      "end_line": 762,
       "end_col": 82
     }
   ],
-  "bootstrap_line": 112,
+  "bootstrap_line": 762,
   "hooks": {
     "header_info": false,
     "install_script": true,
@@ -2061,7 +6633,7 @@
     {
       "name": "mailpit",
       "source": "useradd",
-      "line": 27
+      "line": 657
     }
   ],
   "interactive_prompts": []

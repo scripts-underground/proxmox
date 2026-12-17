@@ -178,5 +178,26 @@ for fault in parent-absent parent-failure parent-file; do
   stage=$(cat "$c/stage-path")
   check "$(test -e "$stage" && printf present || printf absent)" absent "$fault sender stage removed"
 done
+
+frozen_environment_cases() {
+  local profile header expected_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  for profile in lxc addon; do
+    header="$work/$profile-header"
+    _bundle_runtime_header "$profile" > "$header"
+    cat >> "$header" << 'RECEIVING'
+bash -c 'printf "%s|%s|%s|%s|%s" "$PATH" "$HOME" "$USER" "$LOGNAME" "${TMPDIR-unset}"'
+RECEIVING
+    local expected_tmp="$work/tmp"
+    if [[ "$profile" == lxc ]]; then expected_tmp='unset'; fi
+    check "$(env -i PATH=/bin TMPDIR="$work/tmp" /bin/bash "$header")" "$expected_path|/root|root|root|$expected_tmp" \
+      "$profile self-contained frozen header defaults missing identity and resets PATH"
+    check "$(env -i PATH=/bin TMPDIR="$work/tmp" HOME= USER= LOGNAME= /bin/bash "$header")" "$expected_path|/root|root|root|$expected_tmp" \
+      "$profile self-contained frozen header defaults empty identity"
+    check "$(env -i PATH=/bin TMPDIR="$work/tmp" HOME="$work/home" USER=operator LOGNAME=maintainer /bin/bash "$header")" \
+      "$expected_path|$work/home|operator|maintainer|$expected_tmp" "$profile self-contained frozen header keeps explicit identity"
+  done
+}
+
+frozen_environment_cases
 printf '%s failure(s); actual writer, missing cache and ENOSPC sink; pct modeled\n' "$failures"
 [[ "$failures" == 0 ]]

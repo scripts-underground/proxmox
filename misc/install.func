@@ -798,6 +798,540 @@ svc_stop() {
 }
 
 # ------------------------------------------------------------------------------
+# Query one systemd service and identify its actual published executable.
+# 1 means not ready; 65 means inconclusive/malformed. Status 1 from an
+# external failure is translated to 69 so it cannot masquerade as readiness.
+svc_activation_snapshot() {
+  _svc_activation_snapshot_for 0 "$@"
+}
+
+_svc_activation_command() {
+  local _svc_until=$1 _svc_limit=2
+  if ((_svc_until)); then
+    if ((SECONDS >= _svc_until)); then return 124; fi
+    if ((_svc_until - SECONDS < _svc_limit)); then _svc_limit=$((_svc_until - SECONDS)); fi
+  fi
+  shift
+  timeout -k1s "${_svc_limit}s" "$@"
+}
+
+_svc_activation_snapshot_for() {
+  local _svc_end=$1
+  shift
+  [[ $# == 2 && "$1" =~ ^[a-zA-Z0-9_.@:-]+\.service$ && "$1" != -* && "$2" == /* ]] || return 65
+  local _svc_state _svc_line _svc_key _svc_pid _svc_invocation _svc_expected _svc_actual _svc_stat _svc_rc
+  local -A _svc_activation_fields=()
+  local -a _svc_proc=()
+  _svc_state=$(_svc_activation_command "$_svc_end" systemctl show --all \
+    -p LoadState -p ActiveState -p SubState -p MainPID -p InvocationID -- "$1") || {
+    _svc_rc=$?
+    printf 'Cannot query %s activation (status %s).\n' "$1" "$_svc_rc" >&2
+    if [[ "$_svc_rc" == 1 ]]; then return 69; fi
+    return "$_svc_rc"
+  }
+  while IFS= read -r _svc_line; do
+    _svc_key=${_svc_line%%=*}
+    case "$_svc_key" in LoadState | ActiveState | SubState | MainPID | InvocationID) ;; *) return 65 ;; esac
+    [[ "$_svc_line" == *=* && ! -v '_svc_activation_fields[$_svc_key]' ]] || return 65
+    _svc_activation_fields[$_svc_key]=${_svc_line#*=}
+  done <<< "$_svc_state"
+  ((${#_svc_activation_fields[@]} == 5)) || return 65
+  _svc_pid=${_svc_activation_fields[MainPID]}
+  _svc_invocation=${_svc_activation_fields[InvocationID]}
+  [[ "$_svc_pid" =~ ^(0|[1-9][0-9]*)$ &&
+    ($_svc_invocation == '' || "$_svc_invocation" =~ ^[a-f0-9]{32}$) &&
+    "${_svc_activation_fields[SubState]}" =~ ^[a-z][a-z-]*$ ]] || return 65
+  case "${_svc_activation_fields[LoadState]}" in
+    loaded) ;;
+    not-found)
+      if [[ "${_svc_activation_fields[ActiveState]}" == inactive && "$_svc_pid" == 0 ]]; then return 1; fi
+      return 65
+      ;;
+    *) return 65 ;;
+  esac
+  case "${_svc_activation_fields[ActiveState]}" in
+    active) ;;
+    inactive | failed | activating | deactivating | maintenance | refreshing | reloading) return 1 ;;
+    *) return 65 ;;
+  esac
+  [[ "${_svc_activation_fields[SubState]}" == running && "$_svc_pid" != 0 ]] || return 1
+  [[ -n "$_svc_invocation" && "$_svc_invocation" != 00000000000000000000000000000000 ]] || return 65
+  _svc_expected=$(_svc_activation_command "$_svc_end" stat -Lc '%d:%i' -- "$2") || return 65
+  _svc_stat=$(_svc_activation_command "$_svc_end" cat -- "/proc/$_svc_pid/stat" 2> /dev/null) || {
+    [[ -d "/proc/$_svc_pid" ]] || return 1
+    return 65
+  }
+  # comm can contain spaces and close parentheses. After its final ") ",
+  # array index 19 is proc_pid_stat's field 22 (starttime).
+  [[ "$_svc_stat" == "$_svc_pid ("*') '* ]] || return 65
+  read -ra _svc_proc <<< "${_svc_stat##*) }" || return 65
+  [[ "${_svc_proc[19]:-}" =~ ^[0-9]+$ ]] || return 65
+  case "${_svc_proc[0]}" in Z | X | x) return 1 ;; esac
+  _svc_actual=$(_svc_activation_command "$_svc_end" stat -Lc '%d:%i' -- "/proc/$_svc_pid/exe" 2> /dev/null) || {
+    [[ -e "/proc/$_svc_pid/stat" ]] || return 1
+    return 65
+  }
+  [[ "$_svc_expected" =~ ^[0-9]+:[0-9]+$ && "$_svc_actual" =~ ^[0-9]+:[0-9]+$ ]] || return 65
+  [[ "$_svc_expected" == "$_svc_actual" ]] || return 1
+  printf '%s %s %s %s\n' "$_svc_pid" "$_svc_invocation" "${_svc_proc[19]}" "$_svc_actual"
+}
+
+# The caller-owned function performs the application check (PID, invocation ID,
+# seconds available). It must bound its operations and return 1 for not ready.
+svc_activation_check() {
+  _svc_activation_check_for 0 "$@"
+}
+
+_svc_activation_check_for() {
+  local _svc_end=$1
+  shift
+  [[ $# == 3 && "$3" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] && declare -F "$3" > /dev/null || return 65
+  local _svc_before _svc_after _svc_pid _svc_invocation _svc_discard _svc_budget=5 _svc_probe_status=0
+  _svc_before=$(_svc_activation_snapshot_for "$_svc_end" "$1" "$2") || return "$?"
+  read -r _svc_pid _svc_invocation _svc_discard <<< "$_svc_before" || return 65
+  if ((_svc_end && _svc_end - SECONDS < _svc_budget)); then _svc_budget=$((_svc_end - SECONDS)); fi
+  ((_svc_budget > 0)) || return 124
+  "$3" "$_svc_pid" "$_svc_invocation" "$_svc_budget" || _svc_probe_status=$?
+  if ((_svc_probe_status > 1)); then return "$_svc_probe_status"; fi
+  _svc_after=$(_svc_activation_snapshot_for "$_svc_end" "$1" "$2") || return "$?"
+  [[ "$_svc_before" == "$_svc_after" ]] || return 1
+  return "$_svc_probe_status"
+}
+
+svc_activation_wait() {
+  local _svc_deadline=$((SECONDS + 120)) _svc_rc
+  while ((SECONDS < _svc_deadline)); do
+    if _svc_activation_check_for "$_svc_deadline" "$@"; then
+      if ((SECONDS < _svc_deadline)); then return 0; fi
+      break
+    else
+      _svc_rc=$?
+      [[ "$_svc_rc" == 1 ]] || return "$_svc_rc"
+    fi
+    sleep 1 || return "$?"
+  done
+  printf 'Timed out waiting for %s activation.\n' "$1" >&2
+  return 124
+}
+
+# Definition-only Python used by app-owned checks of the observed daemon.
+# The caller supplies native settings, trust inputs and protocol observations.
+svc_activation_probe_contents() {
+  cat << 'ACTIVATION_PROBE'
+from contextlib import ExitStack, contextmanager
+import ctypes
+import ipaddress
+import os
+from pathlib import Path
+import posixpath
+import re
+import socket
+import ssl
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+
+class NotReady(Exception):
+    pass
+
+
+class Inconclusive(Exception):
+    pass
+
+
+def clean_path(value):
+    # Go path.Clean does not preserve the POSIX special "//" spelling.
+    return posixpath.normpath("/" + value.lstrip("/") if value.startswith("/") else value)
+
+
+def records(data):
+    return [os.fsdecode(item) for item in data.split(b"\0")[:-1]]
+
+
+def tcp_address(field, family):
+    address, port = field.split(":")
+    raw = bytes.fromhex(address)
+    if sys.byteorder == "little":
+        raw = b"".join(raw[i:i + 4][::-1] for i in range(0, len(raw), 4))
+    ip = ipaddress.ip_address(socket.inet_ntop(family, raw))
+    return str(getattr(ip, "ipv4_mapped", None) or ip), int(port, 16)
+
+
+def owned_tcp(rows, inodes, state):
+    return [row for row in rows if row[2] == state and row[3] in inodes]
+
+
+def open_in_root(root, path, flags):
+    # Linux openat2(2), x86-64 and asm-generic (arm64). Absolute symlinks
+    # in the service's mounts resolve from its root, not the updater's.
+    if os.uname().machine not in ("x86_64", "aarch64"):
+        raise Inconclusive("cannot resolve service mount paths on this architecture")
+    how = (ctypes.c_uint64 * 3)(flags | os.O_CLOEXEC, 0, 0x10 | 0x02)
+    fd = ctypes.CDLL(None, use_errno=True).syscall(
+        437, root, os.fsencode(path), ctypes.byref(how), ctypes.sizeof(how))
+    if fd < 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+    return fd
+
+
+class Process:
+    def __init__(self, pid, invocation):
+        self.pid = pid
+        self.proc = Path("/proc") / str(pid)
+        self.invocation = invocation
+        self.start = self.start_ticks()
+        env = records((self.proc / "environ").read_bytes())
+        self.argv = records((self.proc / "cmdline").read_bytes())
+        if not self.argv:
+            raise NotReady("service process exited")
+        self.env = dict(item.split("=", 1) for item in env if "=" in item)
+        if self.env.get("INVOCATION_ID") != invocation:
+            raise Inconclusive("process invocation is inconclusive")
+        self.root = os.readlink(self.proc / "root")
+        self.cwd_path = os.readlink(self.proc / "cwd")
+        self.cwd = "/" + os.path.relpath(self.cwd_path, self.root).removeprefix("./")
+        self.filesystem = self.filesystem_context()
+        uid = re.search(r"^Uid:\s+\d+\s+(\d+)", (self.proc / "status").read_text(), re.M)
+        if uid is None:
+            raise Inconclusive("process credentials are inconclusive")
+        self.uid = int(uid[1])
+        self.net = os.readlink(self.proc / "ns/net")
+        self.mount = os.readlink(self.proc / "ns/mnt")
+
+    def start_ticks(self):
+        return int((self.proc / "stat").read_text().rsplit(") ", 1)[1].split()[19])
+
+    def filesystem_context(self):
+        return tuple((info.st_dev, info.st_ino)
+                     for info in (os.stat(self.proc / item) for item in ("root", "cwd")))
+
+    def stable(self):
+        if (self.start != self.start_ticks() or self.net != os.readlink(self.proc / "ns/net")
+                or self.mount != os.readlink(self.proc / "ns/mnt")
+                or self.root != os.readlink(self.proc / "root")
+                or self.cwd_path != os.readlink(self.proc / "cwd")
+                or self.filesystem != self.filesystem_context()):
+            raise NotReady("process identity changed")
+
+    def enter_network(self):
+        if os.readlink("/proc/self/ns/net") == self.net:
+            return
+        with (self.proc / "ns/net").open("rb") as ns:
+            if ctypes.CDLL(None, use_errno=True).setns(ns.fileno(), 0) != 0:
+                raise Inconclusive("cannot enter service network namespace")
+        if os.readlink("/proc/self/ns/net") != self.net:
+            raise NotReady("service network namespace changed")
+
+    def fs_path(self, value):
+        # openat2 resolves symlinks before subsequent ".." inside the root.
+        return posixpath.join(self.cwd, value)
+
+    def open_path(self, value, flags):
+        root = os.open(self.proc / "root", os.O_PATH)
+        try:
+            return open_in_root(root, self.fs_path(value), flags)
+        finally:
+            os.close(root)
+
+    def socket_inodes(self):
+        inodes = set()
+        for fd in (self.proc / "fd").iterdir():
+            try:
+                target = os.readlink(fd)
+            except FileNotFoundError:
+                continue  # an unrelated connection closed during enumeration
+            match = re.fullmatch(r"socket:\[(\d+)\]", target)
+            if match:
+                inodes.add(int(match[1]))
+        return inodes
+
+    def tcp_rows(self):
+        for name, family in (("tcp", socket.AF_INET), ("tcp6", socket.AF_INET6)):
+            try:
+                lines = (self.proc / "net" / name).read_text().splitlines()
+            except FileNotFoundError:
+                if name == "tcp6" and self.proc.is_dir():
+                    continue
+                raise
+            for line in lines[1:]:
+                fields = line.split()
+                yield (tcp_address(fields[1], family), tcp_address(fields[2], family),
+                       fields[3], int(fields[9]))
+
+
+def literal_ip(host):
+    try:
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
+        return str(getattr(ip, "ipv4_mapped", None) or ip)
+    except ValueError:
+        return None
+
+
+def bind_candidate(host, ip, address):
+    if not host or ip == "0.0.0.0":
+        return address in ("0.0.0.0", "::")
+    # A named bind is only a candidate pool; the caller must prove its role.
+    return ip is None or ip == address
+
+
+def tcp_candidates(process, bind):
+    host, port = bind
+    ip = literal_ip(host)
+    listeners = []
+    for local, _, _, inode in owned_tcp(process.tcp_rows(), process.socket_inodes(), "0A"):
+        address, actual_port = local
+        if port and port != actual_port:
+            continue
+        if not bind_candidate(host, ip, address):
+            continue
+        if address == "::":
+            targets = ["127.0.0.1", "::1"] if ip == "0.0.0.0" else ["::1", "127.0.0.1"]
+        elif address == "0.0.0.0":
+            targets = ["127.0.0.1"]
+        else:
+            zone = host.partition("%")[2]
+            targets = [address + ("%" + zone if zone and ":" in address else "")]
+        listeners.extend((target, actual_port, inode) for target in targets)
+    return listeners
+
+
+def tcp_peer(process, sock):
+    def endpoint(address):
+        return literal_ip(address[0]), address[1]
+
+    local = endpoint(sock.getsockname())
+    remote = endpoint(sock.getpeername())
+    deadline = time.monotonic() + 0.5
+    while True:
+        for peer_local, peer_remote, _, _ in owned_tcp(process.tcp_rows(), process.socket_inodes(), "01"):
+            if (peer_local, peer_remote) == (remote, local):
+                return
+        if time.monotonic() >= deadline:
+            raise NotReady("TCP peer is not owned by the service")
+        time.sleep(0.02)
+
+
+def connect_tcp(process, target):
+    sock = socket.create_connection(target[:2], timeout=1)
+    try:
+        tcp_peer(process, sock)
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
+def connect_unix(process, path):
+    # Use cwd-relative connect so procfs's prefix does not consume sun_path.
+    parent, name = os.path.split(process.fs_path(path))
+    cwd = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(1)
+    try:
+        directory = process.open_path(parent, os.O_PATH | os.O_DIRECTORY)
+        try:
+            os.fchdir(directory)
+        finally:
+            os.close(directory)
+        before = os.stat(name)
+        if not stat.S_ISSOCK(before.st_mode):
+            raise Inconclusive("Unix listener is not a socket")
+        sock.connect(name)
+        after = os.stat(name)
+        peer_pid, _, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if peer_pid != process.pid or not os.path.samestat(before, after):
+            raise NotReady("Unix peer is not owned by the service")
+        return sock, (before.st_dev, before.st_ino)
+    except FileNotFoundError:
+        sock.close()
+        raise NotReady("Unix listener is not bound") from None
+    except BaseException:
+        sock.close()
+        raise
+    finally:
+        os.fchdir(cwd)
+        os.close(cwd)
+
+
+def public_certificate(process, path, generated=False):
+    # Inspect only the configured public input, never the key operand. O_PATH
+    # avoids ever opening a FIFO/device for I/O until it is known regular.
+    flags = os.O_PATH | (os.O_NOFOLLOW if generated else 0)
+    fd = process.open_path(path, flags)
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise Inconclusive("expected a regular public certificate")
+        target = f"/proc/self/fd/{fd}"
+        result = subprocess.run(["openssl", "x509", "-in", target, "-outform", "PEM"],
+                                capture_output=True, timeout=1, pass_fds=(fd,))
+        if result.returncode:
+            raise Inconclusive("cannot read configured public certificate")
+        current = process.open_path(path, flags)
+        try:
+            after = os.fstat(current)
+        finally:
+            os.close(current)
+        identity = certificate_identity(before)
+        if identity != certificate_identity(after):
+            raise Inconclusive("public certificate changed")
+        return result.stdout.decode("ascii"), identity
+    finally:
+        os.close(fd)
+
+
+def certificate_identity(info):
+    return (info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns)
+
+
+def cert_sans(pem):
+    env = {"PATH": os.defpath, "LC_ALL": "C"}
+    details = subprocess.run(["openssl", "x509", "-noout", "-ext", "subjectAltName"],
+                             input=pem, capture_output=True, timeout=1, text=True, check=True,
+                             env=env).stdout
+    names = (name.strip().split(":", 1) for name in details.split("\n", 1)[1].strip().split(","))
+    return tuple((kind, literal_ip(name) if kind == "IP Address" else name) for kind, name in names)
+
+
+def proc_fd(fd):
+    return f"/proc/self/fd/{fd}"
+
+
+def trust_paths(env):
+    defaults = ssl.get_default_verify_paths()
+    bundle = env.get(defaults.openssl_cafile_env, defaults.openssl_cafile)
+    directories = env.get(defaults.openssl_capath_env, defaults.openssl_capath)
+    return bundle, [path for path in directories.split(os.pathsep) if path]
+
+
+class PublicTrustView:
+    def __init__(self, process, resources):
+        self.process = process
+        self.resources = resources
+        self.sources = []
+        bundle, directories = trust_paths(process.env)
+        self.bundle = self.open_source(bundle, os.O_PATH, optional=True) if bundle else None
+        self.directories = []
+        for path in directories:
+            directory = self.open_source(path, os.O_RDONLY | os.O_DIRECTORY, optional=True)
+            if directory is not None:
+                self.directories.append(self.hash_directory(path, directory))
+
+    def open_source(self, path, flags, optional=False):
+        try:
+            fd = self.process.open_path(path, flags)
+        except FileNotFoundError:
+            if not optional:
+                raise
+            self.sources.append((path, flags, None, None))
+            return None
+        self.resources.callback(os.close, fd)
+        info = os.fstat(fd)
+        if not flags & os.O_DIRECTORY and not stat.S_ISREG(info.st_mode):
+            raise Inconclusive("expected a regular public CA certificate or bundle")
+        self.sources.append((path, flags, fd, certificate_identity(info)))
+        return fd
+
+    def hash_directory(self, path, directory):
+        view = self.resources.enter_context(tempfile.TemporaryDirectory(
+            prefix="activation-ca.", dir=os.environ.get("TMPDIR") or None))
+        for name in os.listdir(directory):
+            if re.fullmatch(r"[0-9a-fA-F]{8}\.[0-9]+", name):
+                fd = self.open_source(posixpath.join(path, name), os.O_PATH)
+                os.symlink(proc_fd(fd), os.path.join(view, name))
+        return view
+
+    def load(self, context):
+        if self.bundle is not None:
+            context.load_verify_locations(cafile=proc_fd(self.bundle))
+        for directory in self.directories:
+            context.load_verify_locations(capath=directory)
+
+    def verify_files(self):
+        for path, flags, held, identity in self.sources:
+            try:
+                fd = self.process.open_path(path, flags)
+            except FileNotFoundError:
+                if held is None:
+                    continue
+                raise Inconclusive("public trust source disappeared during probe") from None
+            try:
+                if (held is None or certificate_identity(os.fstat(fd)) != identity
+                        or certificate_identity(os.fstat(held)) != identity):
+                    raise Inconclusive("public trust source changed during probe")
+            finally:
+                os.close(fd)
+
+
+@contextmanager
+def public_trust_view(process):
+    with ExitStack() as resources:
+        yield PublicTrustView(process, resources)
+
+
+def is_self_signed_anchor(pem):
+    # The independently read leaf alone is the trust operand. A configured
+    # chain in the original file must not validate its own CA-issued leaf here.
+    with tempfile.TemporaryFile(dir=os.environ.get("TMPDIR") or None) as public:
+        public.write(pem.encode("ascii"))
+        public.seek(0)
+        fd = public.fileno()
+        path = proc_fd(fd)
+        result = subprocess.run(
+            ["openssl", "verify", "-no-CAfile", "-no-CApath", "-no-CAstore",
+             "-trusted", path, "-check_ss_sig", "-purpose", "sslserver", path],
+            capture_output=True, timeout=1, pass_fds=(fd,),
+            env={"PATH": os.defpath, "LC_ALL": "C"})
+    if result.returncode not in (0, 2):
+        raise Inconclusive("cannot check configured public certificate self-signature")
+    return result.returncode == 0
+
+
+class TLSProbe:
+    def __init__(self, process, candidates, trust):
+        self.process = process
+        self.candidates = candidates
+        self.trust = trust
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.context.check_hostname = trust is not None
+        self.expected = {ssl.PEM_cert_to_DER_cert(pem) for _, pem, _, _ in candidates}
+        if trust is None:
+            self.context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+            anchors = [pem for _, pem, _, _ in candidates]
+        else:
+            self.context.verify_flags = ssl.VERIFY_X509_STRICT | ssl.VERIFY_X509_TRUSTED_FIRST
+            trust.load(self.context)
+            anchors = [pem for _, pem, _, _ in candidates if is_self_signed_anchor(pem)]
+        if anchors:
+            self.context.load_verify_locations(cadata="".join(anchors))
+
+    def wrap(self, sock, name):
+        if self.context.check_hostname != (name is not None):
+            raise Inconclusive("TLS reference name and trust mode disagree")
+        stream = self.context.wrap_socket(sock, server_hostname=name)
+        if stream.getpeercert(binary_form=True) not in self.expected:
+            stream.close()
+            raise Inconclusive("configured TLS certificate does not match peer")
+        return stream
+
+    def verify_files(self):
+        for path, pem, identity, generated in self.candidates:
+            if public_certificate(self.process, path, generated) != (pem, identity):
+                raise Inconclusive("public certificate changed during probe")
+        if self.trust is not None:
+            self.trust.verify_files()
+
+
+# End svc_activation_probe_contents
+ACTIVATION_PROBE
+}
+
 # svc_prepare_uninstall(service, action=disable, was_running_var?)
 #
 # Uninstall-only checked stop/disable. Query failures are never absence. Existing
