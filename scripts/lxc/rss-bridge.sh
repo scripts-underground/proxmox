@@ -310,10 +310,11 @@ rss_bridge_select_update() {
 
 rss_bridge_activate() {
   local role=$1 stage=$2 version=$3 fpm="php$var_lxc_rss_bridge_php-fpm"
-  rss_bridge_validate_services || return "$?"
   if [[ "$role" == install ]]; then
     systemctl enable -q "$fpm" nginx || return "$?"
     systemctl restart nginx || return "$?"
+  else
+    systemctl start nginx || return "$?"
   fi
   systemctl restart "$fpm" || return "$?"
   rss_bridge_observe "$stage" "$version"
@@ -343,6 +344,7 @@ rss_bridge_apply() {
   $STD "php$var_lxc_rss_bridge_php" -l "$stage/probe.php" || return "$?"
   if [[ "$role" == install ]]; then rss_bridge_configure_fresh "$stage" || return "$?"; fi
   rss_bridge_project_config "$stage" || return "$?"
+  rss_bridge_validate_services || return "$?"
   _deploy_replace_contents "$stage/app" /app 1 || return "$?"
   rss_bridge_publish_file "$stage/probe.php" /usr/local/lib/rss-bridge/probe.php 0640 rss-bridge || return "$?"
   rss_bridge_activate "$role" "$stage" "$version" || {

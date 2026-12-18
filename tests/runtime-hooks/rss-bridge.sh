@@ -13,13 +13,13 @@ variants=(fresh selected pinned no-update checker download build syntax publicat
   nginx-config fpm-config inactive cleanup combined marker repair malformed
   auth-basic auth-token auth-both maintenance blank-basic invalid-basic invalid-ini
   wrong-status wrong-body duplicate missing-site missing-composer invalid-custom-php unreadable-override
-  maintenance-string1 maintenance-string0)
+  maintenance-string1 maintenance-string0 nginx-start)
 hook_paths=(/app app /config config /var/lib/rss-bridge state-data /run/php run-php
   /usr/bin/composer usr/bin/composer)
 
 runtime_hooks_variant() {
   case "$variant" in
-    checker | download | build | publication | activate | nginx-config | fpm-config | inactive | cleanup | combined | marker | invalid-custom-php | unreadable-override) fault=$variant ;;
+    checker | download | build | publication | activate | nginx-config | fpm-config | cleanup | combined | marker | invalid-custom-php | unreadable-override | nginx-start) fault=$variant ;;
   esac
 }
 
@@ -34,7 +34,7 @@ runtime_hooks_expected() {
     marker) expected=55 ;;
     syntax | malformed | blank-basic | invalid-basic | invalid-ini | wrong-status | wrong-body | missing-site | missing-composer) expected=1 ;;
     nginx-config | fpm-config) expected=57 ;;
-    inactive) expected=3 ;;
+    nginx-start) expected=58 ;;
     duplicate) expected=65 ;;
     invalid-custom-php) expected=255 ;;
     unreadable-override) expected=13 ;;
@@ -46,6 +46,19 @@ rss_bridge_model_readability() {
   printf '%s\n' "$6" >> "$c/override-reads"
   if [[ ${APP_FAULT:-none} == unreadable-override && "$6" == "$c/config/whitelist.txt" ]]; then return 13; fi
   test -r "$6"
+}
+
+rss_bridge_record_config_check() {
+  printf '%s\n' "$*" >> "$c/config-tests"
+  case "$APP_FAULT" in
+    nginx-config | fpm-config)
+      local stage projected=missing
+      for stage in /opt/rss-bridge-stage/release.*/app; do
+        if [[ -L "$stage/config.ini.php" ]]; then projected=$(readlink "$stage/config.ini.php"); fi
+      done
+      printf '%s | %s\n' "$(< "$c/app/index.php")" "$projected" >> "$c/config-admission"
+      ;;
+  esac
 }
 
 runtime_hooks_model() {
@@ -94,11 +107,11 @@ runtime_hooks_model() {
     fi
   }
   php-fpm8.4() {
-    printf 'php-fpm %s\n' "$*" >> "$c/config-tests"
+    rss_bridge_record_config_check php-fpm "$@"
     [[ "$APP_FAULT" != fpm-config ]] || return 57
   }
   nginx() {
-    printf 'nginx %s\n' "$*" >> "$c/config-tests"
+    rss_bridge_record_config_check nginx "$@"
     [[ "$APP_FAULT" != nginx-config ]] || return 57
   }
   cp() {
@@ -118,16 +131,28 @@ runtime_hooks_model() {
   }
   systemctl() {
     case "$1" in
+      start)
+        [[ "$*" == 'start nginx' ]] || return 66
+        printf '%s\n' "$*" >> "$c/activation"
+        if [[ "$APP_FAULT" == nginx-start ]]; then return 58; fi
+        rm -f -- "$c/nginx-inactive"
+        ;;
       restart)
         printf '%s\n' "$*" >> "$c/activation"
         if [[ "$APP_FAULT" == activate ]]; then return 53; fi
-        printf '%s\n' "$(< "$HOME/.rss-bridge")" >> "$c/marker-at-restart"
-        rm -f -- "$c/probe-inactive"
+        case "$2" in
+          nginx) rm -f -- "$c/nginx-inactive" ;;
+          php8.4-fpm)
+            printf '%s\n' "$(< "$HOME/.rss-bridge")" >> "$c/marker-at-restart"
+            rm -f -- "$c/probe-inactive"
+            ;;
+          *) return 66 ;;
+        esac
         ;;
       is-active)
         [[ "$*" == 'is-active --quiet nginx' || "$*" == 'is-active --quiet php8.4-fpm' ]] || return 66
         printf '%s\n' "${!#}" >> "$c/active-checks"
-        if [[ "$APP_FAULT" == inactive && "${!#}" == nginx ]]; then return 3; fi
+        if [[ "${!#}" == nginx && -e "$c/nginx-inactive" ]]; then return 3; fi
         ;;
       enable) printf '%s\n' "$*" >> "$c/activation" ;;
       *) return 66 ;;
@@ -238,7 +263,7 @@ runtime_hooks_setup() {
   local installed=1.0.0 operator_dir="$c/config/overrides with spaces"
   mkdir -p "$c/"{run-php,app,config,state-data/tmp,cache/rss-bridge,local/lib/rss-bridge,opt/rss-bridge-stage,usr/bin} \
     "$c/etc/"{nginx/sites-enabled,nginx/sites-available,php/8.4/fpm/pool.d}
-  touch "$c/"{requests,downloads,packages,composer,config-tests,activation,marker-at-restart,active-checks,probes,probe-fault,maintenance-env,override-reads}
+  touch "$c/"{requests,downloads,packages,composer,config-tests,config-admission,activation,marker-at-restart,active-checks,probes,probe-fault,maintenance-env,override-reads}
   rss_bridge_fixture_release
   rss_bridge_fixture_cgi
   [[ "$role" == update ]] || return 0
@@ -274,10 +299,11 @@ runtime_hooks_setup() {
   sed -i "s|/app/lib/|$c/app/lib/|g" "$c/local/lib/rss-bridge/probe.php"
   if [[ "$variant" == pinned ]]; then printf 'var_lxc_rss_bridge_release=v2.0.0\n' > "$c/context.sh"; fi
   case "$variant" in
-    no-update | repair | auth-basic | auth-token | auth-both | maintenance | malformed | maintenance-string1 | maintenance-string0) installed=2.0.0 ;;
+    no-update | repair | auth-basic | auth-token | auth-both | maintenance | malformed | maintenance-string1 | maintenance-string0 | inactive | nginx-start) installed=2.0.0 ;;
   esac
   case "$variant" in
     repair) touch "$c/probe-inactive" ;;
+    inactive | nginx-start) touch "$c/nginx-inactive" ;;
     malformed | wrong-body | wrong-status) printf '%s\n' "$variant" > "$c/probe-fault" ;;
     maintenance) echo true > "$c/maintenance-env" ;;
     maintenance-string1) printf '1\n' > "$c/maintenance-env" ;;
@@ -292,7 +318,7 @@ runtime_hooks_setup() {
       ;;
   esac
   case "$variant" in
-    invalid-custom-php | unreadable-override) tar --sort=name -cf - -C "$c" app | sha256sum > "$c/app-before" ;;
+    invalid-custom-php | unreadable-override | nginx-config | fpm-config) tar --sort=name -cf - -C "$c" app | sha256sum > "$c/app-before" ;;
   esac
   case "$variant" in
     auth-basic | auth-both | blank-basic | invalid-basic | wrong-status)
@@ -314,6 +340,25 @@ runtime_hooks_setup() {
   printf '%s\n' "$installed" > "$c/home/.rss-bridge"
   printf '%s\n' "$installed" > "$c/initial-marker"
   rss_bridge_saved_state > "$c/before"
+  case "$variant" in
+    nginx-config | fpm-config | nginx-start) rss_bridge_file_receipt "$c/home/.rss-bridge" > "$c/marker-before" ;;
+  esac
+  case "$variant" in
+    nginx-config | fpm-config)
+      rss_bridge_file_receipt "$c/local/lib/rss-bridge/probe.php" > "$c/probe-before"
+      rss_bridge_observed_service_state > "$c/services-before"
+      ;;
+  esac
+}
+
+rss_bridge_file_receipt() {
+  stat -c '%u:%g:%a:%i' "$1"
+  sha256sum "$1"
+}
+
+rss_bridge_observed_service_state() {
+  printf 'nginx=%s\n' "$(test ! -e "$c/nginx-inactive" && printf active || printf inactive)"
+  cat "$c/activation" "$c/marker-at-restart"
 }
 
 rss_bridge_saved_state() {
@@ -323,8 +368,7 @@ rss_bridge_saved_state() {
     "$c/cache/rss-bridge/persisted" "$c/external/cache with spaces/persisted" \
     "$c/etc/"{nginx/sites-enabled/rss-bridge,php/8.4/fpm/pool.d/rss-bridge.conf}; do
     if [[ -f "$path" ]]; then
-      stat -c '%u:%g:%a:%i' "$path"
-      sha256sum "$path"
+      rss_bridge_file_receipt "$path"
     else
       printf 'absent %s\n' "$path"
     fi
@@ -333,7 +377,7 @@ rss_bridge_saved_state() {
 
 rss_bridge_assert_deployed() {
   local -a validations=('nginx -t' 'php-fpm -t')
-  if [[ "$variant" == repair ]]; then validations+=("${validations[@]}"); fi
+  case "$variant" in repair | inactive) validations+=("${validations[@]}") ;; esac
   check "$(< "$c/app/index.php")" '<?php echo "new code";' "$app/$variant published release bytes"
   check "$(< "$c/home/.rss-bridge")" 2.0.0 "$app/$variant live marker after verification"
   check "$(readlink "$c/app/cache")" /var/cache/rss-bridge "$app/$variant links the persistent cache"
@@ -356,6 +400,23 @@ rss_bridge_assert_maintenance_env() {
   check "$(jq -ces 'if length == 1 then .[0] else empty end' <<< "$body" || true)" \
     "{\"app\":\"RSS-Bridge\",\"version\":\"2.0.0\",\"status\":$status,\"mode\":\"$result_mode\"}" "$app/$variant direct probe result"
   check "$(grep -ci '^Status:' <<< "$response" || true)" 0 "$app/$variant direct probe has no CGI error (${response%%$'\r\n'*})"
+}
+
+rss_bridge_assert_config_refusal() {
+  local projected='<?php echo "old code";'
+  projected+=" | $c/config/config.ini.php"
+  local checks='nginx -t' admission=$projected
+  if [[ "$variant" == fpm-config ]]; then
+    checks+=$'\nphp-fpm -t'
+    admission+=$'\n'"$projected"
+  fi
+  check "$(cat "$c/config-tests")" "$checks" "$app/$variant stops at the rejecting configuration check"
+  check "$(cat "$c/config-admission")" "$admission" "$app/$variant validates after projection while old app is live"
+  check "$(tar --sort=name -cf - -C "$c" app | sha256sum)" "$(< "$c/app-before")" "$app/$variant preserves the exact live app tree"
+  check "$(rss_bridge_file_receipt "$c/home/.rss-bridge")" "$(< "$c/marker-before")" "$app/$variant preserves live marker bytes and identity"
+  check "$(rss_bridge_file_receipt "$c/local/lib/rss-bridge/probe.php")" "$(< "$c/probe-before")" "$app/$variant preserves live probe bytes and identity"
+  check "$(rss_bridge_observed_service_state)" "$(< "$c/services-before")" "$app/$variant preserves prior service state and issues no service control"
+  check "$(cat "$c/active-checks" "$c/probes")" '' "$app/$variant never enters runtime observation"
 }
 
 runtime_hooks_assert() {
@@ -391,10 +452,10 @@ runtime_hooks_assert() {
     check private private "$app/$variant emits no auth material"
   fi
   case "$variant" in
-    selected | pinned | repair)
+    selected | pinned | repair | inactive)
       rss_bridge_assert_deployed
       check "$(cat "$c/marker-at-restart")" "$(< "$c/initial-marker")" "$app/$variant does not claim the release before restart"
-      check "$(cat "$c/activation")" 'restart php8.4-fpm' "$app/$variant only restarts FPM"
+      check "$(cat "$c/activation")" $'start nginx\nrestart php8.4-fpm' "$app/$variant starts Nginx before restarting FPM"
       check "$(cat "$c/downloads")" \
         'https://github.com/RSS-Bridge/rss-bridge/archive/refs/tags/v2.0.0.tar.gz' "$app/$variant deploys the exact selected tag"
       check "$(grep -c '/releases/latest$' "$c/requests" || true)" \
@@ -405,6 +466,25 @@ runtime_hooks_assert() {
       check "$(readlink "$c/app/DEBUG")" "$c/config/DEBUG" 'projects DEBUG'
       check "$(readlink "$c/app/whitelist.txt")" "$c/config/whitelist.txt" 'projects the whitelist'
       check "$(cat "$c/composer")" $'install --no-dev --optimize-autoloader --no-interaction\ncheck-platform-reqs --no-dev' 'Composer production dependencies and native platform'
+      if [[ "$variant" == inactive ]]; then
+        check "$(< "$c/initial-marker")" 2.0.0 "$app/$variant begins on the same release"
+        check "$(grep -cF 'attempting same-release repair' "$c/output" || true)" 1 "$app/$variant takes the same-release repair path"
+        check "$(rss_bridge_observed_service_state)" $'nginx=active\nstart nginx\nrestart php8.4-fpm\n2.0.0' "$app/$variant restores the inactive service without restarting Nginx"
+        check "$(cat "$c/probes")" probe "$app/$variant reaches the native handler after recovery"
+      fi
+      ;;
+    nginx-config | fpm-config)
+      rss_bridge_assert_config_refusal
+      check "$(< "$c/home/.rss-bridge")" "$(< "$c/initial-marker")" "$app/$variant keeps the truthful marker"
+      check "$(< "$c/app/index.php")" '<?php echo "old code";' "$app/$variant preserves code appropriate to its failure phase"
+      ;;
+    nginx-start)
+      check "$(cat "$c/state/$app")" normal "$app/$variant retains the pending invocation mode"
+      check "$(rss_bridge_file_receipt "$c/home/.rss-bridge")" "$(< "$c/marker-before")" "$app/$variant preserves live marker bytes and identity"
+      check "$(< "$c/app/index.php")" '<?php echo "new code";' "$app/$variant retains publication after failed activation"
+      check "$(rss_bridge_observed_service_state)" $'nginx=inactive\nstart nginx' "$app/$variant failed start leaves Nginx inactive and never restarts FPM"
+      check "$(cat "$c/probes")" '' "$app/$variant never calls the native handler"
+      check "$(grep -cF 'Verified RSS-Bridge native handler' "$c/output" || true)" 0 "$app/$variant emits no activation success"
       ;;
     no-update | auth-basic | auth-token | auth-both | maintenance)
       check "$(cat "$c/activation" "$c/downloads")" '' "$app/$variant does not redeploy or restart"
@@ -442,7 +522,7 @@ runtime_hooks_assert() {
           marker=2.0.0
           code='<?php echo "new code";'
           ;;
-        activate | nginx-config | fpm-config | inactive | marker | malformed | blank-basic | invalid-basic | invalid-ini | wrong-body | wrong-status)
+        activate | marker | malformed | blank-basic | invalid-basic | invalid-ini | wrong-body | wrong-status)
           code='<?php echo "new code";'
           ;;
       esac
@@ -457,7 +537,7 @@ runtime_hooks_retry_needed() {
     rm -- "$c/config/overrides with spaces/BrokenBridge.php"
   fi
   case "$fault" in
-    download | build | publication | activate | marker | invalid-custom-php | unreadable-override)
+    download | build | publication | activate | marker | invalid-custom-php | unreadable-override | nginx-start)
       sha256sum "$c/local/sbin/update" > "$c/frozen"
       mv "$c/requests" "$c/initial-requests"
       : > "$c/requests"
@@ -472,6 +552,11 @@ runtime_hooks_retry_assert() {
   check "$(rss_bridge_saved_state)" "$(< "$c/before")" "$app/$variant retry preserves persistent state"
   check "$(< "$c/home/.rss-bridge")" 2.0.0 "$app/$variant retry publishes the verified marker"
   check "$(< "$c/app/index.php")" '<?php echo "new code";' "$app/$variant retry deploys the consumer"
+  if [[ "$variant" == nginx-start ]]; then
+    check "$(rss_bridge_observed_service_state)" $'nginx=active\nstart nginx\nstart nginx\nrestart php8.4-fpm\n2.0.0' \
+      "$app/$variant first retry starts Nginx and restarts FPM once"
+    check "$(cat "$c/probes")" probe "$app/$variant first retry reaches the native handler"
+  fi
 }
 
 rss_bridge_direct_override() (
