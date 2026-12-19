@@ -130,6 +130,46 @@ Once it runs, your hook functions are called in this order:
 5. `uninstall_script()` — runs INSIDE the container via a bundle at
    `/usr/local/sbin/uninstall` (self-destructs on success).
 
+### Checking service activation
+
+For systemd apps that opt into `svc_activation_check` or `svc_activation_wait`,
+keep configuration and protocol logic in a named app callback. Use the checked
+PID and invocation to attribute the consumer response to the intended service.
+A successful manager command alone only acknowledges the service operation.
+Keep existing release, pending and cleanup owners; wait for verified activation
+before printing service or update success. A healthy same-release update should
+not need a restart to demonstrate readiness.
+
+When checking multiple configured listeners, require each native protocol after
+socket ownership is established. A named bind can yield several candidates on
+one port. Check the configured role before claiming any candidate. Plaintext
+HTTP readiness uses the app's local readiness Host without selecting a TLS
+identity. For TLS, derive names from app-owned native identity settings and try
+each on a fresh attributed socket with hostname verification. Mailpit validates
+the complete HTTPS authority before choosing a reference, then uses the same IP
+or IDNA-encoded name for TLS and HTTP. Invalid entries fail individually and
+remain authoritative even if no valid name succeeds. Only an absent or valid
+wildcard-only allowlist permits native SAN fallback; an independent leaf pin
+requires that no named alternatives were configured or derived.
+
+Pass native CA paths unchanged to the service-root opener so the kernel
+resolves symlinks and `..` in order. Apply app-specific lexical cleaning at the
+app boundary only where the native consumer does it. For a timed child that
+creates scratch resources, allocate its private TMPDIR in the surviving
+callback and remove that exact directory after the child exits. Check
+allocation and cleanup before reporting readiness.
+
+If the app also adopts a new frozen updater through current source, call
+`load_lxc_update_helpers <result-variable>` in the source-only adapter before
+guarded publication. The live LXC entry and the loader both apply the frozen
+identity defaults (`HOME=/root`, `USER=root`, `LOGNAME=root` for missing or
+empty values) while preserving explicit values and the caller's PATH. This
+keeps receiving release markers consistent and leaves the live runner's
+service-launch wrappers in place. Check the loader's status and pass the digest
+from that local variable to `publish_lxc_update_bundle --install-helper-sha256 <hash> ...`.
+The staged helper must match the admitted bytes before the updater is replaced
+or app work begins. The ordinary frozen update uses its baked helpers.
+
 ## What you should NOT call
 
 The bootstrap handles orchestration. Your script should NEVER call:

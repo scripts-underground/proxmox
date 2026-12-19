@@ -1058,6 +1058,26 @@ Ordinary frozen runs do not fetch the producer to execute. Drain old unguarded
 updates before cutover; an explicitly refreshed command is the retry path if
 subsequent application work fails, not a rollback of that work.
 
+The live LXC source bootstrap loads tools and release helpers. Before receiving
+dispatch, `_lxc_setup` uses the shared bundle environment owner to export the
+same identity as a frozen command: unset or empty `HOME`, `USER` and `LOGNAME`
+default to `/root`, `root` and `root`; explicit nonempty values are preserved.
+This live call leaves PATH intact and does not run on the Proxmox creator.
+Apps that need `install.func` in their live hook opt into
+`load_lxc_update_helpers <result-variable>` before publication. The loader
+checks the same identity contract independently before fetching helpers and
+preserves the exact live PATH, including the maintenance service-launch wrappers.
+Frozen headers continue setting their standard maintenance PATH. The bundle
+owner checks the same LXC inventory in a private
+receiving cache and admits the current install definitions and detected OS in
+the calling shell. It defers installation bootstrap and preserves the live
+runner's context. The loader returns the exact admitted helper's SHA256 through
+the caller's local variable after its cache is cleaned. The source adapter
+passes that digest to publication, which checks the independently staged
+`install.func` before bundle emission. A changed response leaves the previous
+command and alias in place and stops the source hook before application work.
+The frozen command uses its baked definitions in its own process.
+
 For addons, the naming follows the same convention:
 `/usr/local/sbin/update_<slug>` and `/usr/local/sbin/uninstall_<slug>`,
 with the same lifecycle rules (update persists, uninstall self-destructs).
@@ -1668,6 +1688,67 @@ defaults match pinned upstream and catalogue metadata; existing resource/setting
 overrides and installed service units are not rewritten.
 
 ### Bounded application source/startup compatibility
+
+Binary and release-marker publication do not certify service activation. The
+opt-in systemd activation helpers compare the expected file with the effective
+executable inode of the main process and bracket an app-owned protocol
+observation with the same PID, process start and service invocation. Queries
+and requests are bounded. A failed or inconclusive check does not retire the
+update owner's pending obligation. This contract does not change ordinary
+service manager calls or apply to apps that have not adopted it.
+
+The same init library owns a definition-only Python emitter for process
+context, mount and network namespaces, listener and peer identity, and
+configured-certificate verification. Apps check and compose that output
+with their native protocol definitions before atomic publication; the shared
+emitter does not choose app settings, endpoints or trust inputs.
+
+Mailpit carries its activation recipe in both install and update bundles.
+The checker reads the running process's effective native configuration and
+probes its own HTTP readyz/database path and SMTP greeting/EHLO/QUIT. POP3
+requires its native greeting, CAPA implementation and QUIT; separate Prometheus
+requires a native GET /metrics response with a Mailpit metric. A named bind
+defines a pool of owned sockets, and only a successful native protocol check
+assigns a socket to a role. The same socket cannot satisfy a second role.
+
+Plaintext HTTP readiness sends `Host: localhost` to native readyz and does not
+derive TLS reference names from the configured Host allowlist. TLS reference
+names come from native client-facing settings independently of the bind. For
+HTTPS, the checker validates each full allowlist authority, including any port,
+before selecting a reference. A concrete entry contributes the same canonical
+IP or IDNA name to TLS and the Host header, with brackets only on IPv6
+authorities. An invalid entry remains authoritative and fails its own attempt
+before TLS or HTTP I/O. Only an absent or valid wildcard-only allowlist can
+consult native `sans:` names, which are parsed as hosts for HTTPS. Each attempt
+uses a fresh attributed socket, and one complete protocol alternative is
+sufficient. SMTP and POP3 retain native certificate name selection. Named TLS validates
+server purpose and the chain using public CA inputs from the daemon's root and
+environment, plus an independently
+read and cryptographically checked self-signed anchor when applicable. CA
+paths use kernel lookup in the daemon root, including symlinks followed by
+`..`; hashed CA directories retain OpenSSL's lazy lookup. Mailpit applies
+Go's lexical cleaning to its explicit certificate paths, Unix binds and webroot
+at the app boundary. When no named alternatives were configured or derived, the probe uses the independently
+read leaf as a local pin and still requires certificate validity, server
+purpose and an exact peer match. Both modes require an exact peer leaf and
+unchanged public inputs. This observes local readiness and does not prove public
+DNS, outside client trust, POP3 authentication/mailbox access or metric
+accuracy. Checks never submit messages.
+
+The Mailpit shell callback allocates private scratch in the receiving TMPDIR
+and passes it to the timed checker for all temporary trust resources. The
+callback removes that exact directory after the timed invocation returns,
+including when the child cannot unwind its own trust view after TERM or KILL.
+Status 124 from the timed invocation still means not ready; other child statuses
+propagate when cleanup succeeds. Allocation or removal failure prevents a
+readiness verdict, and status 1 from either operation is reported as 69.
+
+An unchanged healthy Mailpit release is checked without a restart. A known
+failed activation forces selection of the current raw release before deploying
+and restarting. The old app remains available during download if it was
+running. Existing frozen commands require a current-source adoption once;
+publishing that command precedes application effects and gives a normal offline
+framework retry path afterwards.
 
 OneDev install/update uses the current ~sites/public distribution URL. The extracted
 root release.properties version must match the selected/requested release before

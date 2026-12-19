@@ -150,18 +150,43 @@ menus and passes them through `build_container [id] [cpu] [ram]` and
 Every new update bundle emits both checked LXC_REQUIRED fields, even for an old
 positional writer call with an unknown pair. Install/uninstall emit neither.
 
-`publish_lxc_update_bundle update_script --script-id <id> -- --requirements <cpu> <ram> --`
+`publish_lxc_update_bundle [--install-helper-sha256 <hash>] update_script --script-id <id> -- --requirements <cpu> <ram> --`
 (`bundle.func`) publishes only the persistent LXC updater inside the receiving CT
 as root. Pass the literal source footer ID (independent of NSAPP) and both explicit
 decimal requirements; no caller-supplied destination, pipeline or update flags.
 The hook, `APP`, `NSAPP`, `REPO_BASE` and `var_lxc_*` context come from current
 source. Keep credentials out of that baked context. It validates `var_lxc_tmpdir`,
 borrows the matching maintenance owner or scopes a fresh owner, and checks cache
-fetch, bundle emission, syntax, mode0700 and alias before rename. Failure returns
+fetch, bundle emission, syntax, mode0700 and alias before rename. When supplied,
+the hash must be 64 lowercase hexadecimal characters. The publisher verifies the
+newly staged `install.func` before creating the command stage. Different bytes
+return 1 before bundle emission, and a hash command failure keeps its status.
+Existing callers can omit the option. Failure returns
 the producer status (65 invalid input, 69 for a foreign alias or non-root caller)
 and preserves the previous `/usr/local/sbin/update` and `/usr/bin/update` alias.
 The cold command still runs `run_update_script "$@"` with normal pending and
 `--clean` semantics. The publisher is not called during ordinary frozen runs.
+
+`load_lxc_update_helpers <result-variable>` (`bundle.func`) explicitly loads install helpers for
+a live LXC source hook that needs them. After argument validation, it checks
+the same receiving environment as the live LXC entry: `HOME`, `USER` and
+`LOGNAME` are exported with `/root`, `root` and `root` for unset or empty
+values; explicit nonempty values are preserved. It leaves PATH unchanged,
+including any service-launch wrappers, and an export failure stops the load
+before fetching helpers. It uses one private cache in the
+current receiving temporary directory, checks the LXC inventory and the syntax
+of `install.func`, loads definitions using the install library's existing
+bootstrap deferral, and calls `detect_os`. It requires the current cleanup and
+activation APIs, including `svc_activation_probe_contents`. Pass the name of a
+caller-owned empty local variable, a simple Bash identifier outside the `_luh_`
+namespace. The loader hashes the checked file before sourcing it and assigns its
+SHA256 only after import, OS detection and owned-cache cleanup succeed. It fails
+if current support is unavailable, incomplete or fails to load. Stale functions
+do not satisfy the check. Cleanup removes only that cache. The original load
+failure takes priority over a cleanup failure. Call this before publishing a
+replacement updater or using the imported helpers. Pass the resulting digest as
+`--install-helper-sha256` to bind publication to the admitted bytes. Frozen commands
+already carry their helper definitions.
 
 ### Menu & settings
 
@@ -252,6 +277,11 @@ Each reads `PKG_MANAGER` (set by `detect_os`) and dispatches to the correct tool
 
 Each dispatches based on `INIT_SYSTEM` (systemd / OpenRC / sysvinit):
 - `svc_enable()`, `svc_disable()`, `svc_start()`, `svc_stop()`, `svc_restart()`, `svc_status()`, `svc_reload_daemon()`. Each takes `$1` = service name.
+- **`svc_activation_snapshot(unit, executable)`**, **`svc_activation_check(unit, executable, callback)`**, **`svc_activation_wait(unit, executable, callback)`** - Opt-in systemd activation observation. The snapshot emits an opaque service identity based on the loaded unit's running MainPID, InvocationID, Linux process start and actual executable device/inode matching the expected file. The check calls a named shell function with `(pid, invocation_id, budget_seconds)` and requires the identity to remain unchanged. `1` means not ready, `65` means malformed or inconclusive, and other errors propagate (`systemctl` status `1` is reported as query error `69`). Wait retries not-ready up to the 120-second startup deadline and returns nonzero if it expires. The callback must bound its own app protocol requests and preserve the same status convention. The helpers leave start/restart and pending state to their existing owners.
+- **`svc_activation_probe_contents()`** - Emits reusable Python definitions for reading the checked process context, entering its network namespace, resolving paths in its mount view, identifying owned TCP/Unix peers, and verifying caller-selected public certificates. It emits no app logic and does not execute a check. Callers check the producer status and its terminal `# End svc_activation_probe_contents` marker before appending native parsing and protocol definitions or publishing a checker. The caller establishes certificate provenance, reference names and the probe's overall deadline.
+  - `tcp_candidates(process, bind)` supplies owned endpoints for the app's protocol check. For a named bind, matching a port does not establish a listener role or a TLS name.
+  - `Process.open_path` preserves the supplied components relative to the service cwd or root and delegates resolution to the kernel in that root. Apply any app-specific lexical cleaning before calling it.
+  - `public_trust_view(process)` holds public CA bundle files and hashed directories from the service's filesystem and environment. `TLSProbe` uses one trust view and one set of expected public leaves across named attempts; pass a concrete reference to `wrap` on each fresh socket. Named TLS requires ordinary hostname validation and independent local trust, including a checked self-signed anchor when applicable. Unnamed local pinning uses the exact configured leaf and required TLS validation. Revalidate the public inputs before leaving the probe context. A caller that times out the checker owns its exact temporary root and cleans it after the timed invocation returns.
 - **`svc_prepare_uninstall(service, action?, was_running_var?)`** — Uninstall-only checked service preparation; default `disable` stops/disables as needed, `stop` retains shared-service registration. Optional caller-owned scalar output is `yes`/`no`; helper-local namespace `_svc_` is reserved, ordinary names such as `state` work. Completed systemd properties distinguish not-found inactive/failed tombstones from removed-file running units that still require stop. Known bad-setting/error load and empty/bad unit-file states allow applicable checked control; missing properties/unknown values fail22. OpenRC uses completed service/state queries and all verified `rc-update show` registration columns, deleting each matched runlevel before init-file removal. Query/control errors retain exact status and diagnostics; unsupported init intentionally returns1, invalid service/action/output65. Plain hooks retain data/commands/markers on failure. Other init APIs preserve their existing semantics.
 
 ### Network & connectivity — Called by wrapper postamble

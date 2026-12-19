@@ -69,5 +69,47 @@ check "$(wc -l < "$work/fetches")" 0 'inlined core/error APIs require no remote 
 check "$(grep -c '^cleanup$' "$work/events" || true)" 1 'actual inlined EXIT handler owns success-exit cleanup once'
 check "$(test -e "$work/home/.cache/pip/proof" && printf present || printf absent)" absent 'consumer observes cache cleanup after the real install bootstrap'
 check "$(test -e "$work/state/bootstrap-probe" && printf present || printf absent)" absent 'actual success clears its owned pending flag'
+
+receiving_environment_case() (
+  source "$ROOT/misc/bundle.func"
+  local mode=$1 status=0 caller_path="$PATH"
+  case "$mode" in
+    preserve-absent) unset HOME USER LOGNAME ;;
+    preserve-empty) export HOME='' USER='' LOGNAME='' ;;
+    preserve-explicit) export HOME="$work/home" USER=operator LOGNAME=maintainer ;;
+    reject-unknown | reject-extra | reject-case)
+      unset HOME USER LOGNAME
+      case "$mode" in
+        reject-unknown) _bundle_execution_environment --unknown || status=$? ;;
+        reject-extra) _bundle_execution_environment --preserve-path extra || status=$? ;;
+        reject-case)
+          shopt -s nocasematch
+          _bundle_execution_environment --PRESERVE-PATH || status=$?
+          ;;
+      esac
+      printf '%s|%s|%s|%s|%s' "$status" "$PATH" "${HOME-unset}" "${USER-unset}" "${LOGNAME-unset}"
+      return
+      ;;
+    readonly-path)
+      unset HOME USER LOGNAME
+      readonly PATH
+      _bundle_execution_environment || status=$?
+      printf '%s|%s|%s' "$status" "$PATH" "${HOME-unset}"
+      return
+      ;;
+  esac
+  _bundle_execution_environment --preserve-path || return $?
+  [[ "$PATH" == "$caller_path" ]] || return 1
+  bash -c 'printf "%s|%s|%s|%s" "$PATH" "$HOME" "$USER" "$LOGNAME"'
+)
+
+for mode in preserve-absent preserve-empty; do
+  check "$(receiving_environment_case "$mode")" "$PATH|/root|root|root" "receiving environment $mode exports root defaults with exact PATH"
+done
+check "$(receiving_environment_case preserve-explicit)" "$PATH|$work/home|operator|maintainer" 'receiving environment preserves explicit identity and PATH'
+for mode in reject-unknown reject-extra reject-case; do
+  check "$(receiving_environment_case "$mode")" "65|$PATH|unset|unset|unset" "receiving environment $mode rejects before changing context"
+done
+check "$(receiving_environment_case readonly-path 2> "$work/readonly-path.log")" "1|$PATH|unset" 'receiving environment stops before identity export on a PATH export failure'
 printf '%s failure(s); filesystem literals mapped, remote baseline response modeled\n' "$failures"
 [[ "$failures" == 0 ]]

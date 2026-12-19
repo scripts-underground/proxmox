@@ -102,11 +102,22 @@ _prepare_addon_context() {
   _prepare_lxc_tmpdir "${var_addon_tmpdir:-${TMPDIR:-}}"
 }
 
-# One execution-environment owner for both frozen bundle profiles. Do not bake a
-# creator's HOME or invent XDG/session state for a root maintenance command.
+# Shared receiving identity for frozen bundles and live LXC maintenance.
+# Live callers may already own a service-launch boundary on PATH.
 _bundle_execution_environment() {
-  export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-  export HOME="${HOME:-/root}" USER="${USER:-root}" LOGNAME="${LOGNAME:-root}"
+  if (($# != 0)); then
+    [[ $# == 1 ]] && [ "$1" = --preserve-path ] || return 65
+  fi
+  # Bash can exit on a readonly assignment under errexit even in a conditional
+  # caller. Scope the option here so the checked exports return their status.
+  local -
+  set +e
+  if (($# == 0)); then
+    export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" || return $?
+  fi
+  export HOME="${HOME:-/root}" || return $?
+  export USER="${USER:-root}" || return $?
+  export LOGNAME="${LOGNAME:-root}" || return $?
 }
 
 _bundle_runtime_header() {
@@ -478,15 +489,77 @@ _write_bundle() {
   _bundle_contents lxc "$@"
 }
 
+_lxc_valid_install_helper_sha256() {
+  [[ "$1" =~ ^[0123456789abcdef]{64}$ ]] && [ "$1" = "${1,,}" ]
+}
+
+_lxc_install_helper_sha256() {
+  local receipt digest
+  receipt=$(sha256sum < "$1") || return $?
+  digest=${receipt%% *}
+  [[ "$receipt" == "$digest  -" ]] && _lxc_valid_install_helper_sha256 "$digest" || return 1
+  printf '%s\n' "$digest"
+}
+
+_lxc_import_update_install_helpers() {
+  local _luh_api
+  # detect_os reads these from the current Linux release, not the caller.
+  # shellcheck disable=SC2034
+  local _INSTALL_DEFER_BOOTSTRAP=1 ID='' VERSION_ID='' || return $?
+  # os_info is the final install.func definition. Also require the public
+  # update capabilities: a parseable partial file must not borrow stale APIs.
+  local -a _luh_apis=(detect_os setup_lxc pkg_clean svc_activation_snapshot
+    svc_activation_check svc_activation_wait svc_activation_probe_contents os_info)
+  unset -f "${_luh_apis[@]}" || return $?
+  # shellcheck source=/dev/null
+  source "$1" || return $?
+  for _luh_api in "${_luh_apis[@]}"; do
+    if ! declare -F "$_luh_api" > /dev/null; then
+      printf 'Missing LXC update helper: %s\n' "$_luh_api" >&2
+      return 111
+    fi
+  done
+  detect_os
+}
+
+# Live LXC maintenance can opt into the install helpers without re-running
+# their bootstrap. Return the admitted bytes' digest through a caller variable.
+load_lxc_update_helpers() {
+  [[ $# == 1 && -n "${REPO_BASE:-}" && "$1" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ && "$1" != _luh_* ]] || return 65
+  _bundle_execution_environment --preserve-path || return $?
+  local _luh_result=$1 _luh_cache _luh_digest _luh_status=0 _luh_cleanup_status=0
+  _luh_cache=$(mktemp -d "${TMPDIR:-/tmp}/lxc-update-helpers.XXXXXX") || return $?
+  _framework_library_fetch lxc "$_luh_cache" || _luh_status=$?
+  if [[ $_luh_status == 0 ]]; then bash -n "$_luh_cache/install.func" || _luh_status=$?; fi
+  if [[ $_luh_status == 0 ]]; then _luh_digest=$(_lxc_install_helper_sha256 "$_luh_cache/install.func") || _luh_status=$?; fi
+  if [[ $_luh_status == 0 ]]; then _lxc_import_update_install_helpers "$_luh_cache/install.func" || _luh_status=$?; fi
+  rm -rf -- "$_luh_cache" || _luh_cleanup_status=$?
+  if [[ $_luh_status == 0 ]]; then _luh_status=$_luh_cleanup_status; fi
+  if [[ $_luh_status != 0 ]]; then
+    printf 'LXC update helpers not ready (status %s).\n' "$_luh_status" >&2
+    return "$_luh_status"
+  fi
+  printf -v "$_luh_result" '%s' "$_luh_digest"
+}
+
 # Receiving-side source refresh only; frozen update execution does not use it.
 # Subshell scopes a fresh maintenance owner and temporary context to publication.
 publish_lxc_update_bundle() (
   local _plu_dest=/usr/local/sbin/update _plu_alias=/usr/bin/update
   local _plu_id _plu_cpu _plu_ram _plu_count _plu_num _plu_target='' _plu_uid=''
+  local _plu_expected_sha256='' _plu_staged_sha256
   local _plu_cache _plu_stage='' _plu_status=0 _plu_cleanup_status=0 _plu_created_alias=0
   if [[ $EUID != 0 ]]; then
     printf 'Publishing an LXC update command requires root.\n' >&2
     return 69
+  fi
+  if [[ ${1-} == --install-helper-sha256 ]]; then
+    if [[ $# -lt 2 ]] || ! _lxc_valid_install_helper_sha256 "$2"; then
+      printf 'Expected a lowercase SHA256 for the admitted LXC install helper.\n' >&2
+      return 65
+    fi
+    _plu_expected_sha256=$2
+    shift 2
   fi
   if [[ $# != 8 || $1 != update_script || -z ${APP:-} || -z ${REPO_BASE:-} ]] || ! declare -F update_script > /dev/null; then
     printf 'Expected the LXC update_script hook with explicit source identity and requirements.\n' >&2
@@ -518,6 +591,13 @@ publish_lxc_update_bundle() (
   # fetch or a different source's bytes. Keep its native fetch status.
   _plu_cache=$(mktemp -d "${TMPDIR:-/tmp}/lxc-update-framework.XXXXXX") || return $?
   _framework_library_fetch lxc "$_plu_cache" || _plu_status=$?
+  if [[ $_plu_status == 0 && -n "$_plu_expected_sha256" ]]; then
+    _plu_staged_sha256=$(_lxc_install_helper_sha256 "$_plu_cache/install.func") || _plu_status=$?
+    if [[ $_plu_status == 0 && "$_plu_staged_sha256" != "$_plu_expected_sha256" ]]; then
+      printf 'Staged LXC install helper differs from the admitted helper.\n' >&2
+      _plu_status=1
+    fi
+  fi
   if [[ $_plu_status == 0 ]]; then _plu_stage=$(mktemp "${_plu_dest}.XXXXXX") || _plu_status=$?; fi
   if [[ $_plu_status == 0 ]]; then
     _bundle_contents lxc update update_script "$_plu_cache" "$@" 'run_update_script "$@"' > "$_plu_stage" || _plu_status=$?
