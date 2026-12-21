@@ -8,8 +8,9 @@ application state.
 
 Fresh installs default to the latest stable Globnotes v3 with its source-pinned
 Deno runtime on Debian 13. Open `http://<LXC-IP>/` on port **80** and complete the
-setup screen immediately, before letting anyone else reach it. The first person
-to finish setup becomes the vault Admin. Choose a login and password, set what
+setup screen immediately, before letting anyone else reach it. On the default
+single-vault install, the first person to finish setup becomes its Admin.
+Choose a login and password, set what
 **Everybody else** can do (View, Edit or No access), and optionally add an
 authenticator. No default password is installed. Plain HTTP works directly on
 your LAN; no reverse proxy or TLS certificate is required.
@@ -30,7 +31,7 @@ file `/opt/globnotes/runtime/release.env` alone.
 
 v3 rejects old v2 setting names such as `GLOBNOTES_PATH`, `GLOBNOTES_INDEX_PATH`,
 `GLOBNOTES_HOST` and `GLOBNOTES_PORT`. See the upstream
-[configuration guide](https://github.com/alexindigo/globnotes/blob/v3.0.0/docs/configuration.md).
+[configuration guide](https://github.com/alexindigo/globnotes/blob/v3.1.1/docs/configuration.md).
 
 For the release-identity (`/_/api/config`) and fresh-setup (`/_/api/setup`)
 checks, use the service's effective bind address, port and path prefix, and send
@@ -43,8 +44,9 @@ wildcard bind (`127.0.0.1` for `0.0.0.0`, `[::1]` for `::`).
 
 Back up the notes and attachments, the **entire state directory**, and
 `/etc/globnotes`. Under the state directory, `_/` holds accounts, the sign-in
-signing key and the vault binding. `globnotes/` holds vault access, settings,
-the search index, branding and plugins. Keep backups private; they contain
+signing key and instance vault records, including the registry on 3.1.
+Each vault subdirectory holds its access, settings, search index, branding
+and plugin data. Keep backups private; they contain
 password hashes, signing keys and possibly other secrets. Stop the service or
 take a consistent snapshot. Include any vault-side plugin history and any
 configuration files you keep outside `/etc/globnotes`.
@@ -102,8 +104,8 @@ Existing v2 installs stay on 2.x until a migration tool ships. Do not point a
 v2 install at v3 or rename its settings to try to migrate it. This script does
 not migrate older Python-based installs either.
 
-If your container still has an older bundled updater, refresh it before running
-`update`. Pause scheduled updates and do not start manual updates. Let any
+If your container has a v3.0-era bundled updater, refresh it before updating
+to v3.1. Pause scheduled updates and do not start manual updates. Let any
 running update finish before refreshing. Run this as root **inside the installed
 container**, not on Proxmox:
 
@@ -123,6 +125,9 @@ refresh_globnotes_updater
 This replaces the `update` command without changing the service, configuration
 or data. Resume scheduled updates and run `update` only after refresh succeeds.
 The `update` command selects a stable release on your current major line.
+On 3.1 it uses the application's launch configuration to check the effective
+listener and refuses to replace a Deno cache that overlaps a reported notes or
+metadata path. It also verifies the running process uses the configured cache.
 It redeploys when the selected version differs, or when a pending retry or
 `update --clean` forces deployment of the same version. An ordinary current-version
 check does not stop the service or rebuild. On v2 the updater reports when v3
@@ -151,7 +156,7 @@ Connect a client over Streamable HTTP at `http://<LXC-IP>/_/mcp`. If you set
 `GLOBNOTES__SERVER_PATHPREFIX`, include that prefix before `/_/mcp`. MCP uses
 the same vault permissions as the web app: use a bearer token for named-account
 access or omit it to use Everybody else access. View access offers read tools
-only. See upstream [docs/mcp.md](https://github.com/alexindigo/globnotes/blob/v3.0.0/docs/mcp.md)
+only. See upstream [docs/mcp.md](https://github.com/alexindigo/globnotes/blob/v3.1.1/docs/mcp.md)
 for tokens and per-client setup.
 
 MCP is on by default. Set `GLOBNOTES__MCP_ENABLED=false` to turn it off.

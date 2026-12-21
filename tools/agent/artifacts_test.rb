@@ -713,7 +713,7 @@ class AgentArtifactsTest < Minitest::Test
   def test_fixture_authored_globnotes_schema_crosschecks_and_missing_metadata
     refs = validate_deployment(authored)
     assert refs.values.flatten.all? { |r| r['review_status'] != 'needs_review' }
-    assert_includes refs['gn3-endpoint'][0]['url'], '/blob/c71ced306779af0734625c05a6a2fc71ef74ef9f/'
+    assert_includes refs['gn3-endpoint'][0]['url'], '/blob/214f6e145787973cebfcd9d7888b5f54329fd256/'
     summary, sections = deployment_builder.build(globnotes, deployment_variables)
     assert_equal 'current', summary['authored']['status']
     assert_equal 'deno', summary['authored']['runtimes'][0]['name']
@@ -773,7 +773,7 @@ class AgentArtifactsTest < Minitest::Test
     assert_equal value.fetch('evidence').keys.sort, refs.keys.sort
     assert refs.values.flatten.none? { |ref| ref['review_status'] == 'needs_review' }
     assert_equal '_lxc/globnotes.md', refs.fetch('gn-notes').first.fetch('file')
-    assert_equal '3.0.0', value.dig('reviewed_against', 'application', 'version')
+    assert_equal '3.1.1', value.dig('reviewed_against', 'application', 'version')
     assert_equal 80, value['listeners'].find { |listener| listener['primary'] }['port_default']
     roots = value['persistence'].to_h { |root| [root['id'], root.dig('path', 'default')] }
     assert_equal '/var/lib/globnotes/notes', roots.fetch('notes')

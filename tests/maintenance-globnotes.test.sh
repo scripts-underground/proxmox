@@ -160,11 +160,16 @@ prepare_v3_fixture_runtime() {
   # A real exec'ed process supplies MainPID identity and a real NUL environment.
   if ! cc -std=c17 -Wall -Wextra -Werror -x c -o "$binary" - << 'C' || [[ ! -x "$binary" ]]; then
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[argc - 1], "server/main.ts") == 0) {
+        FILE *proof = fopen("/fixture/startup-proof", "w");
+        if (!proof) return 77;
+        fputs(getenv("SU_GLOBNOTES_ROOTS_SHA256") ? "set\n" : "unset\n", proof);
+        if (fclose(proof) != 0) return 77;
         FILE *ready = fopen("/fixture/ready", "w");
         if (!ready || fclose(ready) != 0) return 77;
         for (;;) pause();
@@ -349,6 +354,48 @@ LAUNCH_RECORDS
   printf '\0' >> "$dir/launch"
   check_recipe_status 65 'tagged parser refuses bytes Bash read would discard' gn_parse_launch "$dir/launch" launch
 
+  local metadata_dirs="'/state/globnotes' '/state/second vault'"
+  fixture_v31_projection "$dir/launch-31" '' "$metadata_dirs" /state/_
+  check_recipe_status 0 '3.1 parser accepts eight upstream fields and an unavailable notes root' gn_parse_launch "$dir/launch-31" launch
+  check "${launch[LAUNCH_VAULT_METADATA_DIRS]-missing}" "$metadata_dirs" '3.1 metadata directory list remains an opaque quoted value'
+  fixture_v31_projection "$dir/launch-31-empty" '' '' /state/_
+  check_recipe_status 0 '3.1 parser accepts no available notes or metadata directories' gn_parse_launch "$dir/launch-31-empty" launch
+  sed 's/^LAUNCH_HEALTH_HOST=/LAUNCH_VAULT_METADATA=/' "$dir/launch-31" > "$dir/launch-31-mixed"
+  check_recipe_status 65 '3.1 parser rejects an equal-count hybrid schema' gn_parse_launch "$dir/launch-31-mixed" launch
+  sed '$d' "$dir/launch-31" > "$dir/launch-31-incomplete"
+  check_recipe_status 65 '3.1 parser rejects a missing field' gn_parse_launch "$dir/launch-31-incomplete" launch
+  cat "$dir/launch-31" <(head -n 1 "$dir/launch-31") > "$dir/launch-31-duplicate"
+  check_recipe_status 65 '3.1 parser rejects a repeated field' gn_parse_launch "$dir/launch-31-duplicate" launch
+
+  local projection="$dir/launch-31-paths" cache_path="$dir/cache-path"
+  mkdir -p "$cache_path"
+  ln -s "$cache_path" "$dir/cache-alias"
+  fixture_v31_projection "$projection" "$cache_path" '' /state/_
+  check_recipe_status 65 '3.1 projection refuses cache equal to notes' gn_v3_paths "$projection" multi "$cache_path"
+  fixture_v31_projection "$projection" "$dir/cache-alias/child" '' /state/_
+  check_recipe_status 65 '3.1 projection refuses cache containing a notes alias' gn_v3_paths "$projection" multi "$cache_path"
+  fixture_v31_projection "$projection" "$dir" '' /state/_
+  check_recipe_status 65 '3.1 projection refuses cache inside notes' gn_v3_paths "$projection" multi "$cache_path"
+  fixture_v31_projection "$projection" '' '' "$cache_path"
+  check_recipe_status 65 '3.1 projection refuses cache equal to instance metadata' gn_v3_paths "$projection" multi "$cache_path"
+  fixture_v31_projection "$projection" '' "'/state/first vault' '$dir/cache-alias/second vault'" /state/_
+  check_recipe_status 65 '3.1 projection refuses overlap in a later metadata word' gn_v3_paths "$projection" multi "$cache_path"
+  fixture_v31_projection "$projection" '' "'/state/first vault' '/state/O'\\''Brien vault'" /state/_
+  check_recipe_status 65 '3.1 projection checks a decoded apostrophe and space literally' gn_v3_paths "$projection" multi "/state/O'Brien vault"
+  check_recipe_status 0 '3.1 projection accepts disjoint quoted metadata paths' gn_v3_paths "$projection" multi "$cache_path"
+  check_recipe_status 0 '3.1 projection accepts empty notes and metadata list' gn_v3_paths "$dir/launch-31-empty" multi "$cache_path"
+  fixture_v31_projection "$projection" '' "'/state/unterminated" /state/_
+  check_recipe_status 65 '3.1 projection refuses an unterminated metadata word' gn_v3_paths "$projection" multi "$cache_path"
+  fixture_v31_projection "$projection" '' "'/state/one'  '/state/two'" /state/_
+  check_recipe_status 65 '3.1 projection refuses an extra metadata separator' gn_v3_paths "$projection" multi "$cache_path"
+  fixture_v31_projection "$projection" '' "'/state/one' " /state/_
+  check_recipe_status 65 '3.1 projection refuses a trailing metadata separator' gn_v3_paths "$projection" multi "$cache_path"
+  fixture_v31_projection "$projection" '' "'/state/one'; '/state/two'" /state/_
+  check_recipe_status 65 '3.1 projection refuses syntax outside metadata quotes' gn_v3_paths "$projection" multi "$cache_path"
+  fixture_v31_projection "$projection" '' "'/state/\$(touch $dir/projection-command)'" /state/_
+  check_recipe_status 0 '3.1 projection accepts command-like text inside a metadata word' gn_v3_paths "$projection" multi "$cache_path"
+  check "$(test ! -e "$dir/projection-command" && printf untouched)" untouched '3.1 projection never executes metadata text'
+
   local digest
   digest=$(gn_v3_root_digest /notes /state/vault /state/_ /cache)
   check "$digest" "$(printf '/notes\0/state/vault\0/state/_\0/cache\0' | sha256sum | cut -d ' ' -f1)" 'root digest hashes four ordered NUL-terminated paths'
@@ -373,6 +420,24 @@ LAUNCH_RECORDS
   check_recipe_status 65 'cache reader refuses unterminated trailing bytes' gn_read_cache "$dir/cache"
   printf '/cache' > "$dir/cache"
   check_recipe_status 65 'cache reader requires a NUL terminator' gn_read_cache "$dir/cache"
+  printf 'UNRELATED=hidden\0DENO_DIR=/var/../cache with spaces\0' > "$dir/process-env"
+  check_recipe_status 0 '3.1 checks only the canonical Deno cache in an otherwise secret process environment' gn_v3_check_process_cache "$dir/process-env" '/cache with spaces'
+  actual=$( (
+    set -x
+    gn_v3_check_process_cache "$dir/process-env" '/cache with spaces'
+  ) 2>&1)
+  check "$(grep -c 'UNRELATED=hidden' <<< "$actual" || true)" 0 '3.1 cache comparison never prints private environment values under tracing'
+  check_recipe_status 65 '3.1 detects a running cache different from the configured path' gn_v3_check_process_cache "$dir/process-env" /another-cache
+  printf 'DENO_DIR=/another-cache\0' >> "$dir/process-env"
+  check_recipe_status 65 '3.1 cache check refuses duplicate process environment entries' gn_v3_check_process_cache "$dir/process-env" '/cache with spaces'
+  printf 'NOT_DENO_DIR=/cache with spaces\0DENO_DIR=/cache with spaces' > "$dir/process-env"
+  check_recipe_status 65 '3.1 cache check requires a complete exact process environment record' gn_v3_check_process_cache "$dir/process-env" '/cache with spaces'
+  check_recipe_status 65 '3.1 cache cannot contain the code and installer scratch paths' gn_cache_root /opt
+  check_recipe_status 0 '3.1 accepts the ordinary cache path independently of vault availability' gn_cache_root /var/cache/globnotes
+  printf '3.0.9\n' > "$dir/VERSION"
+  check "$(gn_v3_layout "$dir/VERSION")" legacy '3.0 generation uses its legacy launch proof'
+  printf '3.1.1\n' > "$dir/VERSION"
+  check "$(gn_v3_layout "$dir/VERSION")" multi '3.1 generation uses a cache-only process check'
   check_recipe_status 0 'v3 accepts four disjoint canonical roots' gn_v3_roots /notes /state/vault /state/_ /cache
   check_recipe_status 65 'v3 refuses nested metadata roots' gn_v3_roots /notes /state /state/_ /cache
   check_recipe_status 65 'v3 checks the second metadata root against the cache' gn_v3_roots /notes /state/vault /cache/_ /cache
@@ -393,6 +458,20 @@ LAUNCH_RECORDS
   check_recipe_status 65 'offline parser rejects missing login value' gn_offline_input account disable-totp --login
   check_recipe_status 65 'offline parser rejects password input for a grant' gn_offline_input vault grant-admin --login recovery --vault globnotes --password-stdin
   check_recipe_status 65 'offline parser rejects other vaults' gn_offline_input vault grant-admin --login recovery --vault other
+}
+
+fixture_v31_projection() {
+  local file=$1 notes=$2 metadata_dirs=$3 instance=$4 quote="'\\''"
+  cat > "$file" << RECORDS
+LAUNCH_BASE='/data'
+LAUNCH_NOTES='${notes//\'/$quote}'
+LAUNCH_INSTANCE_METADATA='$instance'
+LAUNCH_VAULT_METADATA_DIRS='${metadata_dirs//\'/$quote}'
+LAUNCH_HOST='${5:-::}'
+LAUNCH_PORT='${6:-8181}'
+LAUNCH_PREFIX='${7-/notes}'
+LAUNCH_HEALTH_HOST='${8-globnotes.home:8181}'
+RECORDS
 }
 
 if [[ "${1:-}" == --native ]]; then recipe_contract; fi
@@ -460,6 +539,10 @@ if [[ "$*" == *server/config/cli.ts* && "$1" == run ]]; then
   printf '%s|%s|%s|%s|%s\n' "$PWD" "$*" "$(id -u)" "${GLOBNOTES_CONFIG-}" "${GLOBNOTES_REVISION-}" >> /fixture/projected
   [[ "$(id -u)" == 60123 && "$PWD" == /opt/globnotes && "${*: -1}" == --shell ]] || exit 89
   [[ "$(cat /fixture/fault)" != projection-error ]] || exit 79
+  if [[ "$(cat VERSION)" == 3.1.* ]]; then
+    cat /fixture/launch-projection31
+    exit
+  fi
   if [[ -n "${GLOBNOTES_CONFIG:-}" ]] && grep -Fxq 'path = "/vault/edited"' "$GLOBNOTES_CONFIG"; then
     sed "s@^LAUNCH_NOTES=.*@LAUNCH_NOTES='/vault/edited'@" /fixture/launch-projection
   elif [[ $(cat /fixture/fault) == candidate-roots && $(cat VERSION) == 3.0.1 ]]; then
@@ -656,6 +739,11 @@ fixture_start_v3() {
       if [[ "${effective[$i]}" == SU_GLOBNOTES_ROOTS_SHA256=* ]]; then unset 'effective[i]'; fi
     done
   fi
+  if [[ $(cat /fixture/fault) == candidate-cache && $(cat /opt/globnotes/VERSION) == 3.1.1 ]]; then
+    for i in "${!effective[@]}"; do
+      if [[ "${effective[$i]}" == DENO_DIR=* ]]; then effective[i]=DENO_DIR=/var/cache/mismatched; fi
+    done
+  fi
   command rm -f /fixture/ready
   (cd /opt/globnotes && exec setpriv --reuid=60123 --regid=60123 --clear-groups -- \
     env -i PATH=/usr/bin:/bin "${effective[@]}" "GLOBNOTES_REVISION=$revision" "${start[@]}") &
@@ -842,7 +930,9 @@ run_case() {
 fixture_v3_runtime() {
   local fixture="$c/root/fixture" binary="$work/deno-process"
   # Other Deno operations still use the common shell model.
-  install -m 755 "$binary" "$c/root/opt/globnotes/runtime/deno"
+  if [[ -d "$c/root/opt/globnotes/runtime" ]]; then
+    install -m 755 "$binary" "$c/root/opt/globnotes/runtime/deno"
+  fi
   # Put the same executable into both installed and candidate generations.
   cp "$binary" "$fixture/deno-process"
   python3 - "$fixture" << 'PY'
@@ -1039,6 +1129,25 @@ fresh_v3_contract() {
 }
 
 if [[ "${1:-}" == --native ]]; then fresh_v3_contract; fi
+
+fresh_v31_contract() {
+  make_case install-v31
+  fixture_v3_archive 3.1.1
+  printf 'v3.1.1\n' > "$c/root/fixture/invocation-pin"
+  touch "$c/root/fixture/v3-update"
+  fixture_v31_projection "$c/root/fixture/launch-projection31" /var/lib/globnotes/notes \
+    "'/var/lib/globnotes/state/globnotes'" /var/lib/globnotes/state/_ 0.0.0.0 80 '' ''
+  fixture_v3_runtime
+  run_case
+  check "$rc" 0 'fresh 3.1 starts through its real launcher and upstream projection interface'
+  check "$(cat "$c/root/root/.globnotes" 2> /dev/null || true)" 3.1.1 'fresh 3.1 publishes its exact healthy marker'
+  check "$(cat "$c/root/fixture/startup-proof" 2> /dev/null || true)" unset 'fresh 3.1 starts without a data-root digest'
+  check "$(grep -E '^GLOBNOTES_' "$c/root/etc/globnotes/env" || true)" \
+    $'GLOBNOTES__SERVER_HOST="0.0.0.0"\nGLOBNOTES__SERVER_PORT="80"\nGLOBNOTES_GLOBNOTES_PATH="/var/lib/globnotes/notes"\nGLOBNOTES__METADATA_PATH="/var/lib/globnotes/state"' \
+    'fresh 3.1 preserves default port, notes and state without introducing operator settings'
+}
+
+if [[ "${1:-}" == --native ]]; then fresh_v31_contract; fi
 
 make_case canonical-code-alias
 ln -s /opt/globnotes "$c/root/alias"
@@ -1310,6 +1419,67 @@ COLD_MODELS
   }
 
   if [[ "${1:-}" == --native ]]; then v3_update_contract; fi
+
+  v31_update_contract() {
+    local lane expected start_version target_version marker
+    for lane in transition no-op forced configured-cache candidate-cache cache-overlap reverse-pin; do
+      v3_update_case "$lane"
+      touch "$c/root/fixture/was-active"
+      start_version=3.0.0 target_version=3.1.1 expected=0
+      fixture_v31_projection "$c/root/fixture/launch-projection31" '' '' /state/_
+      case "$lane" in
+        no-op | forced | configured-cache | cache-overlap | reverse-pin)
+          start_version=3.1.1
+          printf '%s\n' "$start_version" | tee "$c/root/opt/globnotes/VERSION" > "$c/root/root/.globnotes"
+          printf 'GLOBNOTES_REVISION="%s"\n' bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb > "$c/root/opt/globnotes/runtime/release.env"
+          ;;
+      esac
+      case "$lane" in
+        no-op) touch "$c/root/fixture/no-force" ;;
+        configured-cache | cache-overlap)
+          local changed=/var/cache/edited
+          if [[ "$lane" == cache-overlap ]]; then changed=/opt/globnotes/runtime; fi
+          mkdir -p "$c/root$changed"
+          sed -z "s@DENO_DIR=/var/cache/globnotes@DENO_DIR=$changed@" "$c/root/fixture/configured.env0" > "$c/root/fixture/unapplied.env0"
+          expected=65
+          ;;
+        candidate-cache)
+          printf '%s\n' "$lane" > "$c/root/fixture/fault"
+          expected=65
+          ;;
+        reverse-pin) target_version=3.0.1 ;;
+      esac
+      fixture_v3_archive "$target_version"
+      printf 'v%s\n' "$target_version" > "$c/root/fixture/invocation-pin"
+      marker=$target_version
+      if [[ "$expected" != 0 ]]; then marker=$start_version; fi
+      run_case
+      check "$rc" "$expected" "3.1 cold update/$lane status"
+      check "$(cat "$c/root/root/.globnotes")" "$marker" "3.1 cold update/$lane truthful marker"
+      check "$(cat "$c/root/fixture/state")" active "3.1 cold update/$lane leaves active service running"
+      check "$(cmp -s "$c/env-before" "$c/root/etc/globnotes/env" && printf same)" same "3.1 cold update/$lane preserves operator env"
+      check "$(cat "$c/root/vault/notes 'local' \$literal/note" "$c/root/state/_/proof" "$c/root/state/globnotes/proof")" $'notes\nprivate\nvault' \
+        "3.1 cold update/$lane preserves fixture notes and state"
+      case "$lane" in
+        transition | forced)
+          check "$(cat "$c/root/fixture/startup-proof" 2> /dev/null || true)" unset "3.1 $lane validates a running candidate without legacy digest"
+          check "$(cat "$c/root/var/cache/globnotes/plugin-import")" 'plugin-only import' "3.1 $lane carries existing cache into the candidate"
+          ;;
+        no-op | configured-cache | cache-overlap)
+          check "$(test ! -e "$c/root/fixture/downloads" && test ! -e "$c/root/fixture/stopped" && printf untouched)" untouched "3.1 $lane never downloads or stops the service"
+          ;;
+        candidate-cache)
+          preserved '3.1 wrong candidate cache rolls back earlier code, cache and marker'
+          check "$(grep -cF 'candidate started with the expected paths' "$c/output" || true)" 1 '3.1 cache mismatch is checked after candidate start'
+          ;;
+        reverse-pin)
+          check "$(cat "$c/root/fixture/startup-proof" 2> /dev/null || true)" set 'explicit 3.0 pin still requires the published legacy proof'
+          ;;
+      esac
+    done
+  }
+
+  if [[ "${1:-}" == --native ]]; then v31_update_contract; fi
 
   v3_active_contract() {
     local outcome
