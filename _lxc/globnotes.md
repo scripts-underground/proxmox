@@ -17,45 +17,50 @@ deployment:
     installer_commit: ce946992571e5f292146d18d4da3bcf047eee8f4
     application:
       repo: https://github.com/alexindigo/globnotes
-      commit: c71ced306779af0734625c05a6a2fc71ef74ef9f
-      version: 3.0.0
+      commit: 214f6e145787973cebfcd9d7888b5f54329fd256
+      version: 3.1.1
   notes_ref: /lxc/globnotes/
   evidence:
-    gn-download: {file: scripts/lxc/globnotes.sh, start_line: 494, end_line: 524, sha256: 85b5cf42a4178646f0958f179a232c295abe233e2685dec4f249688a403031d2}
-    gn-build: {file: scripts/lxc/globnotes.sh, start_line: 526, end_line: 555, sha256: 5914302c6485cb3c888633b48c80bfb7ea6f930e7db7e0827902cf2e18c5818d}
+    gn-download: {file: scripts/lxc/globnotes.sh, start_line: 588, end_line: 618, sha256: 85b5cf42a4178646f0958f179a232c295abe233e2685dec4f249688a403031d2}
+    gn-build: {file: scripts/lxc/globnotes.sh, start_line: 620, end_line: 648, sha256: d04166c06972a32cb5067e6f92dc28c90f476d39d0d5a7d432302dd93b5077ca}
     gn-paths:
-      - {file: scripts/lxc/globnotes.sh, start_line: 47, end_line: 86, sha256: 30c115ce5eacba004f7378711f01c2a8d429bb923c2ee78ef5758df3e1183a2d}
-      - {file: scripts/lxc/globnotes.sh, start_line: 655, end_line: 670, sha256: 6d8be9303701cb3a521da905c1583ea98609573f11f8c19daf6b51249203c646}
-    gn-install: {file: scripts/lxc/globnotes.sh, start_line: 669, end_line: 711, sha256: 151b6f7396a8b704191e27c25831371bc8e8ea4dec2150551b57c4bfc25bcae4}
+      - {file: scripts/lxc/globnotes.sh, start_line: 56, end_line: 131, sha256: 11abd3bbb26203f5ebb0442871427849f55a4365b9793d093becb7729f0d8718}
+      - {file: scripts/lxc/globnotes.sh, start_line: 758, end_line: 773, sha256: b5d87f14f3b92dc6ae0416482f6f6d6153cea03eb5d0ea8e921bdec2b3673c9f}
+    gn-install: {file: scripts/lxc/globnotes.sh, start_line: 749, end_line: 806, sha256: 2c765f2b64e7848e6635f4740abfc3b80fb0f90555beaa370aa93fc9d8e2c159}
     gn-env-unit:
-      - {file: scripts/lxc/globnotes.sh, start_line: 76, end_line: 86, sha256: 54faf4efe58d74e229e22b563fe2eea33702d1915500034479a648caf7d40dfb}
-      - {file: scripts/lxc/globnotes.sh, start_line: 243, end_line: 270, sha256: 7eb5d0e4d752ec535c38347f537f8b57e46ce81e73c4bf442dc9baea8a6d56f6}
-      - {file: scripts/lxc/globnotes.sh, start_line: 688, end_line: 696, sha256: 2ca074241342698e3ceb939ccd9894db5b2558413d508d592d157186683f916b}
-    gn-health: {file: scripts/lxc/globnotes.sh, start_line: 565, end_line: 580, sha256: 05fb30145d6074080801dda2608f7b9e2cdf7a253609f98205299d231e9762a2}
+      - {file: scripts/lxc/globnotes.sh, start_line: 85, end_line: 95, sha256: 54faf4efe58d74e229e22b563fe2eea33702d1915500034479a648caf7d40dfb}
+      - {file: scripts/lxc/globnotes.sh, start_line: 303, end_line: 329, sha256: 82b20f715fe5116ec309e0b45c168ea1e0b4f39c32f63ffb2cdbe0dcf5234033}
+      - {file: scripts/lxc/globnotes.sh, start_line: 783, end_line: 789, sha256: 837422e89a7271e665d401237bf0c368ac2addfc2ba776b162d5dfb79364c7b7}
+    gn-health: {file: scripts/lxc/globnotes.sh, start_line: 659, end_line: 674, sha256: 05fb30145d6074080801dda2608f7b9e2cdf7a253609f98205299d231e9762a2}
     gn-v3-listener:
-      - {file: scripts/lxc/globnotes.sh, start_line: 155, end_line: 168, sha256: 1fd74f5daf621c3daacd5e357df4eeb2a78df8b0226669a8930d1c3f6fba6d18}
-      - {repository: application, file: server/config/cli.ts, start_line: 24, end_line: 37}
+      - {file: scripts/lxc/globnotes.sh, start_line: 133, end_line: 168, sha256: cf582f96c3d1dcc1108845a9b34d45344a97139bf04154867d7233d58d625b22}
+      - {file: scripts/lxc/globnotes.sh, start_line: 180, end_line: 222, sha256: 068ae3347a8b80c18e6967579caaf007afdeb684bff783ff319fed4a419e3a40}
+      - {file: scripts/lxc/globnotes.sh, start_line: 276, end_line: 296, sha256: 4effc7ad8241f42c0197b77ca36d55cec54abf8dd583f54479bd81823f3416f8}
+      - {repository: application, file: server/config/cli.ts, start_line: 41, end_line: 62}
+      - {repository: application, file: server/config/cli.ts, start_line: 90, end_line: 108}
     gn-marker:
-      - {file: scripts/lxc/globnotes.sh, start_line: 38, end_line: 45, sha256: bad5efcc22e965098d1e0f5d2d6a05be54757bc064c29e293523cc27d42c3447}
-      - {file: scripts/lxc/globnotes.sh, start_line: 697, end_line: 703, sha256: 67a0a71f0dc9a58e96e8694c19fdd13260a0471ed4ce7f7c0e8a11bb21356a13}
-      - {file: scripts/lxc/globnotes.sh, start_line: 914, end_line: 923, sha256: 3ec26d7a93c579bb803b7f99ff606e2c5416931c302573fb94cde2a9733db4b5}
+      - {file: scripts/lxc/globnotes.sh, start_line: 47, end_line: 54, sha256: bad5efcc22e965098d1e0f5d2d6a05be54757bc064c29e293523cc27d42c3447}
+      - {file: scripts/lxc/globnotes.sh, start_line: 792, end_line: 796, sha256: 7516acf81c1290e8a18b2413ac7a1dc97975bc535580cfe9fd2be2151dae2c26}
+      - {file: scripts/lxc/globnotes.sh, start_line: 1009, end_line: 1018, sha256: 62773c593ee3435dce8e8b109c1203e63d72fe97992d98aaf0537904395e34ef}
     gn-offline:
-      - {file: scripts/lxc/globnotes.sh, start_line: 271, end_line: 291, sha256: 3b557140fdfa48b39881cd3289a86cc988e9c007129417a4d33e0eaafc287137}
-      - {file: scripts/lxc/globnotes.sh, start_line: 328, end_line: 375, sha256: daa22aa0059d0aa6376b50c8a9ff8e8c74af90ead22cd09140bdecc21ad17051}
-      - {file: scripts/lxc/globnotes.sh, start_line: 707, end_line: 711, sha256: d243d54a3f0821b250b01e628b7d3f38c0de943e9ec6db42b1becd666a8e516a}
+      - {file: scripts/lxc/globnotes.sh, start_line: 331, end_line: 440, sha256: 956aa9468f78a04bf707b3582c502e514f421d824b9c1e3cb7a48dd4836d459f}
     gn-update:
-      - {file: scripts/lxc/globnotes.sh, start_line: 582, end_line: 592, sha256: 2ac20cddd564d70e1ea35c8b626f54547505b91c28a6a6b985881d89aceed96f}
-      - {file: scripts/lxc/globnotes.sh, start_line: 791, end_line: 832, sha256: 984ee3d7ee80cb68d53256a02fd0fe55c7d3cdb2512f85f4ec2594b39bf4155c}
-      - {file: scripts/lxc/globnotes.sh, start_line: 849, end_line: 884, sha256: 0bfb3c23bb36957f302691a0efc90e95908832dfcb4d0f2fb7643998c669a2ae}
-      - {file: scripts/lxc/globnotes.sh, start_line: 890, end_line: 960, sha256: a44a6cb40da3d141bd1ae1e1c7c27e031a99fd4c7756789ec9a869c8d97dddab}
-    gn-notes: {file: _lxc/globnotes.md, start_line: 220, end_line: 381, sha256: 7b79891fdddce8b8a9866ce13f22098a9f7a24e4248c01806c8f13177585f3b6}
+      - {file: scripts/lxc/globnotes.sh, start_line: 676, end_line: 685, sha256: e7f32d18ee725a617c15355addae52ad6a44b63e143a414d7dbaec6601e018e9}
+      - {file: scripts/lxc/globnotes.sh, start_line: 457, end_line: 489, sha256: a54ed36f0ce6aea61cb1ce9819e72dbedcb501e00747e7f1d0fe7cc136220ca7}
+      - {file: scripts/lxc/globnotes.sh, start_line: 903, end_line: 1045, sha256: fcde3ac7e82320b87a48ea650e02f3b4a7c72c30667b9083bed570a0e39ed598}
+    gn-notes: {file: _lxc/globnotes.md, start_line: 230, end_line: 400, sha256: c0051a87c0bde3aa8a5bbe25addf596ac0ac9bb0514e6de0d47854a800a9c6f6}
     gn3-dockerfile: {repository: application, file: Dockerfile, start_line: 7, end_line: 27}
-    gn3-config: {repository: application, file: docs/configuration.md, start_line: 1, end_line: 54}
-    gn3-endpoint: {repository: application, file: server/api/endpoints/_/api/config/get.ts, start_line: 1, end_line: 10}
-    gn3-projection: {repository: application, file: server/auth/projection.ts, start_line: 19, end_line: 27}
-    gn3-bootstrap: {repository: application, file: server/api/endpoints/_/api/setup/get.ts, start_line: 1, end_line: 7}
-    gn3-first-run: {repository: application, file: docs/accounts-and-access.md, start_line: 7, end_line: 19}
-    gn3-state: {repository: application, file: docs/configuration.md, start_line: 36, end_line: 62}
+    gn3-config: {repository: application, file: docs/configuration.md, start_line: 5, end_line: 67}
+    gn3-endpoint: {repository: application, file: server/api/endpoints/_/api/config/get.ts, start_line: 7, end_line: 20}
+    gn3-projection:
+      - {repository: application, file: server/vaults/routes.ts, start_line: 265, end_line: 281}
+      - {repository: application, file: server/auth/projection.ts, start_line: 12, end_line: 24}
+    gn3-bootstrap: {repository: application, file: server/api/endpoints/_/api/setup/get.ts, start_line: 1, end_line: 8}
+    gn3-first-run: {repository: application, file: docs/accounts-and-access.md, start_line: 7, end_line: 20}
+    gn3-state:
+      - {repository: application, file: docs/configuration.md, start_line: 57, end_line: 67}
+      - {repository: application, file: docs/accounts-and-access.md, start_line: 135, end_line: 137}
+      - {repository: application, file: docs/plugin-api.md, start_line: 10, end_line: 20}
   effects:
     - id: native-deno
       kind: runtime
@@ -112,7 +117,7 @@ deployment:
     condition: fresh_v3_state_without_preseeded_account
     setup_required: true
     default_password: not_provisioned
-    action: On port 80, restrict access and complete Set up globnotes first. Choose a login, password and Everybody else access; the first account becomes vault Admin. No default password is installed.
+    action: On port 80, restrict access and complete Set up globnotes first. With the default single vault, choose a login, password and Everybody else access; the first account becomes that vault's Admin. No default password is installed.
     evidence: [gn-notes, gn3-config, gn3-first-run]
   verification:
     - id: service
@@ -158,14 +163,19 @@ deployment:
       role: essential
       sensitive: true
       backup: required
-      contents: Notes, attachments, hidden files and vault-side plugin backup material.
+      contents: >-
+        Back up notes, attachments, hidden files and vault-side plugin backup material
+        from every vault, not just /var/lib/globnotes/notes. Include paths declared
+        through vaults.entries.<name>.path (GLOBNOTES_<NAME>_PATH) and vault directories
+        created or adopted through the app under the configured vaults.basepath
+        (GLOBNOTES__VAULTS_BASEPATH).
       evidence: [gn-env-unit, gn-notes, gn3-state]
     - id: app-state
       path: {default: /var/lib/globnotes/state, override_env: GLOBNOTES__METADATA_PATH, install_input: var_lxc_globnotes_metadata_path}
       role: essential
       sensitive: true
       backup: required
-      contents: Entire state directory. _/ holds accounts, the sign-in signing key and the vault binding; globnotes/ holds vault access, settings, search index, branding and plugins.
+      contents: Entire state directory. _/ holds accounts, the sign-in signing key and instance vault records; each vault subdirectory holds access, settings, search index, branding and plugin data.
       evidence: [gn-paths, gn-notes, gn3-config, gn3-state]
     - id: operator-config
       path: {default: /etc/globnotes}
@@ -214,7 +224,7 @@ deployment:
     - Resolve both HTTP probes from the active v3 configuration. Environment overrides win over TOML, but absence of an environment key does not imply an empty prefix or a default listener.
     - Obtain expected version/commit independently of the HTTP response; latest is not pinned.
     - Health and version do not prove editing, persistence, plugins or restore.
-    - Reviewed against v3.0.0, not a pin or runtime test. Existing v2 installations stay on 2.x; do not point them at v3 or rename settings to migrate.
+    - Reviewed against v3.1.1 source, not an installation pin or runtime test. Existing v2 installations stay on 2.x; do not point them at v3 or rename settings to migrate.
 ---
 
 Globnotes is a self-hosted Markdown note-taking app where a note's title is its
@@ -227,8 +237,9 @@ application state.
 
 Fresh installs default to the latest stable Globnotes v3 with its source-pinned
 Deno runtime on Debian 13. Open `http://<LXC-IP>/` on port **80** and complete the
-setup screen immediately, before letting anyone else reach it. The first person
-to finish setup becomes the vault Admin. Choose a login and password, set what
+setup screen immediately, before letting anyone else reach it. On the default
+single-vault install, the first person to finish setup becomes its Admin.
+Choose a login and password, set what
 **Everybody else** can do (View, Edit or No access), and optionally add an
 authenticator. No default password is installed. Plain HTTP works directly on
 your LAN; no reverse proxy or TLS certificate is required.
@@ -249,7 +260,7 @@ file `/opt/globnotes/runtime/release.env` alone.
 
 v3 rejects old v2 setting names such as `GLOBNOTES_PATH`, `GLOBNOTES_INDEX_PATH`,
 `GLOBNOTES_HOST` and `GLOBNOTES_PORT`. See the upstream
-[configuration guide](https://github.com/alexindigo/globnotes/blob/v3.0.0/docs/configuration.md).
+[configuration guide](https://github.com/alexindigo/globnotes/blob/v3.1.1/docs/configuration.md).
 
 For the release-identity (`/_/api/config`) and fresh-setup (`/_/api/setup`)
 checks, use the service's effective bind address, port and path prefix, and send
@@ -260,10 +271,15 @@ example, TOML can set `server.pathprefix = "/notes"` without
 When probing from inside the container, use the matching loopback address for a
 wildcard bind (`127.0.0.1` for `0.0.0.0`, `[::1]` for `::`).
 
-Back up the notes and attachments, the **entire state directory**, and
-`/etc/globnotes`. Under the state directory, `_/` holds accounts, the sign-in
-signing key and the vault binding. `globnotes/` holds vault access, settings,
-the search index, branding and plugins. Keep backups private; they contain
+Back up every vault's notes and attachments, not just `/var/lib/globnotes/notes`.
+Include vault paths declared through `vaults.entries.<name>.path`
+(`GLOBNOTES_<NAME>_PATH`) and vault directories created or adopted through the app
+under the configured `vaults.basepath` (`GLOBNOTES__VAULTS_BASEPATH`).
+Also back up the **entire state directory** and `/etc/globnotes`.
+Under the state directory, `_/` holds accounts, the sign-in
+signing key and instance vault records, including the registry on 3.1.
+Each vault subdirectory holds its access, settings, search index, branding
+and plugin data. Keep backups private; they contain
 password hashes, signing keys and possibly other secrets. Stop the service or
 take a consistent snapshot. Include any vault-side plugin history and any
 configuration files you keep outside `/etc/globnotes`.
@@ -321,8 +337,8 @@ Existing v2 installs stay on 2.x until a migration tool ships. Do not point a
 v2 install at v3 or rename its settings to try to migrate it. This script does
 not migrate older Python-based installs either.
 
-If your container still has an older bundled updater, refresh it before running
-`update`. Pause scheduled updates and do not start manual updates. Let any
+If your container has a v3.0-era bundled updater, refresh it before updating
+to v3.1. Pause scheduled updates and do not start manual updates. Let any
 running update finish before refreshing. Run this as root **inside the installed
 container**, not on Proxmox:
 
@@ -342,6 +358,9 @@ refresh_globnotes_updater
 This replaces the `update` command without changing the service, configuration
 or data. Resume scheduled updates and run `update` only after refresh succeeds.
 The `update` command selects a stable release on your current major line.
+On 3.1 it uses the application's launch configuration to check the effective
+listener and rejects reported notes or metadata paths that overlap the Deno
+cache or installer-owned paths. It verifies the running process uses that cache.
 It redeploys when the selected version differs, or when a pending retry or
 `update --clean` forces deployment of the same version. An ordinary current-version
 check does not stop the service or rebuild. On v2 the updater reports when v3
@@ -370,7 +389,7 @@ Connect a client over Streamable HTTP at `http://<LXC-IP>/_/mcp`. If you set
 `GLOBNOTES__SERVER_PATHPREFIX`, include that prefix before `/_/mcp`. MCP uses
 the same vault permissions as the web app: use a bearer token for named-account
 access or omit it to use Everybody else access. View access offers read tools
-only. See upstream [docs/mcp.md](https://github.com/alexindigo/globnotes/blob/v3.0.0/docs/mcp.md)
+only. See upstream [docs/mcp.md](https://github.com/alexindigo/globnotes/blob/v3.1.1/docs/mcp.md)
 for tokens and per-client setup.
 
 MCP is on by default. Set `GLOBNOTES__MCP_ENABLED=false` to turn it off.

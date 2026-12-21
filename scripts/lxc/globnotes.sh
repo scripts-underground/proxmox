@@ -35,6 +35,15 @@ var_lxc_globnotes_recipe=$(
     actual=$(gn_version_major "$1") || return $?
     [[ "$actual" == "$2" ]] || return 65
   }
+  gn_v3_layout() {
+    local version
+    version=$(< "$1") || return $?
+    [[ "$version" != v* ]] && gn_require_major "$version" 3 || return 65
+    case "$version" in
+      3.0 | 3.0.*) printf 'legacy\n' ;;
+      *) printf 'multi\n' ;;
+    esac
+  }
   gn_installed_version() {
     local version_file=$1 marker_file=$2 revision_file=$3 version
     [[ -f "$version_file" && -r "$version_file" && -f "$marker_file" && -r "$marker_file" ]] || return 65
@@ -94,13 +103,19 @@ var_lxc_globnotes_recipe=$(
   gn_separate() {
     [[ "$1" != "$2" && "$1" != "$2/"* && "$2" != "$1/"* ]]
   }
+  gn_fixed_roots=(/opt/globnotes /opt/globnotes-builds /etc/globnotes /var/lib/globnotes/tmp)
+  gn_cache_root() {
+    local fixed
+    [[ "$1" != / ]] || return 65
+    for fixed in "${gn_fixed_roots[@]}"; do gn_separate "$1" "$fixed" || return 65; done
+  }
   gn_roots() {
     local layout=$1 notes=$2 state=$3 cache=$4 fixed
-    [[ "$notes" != / && "$state" != / && "$cache" != / ]] || return 65
+    [[ "$notes" != / && "$state" != / ]] && gn_cache_root "$cache" || return 65
     gn_separate "$notes" "$cache" && gn_separate "$state" "$cache" || return 65
     if [[ "$layout" != 2 || "$state" != "$notes/.globnotes" ]]; then gn_separate "$notes" "$state" || return 65; fi
-    for fixed in /opt/globnotes /opt/globnotes-builds /etc/globnotes /var/lib/globnotes/tmp; do
-      gn_separate "$notes" "$fixed" && gn_separate "$state" "$fixed" && gn_separate "$cache" "$fixed" || return 65
+    for fixed in "${gn_fixed_roots[@]}"; do
+      gn_separate "$notes" "$fixed" && gn_separate "$state" "$fixed" || return 65
     done
     for fixed in "$notes" "$state"; do
       [[ "$fixed" != "$cache.candidate."* && "$fixed" != "$cache.retired."* ]] || return 65
@@ -115,11 +130,13 @@ var_lxc_globnotes_recipe=$(
     [[ "$vault" == "$2/globnotes" && "$instance" == "$2/_" ]] || return 65
     gn_v3_roots "$1" "$vault" "$instance" "$3"
   }
+  gn_launch_word_pattern="'([^']|'\\\\'')*'"
+  gn_launch_apostrophe="'\\''"
   gn_parse_launch() {
     # Tagged --shell output is a wire format, not shell input. Accept only
     # single-quoted records and the tag's literal apostrophe escape sequence.
     local LC_ALL=C file=$1 line='' key value size
-    local quote_pattern="^'([^']|'\\\\'')*'\$" apostrophe_escape="'\\''"
+    local quote_pattern="^${gn_launch_word_pattern}\$"
     local -n result=$2
     local -A decoded=()
     size=$(stat -c %s -- "$file") || return $?
@@ -129,16 +146,24 @@ var_lxc_globnotes_recipe=$(
     while IFS= read -r line; do
       key=${line%%=*}
       case "$key" in
-        LAUNCH_NOTES | LAUNCH_VAULT_METADATA | LAUNCH_INSTANCE_METADATA | LAUNCH_HOST | LAUNCH_PORT | LAUNCH_PREFIX | LAUNCH_HEALTH_HOST) ;;
+        LAUNCH_NOTES | LAUNCH_VAULT_METADATA | LAUNCH_INSTANCE_METADATA | LAUNCH_HOST | LAUNCH_PORT | LAUNCH_PREFIX | LAUNCH_HEALTH_HOST | LAUNCH_BASE | LAUNCH_VAULT_METADATA_DIRS) ;;
         *) return 65 ;;
       esac
       [[ -z "${decoded[$key]+present}" && "$line" != *[[:cntrl:]]* ]] || return 65
       value=${line#*=}
       [[ "$value" =~ $quote_pattern ]] || return 65
       value=${value:1:${#value}-2}
-      decoded[$key]=${value//"$apostrophe_escape"/\'}
+      decoded[$key]=${value//"$gn_launch_apostrophe"/\'}
     done < "$file"
-    [[ -z "$line" && ${#decoded[@]} == 7 ]] || return 65
+    [[ -z "$line" ]] || return 65
+    for key in LAUNCH_NOTES LAUNCH_INSTANCE_METADATA LAUNCH_HOST LAUNCH_PORT LAUNCH_PREFIX LAUNCH_HEALTH_HOST; do
+      [[ -v "decoded[$key]" ]] || return 65
+    done
+    case ${#decoded[@]} in
+      7) [[ -v 'decoded[LAUNCH_VAULT_METADATA]' ]] || return 65 ;;
+      8) [[ -v 'decoded[LAUNCH_BASE]' && -v 'decoded[LAUNCH_VAULT_METADATA_DIRS]' ]] || return 65 ;;
+      *) return 65 ;;
+    esac
     result=()
     for key in "${!decoded[@]}"; do result[$key]=${decoded[$key]}; done
   }
@@ -157,13 +182,43 @@ var_lxc_globnotes_recipe=$(
     command_out=(/opt/globnotes/runtime/deno run --cached-only
       --lock=/opt/globnotes/runtime/dependency-lock/deno.lock --allow-read --allow-env server/config/cli.ts --shell)
   }
+  gn_v31_cache_separate() {
+    local LC_ALL=C cache_path=$1 notes_path=$2 instance_path=$3 list=$4 word path
+    local word_pattern="^(${gn_launch_word_pattern})( |\$)"
+    for path in "$notes_path" "$instance_path"; do
+      [[ -n "$path" ]] || continue
+      path=$(gn_path "$path") || return 65
+      gn_cache_root "$path" && gn_separate "$cache_path" "$path" || return 65
+    done
+    # The upstream emitter joins individually quoted paths with one space.
+    while [[ -n "$list" ]]; do
+      [[ "$list" =~ $word_pattern ]] || return 65
+      word=${BASH_REMATCH[1]}
+      path=${word:1:${#word}-2}
+      path=$(gn_path "${path//"$gn_launch_apostrophe"/\'}") || return 65
+      gn_cache_root "$path" && gn_separate "$cache_path" "$path" || return 65
+      [[ "$list" != "$word" ]] || return 0
+      list=${list:${#word}+1}
+      [[ -n "$list" ]] || return 65
+    done
+  }
   gn_v3_paths() {
     local -A launch=()
     gn_parse_launch "$1" launch || return $?
-    notes=$(gn_path "${launch[LAUNCH_NOTES]}") || return $?
-    state=$(gn_path "${launch[LAUNCH_VAULT_METADATA]}") || return $?
-    instance_state=$(gn_path "${launch[LAUNCH_INSTANCE_METADATA]}") || return $?
-    gn_v3_roots "$notes" "$state" "$instance_state" "$cache" || return $?
+    if [[ "$2" == legacy ]]; then
+      [[ -v 'launch[LAUNCH_VAULT_METADATA]' ]] || return 65
+      notes=$(gn_path "${launch[LAUNCH_NOTES]}") || return $?
+      state=$(gn_path "${launch[LAUNCH_VAULT_METADATA]}") || return $?
+      instance_state=$(gn_path "${launch[LAUNCH_INSTANCE_METADATA]}") || return $?
+      gn_v3_roots "$notes" "$state" "$instance_state" "$cache" || return $?
+    else
+      [[ -v 'launch[LAUNCH_BASE]' ]] || return 65
+      # Only the update probe passes the cache it plans to replace.
+      if [[ -n "${3:-}" ]]; then
+        gn_v31_cache_separate "$3" "${launch[LAUNCH_NOTES]}" "${launch[LAUNCH_INSTANCE_METADATA]}" \
+          "${launch[LAUNCH_VAULT_METADATA_DIRS]}" || return $?
+      fi
+    fi
     host=${launch[LAUNCH_HOST]} port=${launch[LAUNCH_PORT]} prefix=${launch[LAUNCH_PREFIX]} health_host=${launch[LAUNCH_HEALTH_HOST]}
   }
   gn_v3_root_digest() {
@@ -174,32 +229,36 @@ var_lxc_globnotes_recipe=$(
   gn_v3_startup_digest() (
     set -o pipefail
     umask 077
-    local projection notes state instance_state cache host port prefix health_host
+    local projection layout notes state instance_state cache host port prefix health_host
     local -a projection_command
+    layout=$(gn_v3_layout /opt/globnotes/VERSION) || return $?
     gn_v3_projection_command projection_command
     projection=$(mktemp /var/lib/globnotes/tmp/launch.XXXXXX) || return $?
     trap 'rm -f -- "$projection"' EXIT
     timeout --kill-after=2 30 "${projection_command[@]}" 2> /dev/null < /dev/null |
       head -c 65537 > "$projection" || return 65
-    cache=$(gn_path "${DENO_DIR:-}") || return $?
-    gn_v3_paths "$projection" || return $?
-    gn_v3_root_digest "$notes" "$state" "$instance_state" "$cache"
+    if [[ "$layout" == legacy ]]; then cache=$(gn_path "${DENO_DIR:-}") || return $?; fi
+    gn_v3_paths "$projection" "$layout" || return $?
+    if [[ "$layout" == legacy ]]; then gn_v3_root_digest "$notes" "$state" "$instance_state" "$cache"; fi
   )
   gn_v3_start() {
-    # Bash and Deno share the MainPID, including its cgroup; only the exec'd
-    # Deno has the startup record in /proc/<pid>/environ. Never inherit it.
+    # Bash and Deno share the MainPID. On 3.0 only the exec'd Deno should
+    # carry the legacy startup root record; never inherit it from the unit.
     unset SU_GLOBNOTES_ROOTS_SHA256
-    SU_GLOBNOTES_ROOTS_SHA256=$(gn_v3_startup_digest) || {
-      printf '%s\n' 'Cannot record Globnotes v3 startup roots. Check the service configuration and installed runtime.' >&2
+    local digest
+    digest=$(gn_v3_startup_digest) || {
+      printf '%s\n' 'Cannot validate Globnotes v3 startup configuration. Check the service configuration and installed runtime.' >&2
       return 65
     }
-    export SU_GLOBNOTES_ROOTS_SHA256
+    if [[ -n "$digest" ]]; then export SU_GLOBNOTES_ROOTS_SHA256=$digest; fi
     exec "$@"
   }
   gn_write_v3_launcher() {
     {
       printf '#!/bin/bash -p\nset -euo pipefail\n'
-      declare -f gn_path gn_separate gn_roots gn_v3_roots gn_parse_launch gn_v3_projection_command gn_v3_paths gn_v3_root_digest gn_v3_startup_digest gn_v3_start
+      declare -p gn_version_pattern gn_fixed_roots gn_launch_word_pattern gn_launch_apostrophe
+      declare -f gn_version_major gn_require_major gn_v3_layout gn_path gn_separate gn_cache_root gn_roots gn_v3_roots gn_parse_launch \
+        gn_v3_projection_command gn_v31_cache_separate gn_v3_paths gn_v3_root_digest gn_v3_startup_digest gn_v3_start
       printf 'gn_v3_start "$@"\n'
     } > "$1" && chmod 755 -- "$1"
   }
@@ -233,7 +292,8 @@ var_lxc_globnotes_recipe=$(
     gn_v3_probe "$stage/launch" 65537 "${projection_command[@]}" || return 65
     gn_v3_probe "$stage/cache.env0" 4097 /usr/bin/printenv --null DENO_DIR || return 65
     cache=$(gn_read_cache "$stage/cache.env0") || return $?
-    gn_v3_paths "$stage/launch"
+    gn_cache_root "$cache" || return $?
+    gn_v3_paths "$stage/launch" "$1" "$cache"
   }
   gn_service_context() {
     # The stock unit is the source of truth, including env file order. Read
@@ -393,6 +453,40 @@ UNIT
     local expected=$1 pid actual
     pid=$(gn_running_pid) && actual=$(gn_v3_read_root_digest "/proc/$pid/environ") &&
       [[ "$actual" == "$expected" && "$(gn_running_pid)" == "$pid" ]] || return 65
+  }
+  gn_v3_check_process_cache() (
+    set +x +v
+    local record='' cache_path='' seen=0 actual
+    while IFS= read -r -d '' record; do
+      [[ "$record" == DENO_DIR=* ]] || continue
+      [[ "$seen" == 0 ]] || return 65
+      cache_path=${record#*=}
+      seen=1
+    done < "$1"
+    [[ "$seen" == 1 && -z "$record" ]] || return 65
+    actual=$(gn_path "$cache_path") || return 65
+    [[ "$actual" == "$2" ]] || return 65
+  )
+  gn_v3_check_active_cache() {
+    local expected=$1 pid
+    pid=$(gn_running_pid) && gn_v3_check_process_cache "/proc/$pid/environ" "$expected" &&
+      [[ "$(gn_running_pid)" == "$pid" ]] || return 65
+  }
+  gn_v3_check_active_config() {
+    local expected_digest=$1 expected_cache=$2 layout
+    layout=$(gn_v3_layout /opt/globnotes/VERSION) || return $?
+    if [[ "$layout" == multi ]]; then
+      gn_v3_check_active_cache "$expected_cache"
+    else
+      # An explicit 3.1-to-3.0 pin needs the now-installed legacy projection;
+      # a 3.1 process does not provide the legacy startup root record.
+      if [[ -z "$expected_digest" ]]; then
+        local notes state instance_state cache host port prefix health_host
+        gn_v3_config "$layout" && [[ "$cache" == "$expected_cache" ]] || return 65
+        expected_digest=$(gn_v3_root_digest "$notes" "$state" "$instance_state" "$cache") || return $?
+      fi
+      gn_v3_check_active_roots "$expected_digest"
+    fi
   }
   gn_env_line() {
     local value=$2
@@ -791,7 +885,7 @@ function update_script() {
   local gn_notes gn_state gn_cache gn_host gn_port gn_prefix gn_health_host notes state instance_state cache host port prefix health_host
   local gn_notes_key gn_state_key gn_host_key gn_port_key gn_health_path
   local -a gn_cache_entries
-  local active pid root_digest cache_parent due=0 status=0 cleanup_status=0 was_running=0
+  local active pid root_digest='' cache_parent due=0 status=0 cleanup_status=0 was_running=0
   local installed_version major request=${var_appversion:-latest} selected_tag held_back_tag
   local code_retired=0 code_published=0 cache_retired=0 cache_published=0 marker_published=0
   installed_version=$(gn_installed_version /opt/globnotes/VERSION "$HOME/.globnotes" /opt/globnotes/runtime/release.env) || {
@@ -807,17 +901,18 @@ function update_script() {
   stage=$(mktemp -d /opt/globnotes-builds/update.XXXXXX) || return $?
   mkdir -m 700 "$stage/helper-home" || return $?
   gn_preflight() {
-    local cache_device parent_device code_device stage_device
+    local cache_device parent_device code_device stage_device layout
     if [[ "$major" == 3 ]]; then
       gn_v3_stock_unit || {
         msg_error 'Cannot reproduce the Globnotes v3 service context. Restore the installer unit without drop-ins and run systemctl daemon-reload before retrying.'
         return 65
       }
-      gn_v3_config && gn_health_authority "$host" "$port" "$prefix" "$health_host" || {
+      layout=$(gn_v3_layout /opt/globnotes/VERSION) || return $?
+      gn_v3_config "$layout" && gn_health_authority "$host" "$port" "$prefix" "$health_host" || {
         msg_error 'Cannot establish the configured Globnotes v3 roots and listener. Check the service configuration and installed runtime.'
         return 65
       }
-      root_digest=$(gn_v3_root_digest "$notes" "$state" "$instance_state" "$cache") || return $?
+      if [[ "$layout" == legacy ]]; then root_digest=$(gn_v3_root_digest "$notes" "$state" "$instance_state" "$cache") || return $?; fi
     else
       # Keep the complete environment root-private even after stage traversal opens.
       (
@@ -833,8 +928,8 @@ function update_script() {
     case "$active" in active) was_running=1 ;; inactive | failed) ;; *) return 75 ;; esac
     if [[ "$was_running" == 1 ]]; then
       if [[ "$major" == 3 ]]; then
-        gn_v3_check_active_roots "$root_digest" || {
-          msg_error 'Cannot confirm configured roots match the running Globnotes v3 service. Review your configuration, then run systemctl restart globnotes and retry. No data was relocated.'
+        gn_v3_check_active_config "$root_digest" "$cache" || {
+          msg_error 'Cannot confirm the configured paths match the running Globnotes v3 service. Review your configuration, then run systemctl restart globnotes and retry. No data was relocated.'
           return 65
         }
       else
@@ -913,9 +1008,9 @@ function update_script() {
     if [[ "$status" == 0 ]]; then systemctl start globnotes || status=$?; fi
     if [[ "$status" == 0 ]]; then gn_health "$host" "$port" "$prefix" "$gn_health_path" "$health_host" || status=$?; fi
     if [[ "$status" == 0 && "$major" == 3 ]]; then
-      gn_v3_check_active_roots "$root_digest" || {
+      gn_v3_check_active_config "$root_digest" "$cache" || {
         status=$?
-        msg_error 'Cannot confirm the healthy Globnotes v3 candidate started with the expected roots; restoring the previous deployment.'
+        msg_error 'Cannot confirm the healthy Globnotes v3 candidate started with the expected paths; restoring the previous deployment.'
       }
     fi
     if [[ "$status" == 0 ]]; then marker_stage=$(mktemp "$HOME/.globnotes.XXXXXX") || status=$?; fi
