@@ -34,7 +34,7 @@ deployment:
     gn-health: {file: scripts/lxc/globnotes.sh, start_line: 659, end_line: 674, sha256: 05fb30145d6074080801dda2608f7b9e2cdf7a253609f98205299d231e9762a2}
     gn-v3-listener:
       - {file: scripts/lxc/globnotes.sh, start_line: 133, end_line: 168, sha256: cf582f96c3d1dcc1108845a9b34d45344a97139bf04154867d7233d58d625b22}
-      - {file: scripts/lxc/globnotes.sh, start_line: 180, end_line: 222, sha256: af23ad3c7f2f0a5d0657567cc342cb7661e248612c582ec1830447d61b6d5e8e}
+      - {file: scripts/lxc/globnotes.sh, start_line: 180, end_line: 222, sha256: 068ae3347a8b80c18e6967579caaf007afdeb684bff783ff319fed4a419e3a40}
       - {file: scripts/lxc/globnotes.sh, start_line: 276, end_line: 296, sha256: 4effc7ad8241f42c0197b77ca36d55cec54abf8dd583f54479bd81823f3416f8}
       - {repository: application, file: server/config/cli.ts, start_line: 41, end_line: 62}
       - {repository: application, file: server/config/cli.ts, start_line: 90, end_line: 108}
@@ -48,7 +48,7 @@ deployment:
       - {file: scripts/lxc/globnotes.sh, start_line: 676, end_line: 685, sha256: e7f32d18ee725a617c15355addae52ad6a44b63e143a414d7dbaec6601e018e9}
       - {file: scripts/lxc/globnotes.sh, start_line: 457, end_line: 489, sha256: a54ed36f0ce6aea61cb1ce9819e72dbedcb501e00747e7f1d0fe7cc136220ca7}
       - {file: scripts/lxc/globnotes.sh, start_line: 903, end_line: 1045, sha256: fcde3ac7e82320b87a48ea650e02f3b4a7c72c30667b9083bed570a0e39ed598}
-    gn-notes: {file: _lxc/globnotes.md, start_line: 225, end_line: 391, sha256: 020997586f1514955c8e36aa1d301a678a425ba3c056c15940da9b5f8758e202}
+    gn-notes: {file: _lxc/globnotes.md, start_line: 225, end_line: 391, sha256: 26bd7160627bdc9689aba0aff6fdf5270d01fa9a0ff114492d8fc7351ad647d5}
     gn3-dockerfile: {repository: application, file: Dockerfile, start_line: 7, end_line: 27}
     gn3-config: {repository: application, file: docs/configuration.md, start_line: 5, end_line: 67}
     gn3-endpoint: {repository: application, file: server/api/endpoints/_/api/config/get.ts, start_line: 7, end_line: 20}
@@ -350,8 +350,8 @@ This replaces the `update` command without changing the service, configuration
 or data. Resume scheduled updates and run `update` only after refresh succeeds.
 The `update` command selects a stable release on your current major line.
 On 3.1 it uses the application's launch configuration to check the effective
-listener and refuses to replace a Deno cache that overlaps a reported notes or
-metadata path. It also verifies the running process uses the configured cache.
+listener and rejects reported notes or metadata paths that overlap the Deno
+cache or installer-owned paths. It verifies the running process uses that cache.
 It redeploys when the selected version differs, or when a pending retry or
 `update --clean` forces deployment of the same version. An ordinary current-version
 check does not stop the service or rebuild. On v2 the updater reports when v3

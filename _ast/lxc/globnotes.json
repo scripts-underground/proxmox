@@ -3,7 +3,7 @@
   "slug": "globnotes",
   "type": "lxc",
   "total_lines": 1064,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/alexindigo/globnotes\n\n# shellcheck disable=SC2034\nAPP=\"Globnotes\"\nvar_tags=\"${var_tags:-notes;markdown}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_lxc_globnotes_index_path=\"${var_lxc_globnotes_index_path:-${GLOBNOTES_INDEX_PATH:-}}\"\nvar_lxc_globnotes_metadata_path=\"${var_lxc_globnotes_metadata_path:-}\"\n# Host install input survives cold transport, but is not an update policy.\nvar_lxc_globnotes_initial_release=\"${var_lxc_globnotes_initial_release:-${var_appversion:-latest}}\"\n\n# The bundle transports the selected hook and var_lxc_* values, not sibling\n# functions. Both cold roles load this literal recipe from the same source.\nvar_lxc_globnotes_recipe=$(\n  cat \u003c\u003c 'GN_RECIPE'\n  gn_version_pattern='^v?([23])\\.(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*))?$'\n  gn_version_major() {\n    [[ \"$1\" =~ $gn_version_pattern ]] || return 65\n    printf '%s\\n' \"${BASH_REMATCH[1]}\"\n  }\n  gn_require_major() {\n    local actual\n    actual=$(gn_version_major \"$1\") || return $?\n    [[ \"$actual\" == \"$2\" ]] || return 65\n  }\n  gn_v3_layout() {\n    local version\n    version=$(\u003c \"$1\") || return $?\n    [[ \"$version\" != v* ]] \u0026\u0026 gn_require_major \"$version\" 3 || return 65\n    case \"$version\" in\n      3.0 | 3.0.*) printf 'legacy\\n' ;;\n      *) printf 'multi\\n' ;;\n    esac\n  }\n  gn_installed_version() {\n    local version_file=$1 marker_file=$2 revision_file=$3 version\n    [[ -f \"$version_file\" \u0026\u0026 -r \"$version_file\" \u0026\u0026 -f \"$marker_file\" \u0026\u0026 -r \"$marker_file\" ]] || return 65\n    version=$(\u003c \"$version_file\") || return $?\n    [[ \"$version\" != v* \u0026\u0026 \"$version\" == \"$(\u003c \"$marker_file\")\" ]] || return 65\n    gn_version_major \"$version\" \u003e /dev/null || return $?\n    [[ -f \"$revision_file\" \u0026\u0026 $(\u003c \"$revision_file\") =~ ^GLOBNOTES_REVISION=\\\"[0-9a-f]{40}\\\"$ ]] || return 65\n    printf '%s\\n' \"$version\"\n  }\n  gn_config_contract() {\n    case \"$1\" in\n      2)\n        gn_notes_key=GLOBNOTES_PATH\n        gn_state_key=GLOBNOTES_INDEX_PATH\n        gn_host_key=GLOBNOTES_HOST\n        gn_port_key=GLOBNOTES_PORT\n        gn_health_path=''\n        gn_cache_entries=(server/main.ts)\n        ;;\n      3)\n        gn_notes_key=GLOBNOTES_GLOBNOTES_PATH\n        gn_state_key=GLOBNOTES__METADATA_PATH\n        gn_host_key=GLOBNOTES__SERVER_HOST\n        gn_port_key=GLOBNOTES__SERVER_PORT\n        gn_health_path=/_/api/health\n        gn_cache_entries=(server/main.ts server/config/cli.ts server/auth/cli.ts)\n        ;;\n      *) msg_error 'This recipe does not support this Globnotes configuration major'; return 65 ;;\n    esac\n  }\n  gn_install_state() {\n    local index_path=$3 metadata_path=$4\n    case \"$1\" in\n      2) gn_path \"${index_path:-$2/.globnotes}\" ;;\n      3) gn_path \"${metadata_path:-/var/lib/globnotes/state}\" ;;\n      *) return 65 ;;\n    esac\n  }\n  gn_install_env() {\n    local layout=$1 index_path=$2\n    gn_env_line \"$gn_host_key\" 0.0.0.0 || return $?\n    gn_env_line \"$gn_port_key\" 80 || return $?\n    gn_env_line \"$gn_notes_key\" \"$notes\" || return $?\n    gn_env_line DENO_DIR \"$cache\" || return $?\n    gn_env_line TMPDIR /var/lib/globnotes/tmp || return $?\n    gn_env_line HOME /var/lib/globnotes || return $?\n    if [[ \"$layout\" == 3 || -n \"$index_path\" ]]; then\n      gn_env_line \"$gn_state_key\" \"$state\" || return $?\n    fi\n  }\n  gn_path() {\n    local LC_ALL=C\n    [[ \"$1\" == /* \u0026\u0026 \"$1\" != *[[:cntrl:]]* ]] || return 65\n    printf '%s' \"$1\" | iconv -f UTF-8 -t UTF-8 \u003e /dev/null || return 65\n    realpath -m -- \"$1\"\n  }\n  gn_separate() {\n    [[ \"$1\" != \"$2\" \u0026\u0026 \"$1\" != \"$2/\"* \u0026\u0026 \"$2\" != \"$1/\"* ]]\n  }\n  gn_fixed_roots=(/opt/globnotes /opt/globnotes-builds /etc/globnotes /var/lib/globnotes/tmp)\n  gn_cache_root() {\n    local fixed\n    [[ \"$1\" != / ]] || return 65\n    for fixed in \"${gn_fixed_roots[@]}\"; do gn_separate \"$1\" \"$fixed\" || return 65; done\n  }\n  gn_roots() {\n    local layout=$1 notes=$2 state=$3 cache=$4 fixed\n    [[ \"$notes\" != / \u0026\u0026 \"$state\" != / ]] \u0026\u0026 gn_cache_root \"$cache\" || return 65\n    gn_separate \"$notes\" \"$cache\" \u0026\u0026 gn_separate \"$state\" \"$cache\" || return 65\n    if [[ \"$layout\" != 2 || \"$state\" != \"$notes/.globnotes\" ]]; then gn_separate \"$notes\" \"$state\" || return 65; fi\n    for fixed in \"${gn_fixed_roots[@]}\"; do\n      gn_separate \"$notes\" \"$fixed\" \u0026\u0026 gn_separate \"$state\" \"$fixed\" || return 65\n    done\n    for fixed in \"$notes\" \"$state\"; do\n      [[ \"$fixed\" != \"$cache.candidate.\"* \u0026\u0026 \"$fixed\" != \"$cache.retired.\"* ]] || return 65\n    done\n  }\n  gn_v3_roots() {\n    gn_roots 3 \"$1\" \"$2\" \"$4\" \u0026\u0026 gn_roots 3 \"$1\" \"$3\" \"$4\" \u0026\u0026 gn_separate \"$2\" \"$3\" || return 65\n  }\n  gn_v3_install_roots() {\n    local vault instance\n    vault=$(gn_path \"$2/globnotes\") \u0026\u0026 instance=$(gn_path \"$2/_\") || return 65\n    [[ \"$vault\" == \"$2/globnotes\" \u0026\u0026 \"$instance\" == \"$2/_\" ]] || return 65\n    gn_v3_roots \"$1\" \"$vault\" \"$instance\" \"$3\"\n  }\n  gn_launch_word_pattern=\"'([^']|'\\\\\\\\'')*'\"\n  gn_launch_apostrophe=\"'\\\\''\"\n  gn_parse_launch() {\n    # Tagged --shell output is a wire format, not shell input. Accept only\n    # single-quoted records and the tag's literal apostrophe escape sequence.\n    local LC_ALL=C file=$1 line='' key value size\n    local quote_pattern=\"^${gn_launch_word_pattern}\\$\"\n    local -n result=$2\n    local -A decoded=()\n    size=$(stat -c %s -- \"$file\") || return $?\n    ((size \u003c= 65536)) || return 65\n    # Bash read silently discards NUL bytes. Detect them before reading lines.\n    cmp -s -- \"$file\" \u003c(tr -d '\\000' \u003c \"$file\") || return 65\n    while IFS= read -r line; do\n      key=${line%%=*}\n      case \"$key\" in\n        LAUNCH_NOTES | LAUNCH_VAULT_METADATA | LAUNCH_INSTANCE_METADATA | LAUNCH_HOST | LAUNCH_PORT | LAUNCH_PREFIX | LAUNCH_HEALTH_HOST | LAUNCH_BASE | LAUNCH_VAULT_METADATA_DIRS) ;;\n        *) return 65 ;;\n      esac\n      [[ -z \"${decoded[$key]+present}\" \u0026\u0026 \"$line\" != *[[:cntrl:]]* ]] || return 65\n      value=${line#*=}\n      [[ \"$value\" =~ $quote_pattern ]] || return 65\n      value=${value:1:${#value}-2}\n      decoded[$key]=${value//\"$gn_launch_apostrophe\"/\\'}\n    done \u003c \"$file\"\n    [[ -z \"$line\" ]] || return 65\n    for key in LAUNCH_NOTES LAUNCH_INSTANCE_METADATA LAUNCH_HOST LAUNCH_PORT LAUNCH_PREFIX LAUNCH_HEALTH_HOST; do\n      [[ -v \"decoded[$key]\" ]] || return 65\n    done\n    case ${#decoded[@]} in\n      7) [[ -v 'decoded[LAUNCH_VAULT_METADATA]' ]] || return 65 ;;\n      8) [[ -v 'decoded[LAUNCH_BASE]' \u0026\u0026 -v 'decoded[LAUNCH_VAULT_METADATA_DIRS]' ]] || return 65 ;;\n      *) return 65 ;;\n    esac\n    result=()\n    for key in \"${!decoded[@]}\"; do result[$key]=${decoded[$key]}; done\n  }\n  gn_read_cache() {\n    local file=$1 size value extra=''\n    size=$(stat -c %s -- \"$file\") || return $?\n    ((size \u003c= 4096)) || return 65\n    {\n      IFS= read -r -d '' value || return 65\n      if IFS= read -r -d '' extra || [[ -n \"$extra\" ]]; then return 65; fi\n    } \u003c \"$file\"\n    gn_path \"$value\"\n  }\n  gn_v3_projection_command() {\n    local -n command_out=$1\n    command_out=(/opt/globnotes/runtime/deno run --cached-only\n      --lock=/opt/globnotes/runtime/dependency-lock/deno.lock --allow-read --allow-env server/config/cli.ts --shell)\n  }\n  gn_v31_cache_separate() {\n    local LC_ALL=C cache_path=$1 notes_path=$2 instance_path=$3 list=$4 word path\n    local word_pattern=\"^(${gn_launch_word_pattern})( |\\$)\"\n    for path in \"$notes_path\" \"$instance_path\"; do\n      [[ -n \"$path\" ]] || continue\n      path=$(gn_path \"$path\") || return 65\n      [[ \"$path\" != / ]] \u0026\u0026 gn_separate \"$cache_path\" \"$path\" || return 65\n    done\n    # The upstream emitter joins individually quoted paths with one space.\n    while [[ -n \"$list\" ]]; do\n      [[ \"$list\" =~ $word_pattern ]] || return 65\n      word=${BASH_REMATCH[1]}\n      path=${word:1:${#word}-2}\n      path=$(gn_path \"${path//\"$gn_launch_apostrophe\"/\\'}\") || return 65\n      [[ \"$path\" != / ]] \u0026\u0026 gn_separate \"$cache_path\" \"$path\" || return 65\n      [[ \"$list\" != \"$word\" ]] || return 0\n      list=${list:${#word}+1}\n      [[ -n \"$list\" ]] || return 65\n    done\n  }\n  gn_v3_paths() {\n    local -A launch=()\n    gn_parse_launch \"$1\" launch || return $?\n    if [[ \"$2\" == legacy ]]; then\n      [[ -v 'launch[LAUNCH_VAULT_METADATA]' ]] || return 65\n      notes=$(gn_path \"${launch[LAUNCH_NOTES]}\") || return $?\n      state=$(gn_path \"${launch[LAUNCH_VAULT_METADATA]}\") || return $?\n      instance_state=$(gn_path \"${launch[LAUNCH_INSTANCE_METADATA]}\") || return $?\n      gn_v3_roots \"$notes\" \"$state\" \"$instance_state\" \"$cache\" || return $?\n    else\n      [[ -v 'launch[LAUNCH_BASE]' ]] || return 65\n      # Only the update probe passes the cache it plans to replace.\n      if [[ -n \"${3:-}\" ]]; then\n        gn_v31_cache_separate \"$3\" \"${launch[LAUNCH_NOTES]}\" \"${launch[LAUNCH_INSTANCE_METADATA]}\" \\\n          \"${launch[LAUNCH_VAULT_METADATA_DIRS]}\" || return $?\n      fi\n    fi\n    host=${launch[LAUNCH_HOST]} port=${launch[LAUNCH_PORT]} prefix=${launch[LAUNCH_PREFIX]} health_host=${launch[LAUNCH_HEALTH_HOST]}\n  }\n  gn_v3_root_digest() {\n    local sum\n    sum=$(printf '%s\\0' \"$1\" \"$2\" \"$3\" \"$4\" | sha256sum) || return $?\n    printf '%s\\n' \"${sum%% *}\"\n  }\n  gn_v3_startup_digest() (\n    set -o pipefail\n    umask 077\n    local projection layout notes state instance_state cache host port prefix health_host\n    local -a projection_command\n    layout=$(gn_v3_layout /opt/globnotes/VERSION) || return $?\n    gn_v3_projection_command projection_command\n    projection=$(mktemp /var/lib/globnotes/tmp/launch.XXXXXX) || return $?\n    trap 'rm -f -- \"$projection\"' EXIT\n    timeout --kill-after=2 30 \"${projection_command[@]}\" 2\u003e /dev/null \u003c /dev/null |\n      head -c 65537 \u003e \"$projection\" || return 65\n    if [[ \"$layout\" == legacy ]]; then cache=$(gn_path \"${DENO_DIR:-}\") || return $?; fi\n    gn_v3_paths \"$projection\" \"$layout\" || return $?\n    if [[ \"$layout\" == legacy ]]; then gn_v3_root_digest \"$notes\" \"$state\" \"$instance_state\" \"$cache\"; fi\n  )\n  gn_v3_start() {\n    # Bash and Deno share the MainPID. On 3.0 only the exec'd Deno should\n    # carry the legacy startup root record; never inherit it from the unit.\n    unset SU_GLOBNOTES_ROOTS_SHA256\n    local digest\n    digest=$(gn_v3_startup_digest) || {\n      printf '%s\\n' 'Cannot validate Globnotes v3 startup configuration. Check the service configuration and installed runtime.' \u003e\u00262\n      return 65\n    }\n    if [[ -n \"$digest\" ]]; then export SU_GLOBNOTES_ROOTS_SHA256=$digest; fi\n    exec \"$@\"\n  }\n  gn_write_v3_launcher() {\n    {\n      printf '#!/bin/bash -p\\nset -euo pipefail\\n'\n      declare -p gn_version_pattern gn_fixed_roots gn_launch_word_pattern gn_launch_apostrophe\n      declare -f gn_version_major gn_require_major gn_v3_layout gn_path gn_separate gn_cache_root gn_roots gn_v3_roots gn_parse_launch \\\n        gn_v3_projection_command gn_v31_cache_separate gn_v3_paths gn_v3_root_digest gn_v3_startup_digest gn_v3_start\n      printf 'gn_v3_start \"$@\"\\n'\n    } \u003e \"$1\" \u0026\u0026 chmod 755 -- \"$1\"\n  }\n  gn_v3_read_root_digest() {\n    local record digest='' seen=0\n    while IFS= read -r -d '' record; do\n      [[ \"$record\" == SU_GLOBNOTES_ROOTS_SHA256=* ]] || continue\n      [[ \"$seen\" == 0 ]] || return 65\n      digest=${record#*=}\n      seen=1\n    done \u003c \"$1\"\n    [[ \"$digest\" =~ ^[0-9a-f]{64}$ ]] || return 65\n    printf '%s\\n' \"$digest\"\n  }\n  gn_v3_probe() (\n    umask 077\n    set -o pipefail\n    local dest=$1 limit=$2 properties\n    local -a context\n    shift 2\n    properties=$(gn_service_context) || return $?\n    mapfile -t context \u003c\u003c\u003c \"$properties\"\n    timeout --kill-after=2 45 systemd-run --quiet --wait --pipe --collect \\\n      --property=Type=exec --property=RuntimeMaxSec=30 --property=TimeoutStartSec=5 --property=TimeoutStopSec=2 \\\n      --property=NoNewPrivileges=true \"${context[@]/#/--property=}\" -- \"$@\" 2\u003e /dev/null \u003c /dev/null |\n      head -c \"$limit\" \u003e \"$dest\"\n  )\n  gn_v3_config() {\n    local -a projection_command\n    gn_v3_projection_command projection_command\n    gn_v3_probe \"$stage/launch\" 65537 \"${projection_command[@]}\" || return 65\n    gn_v3_probe \"$stage/cache.env0\" 4097 /usr/bin/printenv --null DENO_DIR || return 65\n    cache=$(gn_read_cache \"$stage/cache.env0\") || return $?\n    gn_cache_root \"$cache\" || return $?\n    gn_v3_paths \"$stage/launch\" \"$1\" \"$cache\"\n  }\n  gn_service_context() {\n    # The stock unit is the source of truth, including env file order. Read\n    # only its literal context properties, never the env files or a live unit.\n    gn_unit 3 | grep -E '^(User|Group|WorkingDirectory|EnvironmentFile)='\n  }\n  gn_unit() {\n    local launcher=''\n    if [[ \"$1\" == 3 ]]; then launcher='/opt/globnotes/runtime/launch '; fi\n    cat \u003c\u003c UNIT\n[Unit]\nDescription=Globnotes native Deno notes server\nAfter=network.target\n\n[Service]\nType=exec\nUser=globnotes\nGroup=globnotes\nWorkingDirectory=/opt/globnotes\nEnvironmentFile=/etc/globnotes/env\nEnvironmentFile=/opt/globnotes/runtime/release.env\nExecStart=${launcher}/opt/globnotes/runtime/deno run --unstable-worker-options --cached-only --lock=/opt/globnotes/runtime/dependency-lock/deno.lock --allow-net --allow-read --allow-write --allow-env server/main.ts\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nNoNewPrivileges=true\nKillMode=control-group\nTimeoutStopSec=60\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nUNIT\n  }\n  gn_v3_stock_unit() {\n    local fragment dropins reload\n    fragment=$(systemctl show globnotes.service --property=FragmentPath --value) \u0026\u0026\n      dropins=$(systemctl show globnotes.service --property=DropInPaths --value) \u0026\u0026\n      reload=$(systemctl show globnotes.service --property=NeedDaemonReload --value) || return $?\n    [[ \"$fragment\" == /etc/systemd/system/globnotes.service \u0026\u0026 -z \"$dropins\" \u0026\u0026 \"$reload\" == no ]] \u0026\u0026\n      cmp -s -- \"$fragment\" \u003c(gn_unit 3)\n  }\n  gn_stopped() {\n    local active pid group tasks\n    active=$(systemctl show globnotes.service --property=ActiveState --value) || return $?\n    pid=$(systemctl show globnotes.service --property=MainPID --value) || return $?\n    group=$(systemctl show globnotes.service --property=ControlGroup --value) || return $?\n    [[ \"$active\" == inactive || \"$active\" == failed ]] \u0026\u0026 [[ \"$pid\" == 0 ]] || return 75\n    # A nonempty group can retain writers even when the unit has no MainPID.\n    [[ -n \"$group\" ]] || return 0\n    [[ \"$group\" == /* \u0026\u0026 \"$group\" != *..* ]] || return 65\n    if [[ -e \"/sys/fs/cgroup$group/cgroup.procs\" ]]; then\n      tasks=$(\u003c \"/sys/fs/cgroup$group/cgroup.procs\") || return $?\n      [[ -z \"$tasks\" ]] || return 75\n    fi\n  }\n  gn_offline_input() {\n    # Admit only the tagged argv shapes. The CLI owns validation of account\n    # names and password contents. Never print a rejected argument.\n    local input login=0 vault=0 password=0\n    case \"${1:-}:${2:-}\" in\n      account:create | account:reset-password) input=password ;;\n      account:disable-totp) input=none ;;\n      vault:grant-admin) input=vault ;;\n      *) return 65 ;;\n    esac\n    shift 2\n    while (($#)); do\n      case \"$1\" in\n        --login)\n          [[ \"$login\" == 0 \u0026\u0026 -n \"${2:-}\" ]] || return 65\n          login=1\n          shift 2 ;;\n        --vault)\n          [[ \"$input\" == vault \u0026\u0026 \"$vault\" == 0 \u0026\u0026 \"${2:-}\" == globnotes ]] || return 65\n          vault=1\n          shift 2 ;;\n        --password-stdin)\n          [[ \"$input\" == password \u0026\u0026 \"$password\" == 0 ]] || return 65\n          password=1\n          shift ;;\n        *) return 65 ;;\n      esac\n    done\n    [[ \"$login\" == 1 ]] || return 65\n    case \"$input\" in\n      password) [[ \"$password\" == 1 ]] || return 65 ;;\n      vault) [[ \"$vault\" == 1 ]] || return 65 ;;\n    esac\n    printf '%s\\n' \"$input\"\n  }\n  gn_offline_main() {\n    local input properties\n    local -a context command_line\n    if ((EUID != 0)); then\n      printf '%s\\n' 'Run globnotes-offline as root inside the container.' \u003e\u00262\n      return 77\n    fi\n    input=$(gn_offline_input \"$@\") || {\n      printf '%s\\n' 'Use account create/reset-password with --login NAME and --password-stdin, account disable-totp with --login NAME, or vault grant-admin with --vault globnotes and --login NAME.' \u003e\u00262\n      return 65\n    }\n    if [[ \"$input\" == password ]]; then\n      if [[ -t 0 ]]; then\n        printf '%s\\n' 'Redirect a private password file or pipe the password to stdin; do not type it into the terminal.' \u003e\u00262\n        return 65\n      fi\n    else\n      exec \u003c /dev/null\n    fi\n    app_maintenance_acquire globnotes || return $?\n    if ! gn_v3_stock_unit || [[ ! -x /opt/globnotes/runtime/deno || ! -f /opt/globnotes/server/auth/cli.ts || ! -f /opt/globnotes/runtime/dependency-lock/deno.lock ]]; then\n      printf '%s\\n' 'Recovery requires the installer-managed Globnotes v3 service and runtime. Check the unit, drop-ins and systemctl daemon-reload.' \u003e\u00262\n      return 65\n    fi\n    gn_stopped || {\n      local status=$?\n      printf '%s\\n' 'Stop globnotes.service and wait for its processes to exit before recovery.' \u003e\u00262\n      return \"$status\"\n    }\n    properties=$(gn_service_context) || return $?\n    mapfile -t context \u003c\u003c\u003c \"$properties\"\n    command_line=(/opt/globnotes/runtime/deno run --cached-only\n      --lock=/opt/globnotes/runtime/dependency-lock/deno.lock --allow-read --allow-write --allow-env --allow-net\n      server/auth/cli.ts \"$@\")\n    # systemd opens the env files and passes the already open stdin descriptor.\n    # Do not allocate a PTY, interpolate argv, or capture the password in Bash.\n    systemd-run --quiet --wait --pipe --collect --expand-environment=no \\\n      --property=Type=exec --property=NoNewPrivileges=true \"${context[@]/#/--property=}\" -- \"${command_line[@]}\"\n  }\n  gn_publish_offline() (\n    [[ \"$1\" == 3 ]] || return 0\n    local helper=/usr/local/sbin/globnotes-offline temporary\n    [[ -f /opt/globnotes/server/auth/cli.ts ]] || return 65\n    install -d -- \"${helper%/*}\" || return $?\n    temporary=$(mktemp \"${helper}.XXXXXX\") || return $?\n    trap 'rm -f -- \"$temporary\"' EXIT\n    {\n      printf '#!/bin/bash -p\\nset +x +v\\nset -euo pipefail\\n' \u0026\u0026\n        app_maintenance_contents \u0026\u0026\n        declare -f gn_service_context gn_unit gn_v3_stock_unit gn_stopped gn_offline_input gn_offline_main \u0026\u0026\n        printf 'gn_offline_main \"$@\"\\n'\n    } \u003e \"$temporary\" || return $?\n    chmod 700 -- \"$temporary\" \u0026\u0026 mv -fT -- \"$temporary\" \"$helper\"\n  )\n  gn_running_pid() {\n    local pid group process_group\n    pid=$(systemctl show globnotes.service --property=MainPID --value) || return $?\n    group=$(systemctl show globnotes.service --property=ControlGroup --value) || return $?\n    [[ \"$pid\" =~ ^[1-9][0-9]*$ \u0026\u0026 -r \"/proc/$pid/environ\" \u0026\u0026 \"$group\" == /* ]] || return 75\n    [[ \"/proc/$pid/exe\" -ef /opt/globnotes/runtime/deno ]] || return 75\n    process_group=$(\u003c \"/proc/$pid/cgroup\") || return 75\n    [[ \"$process_group\" == \"0::$group\" ]] || return 75\n    printf '%s\\n' \"$pid\"\n  }\n  gn_v3_check_active_roots() {\n    local expected=$1 pid actual\n    pid=$(gn_running_pid) \u0026\u0026 actual=$(gn_v3_read_root_digest \"/proc/$pid/environ\") \u0026\u0026\n      [[ \"$actual\" == \"$expected\" \u0026\u0026 \"$(gn_running_pid)\" == \"$pid\" ]] || return 65\n  }\n  gn_v3_check_process_cache() (\n    set +x +v\n    local record='' cache_path='' seen=0 actual\n    while IFS= read -r -d '' record; do\n      [[ \"$record\" == DENO_DIR=* ]] || continue\n      [[ \"$seen\" == 0 ]] || return 65\n      cache_path=${record#*=}\n      seen=1\n    done \u003c \"$1\"\n    [[ \"$seen\" == 1 \u0026\u0026 -z \"$record\" ]] || return 65\n    actual=$(gn_path \"$cache_path\") || return 65\n    [[ \"$actual\" == \"$2\" ]] || return 65\n  )\n  gn_v3_check_active_cache() {\n    local expected=$1 pid\n    pid=$(gn_running_pid) \u0026\u0026 gn_v3_check_process_cache \"/proc/$pid/environ\" \"$expected\" \u0026\u0026\n      [[ \"$(gn_running_pid)\" == \"$pid\" ]] || return 65\n  }\n  gn_v3_check_active_config() {\n    local expected_digest=$1 expected_cache=$2 layout\n    layout=$(gn_v3_layout /opt/globnotes/VERSION) || return $?\n    if [[ \"$layout\" == multi ]]; then\n      gn_v3_check_active_cache \"$expected_cache\"\n    else\n      # An explicit 3.1-to-3.0 pin needs the now-installed legacy projection;\n      # a 3.1 process does not provide the legacy startup root record.\n      if [[ -z \"$expected_digest\" ]]; then\n        local notes state instance_state cache host port prefix health_host\n        gn_v3_config \"$layout\" \u0026\u0026 [[ \"$cache\" == \"$expected_cache\" ]] || return 65\n        expected_digest=$(gn_v3_root_digest \"$notes\" \"$state\" \"$instance_state\" \"$cache\") || return $?\n      fi\n      gn_v3_check_active_roots \"$expected_digest\"\n    fi\n  }\n  gn_env_line() {\n    local value=$2\n    value=${value//\\\\/\\\\\\\\}\n    value=${value//\\\"/\\\\\\\"}\n    value=${value//\\$/\\\\\\$}\n    value=${value//\\`/\\\\\\`}\n    printf '%s=\"%s\"\\n' \"$1\" \"$value\"\n  }\n  gn_directory() {\n    local path=$1\n    if [[ ! -e \"$path\" ]]; then\n      # Create only missing components. Existing mounts and their metadata belong\n      # to the operator, even when they are not writable by this account.\n      local parent\n      parent=$(dirname -- \"$path\") || return $?\n      [[ -d \"$parent\" ]] || gn_directory \"$parent\" || return $?\n      mkdir -m 750 -- \"$path\" || return $?\n      chown globnotes:globnotes -- \"$path\" || return $?\n    fi\n    runuser -u globnotes -- test -r \"$path\" \u0026\u0026 runuser -u globnotes -- test -w \"$path\" \u0026\u0026 runuser -u globnotes -- test -x \"$path\" || {\n      msg_error \"Give the globnotes account read/write/traverse access to $path inside the LXC; existing mount ownership was preserved.\"\n      return 77\n    }\n  }\n  gn_revision() {\n    local tag=$1 encoded response raw_ref object kind sha i seen='|'\n    encoded=$(jq -nr --arg tag \"$tag\" '$tag|@uri') || return $?\n    local -a headers=(-H 'Accept: application/vnd.github+json')\n    [[ -z \"${GITHUB_TOKEN:-}\" ]] || headers+=(-H \"Authorization: Bearer $GITHUB_TOKEN\")\n    response=$(curl -fsSL --connect-timeout 15 --max-time 60 \"${headers[@]}\" \"https://api.github.com/repos/alexindigo/globnotes/git/ref/tags/$encoded\") || return $?\n    raw_ref=$(jq -er .ref \u003c\u003c\u003c \"$response\") || return 250\n    [[ \"$raw_ref\" == \"refs/tags/$tag\" ]] || return 250\n    for ((i = 0; i \u003c 12; i++)); do\n      object=$(jq -ce '.object | select(type==\"object\")' \u003c\u003c\u003c \"$response\") || return 250\n      kind=$(jq -er .type \u003c\u003c\u003c \"$object\") || return 250\n      sha=$(jq -er .sha \u003c\u003c\u003c \"$object\") || return 250\n      [[ \"$sha\" =~ ^[0-9a-f]{40}$ \u0026\u0026 \"$seen\" != *\"|$sha|\"* ]] || return 250\n      [[ \"$kind\" != commit ]] || {\n        printf '%s\\n' \"$sha\" || return $?\n        return 0\n      }\n      [[ \"$kind\" == tag ]] || return 250\n      seen+=\"$sha|\"\n      response=$(curl -fsSL --connect-timeout 15 --max-time 60 \"${headers[@]}\" \"https://api.github.com/repos/alexindigo/globnotes/git/tags/$sha\") || return $?\n    done\n    return 250\n  }\n  gn_release_tags() {\n    # Use one Release predicate for list, exact selection and deploy results.\n    # Sort numeric components by length and digits (no integer conversion).\n    jq -r --arg pattern \"$gn_version_pattern\" '\n      def published:\n        type==\"object\" and (.id|type)==\"number\" and .id\u003e0 and (.id|floor)==.id and\n        (.published_at|type)==\"string\" and (.published_at|length)\u003e0 and\n        .url==(\"https://api.github.com/repos/alexindigo/globnotes/releases/\"+(.id|tostring)) and\n        .draft==false and .prerelease==false and\n        (.tag_name|type==\"string\" and test($pattern+\"\\\\z\"));\n      (if type==\"object\" then [.] else . end) | map(select(published) | .tag_name) |\n      sort_by(ltrimstr(\"v\") | split(\".\") | map([length,.])) | reverse[]' \"$1\" || return 250\n  }\n  gn_release() {\n    local file=$1 tag=$2 major=$3 tags\n    gn_require_major \"$tag\" \"$major\" || return 250\n    tags=$(gn_release_tags \"$file\") || return $?\n    [[ \"$tags\" == \"$tag\" ]] || return 250\n  }\n  gn_select_release() {\n    local request=$1 major=$2 dir=$3 tag tags http_status\n    local -n selected_out=$4 held_back_out=$5\n    selected_out='' held_back_out=''\n    if [[ \"$request\" != latest ]]; then\n      gn_require_major \"$request\" \"$major\" || return $?\n      _gh_release_json alexindigo/globnotes \"$request\" '' \"$dir/selected.json\" || return $?\n      tag=$(jq -er .tag_name \"$dir/selected.json\") || return 250\n      gn_release \"$dir/selected.json\" \"$tag\" \"$major\" || return $?\n      [[ \"${tag#v}\" == \"${request#v}\" ]] || return 250\n      selected_out=$tag\n      return 0\n    fi\n    _github_release_list alexindigo/globnotes \"$dir/release-list.json\" http_status || return $?\n    tags=$(gn_release_tags \"$dir/release-list.json\") || return $?\n    while IFS= read -r tag; do\n      if [[ -z \"$selected_out\" ]] \u0026\u0026 gn_require_major \"$tag\" \"$major\"; then selected_out=$tag; fi\n      if [[ \"$major\" == 2 \u0026\u0026 -z \"$held_back_out\" ]] \u0026\u0026 gn_require_major \"$tag\" 3; then held_back_out=$tag; fi\n    done \u003c\u003c\u003c \"$tags\"\n    [[ -n \"$selected_out\" ]] || {\n      msg_error \"No published stable Globnotes release found on v$major\"\n      return 250\n    }\n  }\n  gn_admit_archive() {\n    local version_file=$1 tag=$2 major=$3 version\n    [[ -f \"$version_file\" ]] || return 250\n    version=$(\u003c \"$version_file\") || return 250\n    gn_require_major \"$version\" \"$major\" || return 250\n    [[ \"$version\" == \"${tag#v}\" ]] || return 250\n  }\n  gn_download() {\n    local tag=$1 major=$2 revision again pin line build_pin='' runtime_pin='' arch actual\n    gn_require_major \"$tag\" \"$major\" || return $?\n    revision=$(gn_revision \"$tag\") || return $?\n    # Both helper marker outputs belong to this operation's private HOME.\n    HOME=\"$stage/helper-home\" var_appversion='' fetch_and_deploy_gh_release globnotes alexindigo/globnotes tarball \"$tag\" \"$stage/source\" '' '' \"$stage/deployed.json\" || return $?\n    gn_release \"$stage/deployed.json\" \"$tag\" \"$major\" || return $?\n    again=$(gn_revision \"$tag\") || return $?\n    [[ \"$revision\" == \"$again\" ]] || return 250\n    gn_admit_archive \"$stage/source/VERSION\" \"$tag\" \"$major\" || return $?\n    [[ ! -e \"$stage/source/runtime\" \u0026\u0026 ! -L \"$stage/source/runtime\" ]] || return 65\n    while IFS= read -r line || [[ -n \"$line\" ]]; do\n      if [[ \"$line\" == FROM*denoland/deno:* ]]; then\n        if [[ \"$line\" =~ ^FROM[[:space:]]+--platform=\\$BUILDPLATFORM[[:space:]]+denoland/deno:([0-9]+\\.[0-9]+\\.[0-9]+)[[:space:]]+AS[[:space:]]+build$ \u0026\u0026 -z \"$build_pin\" ]]; then\n          build_pin=${BASH_REMATCH[1]}\n        elif [[ \"$line\" =~ ^FROM[[:space:]]+denoland/deno:alpine-([0-9]+\\.[0-9]+\\.[0-9]+)$ \u0026\u0026 -z \"$runtime_pin\" ]]; then\n          runtime_pin=${BASH_REMATCH[1]}\n        else return 65; fi\n      fi\n    done \u003c \"$stage/source/Dockerfile\"\n    [[ -n \"$build_pin\" \u0026\u0026 \"$build_pin\" == \"$runtime_pin\" ]] || return 65\n    pin=$build_pin\n    arch=$(get_system_arch dpkg x86_64 aarch64) || return $?\n    [[ \"$arch\" == x86_64 || \"$arch\" == aarch64 ]] || return 65\n    HOME=\"$stage/helper-home\" var_appversion='' fetch_and_deploy_gh_release deno denoland/deno prebuild \"v$pin\" \"$stage/source/runtime\" \"deno-$arch-unknown-linux-gnu.zip\" || return $?\n    chmod 755 \"$stage/source/runtime/deno\" || return $?\n    actual=$(\"$stage/source/runtime/deno\" --version) || return $?\n    [[ \"${actual%%$'\\n'*}\" == \"deno $pin (stable)\" || \"${actual%%$'\\n'*}\" == \"deno $pin (stable, release, $arch-unknown-linux-gnu)\" ]] || return 250\n    gn_env_line GLOBNOTES_REVISION \"$revision\" \u003e \"$stage/source/runtime/release.env\" || return $?\n    release_version=${tag#v}\n    release_revision=$revision\n  }\n  gn_build() {\n    local released_lock_hash after_lock_hash\n    released_lock_hash=$(sha256sum \"$stage/source/deno.lock\") || return $?\n    released_lock_hash=${released_lock_hash%% *}\n    chown -R globnotes:globnotes -- \"$stage/source\" || return $?\n    chmod 755 \"$stage\" || return $?\n    install -d -o globnotes -g globnotes -m 750 \"$stage/build-home\" \"$stage/build-tmp\" || return $?\n    (\n      cd \"$stage/source\" || return $?\n      $STD runuser -u globnotes -- env -i PATH=\"$stage/source/runtime:/usr/bin:/bin\" HOME=\"$stage/build-home\" TMPDIR=\"$stage/build-tmp\" DENO_DIR=\"$candidate_cache\" deno install --frozen || return $?\n      $STD runuser -u globnotes -- env -i PATH=\"$stage/source/runtime:/usr/bin:/bin\" HOME=\"$stage/build-home\" TMPDIR=\"$stage/build-tmp\" DENO_DIR=\"$candidate_cache\" deno task build:client || return $?\n      $STD runuser -u globnotes -- env -i PATH=\"$stage/source/runtime:/usr/bin:/bin\" HOME=\"$stage/build-home\" TMPDIR=\"$stage/build-tmp\" DENO_DIR=\"$candidate_cache\" deno cache \"$@\" || return $?\n    ) || return $?\n    after_lock_hash=$(sha256sum \"$stage/source/deno.lock\") || return $?\n    [[ \"${after_lock_hash%% *}\" == \"$released_lock_hash\" ]] || return 250\n    [[ -s \"$stage/source/client/dist/index.html\" ]] || return 250\n    chown -R root:root -- \"$stage/source\" || return $?\n    # Deno's auto node_modules and startup HTML stamping are writable; source,\n    # runtime and notices remain root-owned. Cache is independently writable.\n    chown -R globnotes:globnotes -- \"$stage/source/node_modules\" || return $?\n    chown globnotes:globnotes -- \"$stage/source/client/dist/index.html\" || return $?\n    chmod -R a+rX -- \"$stage/source\" || return $?\n    # Deno atomically records approved dynamic imports in generation-owned\n    # metadata. The published lock and application root stay read-only.\n    install -d -o globnotes -g globnotes -m 750 \"$stage/source/runtime/dependency-lock\" || return $?\n    install -o globnotes -g globnotes -m 600 \"$stage/source/deno.lock\" \"$stage/source/runtime/dependency-lock/deno.lock\" || return $?\n    printf '%s  deno.lock\\n' \"$released_lock_hash\" \u003e \"$stage/source/runtime/released-lock.sha256\" || return $?\n    chmod 644 \"$stage/source/runtime/released-lock.sha256\" || return $?\n    if [[ \"$major\" == 3 ]]; then gn_write_v3_launcher \"$stage/source/runtime/launch\" || return $?; fi\n  }\n  gn_health_authority() {\n    local LC_ALL=C host=$1 port=$2 prefix=$3 health_host=$4\n    local dns='[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\\.?'\n    local ip6='[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*'\n    [[ \"$host\" =~ ^($dns|$ip6)$ ]] || return 65\n    [[ \"$port\" =~ ^[0-9]{1,5}$ ]] \u0026\u0026 ((10#$port \u003e 0 \u0026\u0026 10#$port \u003c= 65535)) || return 65\n    [[ -z \"$prefix\" || (\"$prefix\" == /* \u0026\u0026 \"$prefix\" != */ \u0026\u0026 \"$prefix\" != *[[:space:][:cntrl:]?#\\\\]*) ]] || return 65\n    [[ -z \"$health_host\" || \"$health_host\" =~ ^($dns|\\[$ip6\\])(:[0-9]{1,5})?$ ]] || return 65\n  }\n  gn_health() {\n    local host=$1 port=$2 prefix=$3 health_path=$4 health_host=${5:-} base body i\n    local -a options=(--globoff --noproxy '*' -fsS --connect-timeout 2 --max-time 5)\n    gn_health_authority \"$host\" \"$port\" \"$prefix\" \"$health_host\" || return $?\n    if [[ -n \"$health_host\" ]]; then options+=(--header \"Host: $health_host\"); fi\n    case \"$host\" in 0.0.0.0) host=127.0.0.1 ;; ::) host='[::1]' ;; *:*) host=\"[$host]\" ;; esac\n    base=\"http://$host:$port$prefix\"\n    for ((i = 0; i \u003c 30; i++)); do\n      if [[ -z \"$health_path\" ]] || { body=$(curl \"${options[@]}\" \"$base$health_path\") \u0026\u0026 jq -e '. == \"OK\"' \u003c\u003c\u003c \"$body\" \u003e /dev/null; }; then\n        if body=$(curl \"${options[@]}\" \"$base/_/api/config\"); then\n          if jq -e --arg version \"$release_version\" --arg revision \"$release_revision\" '.version==$version and .revision==$revision' \u003c\u003c\u003c \"$body\" \u003e /dev/null; then return 0; fi\n        fi\n      fi\n      sleep 1 || return $?\n    done\n    return 22\n  }\n  gn_update_due() {\n    local request=$1 installed=$2 candidate=${3#v} sorted\n    if [[ \"$request\" == latest \u0026\u0026 \"$candidate\" != \"$installed\" ]]; then\n      sorted=$(printf '%s\\n' \"$installed\" \"$candidate\" | LC_ALL=C sort -V) || return $?\n      if [[ \"${sorted%%$'\\n'*}\" != \"$installed\" ]]; then\n        msg_error \"Newest release on the installed line ($candidate) is older than Globnotes $installed; refusing an automatic downgrade.\"\n        return 65\n      fi\n    fi\n    [[ \"$candidate\" != \"$installed\" || \"${UPDATE_FORCE:-}\" == 1 ]]\n  }\n  gn_report_hold_back() {\n    if [[ -n \"$1\" ]]; then\n      msg_warn \"Globnotes $1 requires migration and is held back; this installation stays on v2.\"\n    fi\n  }\nGN_RECIPE\n)\n\n# Source-only: frozen bundles carry the hook and recipe, not these functions.\ngn_require_drained_updater() {\n  local updater=$1 fd\n  [[ -d /proc/self/fd ]] || {\n    printf 'Cannot inspect running update commands without procfs.\\n' \u003e\u00262\n    return 69\n  }\n  [[ -e \"$updater\" ]] || return 0\n  # Match the inode, including when Bash opened the command via /usr/bin/update.\n  # Legacy bundles may not take our lock. Suspend new legacy starts until cutover.\n  for fd in /proc/[0-9]*/fd/[0-9]*; do\n    if [[ \"$fd\" -ef \"$updater\" ]]; then\n      printf 'Globnotes update is still running; let it finish before refreshing the updater.\\n' \u003e\u00262\n      return 75\n    fi\n  done\n}\n\ngn_refresh_updater() (\n  local NSAPP=globnotes core bundle\n  if [[ $# != 1 ]]; then\n    printf 'Use --refresh-updater without other options.\\n' \u003e\u00262\n    return 65\n  fi\n  if [[ $EUID != 0 ]] || command -v pveversion \u003e /dev/null; then\n    printf 'Run --refresh-updater as root inside the installed Globnotes container.\\n' \u003e\u00262\n    return 69\n  fi\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_globnotes_recipe\" || return \"$?\"\n  [[ -x /opt/globnotes/runtime/deno \u0026\u0026 -f /etc/globnotes/env \u0026\u0026 -f /etc/systemd/system/globnotes.service ]] \u0026\u0026\n    gn_installed_version /opt/globnotes/VERSION \"$HOME/.globnotes\" /opt/globnotes/runtime/release.env \u003e /dev/null || {\n    printf 'Updater refresh requires an installed native Globnotes with a matching healthy version marker.\\n' \u003e\u00262\n    return 65\n  }\n  # Load only the framework owners required to publish, not the LXC bootstrap.\n  core=$(curl -fsSL --connect-timeout 10 \"$REPO_BASE/misc/core.func\") || return \"$?\"\n  bundle=$(curl -fsSL --connect-timeout 10 \"$REPO_BASE/misc/bundle.func\") || return \"$?\"\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$core\" || return \"$?\"\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$bundle\" || return \"$?\"\n  if ! declare -F app_maintenance_begin publish_lxc_update_bundle \u003e /dev/null; then\n    printf 'Updater refresh requires matching current LXC framework source.\\n' \u003e\u00262\n    return 65\n  fi\n  printf 'Pause manual and scheduled updates until updater refresh succeeds.\\n' \u003e\u00262\n  app_maintenance_begin \"$NSAPP\" || return \"$?\"\n  gn_require_drained_updater /usr/local/sbin/update || return \"$?\"\n  publish_lxc_update_bundle update_script --script-id globnotes -- \\\n    --requirements \"$var_cpu\" \"$var_ram\" -- || return \"$?\"\n  printf 'Refreshed the Globnotes update command without changing the deployment.\\n'\n)\n\nfunction install_script() {\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_globnotes_recipe\" || return $?\n  local notes state cache=/var/cache/globnotes stage candidate_cache marker_stage='' release_version release_revision status=0\n  local request=${var_appversion:-$var_lxc_globnotes_initial_release} major=3 selected_tag held_back_tag\n  local gn_notes_key gn_state_key gn_host_key gn_port_key gn_health_path\n  local -a gn_cache_entries\n  if [[ \"$request\" != latest ]]; then major=$(gn_version_major \"$request\") || return $?; fi\n  gn_config_contract \"$major\" || return $?\n  notes=$(gn_path /var/lib/globnotes/notes) || return $?\n  state=$(gn_install_state \"$major\" \"$notes\" \"${var_lxc_globnotes_index_path:-}\" \"${var_lxc_globnotes_metadata_path:-}\") || return $?\n  if ! gn_roots \"$major\" \"$notes\" \"$state\" \"$cache\" ||\n    { [[ \"$major\" == 3 ]] \u0026\u0026 ! gn_v3_install_roots \"$notes\" \"$state\" \"$cache\"; }; then\n    msg_error 'State, notes, cache and installer paths must not overlap'\n    return 65\n  fi\n  [[ ! -e /opt/globnotes \u0026\u0026 ! -L /opt/globnotes \u0026\u0026 ! -e /etc/globnotes/env ]] || return 65\n  $STD apt install -y --no-install-recommends ca-certificates curl jq unzip || return $?\n  if ! id globnotes \u003e /dev/null 2\u003e\u00261; then\n    useradd --system --user-group --home-dir /var/lib/globnotes --no-create-home --shell /usr/sbin/nologin globnotes || return $?\n  fi\n  gn_directory \"$notes\" || return $?\n  gn_directory \"$state\" || return $?\n  gn_directory \"$cache\" || return $?\n  gn_directory /var/lib/globnotes/tmp || return $?\n  install -d -m 755 /opt/globnotes-builds || return $?\n  stage=$(mktemp -d /opt/globnotes-builds/install.XXXXXX) || return $?\n  mkdir -m 700 \"$stage/helper-home\" || return $?\n  candidate_cache=$cache\n  gn_select_release \"$request\" \"$major\" \"$stage\" selected_tag held_back_tag || status=$?\n  if [[ \"$status\" == 0 ]]; then gn_download \"$selected_tag\" \"$major\" || status=$?; fi\n  if [[ \"$status\" == 0 ]]; then gn_build \"${gn_cache_entries[@]}\" || status=$?; fi\n  if [[ \"$status\" == 0 ]]; then\n    install -d -m 750 -o root -g globnotes /etc/globnotes || return $?\n    gn_install_env \"$major\" \"$var_lxc_globnotes_index_path\" \u003e /etc/globnotes/env || return $?\n    chmod 640 /etc/globnotes/env || return $?\n    chown root:globnotes /etc/globnotes/env || return $?\n    mv -T -- \"$stage/source\" /opt/globnotes || return $?\n    gn_unit \"$major\" \u003e /etc/systemd/system/globnotes.service || return $?\n    systemctl daemon-reload || return $?\n    systemctl enable --now globnotes || status=$?\n    if [[ \"$status\" == 0 ]]; then gn_health 0.0.0.0 80 '' \"$gn_health_path\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then\n      # The real marker may be on a different filesystem from /opt. Allocate\n      # beside it so publication is a rename, never mv's cross-device copy.\n      marker_stage=$(mktemp \"$HOME/.globnotes.XXXXXX\") || status=$?\n      if [[ \"$status\" == 0 ]]; then printf '%s\\n' \"$release_version\" \u003e \"$marker_stage\" || status=$?; fi\n      if [[ \"$status\" == 0 ]]; then mv -T -- \"$marker_stage\" \"$HOME/.globnotes\" || status=$?; fi\n    fi\n    if [[ \"$status\" != 0 ]]; then systemctl stop globnotes || msg_error 'Failed fresh service retained; inspect globnotes.service'; fi\n  fi\n  local cleanup_status=0\n  if [[ -n \"$marker_stage\" \u0026\u0026 -e \"$marker_stage\" ]]; then rm -f -- \"$marker_stage\" || cleanup_status=$?; fi\n  _deploy_remove_owned_trees \"$stage\" || cleanup_status=$?\n  [[ \"$status\" != 0 ]] || status=$cleanup_status\n  if [[ \"$status\" == 0 ]]; then gn_publish_offline \"$major\" || status=$?; fi\n  return \"$status\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${INFO}${YW}Open http://${IP}/ and complete the first-run setup wizard.${CL}\"\n  echo -e \"${INFO}${YW}Notes: /var/lib/globnotes/notes; operator environment: /etc/globnotes/env.${CL}\"\n  echo -e \"${INFO}${YW}Back up notes and the complete application-state directory, including authentication and plugins.${CL}\"\n}\n\nfunction update_script() {\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_globnotes_recipe\" || return $?\n  gn_read_roots() {\n    # Only selected public deployment settings leave the probe. Never source\n    # operator text, nor print its complete environment (which may hold secrets).\n    local file=$1 entry key value allowed\n    local -a entries\n    gn_notes=/var/lib/globnotes/notes\n    gn_state=''\n    gn_cache=/var/cache/globnotes\n    gn_host=0.0.0.0\n    # This is the application's absent-variable default. Fresh installation\n    # separately persists its explicit standard-port choice of 80.\n    gn_port=8080\n    gn_prefix=''\n    gn_health_host=''\n    [[ -r \"$file\" ]] || return 77\n    while IFS= read -r -d '' entry; do\n      key=${entry%%=*}\n      value=${entry#*=}\n      case \"$key\" in\n        \"$gn_notes_key\") gn_notes=$value ;;\n        \"$gn_state_key\") gn_state=$value ;;\n        DENO_DIR) gn_cache=$value ;;\n        \"$gn_host_key\") gn_host=$value ;;\n        \"$gn_port_key\") gn_port=$value ;;\n        GLOBNOTES_PATH_PREFIX) gn_prefix=$value ;;\n        GLOBNOTES_ALLOWED_HOSTS)\n          IFS=, read -r -a entries \u003c\u003c\u003c \"${value//[[:space:]]/}\"\n          for allowed in \"${entries[@]}\"; do\n            if [[ -n \"$allowed\" ]]; then\n              gn_health_host=$allowed\n              break\n            fi\n          done\n          ;;\n      esac\n    done \u003c \"$file\" || return $?\n    gn_notes=$(gn_path \"$gn_notes\") || return $?\n    gn_state=$(gn_path \"${gn_state:-$gn_notes/.globnotes}\") || return $?\n    gn_cache=$(gn_path \"$gn_cache\") || return $?\n    gn_roots 2 \"$gn_notes\" \"$gn_state\" \"$gn_cache\" || return 65\n    gn_health_authority \"$gn_host\" \"$gn_port\" \"$gn_prefix\" \"$gn_health_host\"\n  }\n  gn_remove() {\n    # Fresh mount containment guard from the existing deployment helper. No\n    # sweep of old siblings: only paths allocated by this invocation are passed.\n    _deploy_remove_owned_trees \"$1\"\n  }\n  gn_movable() {\n    local mount\n    [[ -r /proc/self/mountinfo ]] || return 252\n    while read -r _ _ _ _ mount _; do\n      mount=${mount//\\\\040/ }\n      mount=${mount//\\\\011/$'\\t'}\n      mount=${mount//\\\\012/$'\\n'}\n      mount=${mount//\\\\134/$'\\\\'}\n      [[ \"$mount\" != \"$1\" \u0026\u0026 \"$mount\" != \"$1/\"* ]] || return 65\n    done \u003c /proc/self/mountinfo\n  }\n\n  render_header || return $?\n  check_container_storage || return $?\n  check_container_resources || return $?\n  [[ -x /opt/globnotes/runtime/deno \u0026\u0026 -f /etc/globnotes/env ]] || {\n    msg_error 'This updater requires a native-Deno installation created by this script'\n    return 65\n  }\n  local stage candidate_cache='' retired_cache='' retired_code='' marker_stage='' release_version release_revision\n  local gn_notes gn_state gn_cache gn_host gn_port gn_prefix gn_health_host notes state instance_state cache host port prefix health_host\n  local gn_notes_key gn_state_key gn_host_key gn_port_key gn_health_path\n  local -a gn_cache_entries\n  local active pid root_digest='' cache_parent due=0 status=0 cleanup_status=0 was_running=0\n  local installed_version major request=${var_appversion:-latest} selected_tag held_back_tag\n  local code_retired=0 code_published=0 cache_retired=0 cache_published=0 marker_published=0\n  installed_version=$(gn_installed_version /opt/globnotes/VERSION \"$HOME/.globnotes\" /opt/globnotes/runtime/release.env) || {\n    msg_error 'Cannot establish installed Globnotes identity. Check that /opt/globnotes/VERSION, the healthy marker and runtime/release.env belong to the same healthy installation.'\n    return 65\n  }\n  major=$(gn_version_major \"$installed_version\") || return $?\n  if [[ \"$request\" != latest ]] \u0026\u0026 ! gn_require_major \"$request\" \"$major\"; then\n    msg_error \"Globnotes v$major updates require a stable v$major pin; changing major versions requires migration.\"\n    return 65\n  fi\n  gn_config_contract \"$major\" || return $?\n  stage=$(mktemp -d /opt/globnotes-builds/update.XXXXXX) || return $?\n  mkdir -m 700 \"$stage/helper-home\" || return $?\n  gn_preflight() {\n    local cache_device parent_device code_device stage_device layout\n    if [[ \"$major\" == 3 ]]; then\n      gn_v3_stock_unit || {\n        msg_error 'Cannot reproduce the Globnotes v3 service context. Restore the installer unit without drop-ins and run systemctl daemon-reload before retrying.'\n        return 65\n      }\n      layout=$(gn_v3_layout /opt/globnotes/VERSION) || return $?\n      gn_v3_config \"$layout\" \u0026\u0026 gn_health_authority \"$host\" \"$port\" \"$prefix\" \"$health_host\" || {\n        msg_error 'Cannot establish the configured Globnotes v3 roots and listener. Check the service configuration and installed runtime.'\n        return 65\n      }\n      if [[ \"$layout\" == legacy ]]; then root_digest=$(gn_v3_root_digest \"$notes\" \"$state\" \"$instance_state\" \"$cache\") || return $?; fi\n    else\n      # Keep the complete environment root-private even after stage traversal opens.\n      (\n        umask 077\n        systemd-run --quiet --wait --pipe --collect --property=User=globnotes \\\n          --property=EnvironmentFile=/etc/globnotes/env \\\n          --property=EnvironmentFile=/opt/globnotes/runtime/release.env /usr/bin/env -0 \u003e \"$stage/configured.env0\"\n      ) || return $?\n      gn_read_roots \"$stage/configured.env0\" || return $?\n      notes=$gn_notes state=$gn_state cache=$gn_cache host=$gn_host port=$gn_port prefix=$gn_prefix health_host=$gn_health_host\n    fi\n    active=$(systemctl show globnotes.service --property=ActiveState --value) || return $?\n    case \"$active\" in active) was_running=1 ;; inactive | failed) ;; *) return 75 ;; esac\n    if [[ \"$was_running\" == 1 ]]; then\n      if [[ \"$major\" == 3 ]]; then\n        gn_v3_check_active_config \"$root_digest\" \"$cache\" || {\n          msg_error 'Cannot confirm the configured paths match the running Globnotes v3 service. Review your configuration, then run systemctl restart globnotes and retry. No data was relocated.'\n          return 65\n        }\n      else\n        pid=$(gn_running_pid) || return $?\n        gn_read_roots \"/proc/$pid/environ\" || return $?\n        [[ \"$notes\" == \"$gn_notes\" \u0026\u0026 \"$state\" == \"$gn_state\" \u0026\u0026 \"$cache\" == \"$gn_cache\" ]] || {\n          msg_error 'Configured persistent roots differ from the running service. Apply the operator configuration explicitly before updating; no data was relocated.'\n          return 65\n        }\n      fi\n    fi\n    # The cache root itself must be a movable directory on its parent's filesystem.\n    [[ -d \"$cache\" \u0026\u0026 ! -L \"$cache\" \u0026\u0026 ! -L /opt/globnotes ]] || return 65\n    cache_parent=$(dirname -- \"$cache\") || return $?\n    cache_device=$(stat -c %d -- \"$cache\") || return $?\n    parent_device=$(stat -c %d -- \"$cache_parent\") || return $?\n    code_device=$(stat -c %d /opt/globnotes) || return $?\n    stage_device=$(stat -c %d \"$stage\") || return $?\n    [[ \"$cache_device\" == \"$parent_device\" \u0026\u0026 \"$code_device\" == \"$stage_device\" ]] || return 65\n    gn_movable \"$cache\" || return $?\n    gn_movable /opt/globnotes || return $?\n    gn_select_release \"$request\" \"$major\" \"$stage\" selected_tag held_back_tag || return $?\n    if gn_update_due \"$request\" \"$installed_version\" \"$selected_tag\"; then\n      due=1\n    else\n      local check_status=$?\n      [[ \"$check_status\" == 1 ]] || return \"$check_status\"\n    fi\n  }\n  gn_preflight || status=$?\n  if [[ \"$status\" != 0 ]]; then\n    gn_remove \"$stage\" || msg_error \"Failed preflight ($status); retained $stage\"\n    return \"$status\"\n  fi\n  if [[ \"$due\" == 0 ]]; then\n    release_revision=$(gn_revision \"$selected_tag\") || status=$?\n    if [[ \"$status\" == 0 ]]; then\n      [[ $(\u003c /opt/globnotes/VERSION) == \"${selected_tag#v}\" ]] \u0026\u0026\n        grep -Fxq \"GLOBNOTES_REVISION=\\\"$release_revision\\\"\" /opt/globnotes/runtime/release.env || status=250\n    fi\n    if [[ \"$status\" == 0 ]]; then gn_publish_offline \"$major\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then\n      msg_ok \"Globnotes $installed_version is current on v$major\"\n      gn_report_hold_back \"$held_back_tag\"\n    fi\n    gn_remove \"$stage\" || cleanup_status=$?\n    [[ \"$status\" != 0 ]] || status=$cleanup_status\n    return \"$status\"\n  fi\n  msg_info \"Updating Globnotes $installed_version to ${selected_tag#v} on v$major\"\n  gn_report_hold_back \"$held_back_tag\"\n  status=0\n  gn_download \"$selected_tag\" \"$major\" || status=$?\n  if [[ \"$status\" == 0 ]]; then\n    cp -a -- \"$HOME/.globnotes\" \"$stage/old-marker\" || status=$?\n  fi\n  if [[ \"$status\" == 0 ]]; then\n    candidate_cache=$(mktemp -d \"$cache.candidate.XXXXXX\") || status=$?\n  fi\n  if [[ \"$status\" == 0 ]]; then\n    retired_cache=$(mktemp -d \"$cache.retired.XXXXXX\") || status=$?\n  fi\n  if [[ \"$status\" == 0 ]]; then\n    retired_code=\"$stage/retired-code\"\n    systemctl stop globnotes || status=$?\n    if [[ \"$status\" == 0 ]]; then gn_stopped || status=$?; fi\n    # Copy only after all old cache writers have stopped. Reflink/copy gives\n    # mutable SQLite/cache metadata independent inodes, never hardlinks.\n    if [[ \"$status\" == 0 ]]; then cp -a --reflink=auto -- \"$cache/.\" \"$candidate_cache/\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then chown globnotes:globnotes \"$candidate_cache\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then gn_build \"${gn_cache_entries[@]}\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then mv -T -- /opt/globnotes \"$retired_code\" \u0026\u0026 code_retired=1 || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then mv -T -- \"$stage/source\" /opt/globnotes \u0026\u0026 code_published=1 || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then mv -T -- \"$cache\" \"$retired_cache\" \u0026\u0026 cache_retired=1 || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then mv -T -- \"$candidate_cache\" \"$cache\" \u0026\u0026 cache_published=1 || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then systemctl start globnotes || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then gn_health \"$host\" \"$port\" \"$prefix\" \"$gn_health_path\" \"$health_host\" || status=$?; fi\n    if [[ \"$status\" == 0 \u0026\u0026 \"$major\" == 3 ]]; then\n      gn_v3_check_active_config \"$root_digest\" \"$cache\" || {\n        status=$?\n        msg_error 'Cannot confirm the healthy Globnotes v3 candidate started with the expected paths; restoring the previous deployment.'\n      }\n    fi\n    if [[ \"$status\" == 0 ]]; then marker_stage=$(mktemp \"$HOME/.globnotes.XXXXXX\") || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then printf '%s\\n' \"$release_version\" \u003e \"$marker_stage\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then mv -T -- \"$marker_stage\" \"$HOME/.globnotes\" \u0026\u0026 marker_published=1 || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then\n      gn_publish_offline \"$major\" || {\n        status=$?\n        msg_error 'Cannot publish globnotes-offline; restoring the previous deployment.'\n      }\n    fi\n    if [[ \"$status\" != 0 ]]; then\n      local restore_status=0\n      systemctl stop globnotes || restore_status=$?\n      if [[ \"$restore_status\" == 0 ]]; then gn_stopped || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$code_published\" == 1 ]]; then mv -T -- /opt/globnotes \"$stage/failed-code\" || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$code_retired\" == 1 ]]; then mv -T -- \"$retired_code\" /opt/globnotes || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$cache_published\" == 1 ]]; then mv -T -- \"$cache\" \"$candidate_cache\" || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$cache_retired\" == 1 ]]; then mv -T -- \"$retired_cache\" \"$cache\" || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$marker_published\" == 1 ]]; then mv -T -- \"$stage/old-marker\" \"$HOME/.globnotes\" || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$was_running\" == 1 ]]; then systemctl start globnotes || restore_status=$?; fi\n      if [[ \"$restore_status\" != 0 ]]; then\n        msg_error \"Update failed ($status); recovery incomplete ($restore_status). Retained $stage, $candidate_cache, $retired_cache; marker stage: $marker_stage.\"\n        return \"$status\"\n      fi\n    elif [[ \"$was_running\" == 0 ]]; then\n      # Validate a previously stopped deployment briefly, then restore its state.\n      systemctl stop globnotes || status=$?\n      if [[ \"$status\" == 0 ]]; then gn_stopped || status=$?; fi\n    fi\n  fi\n  # Cleanup is checked and limited to this operation. Retire old code/cache\n  # after the publication sequence; a cleanup fault remains a pending update.\n  if [[ -n \"$marker_stage\" \u0026\u0026 -e \"$marker_stage\" ]]; then rm -f -- \"$marker_stage\" || cleanup_status=$?; fi\n  if [[ -n \"$retired_code\" \u0026\u0026 -e \"$retired_code\" ]]; then gn_remove \"$retired_code\" || cleanup_status=$?; fi\n  if [[ -n \"$retired_cache\" \u0026\u0026 -e \"$retired_cache\" ]]; then gn_remove \"$retired_cache\" || cleanup_status=$?; fi\n  if [[ -n \"$candidate_cache\" \u0026\u0026 -e \"$candidate_cache\" ]]; then gn_remove \"$candidate_cache\" || cleanup_status=$?; fi\n  if [[ \"$cleanup_status\" == 0 ]]; then gn_remove \"$stage\" || cleanup_status=$?; fi\n  if [[ \"$cleanup_status\" != 0 ]]; then msg_error \"Owned update artifacts retained at $stage / $retired_cache / $candidate_cache / $marker_stage (cleanup=$cleanup_status)\"; fi\n  [[ \"$status\" != 0 ]] || status=$cleanup_status\n  return \"$status\"\n}\n\nif [[ \"${1:-}\" == --refresh-updater ]]; then\n  gn_refresh_updater \"$@\"\n  exit \"$?\"\nfi\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"globnotes\" -- \"$@\"\n",
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/alexindigo/globnotes\n\n# shellcheck disable=SC2034\nAPP=\"Globnotes\"\nvar_tags=\"${var_tags:-notes;markdown}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_lxc_globnotes_index_path=\"${var_lxc_globnotes_index_path:-${GLOBNOTES_INDEX_PATH:-}}\"\nvar_lxc_globnotes_metadata_path=\"${var_lxc_globnotes_metadata_path:-}\"\n# Host install input survives cold transport, but is not an update policy.\nvar_lxc_globnotes_initial_release=\"${var_lxc_globnotes_initial_release:-${var_appversion:-latest}}\"\n\n# The bundle transports the selected hook and var_lxc_* values, not sibling\n# functions. Both cold roles load this literal recipe from the same source.\nvar_lxc_globnotes_recipe=$(\n  cat \u003c\u003c 'GN_RECIPE'\n  gn_version_pattern='^v?([23])\\.(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*))?$'\n  gn_version_major() {\n    [[ \"$1\" =~ $gn_version_pattern ]] || return 65\n    printf '%s\\n' \"${BASH_REMATCH[1]}\"\n  }\n  gn_require_major() {\n    local actual\n    actual=$(gn_version_major \"$1\") || return $?\n    [[ \"$actual\" == \"$2\" ]] || return 65\n  }\n  gn_v3_layout() {\n    local version\n    version=$(\u003c \"$1\") || return $?\n    [[ \"$version\" != v* ]] \u0026\u0026 gn_require_major \"$version\" 3 || return 65\n    case \"$version\" in\n      3.0 | 3.0.*) printf 'legacy\\n' ;;\n      *) printf 'multi\\n' ;;\n    esac\n  }\n  gn_installed_version() {\n    local version_file=$1 marker_file=$2 revision_file=$3 version\n    [[ -f \"$version_file\" \u0026\u0026 -r \"$version_file\" \u0026\u0026 -f \"$marker_file\" \u0026\u0026 -r \"$marker_file\" ]] || return 65\n    version=$(\u003c \"$version_file\") || return $?\n    [[ \"$version\" != v* \u0026\u0026 \"$version\" == \"$(\u003c \"$marker_file\")\" ]] || return 65\n    gn_version_major \"$version\" \u003e /dev/null || return $?\n    [[ -f \"$revision_file\" \u0026\u0026 $(\u003c \"$revision_file\") =~ ^GLOBNOTES_REVISION=\\\"[0-9a-f]{40}\\\"$ ]] || return 65\n    printf '%s\\n' \"$version\"\n  }\n  gn_config_contract() {\n    case \"$1\" in\n      2)\n        gn_notes_key=GLOBNOTES_PATH\n        gn_state_key=GLOBNOTES_INDEX_PATH\n        gn_host_key=GLOBNOTES_HOST\n        gn_port_key=GLOBNOTES_PORT\n        gn_health_path=''\n        gn_cache_entries=(server/main.ts)\n        ;;\n      3)\n        gn_notes_key=GLOBNOTES_GLOBNOTES_PATH\n        gn_state_key=GLOBNOTES__METADATA_PATH\n        gn_host_key=GLOBNOTES__SERVER_HOST\n        gn_port_key=GLOBNOTES__SERVER_PORT\n        gn_health_path=/_/api/health\n        gn_cache_entries=(server/main.ts server/config/cli.ts server/auth/cli.ts)\n        ;;\n      *) msg_error 'This recipe does not support this Globnotes configuration major'; return 65 ;;\n    esac\n  }\n  gn_install_state() {\n    local index_path=$3 metadata_path=$4\n    case \"$1\" in\n      2) gn_path \"${index_path:-$2/.globnotes}\" ;;\n      3) gn_path \"${metadata_path:-/var/lib/globnotes/state}\" ;;\n      *) return 65 ;;\n    esac\n  }\n  gn_install_env() {\n    local layout=$1 index_path=$2\n    gn_env_line \"$gn_host_key\" 0.0.0.0 || return $?\n    gn_env_line \"$gn_port_key\" 80 || return $?\n    gn_env_line \"$gn_notes_key\" \"$notes\" || return $?\n    gn_env_line DENO_DIR \"$cache\" || return $?\n    gn_env_line TMPDIR /var/lib/globnotes/tmp || return $?\n    gn_env_line HOME /var/lib/globnotes || return $?\n    if [[ \"$layout\" == 3 || -n \"$index_path\" ]]; then\n      gn_env_line \"$gn_state_key\" \"$state\" || return $?\n    fi\n  }\n  gn_path() {\n    local LC_ALL=C\n    [[ \"$1\" == /* \u0026\u0026 \"$1\" != *[[:cntrl:]]* ]] || return 65\n    printf '%s' \"$1\" | iconv -f UTF-8 -t UTF-8 \u003e /dev/null || return 65\n    realpath -m -- \"$1\"\n  }\n  gn_separate() {\n    [[ \"$1\" != \"$2\" \u0026\u0026 \"$1\" != \"$2/\"* \u0026\u0026 \"$2\" != \"$1/\"* ]]\n  }\n  gn_fixed_roots=(/opt/globnotes /opt/globnotes-builds /etc/globnotes /var/lib/globnotes/tmp)\n  gn_cache_root() {\n    local fixed\n    [[ \"$1\" != / ]] || return 65\n    for fixed in \"${gn_fixed_roots[@]}\"; do gn_separate \"$1\" \"$fixed\" || return 65; done\n  }\n  gn_roots() {\n    local layout=$1 notes=$2 state=$3 cache=$4 fixed\n    [[ \"$notes\" != / \u0026\u0026 \"$state\" != / ]] \u0026\u0026 gn_cache_root \"$cache\" || return 65\n    gn_separate \"$notes\" \"$cache\" \u0026\u0026 gn_separate \"$state\" \"$cache\" || return 65\n    if [[ \"$layout\" != 2 || \"$state\" != \"$notes/.globnotes\" ]]; then gn_separate \"$notes\" \"$state\" || return 65; fi\n    for fixed in \"${gn_fixed_roots[@]}\"; do\n      gn_separate \"$notes\" \"$fixed\" \u0026\u0026 gn_separate \"$state\" \"$fixed\" || return 65\n    done\n    for fixed in \"$notes\" \"$state\"; do\n      [[ \"$fixed\" != \"$cache.candidate.\"* \u0026\u0026 \"$fixed\" != \"$cache.retired.\"* ]] || return 65\n    done\n  }\n  gn_v3_roots() {\n    gn_roots 3 \"$1\" \"$2\" \"$4\" \u0026\u0026 gn_roots 3 \"$1\" \"$3\" \"$4\" \u0026\u0026 gn_separate \"$2\" \"$3\" || return 65\n  }\n  gn_v3_install_roots() {\n    local vault instance\n    vault=$(gn_path \"$2/globnotes\") \u0026\u0026 instance=$(gn_path \"$2/_\") || return 65\n    [[ \"$vault\" == \"$2/globnotes\" \u0026\u0026 \"$instance\" == \"$2/_\" ]] || return 65\n    gn_v3_roots \"$1\" \"$vault\" \"$instance\" \"$3\"\n  }\n  gn_launch_word_pattern=\"'([^']|'\\\\\\\\'')*'\"\n  gn_launch_apostrophe=\"'\\\\''\"\n  gn_parse_launch() {\n    # Tagged --shell output is a wire format, not shell input. Accept only\n    # single-quoted records and the tag's literal apostrophe escape sequence.\n    local LC_ALL=C file=$1 line='' key value size\n    local quote_pattern=\"^${gn_launch_word_pattern}\\$\"\n    local -n result=$2\n    local -A decoded=()\n    size=$(stat -c %s -- \"$file\") || return $?\n    ((size \u003c= 65536)) || return 65\n    # Bash read silently discards NUL bytes. Detect them before reading lines.\n    cmp -s -- \"$file\" \u003c(tr -d '\\000' \u003c \"$file\") || return 65\n    while IFS= read -r line; do\n      key=${line%%=*}\n      case \"$key\" in\n        LAUNCH_NOTES | LAUNCH_VAULT_METADATA | LAUNCH_INSTANCE_METADATA | LAUNCH_HOST | LAUNCH_PORT | LAUNCH_PREFIX | LAUNCH_HEALTH_HOST | LAUNCH_BASE | LAUNCH_VAULT_METADATA_DIRS) ;;\n        *) return 65 ;;\n      esac\n      [[ -z \"${decoded[$key]+present}\" \u0026\u0026 \"$line\" != *[[:cntrl:]]* ]] || return 65\n      value=${line#*=}\n      [[ \"$value\" =~ $quote_pattern ]] || return 65\n      value=${value:1:${#value}-2}\n      decoded[$key]=${value//\"$gn_launch_apostrophe\"/\\'}\n    done \u003c \"$file\"\n    [[ -z \"$line\" ]] || return 65\n    for key in LAUNCH_NOTES LAUNCH_INSTANCE_METADATA LAUNCH_HOST LAUNCH_PORT LAUNCH_PREFIX LAUNCH_HEALTH_HOST; do\n      [[ -v \"decoded[$key]\" ]] || return 65\n    done\n    case ${#decoded[@]} in\n      7) [[ -v 'decoded[LAUNCH_VAULT_METADATA]' ]] || return 65 ;;\n      8) [[ -v 'decoded[LAUNCH_BASE]' \u0026\u0026 -v 'decoded[LAUNCH_VAULT_METADATA_DIRS]' ]] || return 65 ;;\n      *) return 65 ;;\n    esac\n    result=()\n    for key in \"${!decoded[@]}\"; do result[$key]=${decoded[$key]}; done\n  }\n  gn_read_cache() {\n    local file=$1 size value extra=''\n    size=$(stat -c %s -- \"$file\") || return $?\n    ((size \u003c= 4096)) || return 65\n    {\n      IFS= read -r -d '' value || return 65\n      if IFS= read -r -d '' extra || [[ -n \"$extra\" ]]; then return 65; fi\n    } \u003c \"$file\"\n    gn_path \"$value\"\n  }\n  gn_v3_projection_command() {\n    local -n command_out=$1\n    command_out=(/opt/globnotes/runtime/deno run --cached-only\n      --lock=/opt/globnotes/runtime/dependency-lock/deno.lock --allow-read --allow-env server/config/cli.ts --shell)\n  }\n  gn_v31_cache_separate() {\n    local LC_ALL=C cache_path=$1 notes_path=$2 instance_path=$3 list=$4 word path\n    local word_pattern=\"^(${gn_launch_word_pattern})( |\\$)\"\n    for path in \"$notes_path\" \"$instance_path\"; do\n      [[ -n \"$path\" ]] || continue\n      path=$(gn_path \"$path\") || return 65\n      gn_cache_root \"$path\" \u0026\u0026 gn_separate \"$cache_path\" \"$path\" || return 65\n    done\n    # The upstream emitter joins individually quoted paths with one space.\n    while [[ -n \"$list\" ]]; do\n      [[ \"$list\" =~ $word_pattern ]] || return 65\n      word=${BASH_REMATCH[1]}\n      path=${word:1:${#word}-2}\n      path=$(gn_path \"${path//\"$gn_launch_apostrophe\"/\\'}\") || return 65\n      gn_cache_root \"$path\" \u0026\u0026 gn_separate \"$cache_path\" \"$path\" || return 65\n      [[ \"$list\" != \"$word\" ]] || return 0\n      list=${list:${#word}+1}\n      [[ -n \"$list\" ]] || return 65\n    done\n  }\n  gn_v3_paths() {\n    local -A launch=()\n    gn_parse_launch \"$1\" launch || return $?\n    if [[ \"$2\" == legacy ]]; then\n      [[ -v 'launch[LAUNCH_VAULT_METADATA]' ]] || return 65\n      notes=$(gn_path \"${launch[LAUNCH_NOTES]}\") || return $?\n      state=$(gn_path \"${launch[LAUNCH_VAULT_METADATA]}\") || return $?\n      instance_state=$(gn_path \"${launch[LAUNCH_INSTANCE_METADATA]}\") || return $?\n      gn_v3_roots \"$notes\" \"$state\" \"$instance_state\" \"$cache\" || return $?\n    else\n      [[ -v 'launch[LAUNCH_BASE]' ]] || return 65\n      # Only the update probe passes the cache it plans to replace.\n      if [[ -n \"${3:-}\" ]]; then\n        gn_v31_cache_separate \"$3\" \"${launch[LAUNCH_NOTES]}\" \"${launch[LAUNCH_INSTANCE_METADATA]}\" \\\n          \"${launch[LAUNCH_VAULT_METADATA_DIRS]}\" || return $?\n      fi\n    fi\n    host=${launch[LAUNCH_HOST]} port=${launch[LAUNCH_PORT]} prefix=${launch[LAUNCH_PREFIX]} health_host=${launch[LAUNCH_HEALTH_HOST]}\n  }\n  gn_v3_root_digest() {\n    local sum\n    sum=$(printf '%s\\0' \"$1\" \"$2\" \"$3\" \"$4\" | sha256sum) || return $?\n    printf '%s\\n' \"${sum%% *}\"\n  }\n  gn_v3_startup_digest() (\n    set -o pipefail\n    umask 077\n    local projection layout notes state instance_state cache host port prefix health_host\n    local -a projection_command\n    layout=$(gn_v3_layout /opt/globnotes/VERSION) || return $?\n    gn_v3_projection_command projection_command\n    projection=$(mktemp /var/lib/globnotes/tmp/launch.XXXXXX) || return $?\n    trap 'rm -f -- \"$projection\"' EXIT\n    timeout --kill-after=2 30 \"${projection_command[@]}\" 2\u003e /dev/null \u003c /dev/null |\n      head -c 65537 \u003e \"$projection\" || return 65\n    if [[ \"$layout\" == legacy ]]; then cache=$(gn_path \"${DENO_DIR:-}\") || return $?; fi\n    gn_v3_paths \"$projection\" \"$layout\" || return $?\n    if [[ \"$layout\" == legacy ]]; then gn_v3_root_digest \"$notes\" \"$state\" \"$instance_state\" \"$cache\"; fi\n  )\n  gn_v3_start() {\n    # Bash and Deno share the MainPID. On 3.0 only the exec'd Deno should\n    # carry the legacy startup root record; never inherit it from the unit.\n    unset SU_GLOBNOTES_ROOTS_SHA256\n    local digest\n    digest=$(gn_v3_startup_digest) || {\n      printf '%s\\n' 'Cannot validate Globnotes v3 startup configuration. Check the service configuration and installed runtime.' \u003e\u00262\n      return 65\n    }\n    if [[ -n \"$digest\" ]]; then export SU_GLOBNOTES_ROOTS_SHA256=$digest; fi\n    exec \"$@\"\n  }\n  gn_write_v3_launcher() {\n    {\n      printf '#!/bin/bash -p\\nset -euo pipefail\\n'\n      declare -p gn_version_pattern gn_fixed_roots gn_launch_word_pattern gn_launch_apostrophe\n      declare -f gn_version_major gn_require_major gn_v3_layout gn_path gn_separate gn_cache_root gn_roots gn_v3_roots gn_parse_launch \\\n        gn_v3_projection_command gn_v31_cache_separate gn_v3_paths gn_v3_root_digest gn_v3_startup_digest gn_v3_start\n      printf 'gn_v3_start \"$@\"\\n'\n    } \u003e \"$1\" \u0026\u0026 chmod 755 -- \"$1\"\n  }\n  gn_v3_read_root_digest() {\n    local record digest='' seen=0\n    while IFS= read -r -d '' record; do\n      [[ \"$record\" == SU_GLOBNOTES_ROOTS_SHA256=* ]] || continue\n      [[ \"$seen\" == 0 ]] || return 65\n      digest=${record#*=}\n      seen=1\n    done \u003c \"$1\"\n    [[ \"$digest\" =~ ^[0-9a-f]{64}$ ]] || return 65\n    printf '%s\\n' \"$digest\"\n  }\n  gn_v3_probe() (\n    umask 077\n    set -o pipefail\n    local dest=$1 limit=$2 properties\n    local -a context\n    shift 2\n    properties=$(gn_service_context) || return $?\n    mapfile -t context \u003c\u003c\u003c \"$properties\"\n    timeout --kill-after=2 45 systemd-run --quiet --wait --pipe --collect \\\n      --property=Type=exec --property=RuntimeMaxSec=30 --property=TimeoutStartSec=5 --property=TimeoutStopSec=2 \\\n      --property=NoNewPrivileges=true \"${context[@]/#/--property=}\" -- \"$@\" 2\u003e /dev/null \u003c /dev/null |\n      head -c \"$limit\" \u003e \"$dest\"\n  )\n  gn_v3_config() {\n    local -a projection_command\n    gn_v3_projection_command projection_command\n    gn_v3_probe \"$stage/launch\" 65537 \"${projection_command[@]}\" || return 65\n    gn_v3_probe \"$stage/cache.env0\" 4097 /usr/bin/printenv --null DENO_DIR || return 65\n    cache=$(gn_read_cache \"$stage/cache.env0\") || return $?\n    gn_cache_root \"$cache\" || return $?\n    gn_v3_paths \"$stage/launch\" \"$1\" \"$cache\"\n  }\n  gn_service_context() {\n    # The stock unit is the source of truth, including env file order. Read\n    # only its literal context properties, never the env files or a live unit.\n    gn_unit 3 | grep -E '^(User|Group|WorkingDirectory|EnvironmentFile)='\n  }\n  gn_unit() {\n    local launcher=''\n    if [[ \"$1\" == 3 ]]; then launcher='/opt/globnotes/runtime/launch '; fi\n    cat \u003c\u003c UNIT\n[Unit]\nDescription=Globnotes native Deno notes server\nAfter=network.target\n\n[Service]\nType=exec\nUser=globnotes\nGroup=globnotes\nWorkingDirectory=/opt/globnotes\nEnvironmentFile=/etc/globnotes/env\nEnvironmentFile=/opt/globnotes/runtime/release.env\nExecStart=${launcher}/opt/globnotes/runtime/deno run --unstable-worker-options --cached-only --lock=/opt/globnotes/runtime/dependency-lock/deno.lock --allow-net --allow-read --allow-write --allow-env server/main.ts\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nNoNewPrivileges=true\nKillMode=control-group\nTimeoutStopSec=60\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nUNIT\n  }\n  gn_v3_stock_unit() {\n    local fragment dropins reload\n    fragment=$(systemctl show globnotes.service --property=FragmentPath --value) \u0026\u0026\n      dropins=$(systemctl show globnotes.service --property=DropInPaths --value) \u0026\u0026\n      reload=$(systemctl show globnotes.service --property=NeedDaemonReload --value) || return $?\n    [[ \"$fragment\" == /etc/systemd/system/globnotes.service \u0026\u0026 -z \"$dropins\" \u0026\u0026 \"$reload\" == no ]] \u0026\u0026\n      cmp -s -- \"$fragment\" \u003c(gn_unit 3)\n  }\n  gn_stopped() {\n    local active pid group tasks\n    active=$(systemctl show globnotes.service --property=ActiveState --value) || return $?\n    pid=$(systemctl show globnotes.service --property=MainPID --value) || return $?\n    group=$(systemctl show globnotes.service --property=ControlGroup --value) || return $?\n    [[ \"$active\" == inactive || \"$active\" == failed ]] \u0026\u0026 [[ \"$pid\" == 0 ]] || return 75\n    # A nonempty group can retain writers even when the unit has no MainPID.\n    [[ -n \"$group\" ]] || return 0\n    [[ \"$group\" == /* \u0026\u0026 \"$group\" != *..* ]] || return 65\n    if [[ -e \"/sys/fs/cgroup$group/cgroup.procs\" ]]; then\n      tasks=$(\u003c \"/sys/fs/cgroup$group/cgroup.procs\") || return $?\n      [[ -z \"$tasks\" ]] || return 75\n    fi\n  }\n  gn_offline_input() {\n    # Admit only the tagged argv shapes. The CLI owns validation of account\n    # names and password contents. Never print a rejected argument.\n    local input login=0 vault=0 password=0\n    case \"${1:-}:${2:-}\" in\n      account:create | account:reset-password) input=password ;;\n      account:disable-totp) input=none ;;\n      vault:grant-admin) input=vault ;;\n      *) return 65 ;;\n    esac\n    shift 2\n    while (($#)); do\n      case \"$1\" in\n        --login)\n          [[ \"$login\" == 0 \u0026\u0026 -n \"${2:-}\" ]] || return 65\n          login=1\n          shift 2 ;;\n        --vault)\n          [[ \"$input\" == vault \u0026\u0026 \"$vault\" == 0 \u0026\u0026 \"${2:-}\" == globnotes ]] || return 65\n          vault=1\n          shift 2 ;;\n        --password-stdin)\n          [[ \"$input\" == password \u0026\u0026 \"$password\" == 0 ]] || return 65\n          password=1\n          shift ;;\n        *) return 65 ;;\n      esac\n    done\n    [[ \"$login\" == 1 ]] || return 65\n    case \"$input\" in\n      password) [[ \"$password\" == 1 ]] || return 65 ;;\n      vault) [[ \"$vault\" == 1 ]] || return 65 ;;\n    esac\n    printf '%s\\n' \"$input\"\n  }\n  gn_offline_main() {\n    local input properties\n    local -a context command_line\n    if ((EUID != 0)); then\n      printf '%s\\n' 'Run globnotes-offline as root inside the container.' \u003e\u00262\n      return 77\n    fi\n    input=$(gn_offline_input \"$@\") || {\n      printf '%s\\n' 'Use account create/reset-password with --login NAME and --password-stdin, account disable-totp with --login NAME, or vault grant-admin with --vault globnotes and --login NAME.' \u003e\u00262\n      return 65\n    }\n    if [[ \"$input\" == password ]]; then\n      if [[ -t 0 ]]; then\n        printf '%s\\n' 'Redirect a private password file or pipe the password to stdin; do not type it into the terminal.' \u003e\u00262\n        return 65\n      fi\n    else\n      exec \u003c /dev/null\n    fi\n    app_maintenance_acquire globnotes || return $?\n    if ! gn_v3_stock_unit || [[ ! -x /opt/globnotes/runtime/deno || ! -f /opt/globnotes/server/auth/cli.ts || ! -f /opt/globnotes/runtime/dependency-lock/deno.lock ]]; then\n      printf '%s\\n' 'Recovery requires the installer-managed Globnotes v3 service and runtime. Check the unit, drop-ins and systemctl daemon-reload.' \u003e\u00262\n      return 65\n    fi\n    gn_stopped || {\n      local status=$?\n      printf '%s\\n' 'Stop globnotes.service and wait for its processes to exit before recovery.' \u003e\u00262\n      return \"$status\"\n    }\n    properties=$(gn_service_context) || return $?\n    mapfile -t context \u003c\u003c\u003c \"$properties\"\n    command_line=(/opt/globnotes/runtime/deno run --cached-only\n      --lock=/opt/globnotes/runtime/dependency-lock/deno.lock --allow-read --allow-write --allow-env --allow-net\n      server/auth/cli.ts \"$@\")\n    # systemd opens the env files and passes the already open stdin descriptor.\n    # Do not allocate a PTY, interpolate argv, or capture the password in Bash.\n    systemd-run --quiet --wait --pipe --collect --expand-environment=no \\\n      --property=Type=exec --property=NoNewPrivileges=true \"${context[@]/#/--property=}\" -- \"${command_line[@]}\"\n  }\n  gn_publish_offline() (\n    [[ \"$1\" == 3 ]] || return 0\n    local helper=/usr/local/sbin/globnotes-offline temporary\n    [[ -f /opt/globnotes/server/auth/cli.ts ]] || return 65\n    install -d -- \"${helper%/*}\" || return $?\n    temporary=$(mktemp \"${helper}.XXXXXX\") || return $?\n    trap 'rm -f -- \"$temporary\"' EXIT\n    {\n      printf '#!/bin/bash -p\\nset +x +v\\nset -euo pipefail\\n' \u0026\u0026\n        app_maintenance_contents \u0026\u0026\n        declare -f gn_service_context gn_unit gn_v3_stock_unit gn_stopped gn_offline_input gn_offline_main \u0026\u0026\n        printf 'gn_offline_main \"$@\"\\n'\n    } \u003e \"$temporary\" || return $?\n    chmod 700 -- \"$temporary\" \u0026\u0026 mv -fT -- \"$temporary\" \"$helper\"\n  )\n  gn_running_pid() {\n    local pid group process_group\n    pid=$(systemctl show globnotes.service --property=MainPID --value) || return $?\n    group=$(systemctl show globnotes.service --property=ControlGroup --value) || return $?\n    [[ \"$pid\" =~ ^[1-9][0-9]*$ \u0026\u0026 -r \"/proc/$pid/environ\" \u0026\u0026 \"$group\" == /* ]] || return 75\n    [[ \"/proc/$pid/exe\" -ef /opt/globnotes/runtime/deno ]] || return 75\n    process_group=$(\u003c \"/proc/$pid/cgroup\") || return 75\n    [[ \"$process_group\" == \"0::$group\" ]] || return 75\n    printf '%s\\n' \"$pid\"\n  }\n  gn_v3_check_active_roots() {\n    local expected=$1 pid actual\n    pid=$(gn_running_pid) \u0026\u0026 actual=$(gn_v3_read_root_digest \"/proc/$pid/environ\") \u0026\u0026\n      [[ \"$actual\" == \"$expected\" \u0026\u0026 \"$(gn_running_pid)\" == \"$pid\" ]] || return 65\n  }\n  gn_v3_check_process_cache() (\n    set +x +v\n    local record='' cache_path='' seen=0 actual\n    while IFS= read -r -d '' record; do\n      [[ \"$record\" == DENO_DIR=* ]] || continue\n      [[ \"$seen\" == 0 ]] || return 65\n      cache_path=${record#*=}\n      seen=1\n    done \u003c \"$1\"\n    [[ \"$seen\" == 1 \u0026\u0026 -z \"$record\" ]] || return 65\n    actual=$(gn_path \"$cache_path\") || return 65\n    [[ \"$actual\" == \"$2\" ]] || return 65\n  )\n  gn_v3_check_active_cache() {\n    local expected=$1 pid\n    pid=$(gn_running_pid) \u0026\u0026 gn_v3_check_process_cache \"/proc/$pid/environ\" \"$expected\" \u0026\u0026\n      [[ \"$(gn_running_pid)\" == \"$pid\" ]] || return 65\n  }\n  gn_v3_check_active_config() {\n    local expected_digest=$1 expected_cache=$2 layout\n    layout=$(gn_v3_layout /opt/globnotes/VERSION) || return $?\n    if [[ \"$layout\" == multi ]]; then\n      gn_v3_check_active_cache \"$expected_cache\"\n    else\n      # An explicit 3.1-to-3.0 pin needs the now-installed legacy projection;\n      # a 3.1 process does not provide the legacy startup root record.\n      if [[ -z \"$expected_digest\" ]]; then\n        local notes state instance_state cache host port prefix health_host\n        gn_v3_config \"$layout\" \u0026\u0026 [[ \"$cache\" == \"$expected_cache\" ]] || return 65\n        expected_digest=$(gn_v3_root_digest \"$notes\" \"$state\" \"$instance_state\" \"$cache\") || return $?\n      fi\n      gn_v3_check_active_roots \"$expected_digest\"\n    fi\n  }\n  gn_env_line() {\n    local value=$2\n    value=${value//\\\\/\\\\\\\\}\n    value=${value//\\\"/\\\\\\\"}\n    value=${value//\\$/\\\\\\$}\n    value=${value//\\`/\\\\\\`}\n    printf '%s=\"%s\"\\n' \"$1\" \"$value\"\n  }\n  gn_directory() {\n    local path=$1\n    if [[ ! -e \"$path\" ]]; then\n      # Create only missing components. Existing mounts and their metadata belong\n      # to the operator, even when they are not writable by this account.\n      local parent\n      parent=$(dirname -- \"$path\") || return $?\n      [[ -d \"$parent\" ]] || gn_directory \"$parent\" || return $?\n      mkdir -m 750 -- \"$path\" || return $?\n      chown globnotes:globnotes -- \"$path\" || return $?\n    fi\n    runuser -u globnotes -- test -r \"$path\" \u0026\u0026 runuser -u globnotes -- test -w \"$path\" \u0026\u0026 runuser -u globnotes -- test -x \"$path\" || {\n      msg_error \"Give the globnotes account read/write/traverse access to $path inside the LXC; existing mount ownership was preserved.\"\n      return 77\n    }\n  }\n  gn_revision() {\n    local tag=$1 encoded response raw_ref object kind sha i seen='|'\n    encoded=$(jq -nr --arg tag \"$tag\" '$tag|@uri') || return $?\n    local -a headers=(-H 'Accept: application/vnd.github+json')\n    [[ -z \"${GITHUB_TOKEN:-}\" ]] || headers+=(-H \"Authorization: Bearer $GITHUB_TOKEN\")\n    response=$(curl -fsSL --connect-timeout 15 --max-time 60 \"${headers[@]}\" \"https://api.github.com/repos/alexindigo/globnotes/git/ref/tags/$encoded\") || return $?\n    raw_ref=$(jq -er .ref \u003c\u003c\u003c \"$response\") || return 250\n    [[ \"$raw_ref\" == \"refs/tags/$tag\" ]] || return 250\n    for ((i = 0; i \u003c 12; i++)); do\n      object=$(jq -ce '.object | select(type==\"object\")' \u003c\u003c\u003c \"$response\") || return 250\n      kind=$(jq -er .type \u003c\u003c\u003c \"$object\") || return 250\n      sha=$(jq -er .sha \u003c\u003c\u003c \"$object\") || return 250\n      [[ \"$sha\" =~ ^[0-9a-f]{40}$ \u0026\u0026 \"$seen\" != *\"|$sha|\"* ]] || return 250\n      [[ \"$kind\" != commit ]] || {\n        printf '%s\\n' \"$sha\" || return $?\n        return 0\n      }\n      [[ \"$kind\" == tag ]] || return 250\n      seen+=\"$sha|\"\n      response=$(curl -fsSL --connect-timeout 15 --max-time 60 \"${headers[@]}\" \"https://api.github.com/repos/alexindigo/globnotes/git/tags/$sha\") || return $?\n    done\n    return 250\n  }\n  gn_release_tags() {\n    # Use one Release predicate for list, exact selection and deploy results.\n    # Sort numeric components by length and digits (no integer conversion).\n    jq -r --arg pattern \"$gn_version_pattern\" '\n      def published:\n        type==\"object\" and (.id|type)==\"number\" and .id\u003e0 and (.id|floor)==.id and\n        (.published_at|type)==\"string\" and (.published_at|length)\u003e0 and\n        .url==(\"https://api.github.com/repos/alexindigo/globnotes/releases/\"+(.id|tostring)) and\n        .draft==false and .prerelease==false and\n        (.tag_name|type==\"string\" and test($pattern+\"\\\\z\"));\n      (if type==\"object\" then [.] else . end) | map(select(published) | .tag_name) |\n      sort_by(ltrimstr(\"v\") | split(\".\") | map([length,.])) | reverse[]' \"$1\" || return 250\n  }\n  gn_release() {\n    local file=$1 tag=$2 major=$3 tags\n    gn_require_major \"$tag\" \"$major\" || return 250\n    tags=$(gn_release_tags \"$file\") || return $?\n    [[ \"$tags\" == \"$tag\" ]] || return 250\n  }\n  gn_select_release() {\n    local request=$1 major=$2 dir=$3 tag tags http_status\n    local -n selected_out=$4 held_back_out=$5\n    selected_out='' held_back_out=''\n    if [[ \"$request\" != latest ]]; then\n      gn_require_major \"$request\" \"$major\" || return $?\n      _gh_release_json alexindigo/globnotes \"$request\" '' \"$dir/selected.json\" || return $?\n      tag=$(jq -er .tag_name \"$dir/selected.json\") || return 250\n      gn_release \"$dir/selected.json\" \"$tag\" \"$major\" || return $?\n      [[ \"${tag#v}\" == \"${request#v}\" ]] || return 250\n      selected_out=$tag\n      return 0\n    fi\n    _github_release_list alexindigo/globnotes \"$dir/release-list.json\" http_status || return $?\n    tags=$(gn_release_tags \"$dir/release-list.json\") || return $?\n    while IFS= read -r tag; do\n      if [[ -z \"$selected_out\" ]] \u0026\u0026 gn_require_major \"$tag\" \"$major\"; then selected_out=$tag; fi\n      if [[ \"$major\" == 2 \u0026\u0026 -z \"$held_back_out\" ]] \u0026\u0026 gn_require_major \"$tag\" 3; then held_back_out=$tag; fi\n    done \u003c\u003c\u003c \"$tags\"\n    [[ -n \"$selected_out\" ]] || {\n      msg_error \"No published stable Globnotes release found on v$major\"\n      return 250\n    }\n  }\n  gn_admit_archive() {\n    local version_file=$1 tag=$2 major=$3 version\n    [[ -f \"$version_file\" ]] || return 250\n    version=$(\u003c \"$version_file\") || return 250\n    gn_require_major \"$version\" \"$major\" || return 250\n    [[ \"$version\" == \"${tag#v}\" ]] || return 250\n  }\n  gn_download() {\n    local tag=$1 major=$2 revision again pin line build_pin='' runtime_pin='' arch actual\n    gn_require_major \"$tag\" \"$major\" || return $?\n    revision=$(gn_revision \"$tag\") || return $?\n    # Both helper marker outputs belong to this operation's private HOME.\n    HOME=\"$stage/helper-home\" var_appversion='' fetch_and_deploy_gh_release globnotes alexindigo/globnotes tarball \"$tag\" \"$stage/source\" '' '' \"$stage/deployed.json\" || return $?\n    gn_release \"$stage/deployed.json\" \"$tag\" \"$major\" || return $?\n    again=$(gn_revision \"$tag\") || return $?\n    [[ \"$revision\" == \"$again\" ]] || return 250\n    gn_admit_archive \"$stage/source/VERSION\" \"$tag\" \"$major\" || return $?\n    [[ ! -e \"$stage/source/runtime\" \u0026\u0026 ! -L \"$stage/source/runtime\" ]] || return 65\n    while IFS= read -r line || [[ -n \"$line\" ]]; do\n      if [[ \"$line\" == FROM*denoland/deno:* ]]; then\n        if [[ \"$line\" =~ ^FROM[[:space:]]+--platform=\\$BUILDPLATFORM[[:space:]]+denoland/deno:([0-9]+\\.[0-9]+\\.[0-9]+)[[:space:]]+AS[[:space:]]+build$ \u0026\u0026 -z \"$build_pin\" ]]; then\n          build_pin=${BASH_REMATCH[1]}\n        elif [[ \"$line\" =~ ^FROM[[:space:]]+denoland/deno:alpine-([0-9]+\\.[0-9]+\\.[0-9]+)$ \u0026\u0026 -z \"$runtime_pin\" ]]; then\n          runtime_pin=${BASH_REMATCH[1]}\n        else return 65; fi\n      fi\n    done \u003c \"$stage/source/Dockerfile\"\n    [[ -n \"$build_pin\" \u0026\u0026 \"$build_pin\" == \"$runtime_pin\" ]] || return 65\n    pin=$build_pin\n    arch=$(get_system_arch dpkg x86_64 aarch64) || return $?\n    [[ \"$arch\" == x86_64 || \"$arch\" == aarch64 ]] || return 65\n    HOME=\"$stage/helper-home\" var_appversion='' fetch_and_deploy_gh_release deno denoland/deno prebuild \"v$pin\" \"$stage/source/runtime\" \"deno-$arch-unknown-linux-gnu.zip\" || return $?\n    chmod 755 \"$stage/source/runtime/deno\" || return $?\n    actual=$(\"$stage/source/runtime/deno\" --version) || return $?\n    [[ \"${actual%%$'\\n'*}\" == \"deno $pin (stable)\" || \"${actual%%$'\\n'*}\" == \"deno $pin (stable, release, $arch-unknown-linux-gnu)\" ]] || return 250\n    gn_env_line GLOBNOTES_REVISION \"$revision\" \u003e \"$stage/source/runtime/release.env\" || return $?\n    release_version=${tag#v}\n    release_revision=$revision\n  }\n  gn_build() {\n    local released_lock_hash after_lock_hash\n    released_lock_hash=$(sha256sum \"$stage/source/deno.lock\") || return $?\n    released_lock_hash=${released_lock_hash%% *}\n    chown -R globnotes:globnotes -- \"$stage/source\" || return $?\n    chmod 755 \"$stage\" || return $?\n    install -d -o globnotes -g globnotes -m 750 \"$stage/build-home\" \"$stage/build-tmp\" || return $?\n    (\n      cd \"$stage/source\" || return $?\n      $STD runuser -u globnotes -- env -i PATH=\"$stage/source/runtime:/usr/bin:/bin\" HOME=\"$stage/build-home\" TMPDIR=\"$stage/build-tmp\" DENO_DIR=\"$candidate_cache\" deno install --frozen || return $?\n      $STD runuser -u globnotes -- env -i PATH=\"$stage/source/runtime:/usr/bin:/bin\" HOME=\"$stage/build-home\" TMPDIR=\"$stage/build-tmp\" DENO_DIR=\"$candidate_cache\" deno task build:client || return $?\n      $STD runuser -u globnotes -- env -i PATH=\"$stage/source/runtime:/usr/bin:/bin\" HOME=\"$stage/build-home\" TMPDIR=\"$stage/build-tmp\" DENO_DIR=\"$candidate_cache\" deno cache \"$@\" || return $?\n    ) || return $?\n    after_lock_hash=$(sha256sum \"$stage/source/deno.lock\") || return $?\n    [[ \"${after_lock_hash%% *}\" == \"$released_lock_hash\" ]] || return 250\n    [[ -s \"$stage/source/client/dist/index.html\" ]] || return 250\n    chown -R root:root -- \"$stage/source\" || return $?\n    # Deno's auto node_modules and startup HTML stamping are writable; source,\n    # runtime and notices remain root-owned. Cache is independently writable.\n    chown -R globnotes:globnotes -- \"$stage/source/node_modules\" || return $?\n    chown globnotes:globnotes -- \"$stage/source/client/dist/index.html\" || return $?\n    chmod -R a+rX -- \"$stage/source\" || return $?\n    # Deno atomically records approved dynamic imports in generation-owned\n    # metadata. The published lock and application root stay read-only.\n    install -d -o globnotes -g globnotes -m 750 \"$stage/source/runtime/dependency-lock\" || return $?\n    install -o globnotes -g globnotes -m 600 \"$stage/source/deno.lock\" \"$stage/source/runtime/dependency-lock/deno.lock\" || return $?\n    printf '%s  deno.lock\\n' \"$released_lock_hash\" \u003e \"$stage/source/runtime/released-lock.sha256\" || return $?\n    chmod 644 \"$stage/source/runtime/released-lock.sha256\" || return $?\n    if [[ \"$major\" == 3 ]]; then gn_write_v3_launcher \"$stage/source/runtime/launch\" || return $?; fi\n  }\n  gn_health_authority() {\n    local LC_ALL=C host=$1 port=$2 prefix=$3 health_host=$4\n    local dns='[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\\.?'\n    local ip6='[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*'\n    [[ \"$host\" =~ ^($dns|$ip6)$ ]] || return 65\n    [[ \"$port\" =~ ^[0-9]{1,5}$ ]] \u0026\u0026 ((10#$port \u003e 0 \u0026\u0026 10#$port \u003c= 65535)) || return 65\n    [[ -z \"$prefix\" || (\"$prefix\" == /* \u0026\u0026 \"$prefix\" != */ \u0026\u0026 \"$prefix\" != *[[:space:][:cntrl:]?#\\\\]*) ]] || return 65\n    [[ -z \"$health_host\" || \"$health_host\" =~ ^($dns|\\[$ip6\\])(:[0-9]{1,5})?$ ]] || return 65\n  }\n  gn_health() {\n    local host=$1 port=$2 prefix=$3 health_path=$4 health_host=${5:-} base body i\n    local -a options=(--globoff --noproxy '*' -fsS --connect-timeout 2 --max-time 5)\n    gn_health_authority \"$host\" \"$port\" \"$prefix\" \"$health_host\" || return $?\n    if [[ -n \"$health_host\" ]]; then options+=(--header \"Host: $health_host\"); fi\n    case \"$host\" in 0.0.0.0) host=127.0.0.1 ;; ::) host='[::1]' ;; *:*) host=\"[$host]\" ;; esac\n    base=\"http://$host:$port$prefix\"\n    for ((i = 0; i \u003c 30; i++)); do\n      if [[ -z \"$health_path\" ]] || { body=$(curl \"${options[@]}\" \"$base$health_path\") \u0026\u0026 jq -e '. == \"OK\"' \u003c\u003c\u003c \"$body\" \u003e /dev/null; }; then\n        if body=$(curl \"${options[@]}\" \"$base/_/api/config\"); then\n          if jq -e --arg version \"$release_version\" --arg revision \"$release_revision\" '.version==$version and .revision==$revision' \u003c\u003c\u003c \"$body\" \u003e /dev/null; then return 0; fi\n        fi\n      fi\n      sleep 1 || return $?\n    done\n    return 22\n  }\n  gn_update_due() {\n    local request=$1 installed=$2 candidate=${3#v} sorted\n    if [[ \"$request\" == latest \u0026\u0026 \"$candidate\" != \"$installed\" ]]; then\n      sorted=$(printf '%s\\n' \"$installed\" \"$candidate\" | LC_ALL=C sort -V) || return $?\n      if [[ \"${sorted%%$'\\n'*}\" != \"$installed\" ]]; then\n        msg_error \"Newest release on the installed line ($candidate) is older than Globnotes $installed; refusing an automatic downgrade.\"\n        return 65\n      fi\n    fi\n    [[ \"$candidate\" != \"$installed\" || \"${UPDATE_FORCE:-}\" == 1 ]]\n  }\n  gn_report_hold_back() {\n    if [[ -n \"$1\" ]]; then\n      msg_warn \"Globnotes $1 requires migration and is held back; this installation stays on v2.\"\n    fi\n  }\nGN_RECIPE\n)\n\n# Source-only: frozen bundles carry the hook and recipe, not these functions.\ngn_require_drained_updater() {\n  local updater=$1 fd\n  [[ -d /proc/self/fd ]] || {\n    printf 'Cannot inspect running update commands without procfs.\\n' \u003e\u00262\n    return 69\n  }\n  [[ -e \"$updater\" ]] || return 0\n  # Match the inode, including when Bash opened the command via /usr/bin/update.\n  # Legacy bundles may not take our lock. Suspend new legacy starts until cutover.\n  for fd in /proc/[0-9]*/fd/[0-9]*; do\n    if [[ \"$fd\" -ef \"$updater\" ]]; then\n      printf 'Globnotes update is still running; let it finish before refreshing the updater.\\n' \u003e\u00262\n      return 75\n    fi\n  done\n}\n\ngn_refresh_updater() (\n  local NSAPP=globnotes core bundle\n  if [[ $# != 1 ]]; then\n    printf 'Use --refresh-updater without other options.\\n' \u003e\u00262\n    return 65\n  fi\n  if [[ $EUID != 0 ]] || command -v pveversion \u003e /dev/null; then\n    printf 'Run --refresh-updater as root inside the installed Globnotes container.\\n' \u003e\u00262\n    return 69\n  fi\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_globnotes_recipe\" || return \"$?\"\n  [[ -x /opt/globnotes/runtime/deno \u0026\u0026 -f /etc/globnotes/env \u0026\u0026 -f /etc/systemd/system/globnotes.service ]] \u0026\u0026\n    gn_installed_version /opt/globnotes/VERSION \"$HOME/.globnotes\" /opt/globnotes/runtime/release.env \u003e /dev/null || {\n    printf 'Updater refresh requires an installed native Globnotes with a matching healthy version marker.\\n' \u003e\u00262\n    return 65\n  }\n  # Load only the framework owners required to publish, not the LXC bootstrap.\n  core=$(curl -fsSL --connect-timeout 10 \"$REPO_BASE/misc/core.func\") || return \"$?\"\n  bundle=$(curl -fsSL --connect-timeout 10 \"$REPO_BASE/misc/bundle.func\") || return \"$?\"\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$core\" || return \"$?\"\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$bundle\" || return \"$?\"\n  if ! declare -F app_maintenance_begin publish_lxc_update_bundle \u003e /dev/null; then\n    printf 'Updater refresh requires matching current LXC framework source.\\n' \u003e\u00262\n    return 65\n  fi\n  printf 'Pause manual and scheduled updates until updater refresh succeeds.\\n' \u003e\u00262\n  app_maintenance_begin \"$NSAPP\" || return \"$?\"\n  gn_require_drained_updater /usr/local/sbin/update || return \"$?\"\n  publish_lxc_update_bundle update_script --script-id globnotes -- \\\n    --requirements \"$var_cpu\" \"$var_ram\" -- || return \"$?\"\n  printf 'Refreshed the Globnotes update command without changing the deployment.\\n'\n)\n\nfunction install_script() {\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_globnotes_recipe\" || return $?\n  local notes state cache=/var/cache/globnotes stage candidate_cache marker_stage='' release_version release_revision status=0\n  local request=${var_appversion:-$var_lxc_globnotes_initial_release} major=3 selected_tag held_back_tag\n  local gn_notes_key gn_state_key gn_host_key gn_port_key gn_health_path\n  local -a gn_cache_entries\n  if [[ \"$request\" != latest ]]; then major=$(gn_version_major \"$request\") || return $?; fi\n  gn_config_contract \"$major\" || return $?\n  notes=$(gn_path /var/lib/globnotes/notes) || return $?\n  state=$(gn_install_state \"$major\" \"$notes\" \"${var_lxc_globnotes_index_path:-}\" \"${var_lxc_globnotes_metadata_path:-}\") || return $?\n  if ! gn_roots \"$major\" \"$notes\" \"$state\" \"$cache\" ||\n    { [[ \"$major\" == 3 ]] \u0026\u0026 ! gn_v3_install_roots \"$notes\" \"$state\" \"$cache\"; }; then\n    msg_error 'State, notes, cache and installer paths must not overlap'\n    return 65\n  fi\n  [[ ! -e /opt/globnotes \u0026\u0026 ! -L /opt/globnotes \u0026\u0026 ! -e /etc/globnotes/env ]] || return 65\n  $STD apt install -y --no-install-recommends ca-certificates curl jq unzip || return $?\n  if ! id globnotes \u003e /dev/null 2\u003e\u00261; then\n    useradd --system --user-group --home-dir /var/lib/globnotes --no-create-home --shell /usr/sbin/nologin globnotes || return $?\n  fi\n  gn_directory \"$notes\" || return $?\n  gn_directory \"$state\" || return $?\n  gn_directory \"$cache\" || return $?\n  gn_directory /var/lib/globnotes/tmp || return $?\n  install -d -m 755 /opt/globnotes-builds || return $?\n  stage=$(mktemp -d /opt/globnotes-builds/install.XXXXXX) || return $?\n  mkdir -m 700 \"$stage/helper-home\" || return $?\n  candidate_cache=$cache\n  gn_select_release \"$request\" \"$major\" \"$stage\" selected_tag held_back_tag || status=$?\n  if [[ \"$status\" == 0 ]]; then gn_download \"$selected_tag\" \"$major\" || status=$?; fi\n  if [[ \"$status\" == 0 ]]; then gn_build \"${gn_cache_entries[@]}\" || status=$?; fi\n  if [[ \"$status\" == 0 ]]; then\n    install -d -m 750 -o root -g globnotes /etc/globnotes || return $?\n    gn_install_env \"$major\" \"$var_lxc_globnotes_index_path\" \u003e /etc/globnotes/env || return $?\n    chmod 640 /etc/globnotes/env || return $?\n    chown root:globnotes /etc/globnotes/env || return $?\n    mv -T -- \"$stage/source\" /opt/globnotes || return $?\n    gn_unit \"$major\" \u003e /etc/systemd/system/globnotes.service || return $?\n    systemctl daemon-reload || return $?\n    systemctl enable --now globnotes || status=$?\n    if [[ \"$status\" == 0 ]]; then gn_health 0.0.0.0 80 '' \"$gn_health_path\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then\n      # The real marker may be on a different filesystem from /opt. Allocate\n      # beside it so publication is a rename, never mv's cross-device copy.\n      marker_stage=$(mktemp \"$HOME/.globnotes.XXXXXX\") || status=$?\n      if [[ \"$status\" == 0 ]]; then printf '%s\\n' \"$release_version\" \u003e \"$marker_stage\" || status=$?; fi\n      if [[ \"$status\" == 0 ]]; then mv -T -- \"$marker_stage\" \"$HOME/.globnotes\" || status=$?; fi\n    fi\n    if [[ \"$status\" != 0 ]]; then systemctl stop globnotes || msg_error 'Failed fresh service retained; inspect globnotes.service'; fi\n  fi\n  local cleanup_status=0\n  if [[ -n \"$marker_stage\" \u0026\u0026 -e \"$marker_stage\" ]]; then rm -f -- \"$marker_stage\" || cleanup_status=$?; fi\n  _deploy_remove_owned_trees \"$stage\" || cleanup_status=$?\n  [[ \"$status\" != 0 ]] || status=$cleanup_status\n  if [[ \"$status\" == 0 ]]; then gn_publish_offline \"$major\" || status=$?; fi\n  return \"$status\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${INFO}${YW}Open http://${IP}/ and complete the first-run setup wizard.${CL}\"\n  echo -e \"${INFO}${YW}Notes: /var/lib/globnotes/notes; operator environment: /etc/globnotes/env.${CL}\"\n  echo -e \"${INFO}${YW}Back up notes and the complete application-state directory, including authentication and plugins.${CL}\"\n}\n\nfunction update_script() {\n  # shellcheck source=/dev/null\n  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_globnotes_recipe\" || return $?\n  gn_read_roots() {\n    # Only selected public deployment settings leave the probe. Never source\n    # operator text, nor print its complete environment (which may hold secrets).\n    local file=$1 entry key value allowed\n    local -a entries\n    gn_notes=/var/lib/globnotes/notes\n    gn_state=''\n    gn_cache=/var/cache/globnotes\n    gn_host=0.0.0.0\n    # This is the application's absent-variable default. Fresh installation\n    # separately persists its explicit standard-port choice of 80.\n    gn_port=8080\n    gn_prefix=''\n    gn_health_host=''\n    [[ -r \"$file\" ]] || return 77\n    while IFS= read -r -d '' entry; do\n      key=${entry%%=*}\n      value=${entry#*=}\n      case \"$key\" in\n        \"$gn_notes_key\") gn_notes=$value ;;\n        \"$gn_state_key\") gn_state=$value ;;\n        DENO_DIR) gn_cache=$value ;;\n        \"$gn_host_key\") gn_host=$value ;;\n        \"$gn_port_key\") gn_port=$value ;;\n        GLOBNOTES_PATH_PREFIX) gn_prefix=$value ;;\n        GLOBNOTES_ALLOWED_HOSTS)\n          IFS=, read -r -a entries \u003c\u003c\u003c \"${value//[[:space:]]/}\"\n          for allowed in \"${entries[@]}\"; do\n            if [[ -n \"$allowed\" ]]; then\n              gn_health_host=$allowed\n              break\n            fi\n          done\n          ;;\n      esac\n    done \u003c \"$file\" || return $?\n    gn_notes=$(gn_path \"$gn_notes\") || return $?\n    gn_state=$(gn_path \"${gn_state:-$gn_notes/.globnotes}\") || return $?\n    gn_cache=$(gn_path \"$gn_cache\") || return $?\n    gn_roots 2 \"$gn_notes\" \"$gn_state\" \"$gn_cache\" || return 65\n    gn_health_authority \"$gn_host\" \"$gn_port\" \"$gn_prefix\" \"$gn_health_host\"\n  }\n  gn_remove() {\n    # Fresh mount containment guard from the existing deployment helper. No\n    # sweep of old siblings: only paths allocated by this invocation are passed.\n    _deploy_remove_owned_trees \"$1\"\n  }\n  gn_movable() {\n    local mount\n    [[ -r /proc/self/mountinfo ]] || return 252\n    while read -r _ _ _ _ mount _; do\n      mount=${mount//\\\\040/ }\n      mount=${mount//\\\\011/$'\\t'}\n      mount=${mount//\\\\012/$'\\n'}\n      mount=${mount//\\\\134/$'\\\\'}\n      [[ \"$mount\" != \"$1\" \u0026\u0026 \"$mount\" != \"$1/\"* ]] || return 65\n    done \u003c /proc/self/mountinfo\n  }\n\n  render_header || return $?\n  check_container_storage || return $?\n  check_container_resources || return $?\n  [[ -x /opt/globnotes/runtime/deno \u0026\u0026 -f /etc/globnotes/env ]] || {\n    msg_error 'This updater requires a native-Deno installation created by this script'\n    return 65\n  }\n  local stage candidate_cache='' retired_cache='' retired_code='' marker_stage='' release_version release_revision\n  local gn_notes gn_state gn_cache gn_host gn_port gn_prefix gn_health_host notes state instance_state cache host port prefix health_host\n  local gn_notes_key gn_state_key gn_host_key gn_port_key gn_health_path\n  local -a gn_cache_entries\n  local active pid root_digest='' cache_parent due=0 status=0 cleanup_status=0 was_running=0\n  local installed_version major request=${var_appversion:-latest} selected_tag held_back_tag\n  local code_retired=0 code_published=0 cache_retired=0 cache_published=0 marker_published=0\n  installed_version=$(gn_installed_version /opt/globnotes/VERSION \"$HOME/.globnotes\" /opt/globnotes/runtime/release.env) || {\n    msg_error 'Cannot establish installed Globnotes identity. Check that /opt/globnotes/VERSION, the healthy marker and runtime/release.env belong to the same healthy installation.'\n    return 65\n  }\n  major=$(gn_version_major \"$installed_version\") || return $?\n  if [[ \"$request\" != latest ]] \u0026\u0026 ! gn_require_major \"$request\" \"$major\"; then\n    msg_error \"Globnotes v$major updates require a stable v$major pin; changing major versions requires migration.\"\n    return 65\n  fi\n  gn_config_contract \"$major\" || return $?\n  stage=$(mktemp -d /opt/globnotes-builds/update.XXXXXX) || return $?\n  mkdir -m 700 \"$stage/helper-home\" || return $?\n  gn_preflight() {\n    local cache_device parent_device code_device stage_device layout\n    if [[ \"$major\" == 3 ]]; then\n      gn_v3_stock_unit || {\n        msg_error 'Cannot reproduce the Globnotes v3 service context. Restore the installer unit without drop-ins and run systemctl daemon-reload before retrying.'\n        return 65\n      }\n      layout=$(gn_v3_layout /opt/globnotes/VERSION) || return $?\n      gn_v3_config \"$layout\" \u0026\u0026 gn_health_authority \"$host\" \"$port\" \"$prefix\" \"$health_host\" || {\n        msg_error 'Cannot establish the configured Globnotes v3 roots and listener. Check the service configuration and installed runtime.'\n        return 65\n      }\n      if [[ \"$layout\" == legacy ]]; then root_digest=$(gn_v3_root_digest \"$notes\" \"$state\" \"$instance_state\" \"$cache\") || return $?; fi\n    else\n      # Keep the complete environment root-private even after stage traversal opens.\n      (\n        umask 077\n        systemd-run --quiet --wait --pipe --collect --property=User=globnotes \\\n          --property=EnvironmentFile=/etc/globnotes/env \\\n          --property=EnvironmentFile=/opt/globnotes/runtime/release.env /usr/bin/env -0 \u003e \"$stage/configured.env0\"\n      ) || return $?\n      gn_read_roots \"$stage/configured.env0\" || return $?\n      notes=$gn_notes state=$gn_state cache=$gn_cache host=$gn_host port=$gn_port prefix=$gn_prefix health_host=$gn_health_host\n    fi\n    active=$(systemctl show globnotes.service --property=ActiveState --value) || return $?\n    case \"$active\" in active) was_running=1 ;; inactive | failed) ;; *) return 75 ;; esac\n    if [[ \"$was_running\" == 1 ]]; then\n      if [[ \"$major\" == 3 ]]; then\n        gn_v3_check_active_config \"$root_digest\" \"$cache\" || {\n          msg_error 'Cannot confirm the configured paths match the running Globnotes v3 service. Review your configuration, then run systemctl restart globnotes and retry. No data was relocated.'\n          return 65\n        }\n      else\n        pid=$(gn_running_pid) || return $?\n        gn_read_roots \"/proc/$pid/environ\" || return $?\n        [[ \"$notes\" == \"$gn_notes\" \u0026\u0026 \"$state\" == \"$gn_state\" \u0026\u0026 \"$cache\" == \"$gn_cache\" ]] || {\n          msg_error 'Configured persistent roots differ from the running service. Apply the operator configuration explicitly before updating; no data was relocated.'\n          return 65\n        }\n      fi\n    fi\n    # The cache root itself must be a movable directory on its parent's filesystem.\n    [[ -d \"$cache\" \u0026\u0026 ! -L \"$cache\" \u0026\u0026 ! -L /opt/globnotes ]] || return 65\n    cache_parent=$(dirname -- \"$cache\") || return $?\n    cache_device=$(stat -c %d -- \"$cache\") || return $?\n    parent_device=$(stat -c %d -- \"$cache_parent\") || return $?\n    code_device=$(stat -c %d /opt/globnotes) || return $?\n    stage_device=$(stat -c %d \"$stage\") || return $?\n    [[ \"$cache_device\" == \"$parent_device\" \u0026\u0026 \"$code_device\" == \"$stage_device\" ]] || return 65\n    gn_movable \"$cache\" || return $?\n    gn_movable /opt/globnotes || return $?\n    gn_select_release \"$request\" \"$major\" \"$stage\" selected_tag held_back_tag || return $?\n    if gn_update_due \"$request\" \"$installed_version\" \"$selected_tag\"; then\n      due=1\n    else\n      local check_status=$?\n      [[ \"$check_status\" == 1 ]] || return \"$check_status\"\n    fi\n  }\n  gn_preflight || status=$?\n  if [[ \"$status\" != 0 ]]; then\n    gn_remove \"$stage\" || msg_error \"Failed preflight ($status); retained $stage\"\n    return \"$status\"\n  fi\n  if [[ \"$due\" == 0 ]]; then\n    release_revision=$(gn_revision \"$selected_tag\") || status=$?\n    if [[ \"$status\" == 0 ]]; then\n      [[ $(\u003c /opt/globnotes/VERSION) == \"${selected_tag#v}\" ]] \u0026\u0026\n        grep -Fxq \"GLOBNOTES_REVISION=\\\"$release_revision\\\"\" /opt/globnotes/runtime/release.env || status=250\n    fi\n    if [[ \"$status\" == 0 ]]; then gn_publish_offline \"$major\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then\n      msg_ok \"Globnotes $installed_version is current on v$major\"\n      gn_report_hold_back \"$held_back_tag\"\n    fi\n    gn_remove \"$stage\" || cleanup_status=$?\n    [[ \"$status\" != 0 ]] || status=$cleanup_status\n    return \"$status\"\n  fi\n  msg_info \"Updating Globnotes $installed_version to ${selected_tag#v} on v$major\"\n  gn_report_hold_back \"$held_back_tag\"\n  status=0\n  gn_download \"$selected_tag\" \"$major\" || status=$?\n  if [[ \"$status\" == 0 ]]; then\n    cp -a -- \"$HOME/.globnotes\" \"$stage/old-marker\" || status=$?\n  fi\n  if [[ \"$status\" == 0 ]]; then\n    candidate_cache=$(mktemp -d \"$cache.candidate.XXXXXX\") || status=$?\n  fi\n  if [[ \"$status\" == 0 ]]; then\n    retired_cache=$(mktemp -d \"$cache.retired.XXXXXX\") || status=$?\n  fi\n  if [[ \"$status\" == 0 ]]; then\n    retired_code=\"$stage/retired-code\"\n    systemctl stop globnotes || status=$?\n    if [[ \"$status\" == 0 ]]; then gn_stopped || status=$?; fi\n    # Copy only after all old cache writers have stopped. Reflink/copy gives\n    # mutable SQLite/cache metadata independent inodes, never hardlinks.\n    if [[ \"$status\" == 0 ]]; then cp -a --reflink=auto -- \"$cache/.\" \"$candidate_cache/\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then chown globnotes:globnotes \"$candidate_cache\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then gn_build \"${gn_cache_entries[@]}\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then mv -T -- /opt/globnotes \"$retired_code\" \u0026\u0026 code_retired=1 || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then mv -T -- \"$stage/source\" /opt/globnotes \u0026\u0026 code_published=1 || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then mv -T -- \"$cache\" \"$retired_cache\" \u0026\u0026 cache_retired=1 || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then mv -T -- \"$candidate_cache\" \"$cache\" \u0026\u0026 cache_published=1 || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then systemctl start globnotes || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then gn_health \"$host\" \"$port\" \"$prefix\" \"$gn_health_path\" \"$health_host\" || status=$?; fi\n    if [[ \"$status\" == 0 \u0026\u0026 \"$major\" == 3 ]]; then\n      gn_v3_check_active_config \"$root_digest\" \"$cache\" || {\n        status=$?\n        msg_error 'Cannot confirm the healthy Globnotes v3 candidate started with the expected paths; restoring the previous deployment.'\n      }\n    fi\n    if [[ \"$status\" == 0 ]]; then marker_stage=$(mktemp \"$HOME/.globnotes.XXXXXX\") || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then printf '%s\\n' \"$release_version\" \u003e \"$marker_stage\" || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then mv -T -- \"$marker_stage\" \"$HOME/.globnotes\" \u0026\u0026 marker_published=1 || status=$?; fi\n    if [[ \"$status\" == 0 ]]; then\n      gn_publish_offline \"$major\" || {\n        status=$?\n        msg_error 'Cannot publish globnotes-offline; restoring the previous deployment.'\n      }\n    fi\n    if [[ \"$status\" != 0 ]]; then\n      local restore_status=0\n      systemctl stop globnotes || restore_status=$?\n      if [[ \"$restore_status\" == 0 ]]; then gn_stopped || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$code_published\" == 1 ]]; then mv -T -- /opt/globnotes \"$stage/failed-code\" || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$code_retired\" == 1 ]]; then mv -T -- \"$retired_code\" /opt/globnotes || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$cache_published\" == 1 ]]; then mv -T -- \"$cache\" \"$candidate_cache\" || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$cache_retired\" == 1 ]]; then mv -T -- \"$retired_cache\" \"$cache\" || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$marker_published\" == 1 ]]; then mv -T -- \"$stage/old-marker\" \"$HOME/.globnotes\" || restore_status=$?; fi\n      if [[ \"$restore_status\" == 0 \u0026\u0026 \"$was_running\" == 1 ]]; then systemctl start globnotes || restore_status=$?; fi\n      if [[ \"$restore_status\" != 0 ]]; then\n        msg_error \"Update failed ($status); recovery incomplete ($restore_status). Retained $stage, $candidate_cache, $retired_cache; marker stage: $marker_stage.\"\n        return \"$status\"\n      fi\n    elif [[ \"$was_running\" == 0 ]]; then\n      # Validate a previously stopped deployment briefly, then restore its state.\n      systemctl stop globnotes || status=$?\n      if [[ \"$status\" == 0 ]]; then gn_stopped || status=$?; fi\n    fi\n  fi\n  # Cleanup is checked and limited to this operation. Retire old code/cache\n  # after the publication sequence; a cleanup fault remains a pending update.\n  if [[ -n \"$marker_stage\" \u0026\u0026 -e \"$marker_stage\" ]]; then rm -f -- \"$marker_stage\" || cleanup_status=$?; fi\n  if [[ -n \"$retired_code\" \u0026\u0026 -e \"$retired_code\" ]]; then gn_remove \"$retired_code\" || cleanup_status=$?; fi\n  if [[ -n \"$retired_cache\" \u0026\u0026 -e \"$retired_cache\" ]]; then gn_remove \"$retired_cache\" || cleanup_status=$?; fi\n  if [[ -n \"$candidate_cache\" \u0026\u0026 -e \"$candidate_cache\" ]]; then gn_remove \"$candidate_cache\" || cleanup_status=$?; fi\n  if [[ \"$cleanup_status\" == 0 ]]; then gn_remove \"$stage\" || cleanup_status=$?; fi\n  if [[ \"$cleanup_status\" != 0 ]]; then msg_error \"Owned update artifacts retained at $stage / $retired_cache / $candidate_cache / $marker_stage (cleanup=$cleanup_status)\"; fi\n  [[ \"$status\" != 0 ]] || status=$cleanup_status\n  return \"$status\"\n}\n\nif [[ \"${1:-}\" == --refresh-updater ]]; then\n  gn_refresh_updater \"$@\"\n  exit \"$?\"\nfi\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"globnotes\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -195,7 +195,7 @@
     "    for path in \"$notes_path\" \"$instance_path\"; do",
     "      [[ -n \"$path\" ]] || continue",
     "      path=$(gn_path \"$path\") || return 65",
-    "      [[ \"$path\" != / ]] \u0026\u0026 gn_separate \"$cache_path\" \"$path\" || return 65",
+    "      gn_cache_root \"$path\" \u0026\u0026 gn_separate \"$cache_path\" \"$path\" || return 65",
     "    done",
     "    # The upstream emitter joins individually quoted paths with one space.",
     "    while [[ -n \"$list\" ]]; do",
@@ -203,7 +203,7 @@
     "      word=${BASH_REMATCH[1]}",
     "      path=${word:1:${#word}-2}",
     "      path=$(gn_path \"${path//\"$gn_launch_apostrophe\"/\\'}\") || return 65",
-    "      [[ \"$path\" != / ]] \u0026\u0026 gn_separate \"$cache_path\" \"$path\" || return 65",
+    "      gn_cache_root \"$path\" \u0026\u0026 gn_separate \"$cache_path\" \"$path\" || return 65",
     "      [[ \"$list\" != \"$word\" ]] || return 0",
     "      list=${list:${#word}+1}",
     "      [[ -n \"$list\" ]] || return 65",
@@ -8074,6 +8074,14 @@
       "end_col": 18
     },
     {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 171,
+      "start_col": 19,
+      "end_line": 171,
+      "end_col": 23
+    },
+    {
       "kind": "var-name",
       "start_line": 171,
       "start_col": 19,
@@ -8081,23 +8089,15 @@
       "end_col": 23
     },
     {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 171,
-      "start_col": 19,
-      "end_line": 171,
-      "end_col": 23
-    },
-    {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 171,
       "start_col": 24,
       "end_line": 171,
       "end_col": 29
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 171,
       "start_col": 24,
       "end_line": 171,
@@ -8664,15 +8664,15 @@
       "end_col": 77
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 186,
       "start_col": 78,
       "end_line": 186,
       "end_col": 82
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 186,
       "start_col": 78,
       "end_line": 186,
@@ -8886,100 +8886,83 @@
       "end_col": 40
     },
     {
-      "kind": "operator",
-      "op": "[[",
+      "kind": "function-call",
       "start_line": 191,
       "start_col": 7,
-      "end_line": 191,
-      "end_col": 9
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 191,
-      "start_col": 10,
-      "end_line": 191,
-      "end_col": 17
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 191,
-      "start_col": 11,
-      "end_line": 191,
-      "end_col": 16
-    },
-    {
-      "kind": "test-operator",
-      "op": "!=",
-      "start_line": 191,
-      "start_col": 18,
       "end_line": 191,
       "end_col": 20
     },
     {
-      "kind": "operator",
-      "op": "]]",
+      "kind": "string-dq",
       "start_line": 191,
-      "start_col": 23,
+      "start_col": 21,
       "end_line": 191,
-      "end_col": 25
+      "end_col": 28
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 191,
+      "start_col": 22,
+      "end_line": 191,
+      "end_col": 27
     },
     {
       "kind": "operator",
       "op": "\u0026\u0026",
       "start_line": 191,
-      "start_col": 26,
+      "start_col": 29,
       "end_line": 191,
-      "end_col": 28
+      "end_col": 31
     },
     {
       "kind": "function-call",
       "start_line": 191,
-      "start_col": 29,
+      "start_col": 32,
       "end_line": 191,
-      "end_col": 40
+      "end_col": 43
     },
     {
       "kind": "string-dq",
       "start_line": 191,
-      "start_col": 41,
+      "start_col": 44,
       "end_line": 191,
-      "end_col": 54
+      "end_col": 57
     },
     {
       "kind": "param-exp",
       "start_line": 191,
-      "start_col": 42,
+      "start_col": 45,
       "end_line": 191,
-      "end_col": 53
+      "end_col": 56
     },
     {
       "kind": "string-dq",
       "start_line": 191,
-      "start_col": 55,
+      "start_col": 58,
       "end_line": 191,
-      "end_col": 62
+      "end_col": 65
     },
     {
       "kind": "param-exp",
       "start_line": 191,
-      "start_col": 56,
+      "start_col": 59,
       "end_line": 191,
-      "end_col": 61
+      "end_col": 64
     },
     {
       "kind": "operator",
       "op": "||",
       "start_line": 191,
-      "start_col": 63,
+      "start_col": 66,
       "end_line": 191,
-      "end_col": 65
+      "end_col": 68
     },
     {
       "kind": "command",
       "start_line": 191,
-      "start_col": 66,
+      "start_col": 69,
       "end_line": 191,
-      "end_col": 72
+      "end_col": 75
     },
     {
       "kind": "keyword",
@@ -9242,100 +9225,83 @@
       "end_col": 70
     },
     {
-      "kind": "operator",
-      "op": "[[",
+      "kind": "function-call",
       "start_line": 199,
       "start_col": 7,
-      "end_line": 199,
-      "end_col": 9
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 199,
-      "start_col": 10,
-      "end_line": 199,
-      "end_col": 17
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 199,
-      "start_col": 11,
-      "end_line": 199,
-      "end_col": 16
-    },
-    {
-      "kind": "test-operator",
-      "op": "!=",
-      "start_line": 199,
-      "start_col": 18,
       "end_line": 199,
       "end_col": 20
     },
     {
-      "kind": "operator",
-      "op": "]]",
+      "kind": "string-dq",
       "start_line": 199,
-      "start_col": 23,
+      "start_col": 21,
       "end_line": 199,
-      "end_col": 25
+      "end_col": 28
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 199,
+      "start_col": 22,
+      "end_line": 199,
+      "end_col": 27
     },
     {
       "kind": "operator",
       "op": "\u0026\u0026",
       "start_line": 199,
-      "start_col": 26,
+      "start_col": 29,
       "end_line": 199,
-      "end_col": 28
+      "end_col": 31
     },
     {
       "kind": "function-call",
       "start_line": 199,
-      "start_col": 29,
+      "start_col": 32,
       "end_line": 199,
-      "end_col": 40
+      "end_col": 43
     },
     {
       "kind": "string-dq",
       "start_line": 199,
-      "start_col": 41,
+      "start_col": 44,
       "end_line": 199,
-      "end_col": 54
+      "end_col": 57
     },
     {
       "kind": "param-exp",
       "start_line": 199,
-      "start_col": 42,
+      "start_col": 45,
       "end_line": 199,
-      "end_col": 53
+      "end_col": 56
     },
     {
       "kind": "string-dq",
       "start_line": 199,
-      "start_col": 55,
+      "start_col": 58,
       "end_line": 199,
-      "end_col": 62
+      "end_col": 65
     },
     {
       "kind": "param-exp",
       "start_line": 199,
-      "start_col": 56,
+      "start_col": 59,
       "end_line": 199,
-      "end_col": 61
+      "end_col": 64
     },
     {
       "kind": "operator",
       "op": "||",
       "start_line": 199,
-      "start_col": 63,
+      "start_col": 66,
       "end_line": 199,
-      "end_col": 65
+      "end_col": 68
     },
     {
       "kind": "command",
       "start_line": 199,
-      "start_col": 66,
+      "start_col": 69,
       "end_line": 199,
-      "end_col": 72
+      "end_col": 75
     },
     {
       "kind": "operator",
@@ -10315,15 +10281,15 @@
       "end_col": 10
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 225,
       "start_col": 11,
       "end_line": 225,
       "end_col": 14
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 225,
       "start_col": 11,
       "end_line": 225,
@@ -10547,15 +10513,15 @@
       "end_col": 21
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 232,
       "start_col": 22,
       "end_line": 232,
       "end_col": 28
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 232,
       "start_col": 22,
       "end_line": 232,
@@ -11310,15 +11276,15 @@
       "end_col": 10
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 248,
       "start_col": 11,
       "end_line": 248,
       "end_col": 17
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 248,
       "start_col": 11,
       "end_line": 248,
@@ -11626,6 +11592,13 @@
       "end_col": 51
     },
     {
+      "kind": "var-name",
+      "start_line": 259,
+      "start_col": 52,
+      "end_line": 259,
+      "end_col": 74
+    },
+    {
       "kind": "var-assign",
       "op": "=",
       "start_line": 259,
@@ -11634,22 +11607,15 @@
       "end_col": 74
     },
     {
-      "kind": "var-name",
-      "start_line": 259,
-      "start_col": 52,
-      "end_line": 259,
-      "end_col": 74
-    },
-    {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 259,
       "start_col": 75,
       "end_line": 259,
       "end_col": 95
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 259,
       "start_col": 75,
       "end_line": 259,
@@ -11724,15 +11690,15 @@
       "end_col": 72
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 260,
       "start_col": 73,
       "end_line": 260,
       "end_col": 84
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 260,
       "start_col": 73,
       "end_line": 260,
@@ -11769,15 +11735,15 @@
       "end_col": 107
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 260,
       "start_col": 108,
       "end_line": 260,
       "end_col": 119
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 260,
       "start_col": 108,
       "end_line": 260,
@@ -11814,15 +11780,15 @@
       "end_col": 33
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 261,
       "start_col": 34,
       "end_line": 261,
       "end_col": 55
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 261,
       "start_col": 34,
       "end_line": 261,
@@ -11844,27 +11810,19 @@
       "end_col": 67
     },
     {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 261,
+      "start_col": 68,
+      "end_line": 261,
+      "end_col": 85
+    },
+    {
       "kind": "var-name",
       "start_line": 261,
       "start_col": 68,
       "end_line": 261,
       "end_col": 85
-    },
-    {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 261,
-      "start_col": 68,
-      "end_line": 261,
-      "end_col": 85
-    },
-    {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 261,
-      "start_col": 86,
-      "end_line": 261,
-      "end_col": 106
     },
     {
       "kind": "var-name",
@@ -11876,13 +11834,21 @@
     {
       "kind": "var-assign",
       "op": "=",
+      "start_line": 261,
+      "start_col": 86,
+      "end_line": 261,
+      "end_col": 106
+    },
+    {
+      "kind": "var-name",
       "start_line": 261,
       "start_col": 107,
       "end_line": 261,
       "end_col": 118
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 261,
       "start_col": 107,
       "end_line": 261,
@@ -14313,15 +14279,15 @@
       "end_col": 10
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 356,
       "start_col": 11,
       "end_line": 356,
       "end_col": 16
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 356,
       "start_col": 11,
       "end_line": 356,
@@ -15311,15 +15277,15 @@
       "end_col": 21
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 390,
       "start_col": 22,
       "end_line": 390,
       "end_col": 34
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 390,
       "start_col": 22,
       "end_line": 390,
@@ -16266,15 +16232,15 @@
       "end_col": 17
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 429,
       "start_col": 52,
       "end_line": 429,
       "end_col": 61
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 429,
       "start_col": 52,
       "end_line": 429,
@@ -16510,13 +16476,6 @@
       "end_col": 38
     },
     {
-      "kind": "var-name",
-      "start_line": 437,
-      "start_col": 39,
-      "end_line": 437,
-      "end_col": 46
-    },
-    {
       "kind": "var-assign",
       "op": "=",
       "start_line": 437,
@@ -16526,14 +16485,21 @@
     },
     {
       "kind": "var-name",
+      "start_line": 437,
+      "start_col": 39,
+      "end_line": 437,
+      "end_col": 46
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 437,
       "start_col": 47,
       "end_line": 437,
       "end_col": 63
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 437,
       "start_col": 47,
       "end_line": 437,
@@ -16570,15 +16536,15 @@
       "end_col": 91
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 437,
       "start_col": 92,
       "end_line": 437,
       "end_col": 107
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 437,
       "start_col": 92,
       "end_line": 437,
@@ -17274,15 +17240,15 @@
       "end_col": 22
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 453,
       "start_col": 23,
       "end_line": 453,
       "end_col": 26
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 453,
       "start_col": 23,
       "end_line": 453,
@@ -18353,15 +18319,15 @@
       "end_col": 47
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 476,
       "start_col": 48,
       "end_line": 476,
       "end_col": 54
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 476,
       "start_col": 48,
       "end_line": 476,
@@ -18654,15 +18620,15 @@
       "end_col": 47
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 484,
       "start_col": 48,
       "end_line": 484,
       "end_col": 52
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 484,
       "start_col": 48,
       "end_line": 484,
@@ -21065,15 +21031,15 @@
       "end_col": 34
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 552,
       "start_col": 35,
       "end_line": 552,
       "end_col": 39
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 552,
       "start_col": 35,
       "end_line": 552,
@@ -21389,15 +21355,15 @@
       "end_col": 46
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 558,
       "start_col": 47,
       "end_line": 558,
       "end_col": 58
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 558,
       "start_col": 47,
       "end_line": 558,
@@ -22908,15 +22874,15 @@
       "end_col": 26
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 589,
       "start_col": 27,
       "end_line": 589,
       "end_col": 35
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 589,
       "start_col": 27,
       "end_line": 589,
@@ -24879,15 +24845,15 @@
       "end_col": 10
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 621,
       "start_col": 11,
       "end_line": 621,
       "end_col": 29
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 621,
       "start_col": 11,
       "end_line": 621,
@@ -28001,15 +27967,15 @@
       "end_col": 51
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 677,
       "start_col": 52,
       "end_line": 677,
       "end_col": 58
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 677,
       "start_col": 52,
       "end_line": 677,
@@ -28992,15 +28958,15 @@
       "end_col": 14
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 714,
       "start_col": 25,
       "end_line": 714,
       "end_col": 29
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 714,
       "start_col": 25,
       "end_line": 714,
@@ -29745,6 +29711,13 @@
       "end_col": 15
     },
     {
+      "kind": "var-name",
+      "start_line": 737,
+      "start_col": 19,
+      "end_line": 737,
+      "end_col": 40
+    },
+    {
       "kind": "var-assign",
       "op": "=",
       "start_line": 737,
@@ -29753,22 +29726,15 @@
       "end_col": 40
     },
     {
-      "kind": "var-name",
-      "start_line": 737,
-      "start_col": 19,
-      "end_line": 737,
-      "end_col": 40
-    },
-    {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 737,
       "start_col": 41,
       "end_line": 737,
       "end_col": 66
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 737,
       "start_col": 41,
       "end_line": 737,
@@ -30328,15 +30294,15 @@
       "end_col": 91
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 753,
       "start_col": 92,
       "end_line": 753,
       "end_col": 105
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 753,
       "start_col": 92,
       "end_line": 753,
@@ -30366,15 +30332,15 @@
       "end_col": 21
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 754,
       "start_col": 22,
       "end_line": 754,
       "end_col": 34
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 754,
       "start_col": 22,
       "end_line": 754,
@@ -30396,15 +30362,15 @@
       "end_col": 46
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 754,
       "start_col": 47,
       "end_line": 754,
       "end_col": 58
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 754,
       "start_col": 47,
       "end_line": 754,
@@ -35701,15 +35667,15 @@
       "end_col": 82
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 884,
       "start_col": 83,
       "end_line": 884,
       "end_col": 98
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 884,
       "start_col": 83,
       "end_line": 884,
@@ -35739,15 +35705,15 @@
       "end_col": 8
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 885,
       "start_col": 9,
       "end_line": 885,
       "end_col": 17
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 885,
       "start_col": 9,
       "end_line": 885,
@@ -35784,6 +35750,13 @@
       "end_col": 35
     },
     {
+      "kind": "var-name",
+      "start_line": 885,
+      "start_col": 36,
+      "end_line": 885,
+      "end_col": 43
+    },
+    {
       "kind": "var-assign",
       "op": "=",
       "start_line": 885,
@@ -35792,22 +35765,15 @@
       "end_col": 43
     },
     {
-      "kind": "var-name",
-      "start_line": 885,
-      "start_col": 36,
-      "end_line": 885,
-      "end_col": 43
-    },
-    {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 885,
       "start_col": 44,
       "end_line": 885,
       "end_col": 51
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 885,
       "start_col": 44,
       "end_line": 885,
@@ -35859,15 +35825,15 @@
       "end_col": 82
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 885,
       "start_col": 83,
       "end_line": 885,
       "end_col": 88
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 885,
       "start_col": 83,
       "end_line": 885,
@@ -35972,15 +35938,15 @@
       "end_col": 8
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 886,
       "start_col": 9,
       "end_line": 886,
       "end_col": 21
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 886,
       "start_col": 9,
       "end_line": 886,
@@ -36032,15 +35998,15 @@
       "end_col": 58
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 886,
       "start_col": 59,
       "end_line": 886,
       "end_col": 73
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 886,
       "start_col": 59,
       "end_line": 886,
@@ -36055,15 +36021,15 @@
       "end_col": 8
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 887,
       "start_col": 12,
       "end_line": 887,
       "end_col": 28
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 887,
       "start_col": 12,
       "end_line": 887,
@@ -36078,13 +36044,6 @@
       "end_col": 8
     },
     {
-      "kind": "var-name",
-      "start_line": 888,
-      "start_col": 9,
-      "end_line": 888,
-      "end_col": 15
-    },
-    {
       "kind": "var-assign",
       "op": "=",
       "start_line": 888,
@@ -36094,14 +36053,21 @@
     },
     {
       "kind": "var-name",
+      "start_line": 888,
+      "start_col": 9,
+      "end_line": 888,
+      "end_col": 15
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 888,
       "start_col": 16,
       "end_line": 888,
       "end_col": 19
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 888,
       "start_col": 16,
       "end_line": 888,
@@ -36130,15 +36096,15 @@
       "end_col": 34
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 888,
       "start_col": 35,
       "end_line": 888,
       "end_col": 47
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 888,
       "start_col": 35,
       "end_line": 888,
@@ -36265,15 +36231,15 @@
       "end_col": 66
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 889,
       "start_col": 67,
       "end_line": 889,
       "end_col": 79
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 889,
       "start_col": 67,
       "end_line": 889,
@@ -36877,6 +36843,13 @@
       "end_col": 37
     },
     {
+      "kind": "var-name",
+      "start_line": 904,
+      "start_col": 38,
+      "end_line": 904,
+      "end_col": 49
+    },
+    {
       "kind": "var-assign",
       "op": "=",
       "start_line": 904,
@@ -36885,22 +36858,15 @@
       "end_col": 49
     },
     {
-      "kind": "var-name",
-      "start_line": 904,
-      "start_col": 38,
-      "end_line": 904,
-      "end_col": 49
-    },
-    {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 904,
       "start_col": 50,
       "end_line": 904,
       "end_col": 62
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 904,
       "start_col": 50,
       "end_line": 904,

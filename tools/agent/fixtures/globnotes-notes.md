@@ -126,8 +126,8 @@ This replaces the `update` command without changing the service, configuration
 or data. Resume scheduled updates and run `update` only after refresh succeeds.
 The `update` command selects a stable release on your current major line.
 On 3.1 it uses the application's launch configuration to check the effective
-listener and refuses to replace a Deno cache that overlaps a reported notes or
-metadata path. It also verifies the running process uses the configured cache.
+listener and rejects reported notes or metadata paths that overlap the Deno
+cache or installer-owned paths. It verifies the running process uses that cache.
 It redeploys when the selected version differs, or when a pending retry or
 `update --clean` forces deployment of the same version. An ordinary current-version
 check does not stop the service or rebuild. On v2 the updater reports when v3

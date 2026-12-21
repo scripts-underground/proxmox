@@ -384,6 +384,17 @@ LAUNCH_RECORDS
   check_recipe_status 65 '3.1 projection checks a decoded apostrophe and space literally' gn_v3_paths "$projection" multi "/state/O'Brien vault"
   check_recipe_status 0 '3.1 projection accepts disjoint quoted metadata paths' gn_v3_paths "$projection" multi "$cache_path"
   check_recipe_status 0 '3.1 projection accepts empty notes and metadata list' gn_v3_paths "$dir/launch-31-empty" multi "$cache_path"
+  fixture_v31_projection "$projection" /opt/globnotes/node_modules '' /state/_
+  check_recipe_status 65 '3.1 projection refuses notes inside code' gn_v3_paths "$projection" multi "$cache_path"
+  fixture_v31_projection "$projection" /opt '' /state/_
+  check_recipe_status 65 '3.1 projection refuses notes containing code' gn_v3_paths "$projection" multi "$cache_path"
+  local fixed_root
+  for fixed_root in /opt/globnotes-builds /etc/globnotes /var/lib/globnotes/tmp; do
+    fixture_v31_projection "$projection" '' '' "$fixed_root/instance"
+    check_recipe_status 65 "3.1 projection refuses instance metadata inside $fixed_root" gn_v3_paths "$projection" multi "$cache_path"
+  done
+  fixture_v31_projection "$projection" '' "'/state/first vault' '/opt/globnotes/second vault'" /state/_
+  check_recipe_status 65 '3.1 projection refuses a later quoted metadata path inside code' gn_v3_paths "$projection" multi "$cache_path"
   fixture_v31_projection "$projection" '' "'/state/unterminated" /state/_
   check_recipe_status 65 '3.1 projection refuses an unterminated metadata word' gn_v3_paths "$projection" multi "$cache_path"
   fixture_v31_projection "$projection" '' "'/state/one'  '/state/two'" /state/_
@@ -1422,13 +1433,14 @@ COLD_MODELS
 
   v31_update_contract() {
     local lane expected start_version target_version marker
-    for lane in transition no-op forced configured-cache candidate-cache cache-overlap reverse-pin; do
+    for lane in transition no-op forced configured-cache candidate-cache cache-overlap reverse-pin \
+      notes-in-code notes-around-code instance-in-staging instance-in-config instance-in-scratch metadata-in-code; do
       v3_update_case "$lane"
       touch "$c/root/fixture/was-active"
       start_version=3.0.0 target_version=3.1.1 expected=0
       fixture_v31_projection "$c/root/fixture/launch-projection31" '' '' /state/_
       case "$lane" in
-        no-op | forced | configured-cache | cache-overlap | reverse-pin)
+        no-op | forced | configured-cache | cache-overlap | reverse-pin | notes-* | instance-* | metadata-in-code)
           start_version=3.1.1
           printf '%s\n' "$start_version" | tee "$c/root/opt/globnotes/VERSION" > "$c/root/root/.globnotes"
           printf 'GLOBNOTES_REVISION="%s"\n' bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb > "$c/root/opt/globnotes/runtime/release.env"
@@ -1448,6 +1460,19 @@ COLD_MODELS
           expected=65
           ;;
         reverse-pin) target_version=3.0.1 ;;
+        notes-* | instance-* | metadata-in-code)
+          local notes_path='' metadata_list='' instance_path=/state/_
+          case "$lane" in
+            notes-in-code) notes_path=/opt/globnotes/node_modules ;;
+            notes-around-code) notes_path=/opt ;;
+            instance-in-staging) instance_path=/opt/globnotes-builds/instance ;;
+            instance-in-config) instance_path=/etc/globnotes/instance ;;
+            instance-in-scratch) instance_path=/var/lib/globnotes/tmp/instance ;;
+            metadata-in-code) metadata_list="'/state/first vault' '/opt/globnotes/second vault'" ;;
+          esac
+          fixture_v31_projection "$c/root/fixture/launch-projection31" "$notes_path" "$metadata_list" "$instance_path"
+          expected=65
+          ;;
       esac
       fixture_v3_archive "$target_version"
       printf 'v%s\n' "$target_version" > "$c/root/fixture/invocation-pin"
@@ -1465,7 +1490,7 @@ COLD_MODELS
           check "$(cat "$c/root/fixture/startup-proof" 2> /dev/null || true)" unset "3.1 $lane validates a running candidate without legacy digest"
           check "$(cat "$c/root/var/cache/globnotes/plugin-import")" 'plugin-only import' "3.1 $lane carries existing cache into the candidate"
           ;;
-        no-op | configured-cache | cache-overlap)
+        no-op | configured-cache | cache-overlap | notes-* | instance-* | metadata-in-code)
           check "$(test ! -e "$c/root/fixture/downloads" && test ! -e "$c/root/fixture/stopped" && printf untouched)" untouched "3.1 $lane never downloads or stops the service"
           ;;
         candidate-cache)

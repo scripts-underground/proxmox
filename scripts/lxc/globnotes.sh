@@ -188,7 +188,7 @@ var_lxc_globnotes_recipe=$(
     for path in "$notes_path" "$instance_path"; do
       [[ -n "$path" ]] || continue
       path=$(gn_path "$path") || return 65
-      [[ "$path" != / ]] && gn_separate "$cache_path" "$path" || return 65
+      gn_cache_root "$path" && gn_separate "$cache_path" "$path" || return 65
     done
     # The upstream emitter joins individually quoted paths with one space.
     while [[ -n "$list" ]]; do
@@ -196,7 +196,7 @@ var_lxc_globnotes_recipe=$(
       word=${BASH_REMATCH[1]}
       path=${word:1:${#word}-2}
       path=$(gn_path "${path//"$gn_launch_apostrophe"/\'}") || return 65
-      [[ "$path" != / ]] && gn_separate "$cache_path" "$path" || return 65
+      gn_cache_root "$path" && gn_separate "$cache_path" "$path" || return 65
       [[ "$list" != "$word" ]] || return 0
       list=${list:${#word}+1}
       [[ -n "$list" ]] || return 65
