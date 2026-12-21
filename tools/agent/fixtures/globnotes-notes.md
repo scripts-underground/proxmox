@@ -42,8 +42,12 @@ example, TOML can set `server.pathprefix = "/notes"` without
 When probing from inside the container, use the matching loopback address for a
 wildcard bind (`127.0.0.1` for `0.0.0.0`, `[::1]` for `::`).
 
-Back up the notes and attachments, the **entire state directory**, and
-`/etc/globnotes`. Under the state directory, `_/` holds accounts, the sign-in
+Back up every vault's notes and attachments, not just `/var/lib/globnotes/notes`.
+Include vault paths declared through `vaults.entries.<name>.path`
+(`GLOBNOTES_<NAME>_PATH`) and vault directories created or adopted through the app
+under the configured `vaults.basepath` (`GLOBNOTES__VAULTS_BASEPATH`).
+Also back up the **entire state directory** and `/etc/globnotes`.
+Under the state directory, `_/` holds accounts, the sign-in
 signing key and instance vault records, including the registry on 3.1.
 Each vault subdirectory holds its access, settings, search index, branding
 and plugin data. Keep backups private; they contain

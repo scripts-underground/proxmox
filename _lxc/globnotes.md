@@ -48,7 +48,7 @@ deployment:
       - {file: scripts/lxc/globnotes.sh, start_line: 676, end_line: 685, sha256: e7f32d18ee725a617c15355addae52ad6a44b63e143a414d7dbaec6601e018e9}
       - {file: scripts/lxc/globnotes.sh, start_line: 457, end_line: 489, sha256: a54ed36f0ce6aea61cb1ce9819e72dbedcb501e00747e7f1d0fe7cc136220ca7}
       - {file: scripts/lxc/globnotes.sh, start_line: 903, end_line: 1045, sha256: fcde3ac7e82320b87a48ea650e02f3b4a7c72c30667b9083bed570a0e39ed598}
-    gn-notes: {file: _lxc/globnotes.md, start_line: 225, end_line: 391, sha256: 26bd7160627bdc9689aba0aff6fdf5270d01fa9a0ff114492d8fc7351ad647d5}
+    gn-notes: {file: _lxc/globnotes.md, start_line: 230, end_line: 400, sha256: c0051a87c0bde3aa8a5bbe25addf596ac0ac9bb0514e6de0d47854a800a9c6f6}
     gn3-dockerfile: {repository: application, file: Dockerfile, start_line: 7, end_line: 27}
     gn3-config: {repository: application, file: docs/configuration.md, start_line: 5, end_line: 67}
     gn3-endpoint: {repository: application, file: server/api/endpoints/_/api/config/get.ts, start_line: 7, end_line: 20}
@@ -163,7 +163,12 @@ deployment:
       role: essential
       sensitive: true
       backup: required
-      contents: Notes, attachments, hidden files and vault-side plugin backup material.
+      contents: >-
+        Back up notes, attachments, hidden files and vault-side plugin backup material
+        from every vault, not just /var/lib/globnotes/notes. Include paths declared
+        through vaults.entries.<name>.path (GLOBNOTES_<NAME>_PATH) and vault directories
+        created or adopted through the app under the configured vaults.basepath
+        (GLOBNOTES__VAULTS_BASEPATH).
       evidence: [gn-env-unit, gn-notes, gn3-state]
     - id: app-state
       path: {default: /var/lib/globnotes/state, override_env: GLOBNOTES__METADATA_PATH, install_input: var_lxc_globnotes_metadata_path}
@@ -266,8 +271,12 @@ example, TOML can set `server.pathprefix = "/notes"` without
 When probing from inside the container, use the matching loopback address for a
 wildcard bind (`127.0.0.1` for `0.0.0.0`, `[::1]` for `::`).
 
-Back up the notes and attachments, the **entire state directory**, and
-`/etc/globnotes`. Under the state directory, `_/` holds accounts, the sign-in
+Back up every vault's notes and attachments, not just `/var/lib/globnotes/notes`.
+Include vault paths declared through `vaults.entries.<name>.path`
+(`GLOBNOTES_<NAME>_PATH`) and vault directories created or adopted through the app
+under the configured `vaults.basepath` (`GLOBNOTES__VAULTS_BASEPATH`).
+Also back up the **entire state directory** and `/etc/globnotes`.
+Under the state directory, `_/` holds accounts, the sign-in
 signing key and instance vault records, including the registry on 3.1.
 Each vault subdirectory holds its access, settings, search index, branding
 and plugin data. Keep backups private; they contain
