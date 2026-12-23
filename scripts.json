@@ -1,7 +1,7 @@
 {
   "meta": {
-    "generated_at": "2026-12-21T07:30:27Z",
-    "total": 657
+    "generated_at": "2026-12-23T02:10:13Z",
+    "total": 658
   },
   "commands": [
     "github"
@@ -10410,6 +10410,101 @@
       "interactive_prompts": [
 
       ]
+    },
+    {
+      "slug": "communico",
+      "title": "Communico",
+      "type": "lxc",
+      "tags": [
+        "chat",
+        "communication"
+      ],
+      "by": "alexindigo",
+      "co_author": null,
+      "repo": "https://github.com/thrudhame/communico",
+      "site": "https://github.com/thrudhame/communico",
+      "port": 80,
+      "cpu": 2,
+      "ram": 2048,
+      "disk": 8,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/communico.webp",
+      "description": "Self-host a Matrix Home (Lighthouse) or a public Facade (Buoy) with one standalone executable. Home provides Matrix messaging and a browser Admin UI; a paired Facade gives Home a public entry point. See the [DigitalOcean one-click Facade guide](https://github.com/thrudhame/communico/blob/v0.1.3/deploy/digitalocean/README.md) to launch and pair a public Droplet with your Home server.",
+      "page": "/lxc/communico/",
+      "script": "/scripts/lxc/communico.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/communico.sh'"
+      },
+      "created_at": "2026-12-23T01:53:36+00:00",
+      "updated_at": "2026-12-23T02:09:59+00:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": false,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_arm64",
+        "var_cpu",
+        "var_disk",
+        "var_lxc_tmpdir",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+        {
+          "name": "communico.service",
+          "path": "/etc/systemd/system/communico.service",
+          "user": "",
+          "required": true
+        }
+      ],
+      "openrc_services": [],
+      "service_managers": [
+        "systemd"
+      ],
+      "users": [
+        {
+          "name": "communico",
+          "source": "useradd",
+          "line": 82
+        }
+      ],
+      "interactive_prompts": []
     },
     {
       "slug": "configarr",
