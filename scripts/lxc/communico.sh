@@ -137,6 +137,10 @@ function update_script() {
     HOME="$stage" FORCE_DEPLOY=1 var_appversion='' USE_ORIGINAL_FILENAME=false \
       fetch_and_deploy_gh_release communico thrudhame/communico singlefile "$requested" "$stage" "$asset" '' "$stage/release.json" || return $?
     raw_tag=$(jq -er '.tag_name | strings | select(length > 0)' "$stage/release.json") || return 250
+    if [[ "$raw_tag" != "$requested" ]]; then
+      msg_error "Checked Communico release $requested, but GitHub returned $raw_tag"
+      return 250
+    fi
     selected_version=$(_gh_version_from_tag "$raw_tag") || return $?
     sums_url=$(jq -er '[.assets[] | select(.name == "SHA256SUMS")] |
       select(length == 1) | .[0].browser_download_url | strings | select(length > 0)' "$stage/release.json") || {
@@ -167,11 +171,60 @@ function update_script() {
     fi
   }
 
+  communico_validate_restart_obligation() {
+    local directory ownership
+    for directory in /var /var/lib "$operations_root" "${restart_marker%/*}"; do
+      if [[ "$directory" == "${restart_marker%/*}" && ! -e "$directory" && ! -L "$directory" ]]; then
+        return 0
+      fi
+      if [[ -L "$directory" || ! -d "$directory" ]] ||
+        ! ownership=$(stat -c '%u:%a' -- "$directory") ||
+        [[ "${ownership%:*}" != 0 ]] || (((8#${ownership#*:} & 022) != 0)); then
+        msg_error "Unsafe Communico update state directory: $directory"
+        return 252
+      fi
+    done
+    if [[ -e "$restart_marker" || -L "$restart_marker" ]]; then
+      if [[ -L "$restart_marker" || ! -f "$restart_marker" ]] ||
+        [[ "$(stat -c '%u:%a:%h' -- "$restart_marker")" != 0:600:1 ]]; then
+        msg_error "Unsafe Communico restart marker: $restart_marker"
+        return 252
+      fi
+    fi
+  }
+
+  communico_record_restart_obligation() {
+    local directory="${restart_marker%/*}" temporary
+    if [[ -e "$restart_marker" ]]; then return 0; fi
+    if [[ ! -d "$directory" ]]; then
+      install -d -m 0700 -o 0 -g 0 -- "$directory" || return 252
+    fi
+    temporary=$(
+      umask 077
+      mktemp -- "$directory/.restart-required.XXXXXX"
+    ) || return 252
+    if ! mv -fT -- "$temporary" "$restart_marker"; then
+      rm -f -- "$temporary" || true
+      msg_error "Could not record the Communico restart obligation"
+      return 252
+    fi
+  }
+
+  communico_complete_restart() {
+    systemctl start communico || return $?
+    systemctl is-active --quiet communico || return $?
+    rm -- "$restart_marker" || return 252
+  }
+
   communico_publish_update() {
     local stage="$1" previous_state status
     previous_state=$(systemctl show --property=ActiveState --value communico) || return $?
     case "$previous_state" in
-      active) systemctl stop communico || return $? ;;
+      active)
+        communico_record_restart_obligation || return $?
+        restart_owed=1
+        systemctl stop communico || return $?
+        ;;
       inactive | failed) ;;
       *)
         msg_error "Communico is in service state '$previous_state'; retry once it settles"
@@ -181,13 +234,13 @@ function update_script() {
 
     _deploy_single_file "$stage/communico" communico /usr/local/bin communico || {
       status=$?
-      if [[ "$previous_state" == active ]]; then
-        systemctl start communico || msg_error "Could not restart the previous Communico executable"
+      if [[ "$restart_owed" == 1 ]]; then
+        communico_complete_restart || msg_error "Could not complete the restart of the previous Communico executable"
       fi
       return "$status"
     }
-    if [[ "$previous_state" == active ]]; then
-      systemctl start communico || return $?
+    if [[ "$restart_owed" == 1 ]]; then
+      communico_complete_restart || return $?
     fi
   }
 
@@ -199,8 +252,15 @@ function update_script() {
     return 1
   fi
 
-  local HOME=/root stage version status=0
-  if check_for_gh_release communico thrudhame/communico; then
+  local HOME=/root stage version status=0 restart_owed=0 force=${UPDATE_FORCE:-0}
+  local operations_root=/var/lib/scripts-underground restart_marker
+  restart_marker="$operations_root/communico-update/restart-required"
+  communico_validate_restart_obligation || return $?
+  if [[ -e "$restart_marker" ]]; then
+    restart_owed=1
+    force=1
+  fi
+  if UPDATE_FORCE="$force" check_for_gh_release communico thrudhame/communico; then
     stage=$(mktemp -d "${TMPDIR:?}/communico.XXXXXX") || return $?
     communico_stage_release "$stage" "$CHECK_UPDATE_RELEASE" version &&
       communico_publish_update "$stage" || status=$?
