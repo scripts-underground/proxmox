@@ -96,6 +96,7 @@ StateDirectory=communico
 StateDirectoryMode=0750
 WorkingDirectory=/var/lib/communico
 Environment="TMPDIR=$service_tmpdir"
+Environment=COMMUNICO_ADMIN_HTTP_PORT=80
 ExecStart=/usr/local/bin/communico serve
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE

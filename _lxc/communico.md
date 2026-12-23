@@ -16,13 +16,24 @@ Self-host a Matrix Home (Lighthouse) or a public Facade (Buoy) with one standalo
 
 ## Setup and use
 
-Open `http://<ip>/` from a trusted network. The first-run wizard has no setup token or preset credentials. Choose Home or Facade; for Home you create the initial admin account in the wizard. Choose Admin bind `0.0.0.0` and port `8009` for LXC LAN access, and restrict that listener to a trusted network.
+Open `http://<ip>/` from a trusted network. The first-run wizard has no setup token or preset credentials. Choose Home or Facade; for Home you create the initial admin account in the wizard. Choose Admin bind `0.0.0.0` for LXC LAN access, and restrict that listener to a trusted network.
 
-The setup listener on port `80` closes after setup. Home serves Matrix on `8008` and the Admin UI on `8009` by default. Optional ports include `443` for HTTPS, `8448` for federation TLS, and `8443` for the Facade link. Provide public clients with HTTPS via [Communico's managed TLS](https://github.com/thrudhame/communico/tree/v0.1.3#managed-facade-https) or a reverse proxy.
+After Home setup, continue using `http://<ip>/` for the Admin UI. Matrix listens on port `8008`. On new LXC installs, the `communico` systemd service sets `COMMUNICO_ADMIN_HTTP_PORT=80`. This environment variable takes precedence over the port saved by the wizard or in the TOML config. To change the port, override the variable in a systemd service drop-in.
+
+Optional ports include `443` for HTTPS, `8448` for federation TLS, and `8443` for the Facade link. Provide public clients with HTTPS via [Communico's managed TLS](https://github.com/thrudhame/communico/tree/v0.1.3#managed-facade-https) or a reverse proxy.
 
 ## Updates and backups
 
 Run `update` inside the LXC. The updater verifies the selected release and replaces only the executable; it preserves the service configuration and data under `/var/lib/communico`. Run the operator CLI as the `communico` service user with `COMMUNICO_CONFIG=/var/lib/communico/config/communico.toml`. Follow the [upstream backup guidance](https://github.com/thrudhame/communico/tree/v0.1.3#backup-and-restore) for the configuration, store, media, and Facade pairing material. Install `gnupg` if you enable encrypted backups.
+
+Existing installations keep their configured Admin port when updated. To opt in to port `80` on an existing Home installation, create `/etc/systemd/system/communico.service.d/admin-port.conf` with:
+
+```ini
+[Service]
+Environment=COMMUNICO_ADMIN_HTTP_PORT=80
+```
+
+Then run `systemctl daemon-reload` and `systemctl restart communico`. The Admin bind address stays as you configured it.
 
 ## DigitalOcean one-click Facade
 
