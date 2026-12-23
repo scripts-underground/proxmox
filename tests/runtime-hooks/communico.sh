@@ -298,7 +298,7 @@ communico_assert_install() {
   check "$(stat -c '%a %u:%g' "$unit")" '644 0:0' 'Unit ownership and mode'
   for line in User=communico Group=communico StateDirectory=communico StateDirectoryMode=0750 \
     "WorkingDirectory=$c/app-state" "ExecStart=$c/local/bin/communico serve" \
-    "Environment=\"TMPDIR=$c/tmp\"" AmbientCapabilities=CAP_NET_BIND_SERVICE \
+    "Environment=\"TMPDIR=$c/tmp\"" Environment=COMMUNICO_ADMIN_HTTP_PORT=80 AmbientCapabilities=CAP_NET_BIND_SERVICE \
     CapabilityBoundingSet=CAP_NET_BIND_SERVICE NoNewPrivileges=yes Restart=on-failure RestartSec=2 \
     TimeoutStopSec=60 WantedBy=multi-user.target; do
     check "$(grep -Fx "$line" "$unit" || true)" "$line" "Unit sets $line"
