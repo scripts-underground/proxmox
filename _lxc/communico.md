@@ -1,7 +1,7 @@
 ---
 slug: communico
 title: Communico
-tags: [chat, communication]
+tags: [chat, communication, matrix]
 logo: /assets/logos/communico.webp
 by: alexindigo
 repo: https://github.com/thrudhame/communico

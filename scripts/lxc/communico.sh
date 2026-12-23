@@ -7,7 +7,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 # Source: https://github.com/thrudhame/communico
 
 APP="Communico"
-var_tags="${var_tags:-chat;communication}"
+var_tags="${var_tags:-chat;communication;matrix}"
 var_cpu="${var_cpu:-2}"
 var_ram="${var_ram:-2048}"
 var_disk="${var_disk:-8}"
