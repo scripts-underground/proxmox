@@ -295,7 +295,7 @@ runtime_hooks_assert() {
     compat-custom-due) services=$'stop gonic\nstart gonic' ;;
     compat-old-due)
       expected_unit="$c/unit-expected"
-      services=$'daemon-reload\nstop gonic\nstart gonic'
+      services=$'daemon-reload\nrestart gonic\nstop gonic\nstart gonic'
       ;;
   esac
   check "$(cmp -s "$expected_unit" "$c/etc/systemd/system/gonic.service" && printf same || printf changed)" same "$app/$variant exact unit outcome"

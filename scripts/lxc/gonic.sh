@@ -214,6 +214,10 @@ function update_script() {
 
   local gonic_unit_changed=0 gonic_was_active=0
   gonic_service_compatibility || return $?
+  # Applied before the release check, so a failed check cannot hold it back.
+  if [[ "$gonic_unit_changed:$gonic_was_active" == 1:1 ]]; then
+    systemctl restart gonic || return $?
+  fi
   if check_for_gh_release "gonic" "$var_lxc_git_repo"; then
     local SYS_ARCH
     SYS_ARCH=$(get_system_arch) || return $?
@@ -224,10 +228,6 @@ function update_script() {
     msg_ok "Updated successfully!"
   else
     local release_status=$?
-    # The corrected unit applies even when the release check itself failed.
-    if [[ "$gonic_unit_changed:$gonic_was_active" == 1:1 ]]; then
-      systemctl restart gonic || return $?
-    fi
     [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit

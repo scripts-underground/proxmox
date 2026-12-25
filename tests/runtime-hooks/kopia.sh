@@ -294,7 +294,7 @@ runtime_hooks_assert() {
     compat-custom-due) services=$'stop kopia\nstart kopia' ;;
     compat-old-due)
       expected_unit="$c/unit-expected"
-      services=$'daemon-reload\nstop kopia\nstart kopia'
+      services=$'daemon-reload\nrestart kopia\nstop kopia\nstart kopia'
       ;;
   esac
   check "$(cmp -s "$expected_unit" "$c/etc/systemd/system/kopia.service" && printf same || printf changed)" same "$app/$variant exact unit outcome"

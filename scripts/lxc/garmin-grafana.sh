@@ -200,6 +200,13 @@ function update_script() {
     fi
   )
 
+  # Applied before the release check, so a failed check cannot hold it back.
+  if [[ "$region_migrated" == 1 ]]; then
+    msg_info "Applying Environment Configuration"
+    systemctl restart garmin-grafana
+    msg_ok "Applied Environment Configuration"
+  fi
+
   if check_for_gh_release "garmin-grafana" "arpanghosh8453/garmin-grafana"; then
     msg_info "Stopping Services"
     systemctl stop garmin-grafana
@@ -238,12 +245,6 @@ function update_script() {
     msg_ok "Updated successfully!"
   else
     local release_status=$?
-    # The migrated setting applies even when the release check itself failed.
-    if [[ "$region_migrated" == 1 ]]; then
-      msg_info "Applying Environment Configuration"
-      systemctl restart garmin-grafana
-      msg_ok "Applied Environment Configuration"
-    fi
     [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit

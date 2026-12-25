@@ -65,19 +65,22 @@ garmin_state_assert() {
   check "$(cat "$c/opt/garmin-grafana/.garminconnect/token")" 'operator token' "$app/$mode/$variant retains token"
 }
 garmin_selected_assert() {
-  local region=False
+  local region=False applied=''
   [[ "$variant" != region* ]] || region=True
+  [[ "$variant" != region-selected ]] || applied=$'installed garmin-grafana|True\n'
   check "$(cat "$c/opt/garmin-grafana/source-tag")" 'garmin-grafana v2.0.0' "$app/$mode/$variant selected source"
   check "$(cat "$c/home/.garmin-grafana")" 2.0.0 "$app/$mode/$variant selected marker"
   check "$(cat "$c/build-consumers")" "sync --locked --project /opt/garmin-grafana/|garmin-grafana v2.0.0|$region" "$app/$mode/$variant actual dependency boundary receives selected source and region"
-  check "$(cat "$c/start-consumers")" "garmin-grafana v2.0.0|$region" "$app/$mode/$variant service consumer sees selected version and region"
+  check "$(cat "$c/start-consumers")" "${applied}garmin-grafana v2.0.0|$region" "$app/$mode/$variant service consumer sees selected version and region"
   check "$(cat "$c/downloads")" 'https://github.com/arpanghosh8453/garmin-grafana/archive/refs/tags/v2.0.0.tar.gz' "$app/$mode/$variant raw selected archive despite moving latest"
 }
 runtime_hooks_assert() {
   garmin_state_assert
   if [[ "$variant" == selected || "$variant" == region-selected ]]; then
     garmin_selected_assert
-    check "$(cat "$c/services")" "$(printf 'stop garmin-grafana\nstart garmin-grafana\nrestart grafana-server')" "$app/$mode/$variant retained due lifecycle"
+    local services=$'stop garmin-grafana\nstart garmin-grafana\nrestart grafana-server'
+    [[ "$variant" == selected ]] || services=$'restart garmin-grafana\n'"$services"
+    check "$(cat "$c/services")" "$services" "$app/$mode/$variant retained due lifecycle"
   else
     check "$(cat "$c/opt/garmin-grafana/source-tag")" 'installed garmin-grafana' "$app/$mode/$variant prior runtime retained"
     check "$(cmp -s "$c/marker-before" "$c/home/.garmin-grafana" && printf same || printf changed)" same "$app/$mode/$variant marker unchanged"
