@@ -148,7 +148,7 @@ check "$status" 1 'a MAC address needs random bytes'
 with_settings() {
   local target=$1 setting
   shift
-  unset VM_MACHINE VM_CPU VM_DISK_CACHE VM_BIOS VM_CLOUD_INIT VM_START VM_MEDIA VM_VLAN VM_MTU VM_DISK_SIZE VM_CORE_COUNT \
+  unset VM_MACHINE VM_CPU VM_DISK_CACHE VM_BIOS VM_CLOUD_INIT VM_START VM_ONBOOT VM_MEDIA VM_VLAN VM_MTU VM_DISK_SIZE VM_CORE_COUNT \
     VM_RAM_SIZE VM_HN VM_BRG VM_WAN_BRG VM_OSTYPE VM_MAC VM_PASSWORD
   # shellcheck disable=SC2034 # vm.func reads these
   VM_VMID=100 VM_STORAGE=local-lvm VM_FILE=/stage/image VM_URL=https://images.test/disk GEN_MAC=02:00:00:00:00:01
@@ -160,7 +160,7 @@ with_settings() {
 with_settings vm_check_settings
 check "$status" 0 'empty settings get their defaults'
 for setting in 'VM_MACHINE= -machine q35' 'VM_CPU= -cpu host' 'VM_DISK_CACHE=cache=writethrough,' VM_BIOS=uefi VM_CLOUD_INIT=maybe \
-  VM_START=1 VM_MEDIA=iso VM_VLAN=,tag=30 VM_MTU=big VM_DISK_SIZE=10 VM_DISK_SIZE=0G VM_VMID= VM_VMID=abc; do
+  VM_START=1 VM_ONBOOT=0 VM_MEDIA=iso VM_VLAN=,tag=30 VM_MTU=big VM_DISK_SIZE=10 VM_DISK_SIZE=0G VM_VMID= VM_VMID=abc; do
   with_settings vm_check_settings "$setting"
   check "$status" 65 "$setting is refused"
   contains "$err" "${setting%%=*}" "$setting is named in the message"
@@ -282,13 +282,16 @@ done
 lacks "$effects" efidisk0 'SeaBIOS gets no EFI disk'
 lacks "$effects" cloudinit 'cloud-init is off by default'
 
+create VM_ONBOOT=no
+contains "$effects" '<--onboot> <0>' 'a VM can be kept from starting with the host'
+
 create VM_CLOUD_INIT=no
 lacks "$effects" cloudinit '"no" attaches no cloud-init drive'
 lacks "$effects" cipassword '"no" sets no password'
 for start in yes no; do
   create VM_CLOUD_INIT=yes VM_START="$start"
   check "${#VM_PASSWORD}" 24 "a password is generated with VM_START=$start"
-  contains "$effects" "<--ide2> <local-lvm:cloudinit> <--ciuser> <root> <--cipassword> <$VM_PASSWORD> <--ipconfig0> <ip=dhcp>" \
+  contains "$effects" "<--scsi2> <local-lvm:cloudinit> <--ciuser> <root> <--cipassword> <$VM_PASSWORD> <--ipconfig0> <ip=dhcp>" \
     "cloud-init is configured with VM_START=$start"
 done
 create VM_CLOUD_INIT=yes 'VM_PASSWORD=my own'
@@ -296,8 +299,8 @@ contains "$effects" '<--cipassword> <my own>' 'a supplied password is kept'
 
 IMAGE_BYTES=99999999999 create VM_MEDIA=installer VM_DISK_SIZE=32G VM_BIOS=seabios
 check "$status" 0 'an installer is not compared with the disk size'
-contains "$effects" '<--scsi0> <local-lvm:32> <--scsi1> <local-lvm:0,import-from=/stage/image> <--boot> <order=scsi0;scsi1>' \
-  'an installer gets an empty first disk and boots second'
+contains "$effects" '<--scsi0> <local-lvm:32> <--scsi1> <local-lvm:0,import-from=/stage/image> <--boot> <order=scsi1;scsi0>' \
+  'an installer gets an empty first disk and boots before it'
 lacks "$effects" '<resize>' 'an empty disk already has its size'
 
 create VM_DISK_SIZE=3G

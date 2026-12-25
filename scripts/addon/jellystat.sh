@@ -199,11 +199,12 @@ function post_install_script() {
 
 function update_script() {
   if check_for_gh_release "jellystat" "CyferShepard/Jellystat"; then
+    # First, because it can refuse: the installed version then keeps running.
+    BACKUP_DIR="$var_addon_backup_dir" create_backup "$var_addon_config_path"
+
     msg_info "Stopping service"
     systemctl stop jellystat.service &> /dev/null || true
     msg_ok "Stopped service"
-
-    BACKUP_DIR="$var_addon_backup_dir" create_backup "$var_addon_config_path"
 
     CLEAN_INSTALL=1 fetch_and_deploy_gh_release "jellystat" "CyferShepard/Jellystat" "tarball" "$CHECK_UPDATE_RELEASE" "$var_addon_install_path"
 

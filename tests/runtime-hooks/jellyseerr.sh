@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Cold migration consent/emission and frozen pending retry. Standalone execution
-# and each emission writer fault are additionally covered by installer-transport.
+# Cold migration consent/emission and frozen pending retry. The migration replaces
+# the very command that is running it. Standalone execution of the new command and
+# each emission writer fault are additionally covered by installer-transport.
 # shellcheck disable=SC2034,SC2154
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/runtime-hooks/harness.sh"
 app=jellyseerr script_type=lxc
-hook_paths=(/opt/jellyseerr app /usr/bin/update updater-bin/update /usr/bin/.update.XXXXXXXX updater-bin/.update.XXXXXXXX)
-variants=(accept decline definition chmod publication)
+# /usr/local is the fixture's own mount; only the /usr/bin link needs a path of its own.
+hook_paths=(/opt/jellyseerr app /usr/bin/update usr-bin/update)
+variants=(accept plain-file-alias decline definition chmod publication)
 runtime_hooks_variant() { fault=$variant; }
 runtime_hooks_model() {
   export INSTALL_LOG="$BUILD_LOG"
   : > "$INSTALL_LOG"
+  [[ -f "$c/updater-before" ]] || command cp -p /usr/local/sbin/update "$c/updater-before"
   msg_info() { :; }
   msg_ok() { printf 'ok %s\n' "$*"; }
   msg_warn() { printf 'warn %s\n' "$*"; }
@@ -27,29 +30,38 @@ runtime_hooks_model() {
     builtin declare "$@"
   }
   chmod() {
-    if [[ "$APP_FAULT" == chmod && "$*" == "0755 $c/updater-bin/.update."* ]]; then return 63; fi
+    if [[ "$APP_FAULT" == chmod && "$*" == '0755 /usr/local/sbin/.update.'* ]]; then return 63; fi
     command chmod "$@"
   }
   mv() {
-    if [[ "$APP_FAULT" == publication && "${!#}" == "$c/updater-bin/update" ]]; then return 64; fi
+    if [[ "$APP_FAULT" == publication && "${!#}" == /usr/local/sbin/update ]]; then return 64; fi
     command mv "$@"
   }
 }
 runtime_hooks_setup() {
-  mkdir -p "$c/app" "$c/updater-bin"
+  mkdir -p "$c/app" "$c/usr-bin" "$c/local/sbin"
   printf '{"version":"2.7.3"}\n' > "$c/app/package.json"
-  printf 'old updater\n' > "$c/updater-bin/update"
-  chmod 0751 "$c/updater-bin/update"
-  printf 'foreign stage\n' > "$c/updater-bin/.update.foreign"
+  if [[ "$variant" == plain-file-alias ]]; then
+    printf 'old updater\n' > "$c/usr-bin/update"
+  else
+    ln -s /usr/local/sbin/update "$c/usr-bin/update"
+  fi
+  printf 'foreign stage\n' > "$c/local/sbin/.update.foreign"
   if [[ "$variant" == decline ]]; then printf 'n\n'; else printf 'y\n'; fi > "$c/stdin"
 }
 runtime_hooks_expected() {
   case "$fault" in definition) expected=62 ;; chmod) expected=63 ;; publication) expected=64 ;; esac
 }
 runtime_hooks_publication_assert() {
-  check "$(head -n 1 "$c/updater-bin/update")" '#!/usr/bin/env bash' "$app/$variant Bash updater published"
-  check "$(stat -c %a "$c/updater-bin/update")" 755 "$app/$variant mode precedes publication"
-  check "$(grep -c '^run_downloaded_script ' "$c/updater-bin/update")" 2 "$app/$variant helper plus terminal invocation"
+  local resolved
+  resolved=$(PATH="$c/local/sbin:$c/usr-bin" type -P update) || resolved=missing
+  check "$resolved" "$c/local/sbin/update" "$app/$variant 'update' resolves to the first PATH entry"
+  check "$(head -n 1 "$resolved")" '#!/usr/bin/env bash' "$app/$variant Bash updater published"
+  check "$(grep -c 'community-scripts/ProxmoxVE/main/ct/seerr.sh' "$resolved")" 1 "$app/$variant 'update' now runs the Seerr script"
+  check "$(grep -c '^declare -- NSAPP=' "$resolved" || true)" 0 "$app/$variant no part of the old bundle remains"
+  check "$(stat -c %a "$resolved")" 755 "$app/$variant mode precedes publication"
+  check "$(grep -c '^run_downloaded_script ' "$resolved")" 2 "$app/$variant helper plus terminal invocation"
+  check "$(readlink "$c/usr-bin/update" || true)" /usr/local/sbin/update "$app/$variant /usr/bin/update links to the same command"
   check "$(test -e "$c/http" && printf requested || printf absent)" absent "$app/$variant no migration HTTP during emission"
 }
 runtime_hooks_assert() {
@@ -57,17 +69,14 @@ runtime_hooks_assert() {
     runtime_hooks_publication_assert
     check "$(grep -c "Please type 'update' again" "$c/output" || true)" 1 "$app/$variant migration remains next invocation"
   else
-    check "$(cat "$c/updater-bin/update")" 'old updater' "$app/$variant prior updater bytes retained"
-    check "$(stat -c %a "$c/updater-bin/update")" 751 "$app/$variant prior mode retained"
+    check "$(cmp -s "$c/updater-before" "$c/local/sbin/update" && printf same || printf changed)" same "$app/$variant prior updater bytes retained"
+    check "$(stat -c %a "$c/local/sbin/update")" "$(stat -c %a "$c/updater-before")" "$app/$variant prior mode retained"
     check "$(grep -c '^ok Switched update script' "$c/output" || true)" 0 "$app/$variant no false publication success"
   fi
-  check "$(find "$c/updater-bin" -maxdepth 1 -name '.update.*' | wc -l)" 1 "$app/$variant only owned publication stage removed"
-  check "$(cat "$c/updater-bin/.update.foreign")" 'foreign stage' "$app/$variant foreign stage retained"
+  check "$(find "$c/local/sbin" -maxdepth 1 -name '.update.*' | wc -l)" 1 "$app/$variant only owned publication stage removed"
+  check "$(cat "$c/local/sbin/.update.foreign")" 'foreign stage' "$app/$variant foreign stage retained"
   check "$(test -e "$c/http" && printf requested || printf absent)" absent "$app/$variant emission never runs migration"
-  sha256sum "$c/local/sbin/update" > "$c/frozen-before"
 }
-runtime_hooks_retry_assert() {
-  runtime_hooks_publication_assert
-  check "$(sha256sum "$c/local/sbin/update")" "$(cat "$c/frozen-before")" "$app/$variant unchanged frozen retry publisher"
-}
+# The retry ran the retained updater, which then replaced itself.
+runtime_hooks_retry_assert() { runtime_hooks_publication_assert; }
 runtime_hooks_main "$@"

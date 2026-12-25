@@ -26,3 +26,7 @@ Updates replace the web executable and frontend together and keep everything in
 no configuration, or still the exact file that version wrote, also gets a local
 InfluxDB, a new configuration and the current service. Any other configuration is
 never changed, so it must point `web.influxdb` at an InfluxDB server you run.
+
+Updates do not set up InfluxDB or write a configuration if you changed
+`scrutiny.service` or added a drop-in for it. In that case, install InfluxDB 2.8.0
+or newer and configure it in `/opt/scrutiny/config/scrutiny.yaml` yourself.

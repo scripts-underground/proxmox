@@ -133,6 +133,19 @@ sub roundtrip {
     same($conf, $copy, 'Native serializer');
     same($conf, strict_config($file, $raw), 'Native roundtrip');
 }
+# Proxmox VE gives a guest without an identity one when it writes the config: the members
+# uid and rtime of the meta setting. Nothing else, and no existing uid, may differ.
+sub with_new_identity {
+    my ($conf, $written) = @_;
+    my $expected = dclone($conf);
+    return $expected if !PVE::GuestIdentity->can('merge_identity');
+    my $identity = PVE::GuestIdentity::parse_identity($written->{meta});
+    return $expected if !$identity || !defined($identity->{rtime});
+    my $own = PVE::GuestIdentity::parse_identity($conf->{meta});
+    return $expected if $own && (defined($own->{rtime}) || $own->{uid} ne $identity->{uid});
+    $expected->{meta} = PVE::GuestIdentity::merge_identity($conf->{meta}, $identity);
+    return $expected;
+}
 sub pending_input {
     my ($key, $value) = @_;
     return $value // [] if $key eq 'lxc';
@@ -653,10 +666,11 @@ eval {
         PVE::Cluster::cfs_update(1);
         policy_revalidate();
         my $readback = strict_config($file, PVE::Tools::file_get_contents($file));
-        same($candidate, $readback, 'Config readback');
+        my $expected = with_new_identity($candidate, $readback);
+        same($expected, $readback, 'Config readback');
         $loaded = PVE::LXC::Config->load_config($ctid);
         die "CFS readback digest mismatch\n" if $loaded->{digest} ne $readback->{digest};
-        same($candidate, $loaded, 'CFS readback');
+        same($expected, $loaded, 'CFS readback');
     });
     1;
 } or do {

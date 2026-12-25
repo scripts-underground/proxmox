@@ -22,7 +22,8 @@ hedgedoc_dependencies() {
   msg_info "Installing Dependencies"
   $STD apt install -y git curl openssl build-essential python3 || return $?
   msg_ok "Installed Dependencies"
-  NODE_VERSION="24" NODE_MODULE="corepack,yarn" setup_nodejs
+  # corepack brings the yarn command; npm refuses a second package that owns it.
+  NODE_VERSION="24" NODE_MODULE="corepack" setup_nodejs
 }
 
 # The published release archive carries the prebuilt frontend, so only the
@@ -52,8 +53,8 @@ hedgedoc_write_config() (
   mv -f /opt/hedgedoc/.config.json.new /opt/hedgedoc/config.json
 )
 
-hedgedoc_write_service() {
-  cat << EOF > /etc/systemd/system/hedgedoc.service || return $?
+hedgedoc_unit() {
+  cat << EOF
 [Unit]
 Description=HedgeDoc
 After=network.target
@@ -71,11 +72,48 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
+}
+
+hedgedoc_write_service() {
+  hedgedoc_unit > /etc/systemd/system/hedgedoc.service || return $?
   systemctl daemon-reload
 }
 
+# The exact unit from older versions of this script. It started a Next.js server
+# HedgeDoc never had.
+hedgedoc_has_old_unit() {
+  cmp -s - /etc/systemd/system/hedgedoc.service << EOF
+[Unit]
+Description=HedgeDoc
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/hedgedoc
+Environment=NEXT_PUBLIC_USE_MOCK_API=false
+Environment=HD_DATABASE_URL=sqlite:///opt/hedgedoc/data/database.sqlite
+ExecStart=/opt/hedgedoc/node_modules/.bin/next start -p 80
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+# A unit with the operator's own changes is never replaced, only reported.
+hedgedoc_update_service() {
+  if hedgedoc_has_old_unit; then
+    hedgedoc_write_service
+  elif grep -qs '^ExecStart=.*node_modules/\.bin/next' /etc/systemd/system/hedgedoc.service; then
+    msg_warn "hedgedoc.service has your own changes and still starts a server HedgeDoc does not have. Merge your changes into the unit below, then run: systemctl daemon-reload && systemctl restart hedgedoc"
+    hedgedoc_unit
+  fi
+}
+
 # Only the hooks and var_lxc_* context enter the cold bundles.
-var_lxc_hedgedoc_recipe=$(declare -f hedgedoc_dependencies hedgedoc_install_packages hedgedoc_write_config hedgedoc_write_service)
+var_lxc_hedgedoc_recipe=$(declare -f hedgedoc_dependencies hedgedoc_install_packages hedgedoc_write_config hedgedoc_unit hedgedoc_write_service hedgedoc_has_old_unit hedgedoc_update_service)
 
 function install_script() {
   # shellcheck disable=SC1091
@@ -125,8 +163,7 @@ function update_script() {
     CLEAN_INSTALL=0 fetch_and_deploy_gh_release "hedgedoc" "$var_lxc_git_repo" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/hedgedoc" "hedgedoc-*.tar.gz" || return $?
     hedgedoc_write_config || return $?
     hedgedoc_install_packages || return $?
-    # Earlier installs pointed the service at a Next.js server HedgeDoc never had.
-    if grep -q 'node_modules/.bin/next' /etc/systemd/system/hedgedoc.service; then hedgedoc_write_service || return $?; fi
+    hedgedoc_update_service || return $?
     systemctl start hedgedoc
     msg_ok "Updated successfully!"
   else

@@ -47,8 +47,10 @@ function vm_starting_settings() {
   VM_MAC=""
   VM_VLAN=""
   VM_MTU=""
-  # It also starts a DHCP server on LAN at first boot, so the user decides when
+  # It also starts a DHCP server on LAN at first boot, so the user decides when.
+  # Without this a reboot of the host would start it as well.
   VM_START="no"
+  VM_ONBOOT="no"
 }
 
 function vm_default_settings() {
@@ -249,8 +251,10 @@ function post_install_script() {
   echo -e "${INFO}${YW}OPNsense still has to be installed. Finish in the VM's Console:${CL}"
   echo -e "${TAB}1. Start the VM if it is not running and log in as ${BGN}installer${CL} with the password ${BGN}opnsense${CL}"
   echo -e "${TAB}2. Install to the first, empty disk (da0, ${VM_DISK_SIZE}). The second disk is the installer"
-  echo -e "${TAB}3. Reboot, then log in as ${BGN}root${CL} with the password ${BGN}opnsense${CL}, or the one you set in the installer"
-  echo -e "${TAB}4. Remove the installer disk: qm disk unlink ${VM_VMID} --idlist scsi1 --force"
+  echo -e "${TAB}3. Let it reboot. The installer starts again until you remove its disk on the Proxmox VE host:"
+  echo -e "${TAB}   qm stop ${VM_VMID} && qm disk unlink ${VM_VMID} --idlist scsi1 --force && qm start ${VM_VMID}"
+  echo -e "${TAB}4. Log in as ${BGN}root${CL} with the password ${BGN}opnsense${CL}, or the one you set in the installer"
+  echo -e "${TAB}5. To start OPNsense together with the host: qm set ${VM_VMID} --onboot 1"
   echo -e "${INFO}${YW}Then open ${BGN}https://192.168.1.1${CL}${YW} from a machine on LAN${CL}"
 }
 

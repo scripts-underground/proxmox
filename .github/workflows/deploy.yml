@@ -70,6 +70,19 @@ jobs:
           JEKYLL_ENV: production
       - name: Test built catalogue tag filters
         run: node tests/catalogue-tags.test.cjs
+      - name: Test the built website in Chrome
+        # The runner image ships Chrome and a new enough Node.
+        run: node tests/browser/website.test.mjs _site "${{ steps.pages.outputs.base_path }}"
+        timeout-minutes: 15
+      - name: Build below a base path
+        # Outside _site, so the published files stay as built above.
+        run: bundle exec jekyll build --baseurl /preview --destination "$RUNNER_TEMP/preview"
+        env:
+          PAGES_REPO_NWO: ${{ github.repository }}
+          JEKYLL_ENV: production
+      - name: Test the website below a base path in Chrome
+        run: node tests/browser/website.test.mjs "$RUNNER_TEMP/preview" /preview
+        timeout-minutes: 15
       - name: Commit generated artifacts
         if: github.event_name == 'pull_request'
         continue-on-error: true
@@ -89,8 +102,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
 
   tests:
+    name: tests (${{ matrix.groups }})
     # Newer images replace the GNU tools that Debian and Proxmox VE ship.
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        groups: [standalone fixtures, hooks]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -109,13 +128,28 @@ jobs:
         with:
           enable-cache: false
       - name: Test the AST and policy tools
+        if: matrix.groups != 'hooks'
         run: go test -C tools/ast ./...
       - name: Test the framework, update hooks and helpers
         # Fixtures use mounts and check ownership of every parent directory, so they
         # need root and scratch space on disk that only root can write.
         run: |
           sudo mkdir -p /var/lib/scripts-underground-tests
-          sudo env PATH="$PATH" TMPDIR=/var/lib/scripts-underground-tests tests/ci
+          # Installed updaters set their own PATH, which has to lead to uv.
+          sudo install "$(command -v uv)" /usr/local/bin/uv
+          sudo env PATH="$PATH" TMPDIR=/var/lib/scripts-underground-tests tests/ci ${{ matrix.groups }}
+      - name: Keep the small files of failed fixtures
+        if: failure()
+        run: |
+          cd /var/lib/scripts-underground-tests
+          sudo find . -type f -size -256k -print0 |
+            sudo tar --null -T - -czf "$RUNNER_TEMP/fixtures.tar.gz" --ignore-failed-read
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fixtures-${{ matrix.groups }}
+          path: ${{ runner.temp }}/fixtures.tar.gz
+          if-no-files-found: ignore
 
   mcp:
     permissions:

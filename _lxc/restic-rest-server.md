@@ -21,6 +21,9 @@ Use `rest:http://admin:PASSWORD@IP/REPOSITORY/` as the restic repository URL,
 replacing the placeholders. The restic repository encryption password is a
 separate client secret, not the HTTP login password.
 
+The login travels over plain HTTP, so use this server only on a trusted network or
+through an encrypted tunnel.
+
 Updates preserve existing accounts and credential files. They do not reset empty
 or missing account files. On an older installation without an account, explicitly
 create one inside the container with the native `htpasswd` tool: use

@@ -15,15 +15,28 @@ release_providers=(gh)
 release_tags=(v2.0.0)
 release_assets=(hedgedoc-2.0.0.tar.gz)
 release_formats=(prebuild)
-variants+=(old-unit no-config)
+variants+=(old-unit changed-unit no-config)
+
+# The literal unit older versions of the script wrote.
+hedgedoc_old_unit() {
+  printf '%s\n' '[Unit]' 'Description=HedgeDoc' 'After=network.target' '' '[Service]' 'Type=simple' 'User=root' \
+    'WorkingDirectory=/opt/hedgedoc' 'Environment=NEXT_PUBLIC_USE_MOCK_API=false' \
+    'Environment=HD_DATABASE_URL=sqlite:///opt/hedgedoc/data/database.sqlite' \
+    'ExecStart=/opt/hedgedoc/node_modules/.bin/next start -p 80' 'Restart=always' 'RestartSec=5' '' \
+    '[Install]' 'WantedBy=multi-user.target'
+}
 
 runtime_hooks_model() { kept_state_build_model; }
 eval "$(declare -f runtime_hooks_setup | sed '1s/runtime_hooks_setup/hedgedoc_kept_setup/')"
 runtime_hooks_setup() {
   hedgedoc_kept_setup
-  local command='/usr/bin/node /opt/hedgedoc/app.js'
-  [[ "$variant" != old-unit ]] || command='/opt/hedgedoc/node_modules/.bin/next start -p 80'
-  printf '[Service]\n# operator unit\nExecStart=%s\n' "$command" > "$c/etc/systemd/system/hedgedoc.service"
+  local unit="$c/etc/systemd/system/hedgedoc.service"
+  case "$variant" in
+    old-unit) hedgedoc_old_unit > "$unit" ;;
+    changed-unit) hedgedoc_old_unit | sed 's/^User=root$/User=operator/' > "$unit" ;;
+    *) printf '[Service]\n# was /opt/hedgedoc/node_modules/.bin/next\nExecStart=/usr/bin/node /opt/hedgedoc/app.js\n' > "$unit" ;;
+  esac
+  command cp "$unit" "$c/unit-before"
   [[ "$variant" == no-config ]] || printf '{"production":{"domain":"operator.example"}}\n' > "$c$kept_root/config.json"
   printf '{"production":{"domain":"release default"}}\n' > "$c/payloads/hedgedoc/config.json.example"
 }
@@ -34,8 +47,9 @@ hedgedoc_updated_assert() {
     check "$(grep '^ExecStart=' "$unit")" 'ExecStart=/usr/bin/node /opt/hedgedoc/app.js' "$app/$mode/$variant old unit now starts HedgeDoc"
     check "$(grep -c '^Environment=CMD_PORT=80$' "$unit")" 1 "$app/$mode/$variant keeps port 80"
   else
-    check "$(grep -c '^# operator unit$' "$unit")" 1 "$app/$mode/$variant working unit untouched"
+    check "$(cmp -s "$c/unit-before" "$unit" && printf same || printf changed)" same "$app/$mode/$variant operator's unit untouched"
   fi
+  check "$(grep -q 'has your own changes' "$c/output" && printf yes || printf no)" "$([[ "$variant" == changed-unit ]] && printf yes || printf no)" "$app/$mode/$variant reports only a changed old unit"
   if [[ "$variant" == no-config ]]; then
     check "$(stat -c %a "$config")" 600 "$app/$mode/$variant generated configuration is private"
     check "$(command jq -r '.production.db.storage' "$config")" /opt/hedgedoc/data/database.sqlite "$app/$mode/$variant uses the existing database"

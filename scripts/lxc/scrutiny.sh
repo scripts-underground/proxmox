@@ -64,6 +64,8 @@ scrutiny_install_runtime() {
   if [[ "$status" == 0 && $# -gt 0 ]]; then "$@" || status=$?; fi
   if [[ "$status" == 0 ]]; then _deploy_replace_contents "$stage/runtime" /opt/scrutiny 0 || status=$?; fi
   if [[ "$status" == 0 ]]; then mv -T -- "$marker_stage" "$HOME/.scrutiny-web" || status=$?; fi
+  # From here on the new release is the installed one, even if the cleanup fails.
+  if [[ "$status" == 0 ]]; then scrutiny_runtime_committed=1; fi
   if [[ -n "$marker_stage" ]]; then
     rm -f -- "$marker_stage" || {
       cleanup_status=$?
@@ -82,7 +84,7 @@ scrutiny_install_influxdb() {
   local version status
   setup_deb822_repo \
     "influxdb" \
-    "https://repos.influxdata.com/influxdb2.key" \
+    "https://repos.influxdata.com/influxdata-archive.key" \
     "https://repos.influxdata.com/debian" \
     "stable" \
     "main" || return $?
@@ -239,14 +241,15 @@ scrutiny_runtime_state() (
   tar -P --sort=name --mtime=@0 -cf - -T /dev/null -- "${paths[@]}" | sha256sum
 )
 
-# After a failure, a service that was running starts again only on its old files.
+# After a failure, a service that was running starts again only on its old files or
+# on the completed new release.
 scrutiny_update_runtime() {
-  local requested_release=$1 before='' after status=0
+  local requested_release=$1 before='' after status=0 scrutiny_runtime_committed=0
   if systemctl is-active --quiet scrutiny; then before=$(scrutiny_runtime_state) || return $?; fi
   scrutiny_install_runtime "$requested_release" systemctl stop scrutiny || status=$?
   if [[ "$status" != 0 && -n "$before" ]] && ! systemctl is-active --quiet scrutiny; then
-    if after=$(scrutiny_runtime_state) && [[ "$after" == "$before" ]]; then
-      systemctl start scrutiny || msg_error "Unable to restart the previous Scrutiny version"
+    if [[ "$scrutiny_runtime_committed" == 1 ]] || { after=$(scrutiny_runtime_state) && [[ "$after" == "$before" ]]; }; then
+      systemctl start scrutiny || msg_error "Unable to restart Scrutiny"
     else
       msg_error "The previous Scrutiny files are not intact; service left stopped"
     fi

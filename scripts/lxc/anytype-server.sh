@@ -42,7 +42,7 @@ EOF
   msg_info "Installing Redis Stack"
   setup_deb822_repo \
     "redis-stack" \
-    "https://packages.redis.io/gpg" \
+    "https://packages.redis.io/keys/deb" \
     "https://packages.redis.io/deb" \
     "jammy" \
     "main"
@@ -105,6 +105,14 @@ function update_script() {
     msg_error "No ${APP} Installation Found!"
     exit
   fi
+  # Redis revoked its earlier signing key in December 2026; this replaces a stored copy.
+  setup_deb822_repo \
+    "redis-stack" \
+    "https://packages.redis.io/keys/deb" \
+    "https://packages.redis.io/deb" \
+    "jammy" \
+    "main" || return $?
+
   if check_for_gh_release "anytype" "grishy/any-sync-bundle"; then
     msg_info "Stopping Service"
     systemctl stop anytype

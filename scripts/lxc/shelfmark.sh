@@ -244,28 +244,33 @@ function update_script() {
   PYTHON_VERSION="3.14" setup_uv
 
   if check_for_gh_release "shelfmark" "calibrain/shelfmark"; then
-    local shelfmark_release="$CHECK_UPDATE_RELEASE"
+    local shelfmark_release="$CHECK_UPDATE_RELEASE" flaresolverr_release=''
+    # Every check comes before the stop, so a failed one leaves the services running.
+    if [[ -f /etc/systemd/system/flaresolverr.service ]]; then
+      if check_for_gh_release "flaresolverr" "FlareSolverr/FlareSolverr"; then
+        flaresolverr_release="$CHECK_UPDATE_RELEASE"
+      else
+        local release_status=$?
+        [[ "$release_status" == 1 ]] || return "$release_status"
+      fi
+    fi
+
     msg_info "Stopping Service(s)"
     systemctl stop shelfmark
     [[ -f /etc/systemd/system/chromium.service ]] && systemctl stop chromium
     msg_ok "Stopped Service(s)"
 
-    if [[ -f /etc/systemd/system/flaresolverr.service ]]; then
-      if check_for_gh_release "flaresolverr" "FlareSolverr/FlareSolverr"; then
-        msg_info "Stopping FlareSolverr service"
-        systemctl stop flaresolverr
-        msg_ok "Stopped FlareSolverr service"
+    if [[ -n "$flaresolverr_release" ]]; then
+      msg_info "Stopping FlareSolverr service"
+      systemctl stop flaresolverr
+      msg_ok "Stopped FlareSolverr service"
 
-        CLEAN_INSTALL=1 fetch_and_deploy_gh_release "flaresolverr" "FlareSolverr/FlareSolverr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/flaresolverr" "flaresolverr_linux_x64.tar.gz"
+      CLEAN_INSTALL=1 fetch_and_deploy_gh_release "flaresolverr" "FlareSolverr/FlareSolverr" "prebuild" "$flaresolverr_release" "/opt/flaresolverr" "flaresolverr_linux_x64.tar.gz"
 
-        msg_info "Starting FlareSolverr Service"
-        systemctl start flaresolverr
-        msg_ok "Started FlareSolverr Service"
-        msg_ok "Updated FlareSolverr"
-      else
-        local release_status=$?
-        [[ "$release_status" == 1 ]] || return "$release_status"
-      fi
+      msg_info "Starting FlareSolverr Service"
+      systemctl start flaresolverr
+      msg_ok "Started FlareSolverr Service"
+      msg_ok "Updated FlareSolverr"
     fi
 
     cp /opt/shelfmark/start.sh /opt/start.sh.bak

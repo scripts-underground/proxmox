@@ -52,7 +52,7 @@ function post_install_script() {
   echo -e "${CREATING}${GN}${APP} setup has been successfully initialized!${CL}"
   echo -e "${INFO}${YW}Access the web UI at:${CL}"
   echo -e "${GATEWAY}${BGN}https://${IP}:80${CL}"
-  echo -e "${INFO}${YW}Configure the UI login with --server-username and --server-password in kopia.service (defaults: kopia / kopia), then restart the service.${CL}"
+  echo -e "${INFO}${YW}Configure the UI login with --server-username and --server-password in kopia.service (defaults: kopia / kopia), then run: systemctl daemon-reload && systemctl restart kopia${CL}"
   echo -e "${INFO}${YW}Repository users and passwords are separate from the UI login.${CL}"
 }
 
@@ -187,7 +187,7 @@ function update_script() {
         . == ($name + "=true") or . == ($name + "=1") or . == ($name + "=t") or
         . == ($name + "=TRUE") or . == ($name + "=True") or . == ($name + "=T"));
       any(.[][1]; enabled("--without-password") and (enabled("--insecure") | not))' <<< "$commands" > /dev/null; then
-      msg_error 'Correct the conflicting --without-password option in kopia.service before updating' >&2
+      msg_error 'Correct the conflicting --without-password option in kopia.service and run systemctl daemon-reload before updating' >&2
       return 65
     fi
   }
@@ -203,6 +203,10 @@ function update_script() {
 
   local kopia_unit_changed=0 kopia_was_active=0
   kopia_service_compatibility || return $?
+  # Applied before the release check, so a failed check cannot hold it back.
+  if [[ "$kopia_unit_changed:$kopia_was_active" == 1:1 ]]; then
+    systemctl restart kopia || return $?
+  fi
   if check_for_gh_release "kopia" "$var_lxc_git_repo"; then
     local KOPIA_ARCH
     KOPIA_ARCH=$(get_system_arch dpkg x64 arm64) || return $?
@@ -215,9 +219,6 @@ function update_script() {
   else
     local release_status=$?
     [[ "$release_status" == 1 ]] || return "$release_status"
-    if [[ "$kopia_unit_changed:$kopia_was_active" == 1:1 ]]; then
-      systemctl restart kopia || return $?
-    fi
   fi
   exit
 }

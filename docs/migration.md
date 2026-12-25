@@ -681,6 +681,7 @@ Every global the VM script sets for `vm.func` to read must use the
 | `VM_MACHINE` | default `pc` | Machine type (`pc` is i440fx) | `pc` or `q35` |
 | `VM_CPU` | default `kvm64` | CPU model | `kvm64` or `host` |
 | `VM_START` | default `yes` | Start after creation | `yes` or `no` |
+| `VM_ONBOOT` | default `yes` | Start together with the host | `yes` or `no` |
 | `VM_OSTYPE` | default `l26` | OS type for qm | `l26` |
 | `VM_BIOS` | default `ovmf` | Firmware | `ovmf` or `seabios` |
 | `VM_URL` | required | Image, plain or compressed with xz or bzip2 | `https://cloud-images.ubuntu.com/…` |

@@ -33,13 +33,13 @@ function backup_join_path() {
 }
 
 function publish_host_backup() {
-  local partial=$1 final=${1%.partial} status
-  if mv -nT -- "$partial" "$final"; then :; else
-    status=$?
+  local partial=$1 final=${1%.partial} status=0
+  mv -nT -- "$partial" "$final" || status=$?
+  # An existing destination is not a failure to every version of mv -n.
+  if [[ "$status" != 0 && ! -e "$final" && ! -L "$final" ]]; then
     printf 'Backup publication failed (status %s); partial retained at: %s\n' "$status" "$partial" >&2
     return "$status"
   fi
-  # GNU mv -n may report success without moving when the destination exists.
   if [[ -e "$partial" || -L "$partial" || ! -f "$final" ]]; then
     printf 'Backup publication incomplete; partial retained at: %s\n' "$partial" >&2
     return 69

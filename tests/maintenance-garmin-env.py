@@ -69,7 +69,7 @@ for label, role, initial, answer, expected in (
    check('garmin/'+label+'/migration idempotent',before,envfile.read_text())
    check('garmin/'+label+'/repeat does not restart',actions,(c/'services').read_text().splitlines())
   elif label.startswith('release-'):
-   check('garmin/'+label+'/release lifecycle',['stop garmin-grafana','start garmin-grafana','restart grafana-server'],actions)
+   check('garmin/'+label+'/release lifecycle',['restart garmin-grafana','stop garmin-grafana','start garmin-grafana','restart grafana-server'],actions)
    check('garmin/'+label+'/release consumer sees region',expected,(c/'running-region').read_text().strip())
   else:
    check('garmin/'+label+'/unchanged config needs no service action',[],actions)

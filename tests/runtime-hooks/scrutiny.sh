@@ -482,7 +482,13 @@ runtime_hooks_expected() {
 }
 
 runtime_hooks_failure_services_assert() {
-  if [[ "$role" == update ]]; then scrutiny_base_runtime_hooks_failure_services_assert; fi
+  if [[ "$role:$fault" == update:cleanup ]]; then
+    # The new release is complete; only its temporary files could not be removed.
+    check "$(cat "$c/recovery-state")" active "$app/$variant completed release runs despite the failed cleanup"
+    check "$(tail -n 1 "$c/started-consumer")" "INDEX $release_tag" "$app/$variant service runs the new release"
+  elif [[ "$role" == update ]]; then
+    scrutiny_base_runtime_hooks_failure_services_assert
+  fi
   # Fresh service failures may follow a completed InfluxDB start. The exact
   # permitted prefix is asserted below, rather than treating every start as wrong.
 }
@@ -611,7 +617,7 @@ scrutiny_fresh_assert() {
     check "$(cmp -s "$c/consumer-selected" "$c/started-persistent" && printf same || printf changed)" same "$app/$variant inherited raw consumer and persistent inputs"
     check "$(tail -n 4 "$c/started-consumer")" "$(cat "$c/config-observed")" "$app/$variant controlled executable reads published runtime/config"
     check "$(cat "$c/fresh-events")" $'repository\npackages\nversion\nraw\nfrontend\nruntime\nmarker\npassword\ntoken\nconfig\nreload\ninflux-start\nscrutiny-start' "$app/$variant ordered prerequisites and publication before service"
-    check "$(cat "$c/repositories")" 'influxdb https://repos.influxdata.com/influxdb2.key https://repos.influxdata.com/debian stable main' "$app/$variant existing repository contract"
+    check "$(cat "$c/repositories")" 'influxdb https://repos.influxdata.com/influxdata-archive.key https://repos.influxdata.com/debian stable main' "$app/$variant existing repository contract"
     check "$(cat "$c/packages")" 'install -y influxdb2 openssl' "$app/$variant only dependency packages installed"
     check "$(cat "$c/version-comparisons")" '--compare-versions 2.8.0-1 ge 2.8.0' "$app/$variant InfluxDB version admitted"
     check "$(cat "$c/entropy-argv")" $'rand -hex 32\nrand -hex 64' "$app/$variant independent entropy lengths"
@@ -664,8 +670,8 @@ scrutiny_update_events() {
     *) return 65 ;;
   esac
   sed "/^$last\$/q" <<< "$events"
-  # A service that was running comes back on its restored files.
-  if [[ "$fault" == runtime-publish && "$(cat "$c/recovery-initial")" == active ]]; then printf 'start\n'; fi
+  # A service that was running comes back on its restored files or the complete new ones.
+  if [[ "$fault" == runtime-publish || "$fault" == cleanup ]] && [[ "$(cat "$c/recovery-initial")" == active ]]; then printf 'start\n'; fi
 }
 
 # Files an update never owns, whatever its outcome.

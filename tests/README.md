@@ -4,11 +4,50 @@
 
 `tests/ci` runs everything that needs only a disposable VM, root and disk scratch
 space: `tests/standalone/`, the registered fixtures without external inputs, and each
-`tests/runtime-hooks/` member. Every pull request runs it, and a failure stops the
+`tests/runtime-hooks/` member. Some suites bind themselves to a prepared guest before
+they start; CI runs the body of those that need nothing else from it. Every pull request runs it, and a failure stops the
 deployment. It ends with the list of suites it did not run. Those need the prepared
 guest and `tests/run`.
 
 New tests that need no guest context go in `tests/standalone/`.
+
+## Real installs
+
+`.github/workflows/app-installs.yml` installs HedgeDoc, Pingvin Share, Storyteller,
+Scrutiny, InfluxDB, Redis and SFTPGo for real, on pull requests that touch them or `misc/`, or when started by hand.
+For each app `tests/installs/run.sh` runs the normal install command from the checkout,
+uses the app, runs `update` and, where supported, `update --clean`, restarts the container, and
+checks after each step that the app answers and the stored data is still there.
+
+The container is unprivileged LXC made from Proxmox's own Debian 13 template. The whole
+framework runs unchanged; only the Proxmox VE commands (`pct`, `pvesm`, `pveam`, ...)
+are modeled, in `run.sh`. It does not prove anything about Proxmox VE itself or its
+AppArmor profile. The script changes the machine it runs on, so use it only on a
+throwaway one.
+
+To add an app, add `tests/installs/<slug>.sh` with `UNITS`, `app_serves`, `app_create`
+and `app_kept`, and list it in the workflow.
+
+## Real VM installs
+
+`.github/workflows/vm-installs.yml` runs every installer in `scripts/vm/` on a real
+Proxmox VE 9, on pull requests that touch them or their framework files, or when started
+by hand. `tests/vm-installs/proxmox.sh` installs Proxmox VE in a QEMU guest on the runner;
+the disk is cached for a week. `tests/vm-installs/installers.sh` runs in that guest, one
+group of installers per job, on LVM-thin and on directory storage. Only the menus are
+answered by a stand-in. `qm`, `pvesm`, `pvesh` and the downloads are real.
+
+Each VM is checked through `qm` and `pvesm`: disks, firmware, cloud-init, network and
+status. Every VM that prints a root password is logged in to with it, Home Assistant
+answers on port 8123, and the OPNsense and TurnKey images start from the second disk, which
+the printed command then removes. No appliance is installed to its disk. The `debian`
+group also runs the body of `tests/nvidia-integration.test.sh`.
+
+A runner may offer no working KVM to VMs inside the guest. The job then says so, adds
+`--kvm 0` to `qm create`, uses the CPU model `max` in place of `host`, and skips the Home
+Assistant answer.
+
+A new script in `scripts/vm/` needs a line in `DEFAULTS` and a place in one of the groups.
 
 ## Per-app runtime hooks
 

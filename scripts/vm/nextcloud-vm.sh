@@ -266,8 +266,9 @@ function post_install_script() {
   echo -e "${INFO}${YW}Nextcloud still has to be installed. Finish in the VM's Console:${CL}"
   echo -e "${TAB}1. Start the VM if it is not running and choose to install to the hard disk"
   echo -e "${TAB}2. Install to the first, empty disk (${VM_DISK_SIZE}). The second disk is the installer"
-  echo -e "${TAB}3. Reboot, then set the passwords the first boot asks for"
-  echo -e "${TAB}4. Remove the installer disk: qm disk unlink ${VM_VMID} --idlist scsi1 --force"
+  echo -e "${TAB}3. Let it reboot. The installer starts again until you remove its disk on the Proxmox VE host:"
+  echo -e "${TAB}   qm stop ${VM_VMID} && qm disk unlink ${VM_VMID} --idlist scsi1 --force && qm start ${VM_VMID}"
+  echo -e "${TAB}4. Set the passwords the first boot asks for"
   echo -e "${INFO}${YW}The console then shows the address of the web interface${CL}"
 }
 

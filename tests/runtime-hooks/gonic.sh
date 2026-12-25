@@ -24,7 +24,7 @@ release_executable_fresh_assert() {
 
 # Retain the representation slice's complete callbacks and add service cases in
 # this member only. These are copies of test definitions, never unit/argv input.
-for callback in runtime_hooks_setup runtime_hooks_expected runtime_hooks_assert runtime_hooks_retry_assert release_executable_write; do
+for callback in runtime_hooks_setup runtime_hooks_expected runtime_hooks_failure_services_assert runtime_hooks_assert runtime_hooks_retry_assert release_executable_write; do
   eval "$(declare -f "$callback" | sed "1s/$callback/gonic_base_$callback/")"
 done
 
@@ -146,6 +146,7 @@ gonic_fixture_model() {
 runtime_hooks_model() {
   release_executable_model
   gonic_fixture_model
+  [[ "$APP_FAULT" != compat-old-checker ]] || APP_FAULT=checker22
 }
 
 gonic_fixture_setup() {
@@ -216,6 +217,7 @@ runtime_hooks_expected() {
     compat-rename) expected=54 ;;
     compat-reload) expected=55 ;;
     compat-restart) expected=56 ;;
+    compat-old-checker) expected=22 ;;
     compat-old-active | compat-old-inactive | compat-old-due | compat-intermediate | compat-corrected | compat-custom | compat-custom-due | compat-dropin | compat-fragment | compat-effective-custom) expected=0 ;;
     compat-*) expected=65 ;;
   esac
@@ -268,6 +270,12 @@ gonic_fixture_prepare_retry() {
   esac
 }
 
+# The corrected unit is applied before the failed check is returned. Every other
+# failure starts nothing.
+runtime_hooks_failure_services_assert() {
+  if [[ "$release_scenario" != compat-old-checker ]]; then gonic_base_runtime_hooks_failure_services_assert; fi
+}
+
 runtime_hooks_assert() {
   if [[ "$release_scenario" != compat-* ]]; then
     gonic_base_runtime_hooks_assert
@@ -275,7 +283,7 @@ runtime_hooks_assert() {
   fi
   local expected_unit="$c/unit-before" services='' path
   case "$release_scenario" in
-    compat-old-active | compat-intermediate)
+    compat-old-active | compat-old-checker | compat-intermediate)
       expected_unit="$c/unit-expected"
       services=$'daemon-reload\nrestart gonic'
       ;;
@@ -287,7 +295,7 @@ runtime_hooks_assert() {
     compat-custom-due) services=$'stop gonic\nstart gonic' ;;
     compat-old-due)
       expected_unit="$c/unit-expected"
-      services=$'daemon-reload\nstop gonic\nstart gonic'
+      services=$'daemon-reload\nrestart gonic\nstop gonic\nstart gonic'
       ;;
   esac
   check "$(cmp -s "$expected_unit" "$c/etc/systemd/system/gonic.service" && printf same || printf changed)" same "$app/$variant exact unit outcome"
@@ -306,7 +314,8 @@ runtime_hooks_assert() {
   [[ "$release_scenario" != compat-old-inactive ]] || check "$(cat "$c/activity")" inactive "$app/$variant inactive service remains inactive"
   if [[ "$services" == *restart* ]]; then gonic_fixture_argv_assert; fi
   if [[ "$expected" != 0 ]]; then
-    check "$(grep -Ec '^(stop|start|restart) ' "$c/services" || true)" 0 "$app/$variant failure precedes service stop/deploy/start"
+    [[ "$release_scenario" == compat-old-checker ]] ||
+      check "$(grep -Ec '^(stop|start|restart) ' "$c/services" || true)" 0 "$app/$variant failure precedes service stop/deploy/start"
     gonic_fixture_prepare_retry
   fi
   sha256sum "$c/local/sbin/update" > "$c/updater-before-retry"
@@ -325,7 +334,7 @@ runtime_hooks_retry_assert() {
 }
 
 release_executable_variants
-for scenario in old-active old-inactive old-due intermediate corrected custom custom-due dropin stock-dropin fragment effective-custom custom-bad custom-bad-short-equals custom-bad-long duplicate race write rename reload readback restart symlink not-loaded bad-active tuple multi-json shape-path shape-boolean shape-timestamp shape-pid shape-status shape-argv; do
+for scenario in old-active old-checker old-inactive old-due intermediate corrected custom custom-due dropin stock-dropin fragment effective-custom custom-bad custom-bad-short-equals custom-bad-long duplicate race write rename reload readback restart symlink not-loaded bad-active tuple multi-json shape-path shape-boolean shape-timestamp shape-pid shape-status shape-argv; do
   variants+=("amd64:update:compat-$scenario")
 done
 for property in GetUnit FragmentPath DropInPaths LoadState ActiveState ExecStart; do

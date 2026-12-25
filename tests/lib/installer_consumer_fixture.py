@@ -147,7 +147,12 @@ setup_uv() { :; }
 command() {
   # Exercise the missing-Deno branch independently of guest-installed tools.
   if [[ "$*" == '-v deno' ]]; then return 1; fi
-  builtin command "$@"
+  if [[ "$1" == -* ]]; then builtin command "$@"; return; fi
+  # "builtin command" would exit on a failure that the caller handles with if.
+  local program
+  program=$(type -P -- "$1") || return 127
+  shift
+  "$program" "$@"
 }
 curl() {
   if [[ "$*" == '-fsSLo /usr/share/keyrings/deb.sury.org-php.gpg https://packages.sury.org/php/apt.gpg' ]]; then

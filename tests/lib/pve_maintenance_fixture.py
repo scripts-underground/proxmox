@@ -99,7 +99,7 @@ if op=='list':finish(0,'VMID Status Lock Name\n'+''.join(k+' '+v.get('listed_sta
 ct=a[1]
 if ct not in cts:finish(2)
 row=cts[ct]
-if op=='config':finish(0,'ostype: '+row.get('os','debian')+'\nprotection: '+str(row.get('protected',0))+'\ntemplate: '+str(row.get('template',0))+'\nhostname: ct'+ct+'\n')
+if op=='config':finish(0,'ostype: '+row.get('os','debian')+'\nprotection: '+str(row.get('protected',0))+'\ntemplate: '+str(row.get('template',0))+'\nhostname: ct'+ct+'\n'+('net0: '+row['net']+'\n' if 'net' in row else ''))
 if op=='status':finish(0,'status: '+row['state']+'\n')
 if op in ('start','stop','shutdown','destroy'):
  if op=='destroy':del cts[ct]
@@ -171,6 +171,9 @@ def fixture(work, name, utility, *, state='running', answer='', faults=None, ext
         (root / directory).mkdir(parents=True, exist_ok=True)
     for alias in ('bin', 'sbin', 'lib', 'lib64'):
         (root / alias).symlink_to('usr/' + alias)
+    # Debian selects its awk through this directory.
+    (root / 'etc/alternatives').mkdir()
+    (root / 'etc/alternatives/awk').symlink_to(os.path.realpath('/usr/bin/awk'))
     (root / 'dev/null').touch()
     (root / 'dev/fd').symlink_to('/proc/self/fd')
     for alias, number in [('stdin', '0'), ('stdout', '1'), ('stderr', '2')]:
@@ -269,6 +272,31 @@ def clean_cases(work):
             check(case.name + ' failed clean prevents refresh', [['-y', 'autoclean']], [r['argv'] for r in events(case, tool='apt')])
         if name in ('clean', 'refresh', 'started-query', 'started-unknown'):
             check(case.name + ' failure still restores owned start', 'stopped', read_json(case / 'state.json')['containers']['101']['state'])
+    # The first probe is IPv4, the second IPv6; package work starts after an address.
+    network = 'name=lan0,bridge=vmbr0,hwaddr=BC:24:11:00:00:01,ip=dhcp,type=veth'
+    probes = [['ip', '-4', 'addr', 'show', 'dev', 'lan0'], ['ip', '-6', 'addr', 'show', 'dev', 'lan0', 'scope', 'global']]
+    ipv4 = {'out': '    inet 192.0.2.5/24 brd 192.0.2.255 scope global lan0\n'}
+    ipv6 = {'out': '    inet6 2001:db8::5/64 scope global\n'}
+    tentative = {'out': '    inet6 2001:db8::5/64 scope global tentative\n'}
+    none = {'rc': 0}
+    exec_key = 'pct:exec:101'
+    for label, state, faults, status, expected in [
+        ('late-ipv4', 'stopped', {exec_key + '#1': none, exec_key + '#2': none, exec_key + '#3': ipv4}, 0, [*probes, probes[0]]),
+        ('late-ipv6', 'stopped', {exec_key + '#1': none, exec_key + '#2': tentative, exec_key + '#3': none, exec_key + '#4': ipv6}, 0, probes * 2),
+        ('never', 'stopped', {exec_key: {'rc': 1}}, 69, probes * 20),
+        ('already-running', 'running', {}, 0, []),
+    ]:
+        case = fixture(work, 'clean-network-' + label, 'clean-lxcs', faults=faults,
+                       extra=dict(containers={'101': dict(state=state, net=network)}))
+        write(case / 'bin/sleep', '#!/bin/sh\n', 0o755)
+        result = outcome(case, status, success='Finished,')
+        commands = [r['argv'][r['argv'].index('--') + 1:] for r in events(case) if r['argv'][0] == 'exec']
+        check(case.name + ' address probes', expected, [c for c in commands if c[0] == 'ip'])
+        check(case.name + ' package work only with a network', [] if status else [['-y', 'autoclean'], ['update']],
+              [r['argv'] for r in events(case, tool='apt')])
+        check(case.name + ' restored initial state', state, read_json(case / 'state.json')['containers']['101']['state'])
+        check(case.name + ' names the container without a network', bool(status),
+              'Container 101 got no network address' in result['stderr'])
     for label, row in [('template', dict(state='running', template=1)), ('unsupported', dict(state='running', os='archlinux'))]:
         case = fixture(work, 'clean-skip-' + label, 'clean-lxcs', extra=dict(containers={'101': row}))
         outcome(case, 0)

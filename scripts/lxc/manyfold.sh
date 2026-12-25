@@ -32,7 +32,8 @@ function install_script() {
   setup_imagemagick
   PG_VERSION="16" setup_postgresql
   PG_DB_NAME="manyfold" PG_DB_USER="manyfold" setup_postgresql_db
-  NODE_VERSION="24" NODE_MODULE="corepack,yarn" setup_nodejs
+  # corepack brings the yarn command; npm refuses a second package that owns it.
+  NODE_VERSION="24" NODE_MODULE="corepack" setup_nodejs
 
   fetch_and_deploy_gh_release "manyfold" "manyfold3d/manyfold" "tarball" "latest" "/opt/manyfold/app"
 
@@ -161,7 +162,8 @@ function update_script() {
     exit
   fi
 
-  NODE_VERSION="24" NODE_MODULE="corepack,yarn" setup_nodejs
+  # corepack brings the yarn command; npm refuses a second package that owns it.
+  NODE_VERSION="24" NODE_MODULE="corepack" setup_nodejs
   ensure_dependencies f3d
 
   if check_for_gh_release "manyfold" "manyfold3d/manyfold"; then

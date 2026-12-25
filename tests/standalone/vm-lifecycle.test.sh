@@ -232,4 +232,6 @@ for path in "$ROOT"/scripts/vm/*.sh; do
   check "$([[ "$created" == *cloudinit* ]] && printf yes || printf no)" "$cloud_init" "$script cloud-init"
   check "$([[ -f "$work/running" ]] && printf yes || printf no)" "$started" "$script starts its VM"
   check "$(leftover_images)" 0 "$script deletes the downloaded image"
+  # OPNsense serves DHCP as soon as it runs, so a host reboot must not start it.
+  contains "$created" "<--onboot> <$([[ "$script" == opnsense-vm ]] && printf 0 || printf 1)>" "$script start with the host"
 done

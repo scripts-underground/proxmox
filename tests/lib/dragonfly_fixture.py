@@ -69,7 +69,7 @@ systemctl() {
   fi
 }
 curl() { python3 -B "$CASE_ROOT/http.py" "$@"; }
-curl_download() { printf '%s\n' "$2" >> "$CASE_ROOT/downloads"; printf package-model > "$1"; }
+curl_download() { printf '%s\n' "$2" >> "$CASE_ROOT/downloads"; command cp "$CASE_ROOT/package.deb" "$1"; }
 apt() {
   printf '%s\n' "$*" >> "$CASE_ROOT/packages"
   local arg
@@ -165,6 +165,9 @@ for arch in ('amd64', 'arm64'):
     write(c / 'hooks.sh', '\n'.join(hooks))
     write(c / 'models.sh', MODELS)
     write(c / 'bin/openssl', OPENSSL, 0o755)
+    # The framework reads the architecture from the downloaded package itself.
+    write(c / 'package/DEBIAN/control', 'Package: dragonfly\nVersion: 2.1\nArchitecture: ' + arch + '\nMaintainer: Fixture <fixture@example.invalid>\nDescription: fixture\n')
+    subprocess.run(['/usr/bin/dpkg-deb', '--build', str(c / 'package'), str(c / 'package.deb')], check=True, timeout=30, capture_output=True)
     write(c / 'dragonfly-cli.py', CLI, 0o755)
     write(c / 'capabilities.json', json.dumps(capabilities, sort_keys=True))
     write(c / 'http.py', HTTP)

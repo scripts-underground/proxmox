@@ -385,8 +385,23 @@ function update_script() {
   fi
 }
 
+# Ownership and the state directory must go together: a directory left without
+# its marker looks like somebody else's to the next run. Files we did not create
+# stay where they are, and then only the marker is removed.
+function collector_retire_state() {
+  local other
+  other=$(find "$COLLECTOR_STATE" -mindepth 1 ! -path "$COLLECTOR_STATE/.owner" -print -quit) || return $?
+  if [[ -n "$other" ]]; then
+    rm -f -- "$COLLECTOR_STATE/.owner" || return $?
+    return 0
+  fi
+  COLLECTOR_STATE_STAGE=$(mktemp -d "${COLLECTOR_STATE%/*}/.scrutiny-collector.XXXXXXXX") || return $?
+  mv -T -- "$COLLECTOR_STATE" "$COLLECTOR_STATE_STAGE" || return $?
+  rm -rf -- "$COLLECTOR_STATE_STAGE" || return $?
+  COLLECTOR_STATE_STAGE=''
+}
+
 function uninstall_script() {
-  local status
   collector_select_config || return $?
   collector_stop_unit scrutiny-collector.timer timer || return $?
   collector_stop_unit scrutiny-collector.service service || return $?
@@ -396,13 +411,7 @@ function uninstall_script() {
   if [[ -d "$COLLECTOR_STATE/home" ]]; then
     rmdir --ignore-fail-on-non-empty -- "$COLLECTOR_STATE/home" || return $?
   fi
-  rm -f -- "$COLLECTOR_STATE/.owner" || return $?
-  rmdir --ignore-fail-on-non-empty -- "$COLLECTOR_STATE" || {
-    status=$?
-    # Keep retry authority after a failed state-directory retirement.
-    printf '%s\n' "$COLLECTOR_OWNER" > "$COLLECTOR_STATE/.owner" || return $?
-    return "$status"
-  }
+  collector_retire_state || return $?
   printf 'Collector uninstalled. Native configuration retained: %s\n' "$COLLECTOR_CONFIG"
 }
 
