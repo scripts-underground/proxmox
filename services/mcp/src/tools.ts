@@ -2,7 +2,7 @@ import { McpServer, SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/se
 import * as z from 'zod/v4';
 import { Artifacts, ToolError } from './data';
 import { GitRefs } from './git-refs';
-import { budget, result, SERVER_INFO } from './results';
+import { budget, result, resultTextBytes, SERVER_INFO } from './results';
 import { Queries } from './queries';
 import { compactInputSchema } from './schema-compact';
 const LIMITS = { query: 256, prefix: 128, field: 128, slug: 128, revision: 16, cursor: 24_576,
@@ -60,17 +60,20 @@ export async function createServer(data: Artifacts, git = new GitRefs()) {
     server.registerTool(name, { description, inputSchema: input, outputSchema,
       annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true } }, async args => {
       const started = Date.now(); let outcome = 'ok';
+      let response: ReturnType<typeof result>;
       try {
         if (args === INVALID_SIZE) throw new ToolError('invalid_value', 'Tool input exceeds a size limit. See the tool input schema.');
         const output = await handler(args);
         if (output.valid === false) outcome = 'validation_error';
-        return budget(output);
+        response = budget(output);
       }
       catch (error) {
         const known = error instanceof ToolError ? error : new ToolError('upstream_unavailable', 'Artifact service is unavailable. Retry later.');
         outcome = known.code;
-        return result({ error: { code: known.code, message: known.message } }, true);
-      } finally { console.log(JSON.stringify({ tool: name, outcome, latency_ms: Date.now() - started })); }
+        response = result({ error: { code: known.code, message: known.message } }, true);
+      }
+      console.log(JSON.stringify({ tool: name, outcome, latency_ms: Date.now() - started, result_bytes: resultTextBytes(response) }));
+      return response;
     });
   }
   register('search_scripts', 'Search title/slug/tags/full description; all words AND tags. Exact/prefix (3+ chars), no interior substrings; tag aliases accepted. matched names text-hit fields only. Marked snippets; get_script has full text.',
