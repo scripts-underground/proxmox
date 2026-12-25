@@ -223,7 +223,7 @@ function update_script() {
     cp /opt/baserow/.env /opt/baserow.env.bak
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "baserow" "baserow/baserow" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "baserow" "baserow/baserow" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Restoring Configuration"
     cp /opt/baserow.env.bak /opt/baserow/.env
@@ -252,6 +252,9 @@ function update_script() {
     systemctl start baserow-backend baserow-celery baserow-celery-beat baserow-celery-export baserow-frontend
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

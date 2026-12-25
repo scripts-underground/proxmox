@@ -55,11 +55,14 @@ function update_script() {
     msg_info "Stopping Service"
     systemctl stop dashy
     msg_ok "Stopped Service"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "dashy" "Lissy93/dashy" "prebuild" "latest" "/opt/dashy" "dashy-*.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "dashy" "Lissy93/dashy" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/dashy" "dashy-*.tar.gz"
     msg_info "Starting Service"
     systemctl start dashy
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

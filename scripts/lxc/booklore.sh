@@ -109,6 +109,7 @@ function update_script() {
   fi
 
   if check_for_gh_release "booklore" "booklore-app/BookLore"; then
+    local booklore_release="$CHECK_UPDATE_RELEASE"
     JAVA_VERSION="25" setup_java
     NODE_VERSION="24" setup_nodejs
     setup_mariadb
@@ -131,7 +132,7 @@ function update_script() {
     mv /opt/booklore /opt/booklore_bak
     msg_ok "Backed up old installation"
 
-    fetch_and_deploy_gh_release "booklore" "booklore-app/BookLore" "tarball"
+    fetch_and_deploy_gh_release "booklore" "booklore-app/BookLore" "tarball" "$booklore_release"
 
     msg_info "Building Frontend"
     cd /opt/booklore/booklore-ui || exit
@@ -146,7 +147,7 @@ function update_script() {
 
     msg_info "Building Backend"
     cd /opt/booklore/booklore-api || exit
-    APP_VERSION=$(get_latest_github_release "booklore-app/BookLore")
+    APP_VERSION=$(_gh_version_from_tag "$booklore_release")
     yq eval ".app.version = \"${APP_VERSION}\"" -i src/main/resources/application.yaml
     $STD ./gradlew clean build -x test --no-daemon
     mkdir -p /opt/booklore/dist
@@ -177,6 +178,9 @@ function update_script() {
     rm -rf /opt/booklore_bak
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -60,12 +60,15 @@ function update_script() {
     systemctl stop jotty
     msg_ok "Stopped Service"
     create_backup /opt/jotty/.env /opt/jotty/data
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "jotty" "fccview/jotty" "prebuild" "latest" "/opt/jotty" "jotty_*_prebuild.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "jotty" "fccview/jotty" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/jotty" "jotty_*_prebuild.tar.gz"
     restore_backup
     msg_info "Starting Service"
     systemctl start jotty
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

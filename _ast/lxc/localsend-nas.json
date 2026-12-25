@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "localsend-nas",
   "type": "lxc",
-  "total_lines": 89,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/alexindigo/localsend-nas\n\n# shellcheck disable=SC2034\nAPP=\"LocalSend-NAS\"\nvar_tags=\"${var_tags:-file-sharing;localsend}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_lxc_git_repo=\"${var_lxc_git_repo:-alexindigo/localsend-nas}\"\n\nfunction install_script() {\n  msg_info \"Installing LocalSend-NAS\"\n  local SYS_ARCH\n  SYS_ARCH=$(get_system_arch)\n  fetch_and_deploy_gh_release \"localsend-nas\" \"$var_lxc_git_repo\" \"prebuild\" \"latest\" \"/opt/localsend-nas\" \"localsend-nas_*_linux_${SYS_ARCH}.tar.gz\"\n  chmod +x /opt/localsend-nas/localsend-nas\n  mkdir -p /data\n  msg_ok \"Installed LocalSend-NAS\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/localsend-nas.service\n[Unit]\nDescription=LocalSend-NAS\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nEnvironment=LOCALSEND_NAS_LISTEN=:80\nEnvironment=LOCALSEND_NAS_DATA_DIR=/data\nEnvironment=LOCALSEND_NAS_SHARES=files=/opt\nExecStart=/opt/localsend-nas/localsend-nas\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now localsend-nas\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access the web UI at:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n  echo -e \"${INFO}${YW}LocalSend protocol listens on port 53317 (TCP+UDP, multicast discovery).${CL}\"\n  echo -e \"${INFO}${YW}The default files=/opt share shows readable storage mounted under /opt in the file browser for sending.${CL}\"\n  echo -e \"${INFO}${YW}Receiving uses a configured named share root, not the browsed folder. To receive directly into /opt/inbox, configure inbox=/opt/inbox and grant the native service write access.${CL}\"\n}\n\nfunction update_script() {\n  render_header\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /opt/localsend-nas/localsend-nas ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"localsend-nas\" \"$var_lxc_git_repo\"; then\n    msg_info \"Updating ${APP}\"\n    systemctl stop localsend-nas\n    local SYS_ARCH\n    SYS_ARCH=$(get_system_arch)\n    fetch_and_deploy_gh_release \"localsend-nas\" \"$var_lxc_git_repo\" \"prebuild\" \"latest\" \"/opt/localsend-nas\" \"localsend-nas_*_linux_${SYS_ARCH}.tar.gz\"\n    chmod +x /opt/localsend-nas/localsend-nas\n    systemctl start localsend-nas\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"localsend-nas\" -- \"$@\"\n",
+  "total_lines": 92,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/alexindigo/localsend-nas\n\n# shellcheck disable=SC2034\nAPP=\"LocalSend-NAS\"\nvar_tags=\"${var_tags:-file-sharing;localsend}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_lxc_git_repo=\"${var_lxc_git_repo:-alexindigo/localsend-nas}\"\n\nfunction install_script() {\n  msg_info \"Installing LocalSend-NAS\"\n  local SYS_ARCH\n  SYS_ARCH=$(get_system_arch)\n  fetch_and_deploy_gh_release \"localsend-nas\" \"$var_lxc_git_repo\" \"prebuild\" \"latest\" \"/opt/localsend-nas\" \"localsend-nas_*_linux_${SYS_ARCH}.tar.gz\"\n  chmod +x /opt/localsend-nas/localsend-nas\n  mkdir -p /data\n  msg_ok \"Installed LocalSend-NAS\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/localsend-nas.service\n[Unit]\nDescription=LocalSend-NAS\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nEnvironment=LOCALSEND_NAS_LISTEN=:80\nEnvironment=LOCALSEND_NAS_DATA_DIR=/data\nEnvironment=LOCALSEND_NAS_SHARES=files=/opt\nExecStart=/opt/localsend-nas/localsend-nas\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now localsend-nas\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access the web UI at:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n  echo -e \"${INFO}${YW}LocalSend protocol listens on port 53317 (TCP+UDP, multicast discovery).${CL}\"\n  echo -e \"${INFO}${YW}The default files=/opt share shows readable storage mounted under /opt in the file browser for sending.${CL}\"\n  echo -e \"${INFO}${YW}Receiving uses a configured named share root, not the browsed folder. To receive directly into /opt/inbox, configure inbox=/opt/inbox and grant the native service write access.${CL}\"\n}\n\nfunction update_script() {\n  render_header\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /opt/localsend-nas/localsend-nas ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"localsend-nas\" \"$var_lxc_git_repo\"; then\n    msg_info \"Updating ${APP}\"\n    systemctl stop localsend-nas\n    local SYS_ARCH\n    SYS_ARCH=$(get_system_arch)\n    fetch_and_deploy_gh_release \"localsend-nas\" \"$var_lxc_git_repo\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/localsend-nas\" \"localsend-nas_*_linux_${SYS_ARCH}.tar.gz\"\n    chmod +x /opt/localsend-nas/localsend-nas\n    systemctl start localsend-nas\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"localsend-nas\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -82,10 +82,13 @@
     "    systemctl stop localsend-nas",
     "    local SYS_ARCH",
     "    SYS_ARCH=$(get_system_arch)",
-    "    fetch_and_deploy_gh_release \"localsend-nas\" \"$var_lxc_git_repo\" \"prebuild\" \"latest\" \"/opt/localsend-nas\" \"localsend-nas_*_linux_${SYS_ARCH}.tar.gz\"",
+    "    fetch_and_deploy_gh_release \"localsend-nas\" \"$var_lxc_git_repo\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/localsend-nas\" \"localsend-nas_*_linux_${SYS_ARCH}.tar.gz\"",
     "    chmod +x /opt/localsend-nas/localsend-nas",
     "    systemctl start localsend-nas",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -123,7 +126,7 @@
     {
       "name": "update_script",
       "start_line": 63,
-      "end_line": 84,
+      "end_line": 87,
       "name_span": {
         "start_line": 63,
         "start_col": 10,
@@ -1514,28 +1517,35 @@
       "start_line": 78,
       "start_col": 80,
       "end_line": 78,
-      "end_col": 88
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 78,
-      "start_col": 89,
-      "end_line": 78,
-      "end_col": 109
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 78,
-      "start_col": 110,
-      "end_line": 78,
-      "end_col": 152
+      "end_col": 103
     },
     {
       "kind": "param-exp",
       "start_line": 78,
-      "start_col": 133,
+      "start_col": 81,
       "end_line": 78,
-      "end_col": 144
+      "end_col": 102
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 78,
+      "start_col": 104,
+      "end_line": 78,
+      "end_col": 124
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 78,
+      "start_col": 125,
+      "end_line": 78,
+      "end_col": 167
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 78,
+      "start_col": 148,
+      "end_line": 78,
+      "end_col": 159
     },
     {
       "kind": "command",
@@ -1567,99 +1577,204 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 82,
       "start_col": 3,
       "end_line": 82,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 83,
+      "start_col": 5,
+      "end_line": 83,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 83,
+      "start_col": 11,
+      "end_line": 83,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 83,
+      "start_col": 11,
+      "end_line": 83,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 83,
+      "start_col": 26,
+      "end_line": 83,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 84,
+      "start_col": 5,
+      "end_line": 84,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 84,
+      "start_col": 8,
+      "end_line": 84,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 84,
+      "start_col": 9,
+      "end_line": 84,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 84,
+      "start_col": 26,
+      "end_line": 84,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 84,
+      "start_col": 31,
+      "end_line": 84,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 84,
+      "start_col": 34,
+      "end_line": 84,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 84,
+      "start_col": 37,
+      "end_line": 84,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 84,
+      "start_col": 44,
+      "end_line": 84,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 84,
+      "start_col": 45,
+      "end_line": 84,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 85,
+      "start_col": 3,
+      "end_line": 85,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 83,
+      "start_line": 86,
       "start_col": 3,
-      "end_line": 83,
+      "end_line": 86,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 84,
+      "start_line": 87,
       "start_col": 1,
-      "end_line": 84,
+      "end_line": 87,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 86,
+      "start_line": 89,
       "start_col": 1,
-      "end_line": 86,
+      "end_line": 89,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 87,
+      "start_line": 90,
       "start_col": 1,
-      "end_line": 87,
+      "end_line": 90,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 88,
+      "start_line": 91,
       "start_col": 1,
-      "end_line": 88,
+      "end_line": 91,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 88,
+      "start_line": 91,
       "start_col": 8,
-      "end_line": 88,
+      "end_line": 91,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 88,
+      "start_line": 91,
       "start_col": 10,
-      "end_line": 88,
+      "end_line": 91,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 88,
+      "start_line": 91,
       "start_col": 21,
-      "end_line": 88,
+      "end_line": 91,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 88,
+      "start_line": 91,
       "start_col": 22,
-      "end_line": 88,
+      "end_line": 91,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 88,
+      "start_line": 91,
       "start_col": 66,
-      "end_line": 88,
+      "end_line": 91,
       "end_col": 81
     },
     {
       "kind": "string-dq",
-      "start_line": 88,
+      "start_line": 91,
       "start_col": 85,
-      "end_line": 88,
+      "end_line": 91,
       "end_col": 89
     },
     {
       "kind": "param-exp",
-      "start_line": 88,
+      "start_line": 91,
       "start_col": 86,
-      "end_line": 88,
+      "end_line": 91,
       "end_col": 88
     }
   ],
-  "bootstrap_line": 88,
+  "bootstrap_line": 91,
   "hooks": {
     "header_info": false,
     "install_script": true,

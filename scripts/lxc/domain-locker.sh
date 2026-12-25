@@ -104,7 +104,7 @@ function update_script() {
 
     PG_VERSION="17" setup_postgresql
     NODE_VERSION="22" setup_nodejs
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "domain-locker" "Lissy93/domain-locker" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "domain-locker" "Lissy93/domain-locker" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Installing Modules (patience)"
     cd /opt/domain-locker || exit
@@ -122,6 +122,9 @@ function update_script() {
     systemctl start domain-locker
     msg_ok "Restarted Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -174,9 +174,9 @@ function update_script() {
     cp -f /opt/kitchenowl/kitchenowl.env /opt/kitchenowl_backup/
     msg_ok "Created Backup"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "kitchenowl" "TomBursch/kitchenowl" "tarball" "latest" "/opt/kitchenowl"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "kitchenowl" "TomBursch/kitchenowl" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/kitchenowl"
     rm -rf /opt/kitchenowl/web
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "kitchenowl-web" "TomBursch/kitchenowl" "prebuild" "latest" "/opt/kitchenowl/web" "kitchenowl_Web.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "kitchenowl-web" "TomBursch/kitchenowl" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/kitchenowl/web" "kitchenowl_Web.tar.gz"
 
     msg_info "Restoring data"
     sed -i 's/default=True/default=False/' /opt/kitchenowl/backend/wsgi.py
@@ -199,6 +199,9 @@ function update_script() {
     systemctl start kitchenowl
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -160,7 +160,7 @@ function update_script() {
     create_backup /opt/checkmate/server/.env \
       /opt/checkmate/client/.env.local
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "checkmate" "bluewave-labs/Checkmate" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "checkmate" "bluewave-labs/Checkmate" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Checkmate Server"
     cd /opt/checkmate/server || exit
@@ -182,6 +182,9 @@ function update_script() {
     systemctl start checkmate-server checkmate-client nginx
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

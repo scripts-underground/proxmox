@@ -134,7 +134,7 @@ function update_script() {
     find . -mindepth 1 -maxdepth 1 ! -name '.venv' -exec rm -rf -- {} +
     msg_ok "Cleaned old files"
 
-    fetch_and_deploy_gh_release "babybuddy" "babybuddy/babybuddy" "tarball"
+    fetch_and_deploy_gh_release "babybuddy" "babybuddy/babybuddy" "tarball" "$CHECK_UPDATE_RELEASE"
     restore_backup
 
     msg_info "Updating ${APP}"
@@ -157,6 +157,9 @@ function update_script() {
     systemctl start nginx
     msg_ok "Services Started"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

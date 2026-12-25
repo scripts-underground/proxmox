@@ -75,7 +75,7 @@ function update_script() {
 
     create_backup /opt/notediscovery/data /opt/notediscovery/config.yaml
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "notediscovery" "gamosoft/NoteDiscovery" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "notediscovery" "gamosoft/NoteDiscovery" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Syncing Dependencies"
     cd /opt/notediscovery || exit
@@ -88,6 +88,9 @@ function update_script() {
     systemctl start notediscovery
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

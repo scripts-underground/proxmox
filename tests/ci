@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Run every test that needs only a disposable VM, root and disk scratch space.
+
+    sudo env PATH="$PATH" TMPDIR=/disk/scratch tests/ci [standalone] [fixtures] [hooks]
+
+Suites that need a prepared guest or downloaded inputs run through tests/run. They
+are listed here as not run, so a green result never claims more than it proved.
+"""
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'tests/lib'))
+from test_registry import INPUT_BINDINGS, REGISTRY
+
+# The hooks group runs its members one by one; the rest are steps of the workflow.
+ELSEWHERE = {'maintenance-runtime-hooks', 'go-unit', 'go-ast', 'catalogue', 'logos'}
+# Bodies of suites whose entrypoint also binds them to a prepared, shared guest. This
+# machine is thrown away afterwards, so it runs them without that binding.
+LIB = str(ROOT / 'tests/lib') + '/'
+BODIES = {
+    'gitlab-release-selection': ['bash', LIB + 'gitlab-release-selection.fixture.sh'],
+    'installer-transport': ['unshare', '--mount', '--net', '--propagation', 'private', '--',
+                            'python3', '-B', LIB + 'installer_transport_fixture.py'],
+    'maintenance-cron-update': ['python3', '-B', LIB + 'maintenance_cron_update_fixture.py', str(ROOT)],
+    'maintenance-current-hardening': ['python3', '-B', LIB + 'maintenance_current_hardening_fixture.py', str(ROOT)],
+    'maintenance-package-force': ['python3', '-B', LIB + 'package_force_fixture.py'],
+    'maintenance-update-menu': ['python3', '-B', LIB + 'update_menu_fixture.py', str(ROOT)],
+    'migration-dragonfly': ['python3', '-B', LIB + 'dragonfly_fixture.py', str(ROOT)],
+    'pve-maintenance': ['python3', '-B', LIB + 'pve_maintenance_fixture.py'],
+    'release-package-selection': ['bash', LIB + 'release-package-selection.fixture.sh'],
+    'scrutiny-collector': ['python3', '-B', LIB + 'scrutiny_collector_fixture.py'],
+}
+HOOK_RESULT = 'RUNTIME_HOOKS_RESULT '
+RUNNERS = {'.sh': 'bash', '.rb': 'ruby', '.cjs': 'node', '.py': 'python3'}
+
+
+def standalone():
+    return {path.name: [RUNNERS[path.suffix], str(path)]
+            for path in sorted((ROOT / 'tests/standalone').glob('*.test.*'))}, []
+
+
+def fixtures():
+    """Registered fixture suites that need no prepared guest and no external input."""
+    tests, skipped = {}, []
+    for name, suite in sorted(REGISTRY.items()):
+        if name in ELSEWHERE:
+            continue
+        if name in BODIES:
+            tests[name] = BODIES[name]
+            continue
+        needs_guest = (
+            'fixture' not in suite.modes
+            or any(item.required for item in INPUT_BINDINGS[name, 'fixture'].values())
+            or 'entrypoint.py' in (ROOT / suite.path).read_text()
+            or name.startswith('workflow-'))
+        if needs_guest:
+            skipped.append(name)
+        else:
+            tests[name] = ['bash', str(ROOT / suite.path)]
+    return tests, skipped
+
+
+def hooks():
+    """One cold install or update per app. Some need recorded upstream files."""
+    tests, skipped = {}, []
+    for path in sorted((ROOT / 'tests/runtime-hooks').glob('*.sh')):
+        if 'MAINTENANCE_REFERENCES' in path.read_text():
+            skipped.append('hook ' + path.stem)
+        else:
+            tests['hook ' + path.stem] = ['bash', str(path)]
+    return tests, skipped
+
+
+def passed(name, returncode, output):
+    if returncode != 0 or not name.startswith('hook '):
+        return returncode == 0
+    # As in tests/lib/runtime-hooks/aggregate.sh: one result, and it is the last line.
+    lines = output.splitlines()
+    results = [line for line in lines if line.startswith(HOOK_RESULT)]
+    return results == [HOOK_RESULT + 'failures=0'] and lines[-1] == results[0]
+
+
+def run(item):
+    name, command = item
+    result = subprocess.run(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, errors='replace')
+    good = passed(name, result.returncode, result.stdout)
+    report = f'{"PASS" if good else "FAIL"} {name}'
+    if not good:
+        report = f'::group::FAIL {name} (status {result.returncode})\n{result.stdout}\n::endgroup::'
+    print(report, flush=True)
+    return name, good
+
+
+def main():
+    groups = {'standalone': (standalone, 1), 'fixtures': (fixtures, 1), 'hooks': (hooks, os.cpu_count())}
+    selected = sys.argv[1:] or list(groups)
+    if unknown := [name for name in selected if name not in groups]:
+        raise SystemExit(f'unknown group: {", ".join(unknown)}')
+    scratch = Path(os.environ['TMPDIR'])
+    references = scratch / 'no-references'
+    references.mkdir(parents=True, exist_ok=True)
+    os.environ['MAINTENANCE_REFERENCES'] = str(references)
+    failed, skipped = [], []
+    for group in selected:
+        discover, workers = groups[group]
+        tests, omitted = discover()
+        if not tests:
+            raise SystemExit(f'{group}: no tests found')
+        skipped += omitted
+        with ThreadPoolExecutor(workers) as pool:
+            failed += [name for name, good in pool.map(run, tests.items()) if not good]
+    print(f'Not run here, needs tests/run in the prepared guest: {", ".join(skipped) or "none"}')
+    print(f'Failed: {", ".join(failed) or "none"}')
+    return bool(failed)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

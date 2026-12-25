@@ -30,11 +30,13 @@ function install_script() {
   msg_ok "Installed Dependencies"
 
   PYTHON_VERSION="3.13" setup_uv
-  NODE_VERSION="24" NODE_MODULE="corepack,pnpm" setup_nodejs
+  # corepack brings the pnpm command; npm refuses a second package that owns it.
+  export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  NODE_VERSION="24" NODE_MODULE="corepack" setup_nodejs
 
   msg_info "Installing Deno"
   export DENO_INSTALL="/usr/local"
-  curl -fsSL https://deno.land/install.sh | $STD sh -s -- -y
+  $STD run_downloaded_script https://deno.land/install.sh sh -y
   if [[ ":$PATH:" != *":/usr/local/bin:"* ]]; then
     echo -e "\nexport PATH=\"/usr/local/bin:\$PATH\"" >> ~/.bashrc
     # shellcheck disable=SC1090
@@ -128,13 +130,15 @@ function update_script() {
     source ~/.bashrc
     if ! command -v deno &> /dev/null; then
       export DENO_INSTALL="/usr/local"
-      curl -fsSL https://deno.land/install.sh | $STD sh -s -- -y
+      $STD run_downloaded_script https://deno.land/install.sh sh -y
     else
       $STD deno upgrade
     fi
   fi
 
-  NODE_VERSION="24" NODE_MODULE="corepack,pnpm" setup_nodejs
+  # corepack brings the pnpm command; npm refuses a second package that owns it.
+  export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  NODE_VERSION="24" NODE_MODULE="corepack" setup_nodejs
 
   if check_for_gh_release "metube" "alexta69/metube"; then
     msg_info "Stopping Service"
@@ -148,7 +152,7 @@ function update_script() {
     mv /opt/metube /opt/metube_bak
     msg_ok "Backup created"
 
-    fetch_and_deploy_gh_release "metube" "alexta69/metube" "tarball" "latest"
+    fetch_and_deploy_gh_release "metube" "alexta69/metube" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Building Frontend"
     cd /opt/metube/ui || exit
@@ -199,6 +203,9 @@ EOF
     systemctl start metube
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

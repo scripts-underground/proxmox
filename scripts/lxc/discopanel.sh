@@ -51,11 +51,14 @@ function update_script() {
     msg_info "Stopping Service"
     systemctl stop discopanel
     msg_ok "Stopped Service"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "discopanel" "nickheyer/discopanel" "prebuild" "latest" "/opt/discopanel" "discopanel-linux-$(get_system_arch).tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "discopanel" "nickheyer/discopanel" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/discopanel" "discopanel-linux-$(get_system_arch).tar.gz"
     msg_info "Starting Service"
     systemctl start discopanel
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

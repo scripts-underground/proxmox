@@ -106,7 +106,7 @@ function update_script() {
     msg_ok "Backed up Data"
 
     setup_composer
-    fetch_and_deploy_gh_release "Heimdall" "linuxserver/Heimdall" "tarball"
+    fetch_and_deploy_gh_release "Heimdall" "linuxserver/Heimdall" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Heimdall-Dashboard"
     cd /opt/Heimdall || exit
@@ -125,6 +125,9 @@ function update_script() {
     systemctl start "php${PHP_VER}-fpm" nginx
     msg_ok "Started Services"
     msg_ok "Update Successful"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

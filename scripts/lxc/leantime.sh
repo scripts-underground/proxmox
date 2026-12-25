@@ -95,7 +95,7 @@ function update_script() {
     mv /opt/leantime /opt/leantime_bak
     msg_ok "Backup Created"
 
-    fetch_and_deploy_gh_release "leantime" "Leantime/leantime" "prebuild" "latest" "/opt/leantime" "Leantime*.tar.gz"
+    fetch_and_deploy_gh_release "leantime" "Leantime/leantime" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/leantime" "Leantime*.tar.gz"
 
     msg_info "Restoring Config & Permissions"
     mv /opt/leantime_bak/config/.env /opt/leantime/config/.env
@@ -107,6 +107,9 @@ function update_script() {
     rm -rf /opt/leantime_bak
     msg_ok "Removed Backup"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -83,7 +83,7 @@ function update_script() {
     ZWAVE_BIN="zwave-js-ui-linux"
     [[ "$(uname -m)" == "aarch64" ]] && ZWAVE_BIN="zwave-js-ui"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "zwave-js-ui" "zwave-js/zwave-js-ui" "prebuild" "latest" "/opt/zwave-js-ui" "zwave-js-ui-v*-${RELEASE_ARCH}.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "zwave-js-ui" "zwave-js/zwave-js-ui" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/zwave-js-ui" "zwave-js-ui-v*-${RELEASE_ARCH}.zip"
 
     msg_info "Starting Service"
     systemctl start zwave-js-ui
@@ -93,6 +93,9 @@ function update_script() {
     rm -rf /opt/zwave-js-ui/store
     msg_ok "Cleaned"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

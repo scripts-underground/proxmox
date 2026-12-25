@@ -223,7 +223,7 @@ function update_script() {
     cp -r /opt/invoiceninja/public/storage /tmp/invoiceninja_backup/public_storage 2> /dev/null || true
     msg_ok "Created Backup"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "invoiceninja" "invoiceninja/invoiceninja" "prebuild" "latest" "/opt/invoiceninja" "invoiceninja.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "invoiceninja" "invoiceninja/invoiceninja" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/invoiceninja" "invoiceninja.tar.gz"
 
     msg_info "Restoring Data"
     cp /tmp/invoiceninja_backup/.env /opt/invoiceninja/
@@ -247,6 +247,9 @@ function update_script() {
     msg_ok "Started Services"
 
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

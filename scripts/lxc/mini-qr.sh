@@ -81,7 +81,7 @@ function update_script() {
     systemctl stop caddy
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "mini-qr" "lyqht/mini-qr" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "mini-qr" "lyqht/mini-qr" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Building Mini-QR"
     cd /opt/mini-qr || exit
@@ -93,6 +93,9 @@ function update_script() {
     systemctl start caddy
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

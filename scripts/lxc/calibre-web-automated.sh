@@ -377,7 +377,7 @@ function update_script() {
       "$INSTALL_DIR"/scripts/auto_zipper_wrapper.sh \
       "$INSTALL_DIR"/scripts/metadata_change_detector_wrapper.sh
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "calibre-web-automated" "$var_lxc_git_repo" "tarball" "latest" "/app/calibre-web-automated"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "calibre-web-automated" "$var_lxc_git_repo" "tarball" "$CHECK_UPDATE_RELEASE" "/app/calibre-web-automated"
 
     # Re-apply non-ASCII filename fix (CLEAN_INSTALL wipes the source).
     sed -i '/base_name = secure_filename(uploaded_file.filename)/a\
@@ -428,6 +428,9 @@ function update_script() {
     msg_ok "Started Services"
 
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

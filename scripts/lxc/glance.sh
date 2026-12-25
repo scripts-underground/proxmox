@@ -71,11 +71,14 @@ function update_script() {
     msg_info "Stopping Service"
     systemctl stop glance
     msg_ok "Stopped Service"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "glance" "glanceapp/glance" "prebuild" "latest" "/opt/glance" "glance-linux-$(get_system_arch).tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "glance" "glanceapp/glance" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/glance" "glance-linux-$(get_system_arch).tar.gz"
     msg_info "Starting Service"
     systemctl start glance
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

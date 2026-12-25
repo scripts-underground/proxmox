@@ -19,7 +19,9 @@ Creates a TurnKey Nextcloud virtual machine on Proxmox VE. Self-hosted cloud sto
 
 - Based on TurnKey Linux Nextcloud appliance
 - Start VM when completed is disabled by default
-- Access Nextcloud after VM is running
+- The image is an installer. After the script completes, start the VM, open its Console and install to the first, empty disk; the second disk is the installer
+- After the reboot, set the passwords in the Console, then remove the installer disk: `qm disk unlink <vmid> --idlist scsi1 --force`
+- The Console then shows the address of the web interface
 
 ## Links
 

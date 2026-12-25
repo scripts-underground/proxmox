@@ -100,7 +100,7 @@ function update_script() {
     msg_ok "Stopped Service"
 
     msg_info "Updating Matter Server"
-    MATTER_VERSION=$(get_latest_github_release "matter-js/python-matter-server")
+    MATTER_VERSION=$(_gh_version_from_tag "$CHECK_UPDATE_RELEASE") || return $?
     $STD uv pip install --python /opt/matter-server/.venv/bin/python --upgrade "python-matter-server[server]==${MATTER_VERSION}"
     echo "${MATTER_VERSION}" > ~/.matter-server
     msg_ok "Updated Matter Server"
@@ -116,6 +116,9 @@ function update_script() {
     systemctl start matter-server
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

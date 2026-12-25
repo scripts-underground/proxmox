@@ -61,13 +61,16 @@ function update_script() {
     msg_info "Stopping Service"
     systemctl stop myspeed
     msg_ok "Stopped Service"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "myspeed" "gnmyt/myspeed" "prebuild" "latest" "/opt/myspeed" "MySpeed-*.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "myspeed" "gnmyt/myspeed" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/myspeed" "MySpeed-*.zip"
     cd /opt/myspeed || exit
     $STD npm install
     msg_info "Starting Service"
     systemctl start myspeed
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

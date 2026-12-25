@@ -28,7 +28,7 @@ function install_script() {
     msg_error "Aborted by user. No changes have been made."
     exit 10
   fi
-  bash <(curl -fsSL https://s5n.sh)
+  run_downloaded_script https://s5n.sh bash
 }
 
 function post_install_script() {

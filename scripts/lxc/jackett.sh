@@ -68,7 +68,7 @@ function update_script() {
     ARCH=$(uname -m)
     [[ "$ARCH" == "x86_64" ]] && ARCH="AMDx64"
     [[ "$ARCH" == "aarch64" ]] && ARCH="ARM64"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "jackett" "Jackett/Jackett" "prebuild" "latest" "/opt/Jackett" "Jackett.Binaries.Linux${ARCH}.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "jackett" "Jackett/Jackett" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/Jackett" "Jackett.Binaries.Linux${ARCH}.tar.gz"
     cat << EOF > /opt/.env
 DisableRootWarning=true
 EOF
@@ -76,6 +76,9 @@ EOF
     systemctl start jackett
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -74,12 +74,15 @@ function update_script() {
     systemctl stop wings
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "wings" "pelican-dev/wings" "singlefile" "latest" "/usr/local/bin" "wings_linux_$(get_system_arch)"
+    fetch_and_deploy_gh_release "wings" "pelican-dev/wings" "singlefile" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "wings_linux_$(get_system_arch)"
 
     msg_info "Starting Service"
     systemctl start wings
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

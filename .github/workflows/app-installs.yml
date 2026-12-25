@@ -1,0 +1,45 @@
+name: App installs
+
+# Installs apps for real in a Debian 13 container. See tests/README.md.
+on:
+  pull_request:
+    paths:
+      - scripts/lxc/hedgedoc.sh
+      - scripts/lxc/pingvin-share.sh
+      - scripts/lxc/storyteller.sh
+      - scripts/lxc/scrutiny.sh
+      - misc/**
+      - tests/installs/**
+      - .github/workflows/app-installs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [hedgedoc, pingvin-share, storyteller, scrutiny]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The checkout is served to the container.
+          persist-credentials: false
+      - name: Install, use, update and restart ${{ matrix.app }}
+        run: sudo --preserve-env=GITHUB_TOKEN tests/installs/run.sh "$APP" "$RUNNER_TEMP/evidence"
+        env:
+          APP: ${{ matrix.app }}
+          # Release lookups share one small limit per address without it.
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Keep the logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: install-logs-${{ matrix.app }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore

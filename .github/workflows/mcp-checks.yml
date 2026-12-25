@@ -1,75 +1,9 @@
 name: MCP checks
 
+# Called by deploy.yml, so a failure here also stops the deployment.
 on:
-  pull_request:
-    paths:
-      - 'services/mcp/**'
-      - 'tools/agent/**'
-      - 'tools/agent-artifacts.rb'
-      - 'tools/ast/**'
-      - 'tools/catalogue-tags.rb'
-      - 'tools/install-command.rb'
-      - 'tools/regen-scripts-json.rb'
-      - '_data/install-command.json'
-      - '_data/mirrors.yml'
-      - '_data/tags.yml'
-      - '_addon/**'
-      - '_lxc/**'
-      - '_pve/**'
-      - '_vm/**'
-      - 'scripts/addon/*.sh'
-      - 'scripts/lxc/*.sh'
-      - 'scripts/pve/*.sh'
-      - 'scripts/vm/*.sh'
-      - 'misc/*.func'
-      - 'misc/bootstrap/lxc'
-      - 'Gemfile'
-      - '_config.yml'
-      - '_plugins/**'
-      - '_includes/**'
-      - '_layouts/**'
-      - 'index.html'
-      - 'addon/index.html'
-      - 'lxc/index.html'
-      - 'pve/index.html'
-      - 'vm/index.html'
-      - 'tests/proxmox-mcp.test.py'
-      - '.github/workflows/mcp-checks.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'services/mcp/**'
-      - 'tools/agent/**'
-      - 'tools/agent-artifacts.rb'
-      - 'tools/ast/**'
-      - 'tools/catalogue-tags.rb'
-      - 'tools/install-command.rb'
-      - 'tools/regen-scripts-json.rb'
-      - '_data/install-command.json'
-      - '_data/mirrors.yml'
-      - '_data/tags.yml'
-      - '_addon/**'
-      - '_lxc/**'
-      - '_pve/**'
-      - '_vm/**'
-      - 'scripts/addon/*.sh'
-      - 'scripts/lxc/*.sh'
-      - 'scripts/pve/*.sh'
-      - 'scripts/vm/*.sh'
-      - 'misc/*.func'
-      - 'misc/bootstrap/lxc'
-      - 'Gemfile'
-      - '_config.yml'
-      - '_plugins/**'
-      - '_includes/**'
-      - '_layouts/**'
-      - 'index.html'
-      - 'addon/index.html'
-      - 'lxc/index.html'
-      - 'pve/index.html'
-      - 'vm/index.html'
-      - 'tests/proxmox-mcp.test.py'
-      - '.github/workflows/mcp-checks.yml'
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read

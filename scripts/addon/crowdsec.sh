@@ -25,7 +25,7 @@ function install_script() {
   msg_info "Setting up ${APP} Repository"
   $STD apt update
   $STD apt install -y curl gnupg
-  $STD bash -c "curl -fsSL https://install.crowdsec.net | bash"
+  $STD run_downloaded_script https://install.crowdsec.net bash
   msg_ok "Setup ${APP} Repository"
 
   msg_info "Installing ${APP}"

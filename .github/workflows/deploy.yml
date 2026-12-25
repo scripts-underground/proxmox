@@ -49,9 +49,6 @@ jobs:
           cache-dependency-path: tools/ast/go.sum
       - name: Generate AST files
         run:           go run -C tools/ast .
-      - name: Regenerate scripts.json
-        # The generator validates canonical metadata and LXC var_tags parity.
-        run: ruby tools/regen-scripts-json.rb
       - name: Test catalogue tag source validation
         run: ruby tests/catalogue-tag-sources.test.rb
       - name: Install image processor
@@ -62,6 +59,10 @@ jobs:
         run: ruby .github/scripts/fetch-logos.rb
       - name: Validate logos
         run: ruby tools/validate-logos.rb
+      - name: Regenerate scripts.json
+        # After the logo steps, which can rename files the catalogue lists.
+        # The generator validates canonical metadata and LXC var_tags parity.
+        run: ruby tools/regen-scripts-json.rb
       - name: Build with Jekyll
         run: bundle exec jekyll build --baseurl "${{ steps.pages.outputs.base_path }}"
         env:
@@ -69,6 +70,19 @@ jobs:
           JEKYLL_ENV: production
       - name: Test built catalogue tag filters
         run: node tests/catalogue-tags.test.cjs
+      - name: Test the built website in Chrome
+        # The runner image ships Chrome and a new enough Node.
+        run: node tests/browser/website.test.mjs _site "${{ steps.pages.outputs.base_path }}"
+        timeout-minutes: 15
+      - name: Build below a base path
+        # Outside _site, so the published files stay as built above.
+        run: bundle exec jekyll build --baseurl /preview --destination "$RUNNER_TEMP/preview"
+        env:
+          PAGES_REPO_NWO: ${{ github.repository }}
+          JEKYLL_ENV: production
+      - name: Test the website below a base path in Chrome
+        run: node tests/browser/website.test.mjs "$RUNNER_TEMP/preview" /preview
+        timeout-minutes: 15
       - name: Commit generated artifacts
         if: github.event_name == 'pull_request'
         continue-on-error: true
@@ -87,8 +101,42 @@ jobs:
           fi
       - uses: actions/upload-pages-artifact@v5
 
+  tests:
+    # Newer images replace the GNU tools that Debian and Proxmox VE ship.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '20.19.2'
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25'
+          cache-dependency-path: tools/ast/go.sum
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Test the AST and policy tools
+        run: go test -C tools/ast ./...
+      - name: Test the framework, update hooks and helpers
+        # Fixtures use mounts and check ownership of every parent directory, so they
+        # need root and scratch space on disk that only root can write.
+        run: |
+          sudo mkdir -p /var/lib/scripts-underground-tests
+          sudo env PATH="$PATH" TMPDIR=/var/lib/scripts-underground-tests tests/ci
+
+  mcp:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/mcp-checks.yml
+
   deploy:
-    needs: build
+    needs: [build, tests, mcp]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:

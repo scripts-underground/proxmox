@@ -14,10 +14,10 @@ maintainer: MickLesk
 
 Creates a Debian-based virtual machine with configurable resources.
 
-Standard Debian VM template for Proxmox VE. Supports version selection and resource customization.
+Standard Debian VM template for Proxmox VE. Supports resource customization.
 
 ## Notes
 
 - Compatible with Proxmox VE 8.x
 - SSH key injection supported
-- Cloud-init ready
+- Cloud-init ready: log in as `root` with your `VM_PASSWORD`, or the generated password the script prints

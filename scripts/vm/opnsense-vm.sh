@@ -12,10 +12,13 @@ APP="OPNsense"
 var_cpu="${var_cpu:-4}"
 var_ram="${var_ram:-8192}"
 var_disk="${var_disk:-10}"
-VM_URL="${VM_URL:-https://download.freebsd.org/releases/VM-IMAGES/14.2-RELEASE/amd64/Latest/FreeBSD-14.2-RELEASE-amd64.qcow2.xz}"
+var_wan_bridge="${var_wan_bridge:-vmbr1}"
+# The vga image boots as a disk; the dvd ISO boots only from a CD drive
+VM_URL="${VM_URL:-https://pkg.opnsense.org/releases/26.7/OPNsense-26.7-vga-amd64.img.bz2}"
 VM_OSTYPE="${VM_OSTYPE:-other}"
 VM_BIOS="${VM_BIOS:-seabios}"
 VM_CLOUD_INIT="${VM_CLOUD_INIT:-no}"
+VM_MEDIA="${VM_MEDIA:-installer}"
 
 function header_info {
   terminal_clear
@@ -29,21 +32,29 @@ function header_info {
 EOF
 }
 
-function default_settings() {
-  VM_VMID=$(get_valid_nextid)
-  VM_DISK_FORMAT=",efitype=4m"
-  VM_MACHINE=""
+# Default and advanced settings both start from these values.
+function vm_starting_settings() {
+  VM_MACHINE="pc"
   VM_DISK_SIZE="${var_disk:-10}G"
-  VM_DISK_CACHE=""
+  VM_DISK_CACHE="none"
   VM_HN="opnsense"
-  VM_CPU=""
+  VM_CPU="kvm64"
   VM_CORE_COUNT="${var_cpu:-4}"
   VM_RAM_SIZE="${var_ram:-8192}"
+  # OPNsense makes the first network card LAN and the second WAN
   VM_BRG="vmbr0"
+  VM_WAN_BRG="$var_wan_bridge"
   VM_MAC=""
   VM_VLAN=""
   VM_MTU=""
-  VM_START="yes"
+  # It also starts a DHCP server on LAN at first boot, so the user decides when.
+  # Without this a reboot of the host would start it as well.
+  VM_START="no"
+  VM_ONBOOT="no"
+}
+
+function vm_default_settings() {
+  VM_VMID=$(get_valid_nextid) || return $?
   echo -e "${CONTAINERID}${BOLD}${DGN}Virtual Machine ID: ${BGN}${VM_VMID}${CL}"
   echo -e "${CONTAINERTYPE}${BOLD}${DGN}Machine Type: ${BGN}i440fx${CL}"
   echo -e "${DISKSIZE}${BOLD}${DGN}Disk Size: ${BGN}${VM_DISK_SIZE}${CL}"
@@ -52,25 +63,31 @@ function default_settings() {
   echo -e "${OS}${BOLD}${DGN}CPU Model: ${BGN}KVM64${CL}"
   echo -e "${CPUCORE}${BOLD}${DGN}CPU Cores: ${BGN}${VM_CORE_COUNT}${CL}"
   echo -e "${RAMSIZE}${BOLD}${DGN}RAM Size: ${BGN}${VM_RAM_SIZE}${CL}"
-  echo -e "${BRIDGE}${BOLD}${DGN}Bridge: ${BGN}${VM_BRG}${CL}"
+  echo -e "${BRIDGE}${BOLD}${DGN}LAN Bridge: ${BGN}${VM_BRG}${CL}"
+  echo -e "${BRIDGE}${BOLD}${DGN}WAN Bridge: ${BGN}${VM_WAN_BRG}${CL}"
   echo -e "${MACADDRESS}${BOLD}${DGN}VM_MAC Address: ${BGN}Auto-generated${CL}"
   echo -e "${VLANTAG}${BOLD}${DGN}VM_VLAN: ${BGN}Default${CL}"
   echo -e "${DEFAULT}${BOLD}${DGN}Interface VM_MTU Size: ${BGN}Default${CL}"
-  echo -e "${GATEWAY}${BOLD}${DGN}Start VM when completed: ${BGN}yes${CL}"
+  echo -e "${GATEWAY}${BOLD}${DGN}Start VM when completed: ${BGN}no${CL}"
   echo -e "${CREATING}${BOLD}${DGN}Creating a OPNsense VM using the above default settings${CL}"
 }
 
-function advanced_settings() {
-  [ -z "${VM_VMID:-}" ] && VM_VMID=$(get_valid_nextid)
+function vm_advanced_settings() {
+  local id_status
+  [ -n "${VM_VMID:-}" ] || VM_VMID=$(get_valid_nextid) || return $?
   while true; do
-    if VM_VMID=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set Virtual Machine ID" 8 58 $VM_VMID --title "VIRTUAL VM_MACHINE ID" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
+    if VM_VMID=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set Virtual Machine ID" 8 58 "$VM_VMID" --title "VIRTUAL VM_MACHINE ID" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
       if [ -z "$VM_VMID" ]; then
-        VM_VMID=$(get_valid_nextid)
+        VM_VMID=$(get_valid_nextid) || return $?
       fi
-      if pct status "$VM_VMID" &> /dev/null || qm status "$VM_VMID" &> /dev/null; then
+      id_status=0
+      vm_id_available "$VM_VMID" || id_status=$?
+      if [ "$id_status" -eq 1 ]; then
         echo -e "${CROSS}${RD} ID $VM_VMID is already in use${CL}"
         sleep 2
         continue
+      elif [ "$id_status" -ne 0 ]; then
+        return "$id_status"
       fi
       echo -e "${CONTAINERID}${BOLD}${DGN}Virtual Machine ID: ${BGN}$VM_VMID${CL}"
       break
@@ -83,14 +100,12 @@ function advanced_settings() {
     "i440fx" "Machine i440fx" ON \
     "q35" "Machine q35" OFF \
     3>&1 1>&2 2>&3); then
-    if [ $MACH = q35 ]; then
+    if [ "$MACH" = q35 ]; then
       echo -e "${CONTAINERTYPE}${BOLD}${DGN}Machine Type: ${BGN}$MACH${CL}"
-      VM_DISK_FORMAT=""
-      VM_MACHINE=" -machine q35"
+      VM_MACHINE="q35"
     else
       echo -e "${CONTAINERTYPE}${BOLD}${DGN}Machine Type: ${BGN}$MACH${CL}"
-      VM_DISK_FORMAT=",efitype=4m"
-      VM_MACHINE=""
+      VM_MACHINE="pc"
     fi
   else
     exit_script
@@ -100,22 +115,22 @@ function advanced_settings() {
     "0" "None (Default)" ON \
     "1" "Write Through" OFF \
     3>&1 1>&2 2>&3); then
-    if [ $VM_DISK_CACHE = "1" ]; then
+    if [ "$VM_DISK_CACHE" = "1" ]; then
       echo -e "${DISKSIZE}${BOLD}${DGN}Disk Cache: ${BGN}Write Through${CL}"
-      VM_DISK_CACHE="cache=writethrough,"
+      VM_DISK_CACHE="writethrough"
     else
       echo -e "${DISKSIZE}${BOLD}${DGN}Disk Cache: ${BGN}None${CL}"
-      VM_DISK_CACHE=""
+      VM_DISK_CACHE="none"
     fi
   else
     exit_script
   fi
 
-  if VM_NAME=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set Hostname" 8 58 OPNsense --title "HOSTNAME" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
-    if [ -z $VM_NAME ]; then
-      VM_HN="OPNsense"
+  if VM_NAME=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set Hostname" 8 58 opnsense --title "HOSTNAME" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
+    if [ -z "$VM_NAME" ]; then
+      VM_HN="opnsense"
     else
-      VM_HN=$(echo ${VM_NAME,,} | tr -d ' ')
+      VM_HN=$(echo "${VM_NAME,,}" | tr -d ' ')
     fi
     echo -e "${HOSTNAME}${BOLD}${DGN}Hostname: ${BGN}$VM_HN${CL}"
   else
@@ -126,29 +141,29 @@ function advanced_settings() {
     "0" "KVM64 (Default)" ON \
     "1" "Host" OFF \
     3>&1 1>&2 2>&3); then
-    if [ $CPU_TYPE1 = "1" ]; then
+    if [ "$CPU_TYPE1" = "1" ]; then
       echo -e "${OS}${BOLD}${DGN}CPU Model: ${BGN}Host${CL}"
-      VM_CPU=" -cpu host"
+      VM_CPU="host"
     else
       echo -e "${OS}${BOLD}${DGN}CPU Model: ${BGN}KVM64${CL}"
-      VM_CPU=""
+      VM_CPU="kvm64"
     fi
   else
     exit_script
   fi
 
-  if VM_CORE_COUNT=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Allocate CPU Cores" 8 58 4 --title "CORE COUNT" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
-    if [ -z $VM_CORE_COUNT ]; then
-      VM_CORE_COUNT="4"
+  if VM_CORE_COUNT=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Allocate CPU Cores" 8 58 "$var_cpu" --title "CORE COUNT" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
+    if [ -z "$VM_CORE_COUNT" ]; then
+      VM_CORE_COUNT="$var_cpu"
     fi
     echo -e "${CPUCORE}${BOLD}${DGN}CPU Cores: ${BGN}$VM_CORE_COUNT${CL}"
   else
     exit_script
   fi
 
-  if VM_RAM_SIZE=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Allocate RAM in MiB" 8 58 8192 --title "RAM" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
-    if [ -z $VM_RAM_SIZE ]; then
-      VM_RAM_SIZE="8192"
+  if VM_RAM_SIZE=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Allocate RAM in MiB" 8 58 "$var_ram" --title "RAM" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
+    if [ -z "$VM_RAM_SIZE" ]; then
+      VM_RAM_SIZE="$var_ram"
     fi
     echo -e "${RAMSIZE}${BOLD}${DGN}RAM Size: ${BGN}$VM_RAM_SIZE${CL}"
   else
@@ -156,7 +171,7 @@ function advanced_settings() {
   fi
 
   if VM_BRG=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set a LAN Bridge" 8 58 vmbr0 --title "LAN BRIDGE" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
-    if [ -z $VM_BRG ]; then
+    if [ -z "$VM_BRG" ]; then
       VM_BRG="vmbr0"
     fi
     echo -e "${BRIDGE}${BOLD}${DGN}LAN Bridge: ${BGN}$VM_BRG${CL}"
@@ -164,8 +179,17 @@ function advanced_settings() {
     exit_script
   fi
 
+  if VM_WAN_BRG=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set a WAN Bridge" 8 58 "$var_wan_bridge" --title "WAN BRIDGE" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
+    if [ -z "$VM_WAN_BRG" ]; then
+      VM_WAN_BRG="$var_wan_bridge"
+    fi
+    echo -e "${BRIDGE}${BOLD}${DGN}WAN Bridge: ${BGN}$VM_WAN_BRG${CL}"
+  else
+    exit_script
+  fi
+
   if MAC1=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set a VM_MAC Address" 8 58 --title "VM_MAC ADDRESS" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
-    if [ -z $MAC1 ]; then
+    if [ -z "$MAC1" ]; then
       VM_MAC=""
       echo -e "${MACADDRESS}${BOLD}${DGN}VM_MAC Address: ${BGN}Auto-generated${CL}"
     else
@@ -176,7 +200,7 @@ function advanced_settings() {
     exit_script
   fi
 
-  if (whiptail --backtitle "Proxmox VE Helper Scripts" --title "START VIRTUAL VM_MACHINE" --yesno "Start VM when completed?" 10 58); then
+  if (whiptail --backtitle "Proxmox VE Helper Scripts" --title "START VIRTUAL VM_MACHINE" --defaultno --yesno "Start VM when completed?" 10 58); then
     VM_START="yes"
   else
     VM_START="no"
@@ -187,19 +211,19 @@ function advanced_settings() {
   else
     header_info
     echo -e "${ADVANCED}${BOLD}${RD}Using Advanced Settings${CL}"
-    advanced_settings
+    vm_advanced_settings
   fi
 }
 
-function start_script() {
+function vm_start_script() {
   if (whiptail --backtitle "Proxmox VE Helper Scripts" --title "SETTINGS" --yesno "Use Default Settings?" --no-button Advanced 10 58); then
     header_info
     echo -e "${DEFAULT}${BOLD}${BL}Using Default Settings${CL}"
-    default_settings
+    vm_default_settings
   else
     header_info
     echo -e "${ADVANCED}${BOLD}${RD}Using Advanced Settings${CL}"
-    advanced_settings
+    vm_advanced_settings
   fi
 }
 
@@ -213,7 +237,8 @@ function pre_build_script() {
     header_info && exit_script
   fi
 
-  start_script
+  vm_starting_settings
+  vm_start_script || return $?
 
   VM_CLOUD_INIT="${VM_CLOUD_INIT:-no}"
 }
@@ -221,8 +246,15 @@ function pre_build_script() {
 function post_install_script() {
   msg_ok "Created a OPNsense VM ${CL}${BL}(${VM_HN})"
   msg_ok "Completed successfully!\n"
-  msg_info "OPNsense requires manual setup via serial console after first boot."
-  msg_info "Login with root/opnsense and follow the setup wizard."
+  echo -e "${INFO}${YW}OPNsense runs a DHCP server on LAN (${VM_BRG}, 192.168.1.1) from its first boot, even before it is installed.${CL}"
+  echo -e "${TAB}Do not start it while another DHCP server serves that bridge."
+  echo -e "${INFO}${YW}OPNsense still has to be installed. Finish in the VM's Console:${CL}"
+  echo -e "${TAB}1. Start the VM if it is not running and log in as ${BGN}installer${CL} with the password ${BGN}opnsense${CL}"
+  echo -e "${TAB}2. Install to the first, empty disk (da0, ${VM_DISK_SIZE}). The second disk is the installer"
+  echo -e "${TAB}3. Reboot, then log in as ${BGN}root${CL} with the password ${BGN}opnsense${CL}, or the one you set in the installer"
+  echo -e "${TAB}4. Remove the installer disk: qm disk unlink ${VM_VMID} --idlist scsi1 --force"
+  echo -e "${TAB}5. To start OPNsense together with the host: qm set ${VM_VMID} --onboot 1"
+  echo -e "${INFO}${YW}Then open ${BGN}https://192.168.1.1${CL}${YW} from a machine on LAN${CL}"
 }
 
 # framework bootstrap

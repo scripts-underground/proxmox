@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "booklore",
   "type": "lxc",
-  "total_lines": 188,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/booklore-app/BookLore\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"BookLore\"\nvar_tags=\"${var_tags:-books;library}\"\nvar_cpu=\"${var_cpu:-3}\"\nvar_ram=\"${var_ram:-3072}\"\nvar_disk=\"${var_disk:-7}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  JAVA_VERSION=\"25\" setup_java\n  NODE_VERSION=\"24\" setup_nodejs\n  setup_mariadb\n  setup_yq\n  MARIADB_DB_NAME=\"booklore_db\" MARIADB_DB_USER=\"booklore_user\" MARIADB_DB_EXTRA_GRANTS=\"GRANT SELECT ON \\`mysql\\`.\\`time_zone_name\\`\" setup_mariadb_db\n  fetch_and_deploy_gh_release \"booklore\" \"booklore-app/BookLore\" \"tarball\"\n\n  msg_info \"Building Frontend\"\n  cd /opt/booklore/booklore-ui || exit\n  $STD npm ci --force\n  $STD npm run build --configuration=production\n  msg_ok \"Built Frontend\"\n\n  msg_info \"Embedding Frontend into Backend\"\n  mkdir -p /opt/booklore/booklore-api/src/main/resources/static\n  cp -r /opt/booklore/booklore-ui/dist/booklore/browser/* /opt/booklore/booklore-api/src/main/resources/static/\n  msg_ok \"Embedded Frontend into Backend\"\n\n  msg_info \"Creating Environment\"\n  mkdir -p /opt/booklore_storage/{data,books,bookdrop}\n  cat \u003c\u003c EOF \u003e /opt/booklore_storage/.env\n# Database Configuration\nDATABASE_URL=jdbc:mariadb://localhost:3306/${MARIADB_DB_NAME}\nDATABASE_USERNAME=${MARIADB_DB_USER}\nDATABASE_PASSWORD=${MARIADB_DB_PASS}\n\n# App Configuration (Spring Boot mapping from app.* properties)\nAPP_PATH_CONFIG=/opt/booklore_storage/data\nAPP_BOOKDROP_FOLDER=/opt/booklore_storage/bookdrop\nBOOKLORE_PORT=80\nEOF\n  msg_ok \"Created Environment\"\n\n  msg_info \"Building Backend\"\n  cd /opt/booklore/booklore-api || exit\n  APP_VERSION=$(get_latest_github_release \"booklore-app/BookLore\")\n  yq eval \".app.version = \\\"${APP_VERSION}\\\"\" -i src/main/resources/application.yaml\n  $STD ./gradlew clean build -x test --no-daemon\n  mkdir -p /opt/booklore/dist\n  JAR_PATH=$(find /opt/booklore/booklore-api/build/libs -maxdepth 1 -type f -name \"booklore-api-*.jar\" ! -name \"*plain*\" | head -n1)\n  if [[ -z \"$JAR_PATH\" ]]; then\n    msg_error \"Backend JAR not found\"\n    exit 1\n  fi\n  cp \"$JAR_PATH\" /opt/booklore/dist/app.jar\n  msg_ok \"Built Backend\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/booklore.service\n[Unit]\nDescription=BookLore Java Service\nAfter=network.target mariadb.service\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/booklore/dist\nExecStart=/usr/bin/java -XX:+UseG1GC -XX:+UseStringDeduplication -XX:+UseCompactObjectHeaders -jar /opt/booklore/dist/app.jar\nEnvironmentFile=/opt/booklore_storage/.env\nSuccessExitStatus=143\nTimeoutStopSec=10\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now booklore\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/booklore ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"booklore\" \"booklore-app/BookLore\"; then\n    JAVA_VERSION=\"25\" setup_java\n    NODE_VERSION=\"24\" setup_nodejs\n    setup_mariadb\n    setup_yq\n\n    msg_info \"Stopping Service\"\n    systemctl stop booklore\n    msg_ok \"Stopped Service\"\n\n    if grep -qE \"^BOOKLORE_(DATA_PATH|BOOKDROP_PATH|BOOKS_PATH|PORT)=\" /opt/booklore_storage/.env 2\u003e /dev/null; then\n      msg_info \"Migrating old environment variables\"\n      sed -i 's/^BOOKLORE_DATA_PATH=/APP_PATH_CONFIG=/g' /opt/booklore_storage/.env\n      sed -i 's/^BOOKLORE_BOOKDROP_PATH=/APP_BOOKDROP_FOLDER=/g' /opt/booklore_storage/.env\n      sed -i '/^BOOKLORE_BOOKS_PATH=/d' /opt/booklore_storage/.env\n      sed -i '/^BOOKLORE_PORT=/d' /opt/booklore_storage/.env\n      msg_ok \"Migrated old environment variables\"\n    fi\n\n    msg_info \"Backing up old installation\"\n    mv /opt/booklore /opt/booklore_bak\n    msg_ok \"Backed up old installation\"\n\n    fetch_and_deploy_gh_release \"booklore\" \"booklore-app/BookLore\" \"tarball\"\n\n    msg_info \"Building Frontend\"\n    cd /opt/booklore/booklore-ui || exit\n    $STD npm ci --force\n    $STD npm run build --configuration=production\n    msg_ok \"Built Frontend\"\n\n    msg_info \"Embedding Frontend into Backend\"\n    mkdir -p /opt/booklore/booklore-api/src/main/resources/static\n    cp -r /opt/booklore/booklore-ui/dist/booklore/browser/* /opt/booklore/booklore-api/src/main/resources/static/\n    msg_ok \"Embedded Frontend into Backend\"\n\n    msg_info \"Building Backend\"\n    cd /opt/booklore/booklore-api || exit\n    APP_VERSION=$(get_latest_github_release \"booklore-app/BookLore\")\n    yq eval \".app.version = \\\"${APP_VERSION}\\\"\" -i src/main/resources/application.yaml\n    $STD ./gradlew clean build -x test --no-daemon\n    mkdir -p /opt/booklore/dist\n    JAR_PATH=$(find /opt/booklore/booklore-api/build/libs -maxdepth 1 -type f -name \"booklore-api-*.jar\" ! -name \"*plain*\" | head -n1)\n    if [[ -z \"$JAR_PATH\" ]]; then\n      msg_error \"Backend JAR not found\"\n      exit\n    fi\n    cp \"$JAR_PATH\" /opt/booklore/dist/app.jar\n    msg_ok \"Built Backend\"\n\n    if systemctl is-active --quiet nginx 2\u003e /dev/null; then\n      msg_info \"Removing Nginx (no longer needed)\"\n      systemctl disable --now nginx\n      $STD apt-get purge -y nginx nginx-common\n      msg_ok \"Removed Nginx\"\n    fi\n\n    if ! grep -q \"^SERVER_PORT=\" /opt/booklore_storage/.env 2\u003e /dev/null; then\n      echo \"BOOKLORE_PORT=80\" \u003e\u003e /opt/booklore_storage/.env\n    fi\n\n    sed -i 's|ExecStart=/usr/bin/java -jar|ExecStart=/usr/bin/java -XX:+UseG1GC -XX:+UseStringDeduplication -XX:+UseCompactObjectHeaders -jar|' /etc/systemd/system/booklore.service\n    systemctl daemon-reload\n\n    msg_info \"Starting Service\"\n    systemctl start booklore\n    rm -rf /opt/booklore_bak\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"booklore\" -- \"$@\"\n",
+  "total_lines": 192,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/booklore-app/BookLore\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"BookLore\"\nvar_tags=\"${var_tags:-books;library}\"\nvar_cpu=\"${var_cpu:-3}\"\nvar_ram=\"${var_ram:-3072}\"\nvar_disk=\"${var_disk:-7}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  JAVA_VERSION=\"25\" setup_java\n  NODE_VERSION=\"24\" setup_nodejs\n  setup_mariadb\n  setup_yq\n  MARIADB_DB_NAME=\"booklore_db\" MARIADB_DB_USER=\"booklore_user\" MARIADB_DB_EXTRA_GRANTS=\"GRANT SELECT ON \\`mysql\\`.\\`time_zone_name\\`\" setup_mariadb_db\n  fetch_and_deploy_gh_release \"booklore\" \"booklore-app/BookLore\" \"tarball\"\n\n  msg_info \"Building Frontend\"\n  cd /opt/booklore/booklore-ui || exit\n  $STD npm ci --force\n  $STD npm run build --configuration=production\n  msg_ok \"Built Frontend\"\n\n  msg_info \"Embedding Frontend into Backend\"\n  mkdir -p /opt/booklore/booklore-api/src/main/resources/static\n  cp -r /opt/booklore/booklore-ui/dist/booklore/browser/* /opt/booklore/booklore-api/src/main/resources/static/\n  msg_ok \"Embedded Frontend into Backend\"\n\n  msg_info \"Creating Environment\"\n  mkdir -p /opt/booklore_storage/{data,books,bookdrop}\n  cat \u003c\u003c EOF \u003e /opt/booklore_storage/.env\n# Database Configuration\nDATABASE_URL=jdbc:mariadb://localhost:3306/${MARIADB_DB_NAME}\nDATABASE_USERNAME=${MARIADB_DB_USER}\nDATABASE_PASSWORD=${MARIADB_DB_PASS}\n\n# App Configuration (Spring Boot mapping from app.* properties)\nAPP_PATH_CONFIG=/opt/booklore_storage/data\nAPP_BOOKDROP_FOLDER=/opt/booklore_storage/bookdrop\nBOOKLORE_PORT=80\nEOF\n  msg_ok \"Created Environment\"\n\n  msg_info \"Building Backend\"\n  cd /opt/booklore/booklore-api || exit\n  APP_VERSION=$(get_latest_github_release \"booklore-app/BookLore\")\n  yq eval \".app.version = \\\"${APP_VERSION}\\\"\" -i src/main/resources/application.yaml\n  $STD ./gradlew clean build -x test --no-daemon\n  mkdir -p /opt/booklore/dist\n  JAR_PATH=$(find /opt/booklore/booklore-api/build/libs -maxdepth 1 -type f -name \"booklore-api-*.jar\" ! -name \"*plain*\" | head -n1)\n  if [[ -z \"$JAR_PATH\" ]]; then\n    msg_error \"Backend JAR not found\"\n    exit 1\n  fi\n  cp \"$JAR_PATH\" /opt/booklore/dist/app.jar\n  msg_ok \"Built Backend\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/booklore.service\n[Unit]\nDescription=BookLore Java Service\nAfter=network.target mariadb.service\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/booklore/dist\nExecStart=/usr/bin/java -XX:+UseG1GC -XX:+UseStringDeduplication -XX:+UseCompactObjectHeaders -jar /opt/booklore/dist/app.jar\nEnvironmentFile=/opt/booklore_storage/.env\nSuccessExitStatus=143\nTimeoutStopSec=10\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now booklore\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/booklore ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"booklore\" \"booklore-app/BookLore\"; then\n    local booklore_release=\"$CHECK_UPDATE_RELEASE\"\n    JAVA_VERSION=\"25\" setup_java\n    NODE_VERSION=\"24\" setup_nodejs\n    setup_mariadb\n    setup_yq\n\n    msg_info \"Stopping Service\"\n    systemctl stop booklore\n    msg_ok \"Stopped Service\"\n\n    if grep -qE \"^BOOKLORE_(DATA_PATH|BOOKDROP_PATH|BOOKS_PATH|PORT)=\" /opt/booklore_storage/.env 2\u003e /dev/null; then\n      msg_info \"Migrating old environment variables\"\n      sed -i 's/^BOOKLORE_DATA_PATH=/APP_PATH_CONFIG=/g' /opt/booklore_storage/.env\n      sed -i 's/^BOOKLORE_BOOKDROP_PATH=/APP_BOOKDROP_FOLDER=/g' /opt/booklore_storage/.env\n      sed -i '/^BOOKLORE_BOOKS_PATH=/d' /opt/booklore_storage/.env\n      sed -i '/^BOOKLORE_PORT=/d' /opt/booklore_storage/.env\n      msg_ok \"Migrated old environment variables\"\n    fi\n\n    msg_info \"Backing up old installation\"\n    mv /opt/booklore /opt/booklore_bak\n    msg_ok \"Backed up old installation\"\n\n    fetch_and_deploy_gh_release \"booklore\" \"booklore-app/BookLore\" \"tarball\" \"$booklore_release\"\n\n    msg_info \"Building Frontend\"\n    cd /opt/booklore/booklore-ui || exit\n    $STD npm ci --force\n    $STD npm run build --configuration=production\n    msg_ok \"Built Frontend\"\n\n    msg_info \"Embedding Frontend into Backend\"\n    mkdir -p /opt/booklore/booklore-api/src/main/resources/static\n    cp -r /opt/booklore/booklore-ui/dist/booklore/browser/* /opt/booklore/booklore-api/src/main/resources/static/\n    msg_ok \"Embedded Frontend into Backend\"\n\n    msg_info \"Building Backend\"\n    cd /opt/booklore/booklore-api || exit\n    APP_VERSION=$(_gh_version_from_tag \"$booklore_release\")\n    yq eval \".app.version = \\\"${APP_VERSION}\\\"\" -i src/main/resources/application.yaml\n    $STD ./gradlew clean build -x test --no-daemon\n    mkdir -p /opt/booklore/dist\n    JAR_PATH=$(find /opt/booklore/booklore-api/build/libs -maxdepth 1 -type f -name \"booklore-api-*.jar\" ! -name \"*plain*\" | head -n1)\n    if [[ -z \"$JAR_PATH\" ]]; then\n      msg_error \"Backend JAR not found\"\n      exit\n    fi\n    cp \"$JAR_PATH\" /opt/booklore/dist/app.jar\n    msg_ok \"Built Backend\"\n\n    if systemctl is-active --quiet nginx 2\u003e /dev/null; then\n      msg_info \"Removing Nginx (no longer needed)\"\n      systemctl disable --now nginx\n      $STD apt-get purge -y nginx nginx-common\n      msg_ok \"Removed Nginx\"\n    fi\n\n    if ! grep -q \"^SERVER_PORT=\" /opt/booklore_storage/.env 2\u003e /dev/null; then\n      echo \"BOOKLORE_PORT=80\" \u003e\u003e /opt/booklore_storage/.env\n    fi\n\n    sed -i 's|ExecStart=/usr/bin/java -jar|ExecStart=/usr/bin/java -XX:+UseG1GC -XX:+UseStringDeduplication -XX:+UseCompactObjectHeaders -jar|' /etc/systemd/system/booklore.service\n    systemctl daemon-reload\n\n    msg_info \"Starting Service\"\n    systemctl start booklore\n    rm -rf /opt/booklore_bak\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"booklore\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -116,6 +116,7 @@
     "  fi",
     "",
     "  if check_for_gh_release \"booklore\" \"booklore-app/BookLore\"; then",
+    "    local booklore_release=\"$CHECK_UPDATE_RELEASE\"",
     "    JAVA_VERSION=\"25\" setup_java",
     "    NODE_VERSION=\"24\" setup_nodejs",
     "    setup_mariadb",
@@ -138,7 +139,7 @@
     "    mv /opt/booklore /opt/booklore_bak",
     "    msg_ok \"Backed up old installation\"",
     "",
-    "    fetch_and_deploy_gh_release \"booklore\" \"booklore-app/BookLore\" \"tarball\"",
+    "    fetch_and_deploy_gh_release \"booklore\" \"booklore-app/BookLore\" \"tarball\" \"$booklore_release\"",
     "",
     "    msg_info \"Building Frontend\"",
     "    cd /opt/booklore/booklore-ui || exit",
@@ -153,7 +154,7 @@
     "",
     "    msg_info \"Building Backend\"",
     "    cd /opt/booklore/booklore-api || exit",
-    "    APP_VERSION=$(get_latest_github_release \"booklore-app/BookLore\")",
+    "    APP_VERSION=$(_gh_version_from_tag \"$booklore_release\")",
     "    yq eval \".app.version = \\\"${APP_VERSION}\\\"\" -i src/main/resources/application.yaml",
     "    $STD ./gradlew clean build -x test --no-daemon",
     "    mkdir -p /opt/booklore/dist",
@@ -184,6 +185,9 @@
     "    rm -rf /opt/booklore_bak",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -222,7 +226,7 @@
     {
       "name": "update_script",
       "start_line": 101,
-      "end_line": 182,
+      "end_line": 186,
       "name_span": {
         "start_line": 101,
         "start_col": 10,
@@ -472,7 +476,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -1914,1090 +1918,1253 @@
       "end_col": 67
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "keyword",
+      "op": "local",
       "start_line": 112,
       "start_col": 5,
       "end_line": 112,
-      "end_col": 22
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 112,
+      "start_col": 11,
+      "end_line": 112,
+      "end_col": 51
     },
     {
       "kind": "var-name",
       "start_line": 112,
-      "start_col": 5,
+      "start_col": 11,
       "end_line": 112,
-      "end_col": 17
+      "end_col": 27
     },
     {
       "kind": "string-dq",
       "start_line": 112,
-      "start_col": 18,
+      "start_col": 28,
       "end_line": 112,
+      "end_col": 51
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 112,
+      "start_col": 29,
+      "end_line": 112,
+      "end_col": 50
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 113,
+      "start_col": 5,
+      "end_line": 113,
+      "end_col": 22
+    },
+    {
+      "kind": "var-name",
+      "start_line": 113,
+      "start_col": 5,
+      "end_line": 113,
+      "end_col": 17
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 113,
+      "start_col": 18,
+      "end_line": 113,
       "end_col": 22
     },
     {
       "kind": "command",
-      "start_line": 112,
+      "start_line": 113,
       "start_col": 23,
-      "end_line": 112,
+      "end_line": 113,
       "end_col": 33
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 113,
+      "start_line": 114,
       "start_col": 5,
-      "end_line": 113,
+      "end_line": 114,
       "end_col": 22
     },
     {
       "kind": "var-name",
-      "start_line": 113,
+      "start_line": 114,
       "start_col": 5,
-      "end_line": 113,
+      "end_line": 114,
       "end_col": 17
     },
     {
       "kind": "string-dq",
-      "start_line": 113,
+      "start_line": 114,
       "start_col": 18,
-      "end_line": 113,
+      "end_line": 114,
       "end_col": 22
     },
     {
       "kind": "command",
-      "start_line": 113,
-      "start_col": 23,
-      "end_line": 113,
-      "end_col": 35
-    },
-    {
-      "kind": "command",
       "start_line": 114,
-      "start_col": 5,
+      "start_col": 23,
       "end_line": 114,
-      "end_col": 18
+      "end_col": 35
     },
     {
       "kind": "command",
       "start_line": 115,
       "start_col": 5,
       "end_line": 115,
-      "end_col": 13
+      "end_col": 18
     },
     {
       "kind": "command",
-      "start_line": 117,
+      "start_line": 116,
       "start_col": 5,
-      "end_line": 117,
+      "end_line": 116,
       "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 117,
-      "start_col": 14,
-      "end_line": 117,
-      "end_col": 32
     },
     {
       "kind": "command",
       "start_line": 118,
       "start_col": 5,
       "end_line": 118,
-      "end_col": 14
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 118,
+      "start_col": 14,
+      "end_line": 118,
+      "end_col": 32
     },
     {
       "kind": "command",
       "start_line": 119,
       "start_col": 5,
       "end_line": 119,
+      "end_col": 14
+    },
+    {
+      "kind": "command",
+      "start_line": 120,
+      "start_col": 5,
+      "end_line": 120,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 119,
+      "start_line": 120,
       "start_col": 12,
-      "end_line": 119,
+      "end_line": 120,
       "end_col": 29
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 121,
+      "start_line": 122,
       "start_col": 5,
-      "end_line": 121,
+      "end_line": 122,
       "end_col": 7
     },
     {
       "kind": "command",
-      "start_line": 121,
+      "start_line": 122,
       "start_col": 8,
-      "end_line": 121,
+      "end_line": 122,
       "end_col": 12
     },
     {
       "kind": "string-dq",
-      "start_line": 121,
+      "start_line": 122,
       "start_col": 17,
-      "end_line": 121,
+      "end_line": 122,
       "end_col": 71
     },
     {
       "kind": "operator",
       "op": "\u003e",
-      "start_line": 121,
+      "start_line": 122,
       "start_col": 100,
-      "end_line": 121,
+      "end_line": 122,
       "end_col": 101
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 121,
+      "start_line": 122,
       "start_col": 111,
-      "end_line": 121,
+      "end_line": 122,
       "end_col": 112
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 121,
+      "start_line": 122,
       "start_col": 113,
-      "end_line": 121,
+      "end_line": 122,
       "end_col": 117
     },
     {
       "kind": "command",
-      "start_line": 122,
+      "start_line": 123,
       "start_col": 7,
-      "end_line": 122,
+      "end_line": 123,
       "end_col": 15
     },
     {
       "kind": "string-dq",
-      "start_line": 122,
+      "start_line": 123,
       "start_col": 16,
-      "end_line": 122,
+      "end_line": 123,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 123,
+      "start_line": 124,
       "start_col": 7,
-      "end_line": 123,
+      "end_line": 124,
       "end_col": 10
     },
     {
       "kind": "string-sq",
-      "start_line": 123,
+      "start_line": 124,
       "start_col": 14,
-      "end_line": 123,
+      "end_line": 124,
       "end_col": 57
     },
     {
       "kind": "command",
-      "start_line": 124,
+      "start_line": 125,
       "start_col": 7,
-      "end_line": 124,
+      "end_line": 125,
       "end_col": 10
     },
     {
       "kind": "string-sq",
-      "start_line": 124,
+      "start_line": 125,
       "start_col": 14,
-      "end_line": 124,
+      "end_line": 125,
       "end_col": 65
     },
     {
       "kind": "command",
-      "start_line": 125,
+      "start_line": 126,
       "start_col": 7,
-      "end_line": 125,
+      "end_line": 126,
       "end_col": 10
     },
     {
       "kind": "string-sq",
-      "start_line": 125,
+      "start_line": 126,
       "start_col": 14,
-      "end_line": 125,
+      "end_line": 126,
       "end_col": 40
     },
     {
       "kind": "command",
-      "start_line": 126,
+      "start_line": 127,
       "start_col": 7,
-      "end_line": 126,
+      "end_line": 127,
       "end_col": 10
     },
     {
       "kind": "string-sq",
-      "start_line": 126,
+      "start_line": 127,
       "start_col": 14,
-      "end_line": 126,
+      "end_line": 127,
       "end_col": 34
     },
     {
       "kind": "command",
-      "start_line": 127,
+      "start_line": 128,
       "start_col": 7,
-      "end_line": 127,
+      "end_line": 128,
       "end_col": 13
     },
     {
       "kind": "string-dq",
-      "start_line": 127,
+      "start_line": 128,
       "start_col": 14,
-      "end_line": 127,
+      "end_line": 128,
       "end_col": 50
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 128,
+      "start_line": 129,
       "start_col": 5,
-      "end_line": 128,
+      "end_line": 129,
       "end_col": 7
-    },
-    {
-      "kind": "command",
-      "start_line": 130,
-      "start_col": 5,
-      "end_line": 130,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 130,
-      "start_col": 14,
-      "end_line": 130,
-      "end_col": 43
     },
     {
       "kind": "command",
       "start_line": 131,
       "start_col": 5,
       "end_line": 131,
-      "end_col": 7
-    },
-    {
-      "kind": "command",
-      "start_line": 132,
-      "start_col": 5,
-      "end_line": 132,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 132,
-      "start_col": 12,
-      "end_line": 132,
-      "end_col": 40
-    },
-    {
-      "kind": "command",
-      "start_line": 134,
-      "start_col": 5,
-      "end_line": 134,
-      "end_col": 32
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 134,
-      "start_col": 33,
-      "end_line": 134,
-      "end_col": 43
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 134,
-      "start_col": 44,
-      "end_line": 134,
-      "end_col": 67
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 134,
-      "start_col": 68,
-      "end_line": 134,
-      "end_col": 77
-    },
-    {
-      "kind": "command",
-      "start_line": 136,
-      "start_col": 5,
-      "end_line": 136,
       "end_col": 13
     },
     {
       "kind": "string-dq",
-      "start_line": 136,
+      "start_line": 131,
       "start_col": 14,
-      "end_line": 136,
-      "end_col": 33
+      "end_line": 131,
+      "end_col": 43
+    },
+    {
+      "kind": "command",
+      "start_line": 132,
+      "start_col": 5,
+      "end_line": 132,
+      "end_col": 7
+    },
+    {
+      "kind": "command",
+      "start_line": 133,
+      "start_col": 5,
+      "end_line": 133,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 133,
+      "start_col": 12,
+      "end_line": 133,
+      "end_col": 40
+    },
+    {
+      "kind": "command",
+      "start_line": 135,
+      "start_col": 5,
+      "end_line": 135,
+      "end_col": 32
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 135,
+      "start_col": 33,
+      "end_line": 135,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 135,
+      "start_col": 44,
+      "end_line": 135,
+      "end_col": 67
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 135,
+      "start_col": 68,
+      "end_line": 135,
+      "end_col": 77
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 135,
+      "start_col": 78,
+      "end_line": 135,
+      "end_col": 97
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 135,
+      "start_col": 79,
+      "end_line": 135,
+      "end_col": 96
     },
     {
       "kind": "command",
       "start_line": 137,
       "start_col": 5,
       "end_line": 137,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 137,
+      "start_col": 14,
+      "end_line": 137,
+      "end_col": 33
+    },
+    {
+      "kind": "command",
+      "start_line": 138,
+      "start_col": 5,
+      "end_line": 138,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 137,
+      "start_line": 138,
       "start_col": 34,
-      "end_line": 137,
+      "end_line": 138,
       "end_col": 36
     },
     {
       "kind": "command",
-      "start_line": 137,
+      "start_line": 138,
       "start_col": 37,
-      "end_line": 137,
+      "end_line": 138,
       "end_col": 41
     },
     {
       "kind": "param-exp",
-      "start_line": 138,
+      "start_line": 139,
       "start_col": 5,
-      "end_line": 138,
+      "end_line": 139,
       "end_col": 9
     },
     {
       "kind": "command",
-      "start_line": 138,
+      "start_line": 139,
       "start_col": 10,
-      "end_line": 138,
+      "end_line": 139,
       "end_col": 13
     },
     {
       "kind": "param-exp",
-      "start_line": 139,
+      "start_line": 140,
       "start_col": 5,
-      "end_line": 139,
+      "end_line": 140,
       "end_col": 9
     },
     {
       "kind": "command",
-      "start_line": 139,
+      "start_line": 140,
       "start_col": 10,
-      "end_line": 139,
+      "end_line": 140,
       "end_col": 13
     },
     {
       "kind": "command",
-      "start_line": 140,
+      "start_line": 141,
       "start_col": 5,
-      "end_line": 140,
+      "end_line": 141,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 140,
+      "start_line": 141,
       "start_col": 12,
-      "end_line": 140,
+      "end_line": 141,
       "end_col": 28
-    },
-    {
-      "kind": "command",
-      "start_line": 142,
-      "start_col": 5,
-      "end_line": 142,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 142,
-      "start_col": 14,
-      "end_line": 142,
-      "end_col": 47
     },
     {
       "kind": "command",
       "start_line": 143,
       "start_col": 5,
       "end_line": 143,
-      "end_col": 10
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 143,
+      "start_col": 14,
+      "end_line": 143,
+      "end_col": 47
     },
     {
       "kind": "command",
       "start_line": 144,
       "start_col": 5,
       "end_line": 144,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 145,
+      "start_col": 5,
+      "end_line": 145,
       "end_col": 7
     },
     {
       "kind": "command",
-      "start_line": 145,
+      "start_line": 146,
       "start_col": 5,
-      "end_line": 145,
+      "end_line": 146,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 145,
+      "start_line": 146,
       "start_col": 12,
-      "end_line": 145,
+      "end_line": 146,
       "end_col": 44
-    },
-    {
-      "kind": "command",
-      "start_line": 147,
-      "start_col": 5,
-      "end_line": 147,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 147,
-      "start_col": 14,
-      "end_line": 147,
-      "end_col": 32
     },
     {
       "kind": "command",
       "start_line": 148,
       "start_col": 5,
       "end_line": 148,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 148,
+      "start_col": 14,
+      "end_line": 148,
+      "end_col": 32
+    },
+    {
+      "kind": "command",
+      "start_line": 149,
+      "start_col": 5,
+      "end_line": 149,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 148,
+      "start_line": 149,
       "start_col": 35,
-      "end_line": 148,
+      "end_line": 149,
       "end_col": 37
     },
     {
       "kind": "command",
-      "start_line": 148,
+      "start_line": 149,
       "start_col": 38,
-      "end_line": 148,
+      "end_line": 149,
       "end_col": 42
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 149,
+      "start_line": 150,
       "start_col": 5,
-      "end_line": 149,
-      "end_col": 69
+      "end_line": 150,
+      "end_col": 60
     },
     {
       "kind": "var-name",
-      "start_line": 149,
+      "start_line": 150,
       "start_col": 5,
-      "end_line": 149,
+      "end_line": 150,
       "end_col": 16
     },
     {
       "kind": "cmd-subst",
-      "start_line": 149,
+      "start_line": 150,
       "start_col": 17,
-      "end_line": 149,
-      "end_col": 69
-    },
-    {
-      "kind": "command",
-      "start_line": 149,
-      "start_col": 19,
-      "end_line": 149,
-      "end_col": 44
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 149,
-      "start_col": 45,
-      "end_line": 149,
-      "end_col": 68
+      "end_line": 150,
+      "end_col": 60
     },
     {
       "kind": "command",
       "start_line": 150,
-      "start_col": 5,
+      "start_col": 19,
       "end_line": 150,
+      "end_col": 39
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 150,
+      "start_col": 40,
+      "end_line": 150,
+      "end_col": 59
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 150,
+      "start_col": 41,
+      "end_line": 150,
+      "end_col": 58
+    },
+    {
+      "kind": "command",
+      "start_line": 151,
+      "start_col": 5,
+      "end_line": 151,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 150,
+      "start_line": 151,
       "start_col": 13,
-      "end_line": 150,
+      "end_line": 151,
       "end_col": 48
     },
     {
       "kind": "param-exp",
-      "start_line": 150,
+      "start_line": 151,
       "start_col": 31,
-      "end_line": 150,
+      "end_line": 151,
       "end_col": 45
     },
     {
       "kind": "param-exp",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 5,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 9
     },
     {
       "kind": "command",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 10,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 19
     },
     {
       "kind": "command",
-      "start_line": 152,
+      "start_line": 153,
       "start_col": 5,
-      "end_line": 152,
+      "end_line": 153,
       "end_col": 10
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 153,
+      "start_line": 154,
       "start_col": 5,
-      "end_line": 153,
+      "end_line": 154,
       "end_col": 135
     },
     {
       "kind": "var-name",
-      "start_line": 153,
+      "start_line": 154,
       "start_col": 5,
-      "end_line": 153,
+      "end_line": 154,
       "end_col": 13
     },
     {
       "kind": "cmd-subst",
-      "start_line": 153,
+      "start_line": 154,
       "start_col": 14,
-      "end_line": 153,
+      "end_line": 154,
       "end_col": 135
     },
     {
       "kind": "command",
-      "start_line": 153,
+      "start_line": 154,
       "start_col": 16,
-      "end_line": 153,
+      "end_line": 154,
       "end_col": 20
     },
     {
       "kind": "string-dq",
-      "start_line": 153,
+      "start_line": 154,
       "start_col": 85,
-      "end_line": 153,
+      "end_line": 154,
       "end_col": 105
     },
     {
       "kind": "string-dq",
-      "start_line": 153,
+      "start_line": 154,
       "start_col": 114,
-      "end_line": 153,
+      "end_line": 154,
       "end_col": 123
     },
     {
       "kind": "operator",
       "op": "|",
-      "start_line": 153,
+      "start_line": 154,
       "start_col": 124,
-      "end_line": 153,
+      "end_line": 154,
       "end_col": 125
     },
     {
       "kind": "command",
-      "start_line": 153,
+      "start_line": 154,
       "start_col": 126,
-      "end_line": 153,
+      "end_line": 154,
       "end_col": 130
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 154,
+      "start_line": 155,
       "start_col": 5,
-      "end_line": 154,
+      "end_line": 155,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 154,
+      "start_line": 155,
       "start_col": 8,
-      "end_line": 154,
+      "end_line": 155,
       "end_col": 10
     },
     {
       "kind": "test-operator",
       "op": "-z",
-      "start_line": 154,
+      "start_line": 155,
       "start_col": 11,
-      "end_line": 154,
+      "end_line": 155,
       "end_col": 13
     },
     {
       "kind": "string-dq",
-      "start_line": 154,
+      "start_line": 155,
       "start_col": 14,
-      "end_line": 154,
+      "end_line": 155,
       "end_col": 25
     },
     {
       "kind": "param-exp",
-      "start_line": 154,
+      "start_line": 155,
       "start_col": 15,
-      "end_line": 154,
+      "end_line": 155,
       "end_col": 24
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 154,
+      "start_line": 155,
       "start_col": 26,
-      "end_line": 154,
+      "end_line": 155,
       "end_col": 28
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 154,
+      "start_line": 155,
       "start_col": 28,
-      "end_line": 154,
+      "end_line": 155,
       "end_col": 29
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 154,
+      "start_line": 155,
       "start_col": 30,
-      "end_line": 154,
+      "end_line": 155,
       "end_col": 34
-    },
-    {
-      "kind": "command",
-      "start_line": 155,
-      "start_col": 7,
-      "end_line": 155,
-      "end_col": 16
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 155,
-      "start_col": 17,
-      "end_line": 155,
-      "end_col": 40
     },
     {
       "kind": "command",
       "start_line": 156,
       "start_col": 7,
       "end_line": 156,
+      "end_col": 16
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 156,
+      "start_col": 17,
+      "end_line": 156,
+      "end_col": 40
+    },
+    {
+      "kind": "command",
+      "start_line": 157,
+      "start_col": 7,
+      "end_line": 157,
       "end_col": 11
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 157,
+      "start_line": 158,
       "start_col": 5,
-      "end_line": 157,
+      "end_line": 158,
       "end_col": 7
     },
     {
       "kind": "command",
-      "start_line": 158,
+      "start_line": 159,
       "start_col": 5,
-      "end_line": 158,
+      "end_line": 159,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 158,
+      "start_line": 159,
       "start_col": 8,
-      "end_line": 158,
+      "end_line": 159,
       "end_col": 19
     },
     {
       "kind": "param-exp",
-      "start_line": 158,
+      "start_line": 159,
       "start_col": 9,
-      "end_line": 158,
+      "end_line": 159,
       "end_col": 18
     },
     {
       "kind": "command",
-      "start_line": 159,
+      "start_line": 160,
       "start_col": 5,
-      "end_line": 159,
+      "end_line": 160,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 159,
+      "start_line": 160,
       "start_col": 12,
-      "end_line": 159,
+      "end_line": 160,
       "end_col": 27
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 161,
+      "start_line": 162,
       "start_col": 5,
-      "end_line": 161,
+      "end_line": 162,
       "end_col": 7
     },
     {
       "kind": "command",
-      "start_line": 161,
+      "start_line": 162,
       "start_col": 8,
-      "end_line": 161,
+      "end_line": 162,
       "end_col": 17
     },
     {
       "kind": "operator",
       "op": "\u003e",
-      "start_line": 161,
+      "start_line": 162,
       "start_col": 43,
-      "end_line": 161,
+      "end_line": 162,
       "end_col": 44
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 161,
+      "start_line": 162,
       "start_col": 54,
-      "end_line": 161,
+      "end_line": 162,
       "end_col": 55
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 161,
+      "start_line": 162,
       "start_col": 56,
-      "end_line": 161,
+      "end_line": 162,
       "end_col": 60
-    },
-    {
-      "kind": "command",
-      "start_line": 162,
-      "start_col": 7,
-      "end_line": 162,
-      "end_col": 15
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 162,
-      "start_col": 16,
-      "end_line": 162,
-      "end_col": 51
     },
     {
       "kind": "command",
       "start_line": 163,
       "start_col": 7,
       "end_line": 163,
+      "end_col": 15
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 163,
+      "start_col": 16,
+      "end_line": 163,
+      "end_col": 51
+    },
+    {
+      "kind": "command",
+      "start_line": 164,
+      "start_col": 7,
+      "end_line": 164,
       "end_col": 16
     },
     {
       "kind": "param-exp",
-      "start_line": 164,
+      "start_line": 165,
       "start_col": 7,
-      "end_line": 164,
+      "end_line": 165,
       "end_col": 11
     },
     {
       "kind": "command",
-      "start_line": 164,
+      "start_line": 165,
       "start_col": 12,
-      "end_line": 164,
+      "end_line": 165,
       "end_col": 19
     },
     {
       "kind": "command",
-      "start_line": 165,
+      "start_line": 166,
       "start_col": 7,
-      "end_line": 165,
+      "end_line": 166,
       "end_col": 13
     },
     {
       "kind": "string-dq",
-      "start_line": 165,
+      "start_line": 166,
       "start_col": 14,
-      "end_line": 165,
+      "end_line": 166,
       "end_col": 29
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 166,
+      "start_line": 167,
       "start_col": 5,
-      "end_line": 166,
+      "end_line": 167,
       "end_col": 7
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 168,
+      "start_line": 169,
       "start_col": 5,
-      "end_line": 168,
+      "end_line": 169,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "!",
-      "start_line": 168,
+      "start_line": 169,
       "start_col": 8,
-      "end_line": 168,
+      "end_line": 169,
       "end_col": 9
     },
     {
       "kind": "command",
-      "start_line": 168,
+      "start_line": 169,
       "start_col": 10,
-      "end_line": 168,
+      "end_line": 169,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 168,
+      "start_line": 169,
       "start_col": 18,
-      "end_line": 168,
+      "end_line": 169,
       "end_col": 33
     },
     {
       "kind": "operator",
       "op": "\u003e",
-      "start_line": 168,
+      "start_line": 169,
       "start_col": 62,
-      "end_line": 168,
+      "end_line": 169,
       "end_col": 63
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 168,
+      "start_line": 169,
       "start_col": 73,
-      "end_line": 168,
+      "end_line": 169,
       "end_col": 74
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 168,
+      "start_line": 169,
       "start_col": 75,
-      "end_line": 168,
+      "end_line": 169,
       "end_col": 79
     },
     {
       "kind": "command",
-      "start_line": 169,
+      "start_line": 170,
       "start_col": 7,
-      "end_line": 169,
+      "end_line": 170,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 169,
+      "start_line": 170,
       "start_col": 12,
-      "end_line": 169,
+      "end_line": 170,
       "end_col": 30
     },
     {
       "kind": "operator",
       "op": "\u003e\u003e",
-      "start_line": 169,
+      "start_line": 170,
       "start_col": 31,
-      "end_line": 169,
+      "end_line": 170,
       "end_col": 33
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 170,
+      "start_line": 171,
       "start_col": 5,
-      "end_line": 170,
+      "end_line": 171,
       "end_col": 7
-    },
-    {
-      "kind": "command",
-      "start_line": 172,
-      "start_col": 5,
-      "end_line": 172,
-      "end_col": 8
-    },
-    {
-      "kind": "string-sq",
-      "start_line": 172,
-      "start_col": 12,
-      "end_line": 172,
-      "end_col": 144
     },
     {
       "kind": "command",
       "start_line": 173,
       "start_col": 5,
       "end_line": 173,
-      "end_col": 14
+      "end_col": 8
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 173,
+      "start_col": 12,
+      "end_line": 173,
+      "end_col": 144
     },
     {
       "kind": "command",
-      "start_line": 175,
+      "start_line": 174,
       "start_col": 5,
-      "end_line": 175,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 175,
-      "start_col": 14,
-      "end_line": 175,
-      "end_col": 32
+      "end_line": 174,
+      "end_col": 14
     },
     {
       "kind": "command",
       "start_line": 176,
       "start_col": 5,
       "end_line": 176,
-      "end_col": 14
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 176,
+      "start_col": 14,
+      "end_line": 176,
+      "end_col": 32
     },
     {
       "kind": "command",
       "start_line": 177,
       "start_col": 5,
       "end_line": 177,
+      "end_col": 14
+    },
+    {
+      "kind": "command",
+      "start_line": 178,
+      "start_col": 5,
+      "end_line": 178,
       "end_col": 7
     },
     {
       "kind": "command",
-      "start_line": 178,
+      "start_line": 179,
       "start_col": 5,
-      "end_line": 178,
+      "end_line": 179,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 178,
+      "start_line": 179,
       "start_col": 12,
-      "end_line": 178,
+      "end_line": 179,
       "end_col": 29
     },
     {
       "kind": "command",
-      "start_line": 179,
+      "start_line": 180,
       "start_col": 5,
-      "end_line": 179,
+      "end_line": 180,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 179,
+      "start_line": 180,
       "start_col": 12,
-      "end_line": 179,
+      "end_line": 180,
       "end_col": 35
     },
     {
       "kind": "keyword",
-      "op": "fi",
-      "start_line": 180,
-      "start_col": 3,
-      "end_line": 180,
-      "end_col": 5
-    },
-    {
-      "kind": "command",
+      "op": "else",
       "start_line": 181,
       "start_col": 3,
       "end_line": 181,
       "end_col": 7
     },
     {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 182,
+      "start_col": 5,
+      "end_line": 182,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 182,
+      "start_col": 11,
+      "end_line": 182,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 182,
+      "start_col": 11,
+      "end_line": 182,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 182,
+      "start_col": 26,
+      "end_line": 182,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 183,
+      "start_col": 5,
+      "end_line": 183,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 183,
+      "start_col": 8,
+      "end_line": 183,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 183,
+      "start_col": 9,
+      "end_line": 183,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 183,
+      "start_col": 26,
+      "end_line": 183,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 183,
+      "start_col": 31,
+      "end_line": 183,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 183,
+      "start_col": 34,
+      "end_line": 183,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 183,
+      "start_col": 37,
+      "end_line": 183,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 183,
+      "start_col": 44,
+      "end_line": 183,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 183,
+      "start_col": 45,
+      "end_line": 183,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 184,
+      "start_col": 3,
+      "end_line": 184,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 185,
+      "start_col": 3,
+      "end_line": 185,
+      "end_col": 7
+    },
+    {
       "kind": "operator",
       "op": "}",
-      "start_line": 182,
+      "start_line": 186,
       "start_col": 1,
-      "end_line": 182,
+      "end_line": 186,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 184,
+      "start_line": 188,
       "start_col": 1,
-      "end_line": 184,
+      "end_line": 188,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 185,
+      "start_line": 189,
       "start_col": 1,
-      "end_line": 185,
+      "end_line": 189,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 186,
+      "start_line": 190,
       "start_col": 1,
-      "end_line": 186,
+      "end_line": 190,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 187,
+      "start_line": 191,
       "start_col": 1,
-      "end_line": 187,
+      "end_line": 191,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 187,
+      "start_line": 191,
       "start_col": 8,
-      "end_line": 187,
+      "end_line": 191,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 187,
+      "start_line": 191,
       "start_col": 10,
-      "end_line": 187,
+      "end_line": 191,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 187,
+      "start_line": 191,
       "start_col": 21,
-      "end_line": 187,
+      "end_line": 191,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 187,
+      "start_line": 191,
       "start_col": 22,
-      "end_line": 187,
+      "end_line": 191,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 187,
+      "start_line": 191,
       "start_col": 66,
-      "end_line": 187,
+      "end_line": 191,
       "end_col": 76
     },
     {
       "kind": "string-dq",
-      "start_line": 187,
+      "start_line": 191,
       "start_col": 80,
-      "end_line": 187,
+      "end_line": 191,
       "end_col": 84
     },
     {
       "kind": "param-exp",
-      "start_line": 187,
+      "start_line": 191,
       "start_col": 81,
-      "end_line": 187,
+      "end_line": 191,
       "end_col": 83
     }
   ],
-  "bootstrap_line": 187,
+  "bootstrap_line": 191,
   "hooks": {
     "header_info": false,
     "install_script": true,

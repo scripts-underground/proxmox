@@ -231,7 +231,7 @@ function update_script() {
     cp /opt/edit-mind/.env.system /opt/edit-mind.env.system.bak
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "edit-mind" "IliasHad/edit-mind" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "edit-mind" "IliasHad/edit-mind" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Rebuilding Application"
     cd /opt/edit-mind || exit
@@ -258,6 +258,9 @@ function update_script() {
     systemctl start edit-mind-web edit-mind-jobs
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -8,10 +8,7 @@ ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
 work=$(mktemp -d "$TMPDIR/core-release.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/home" "$work/archive/source"
-# Old GitLab release code uses a shared legacy response file. Keep even RED
-# comparisons inside this test's admitted disk scratch rather than that path.
-sed "s|/tmp/gl_rel.json|$work/gl_rel.json|g" "$ROOT/misc/tools.func" > "$work/subject.func"
-source "$work/subject.func"
+source "$ROOT/misc/tools.func"
 export HOME="$work/home" STD=''
 msg_info() { :; }
 msg_ok() { :; }
@@ -183,7 +180,7 @@ for request in generic release; do
     check "$(head -n1 "$work/requests" | cut -d' ' -f1)" yes "F6 $request $scenario authenticates first request"
     if [[ "$scenario" == rejected || "$scenario" == saml || "$scenario" == ip ]]; then
       check "$(tail -n1 "$work/requests" | cut -d' ' -f1)" no "F6 $request $scenario retries unauthenticated"
-      scenario=token-first
+      scenario='token-first'
       if [[ "$request" == generic ]]; then github_api_call https://api.github.com/repos/other/app/releases/latest "$work/response" || true; else _github_release_request https://api.github.com/repos/other/app/releases/latest "$work/response" status || true; fi
       check "$(tail -n1 "$work/requests" | cut -d' ' -f1)" yes "F6 $request fallback never changes another repository's authentication"
     fi
@@ -215,7 +212,10 @@ fetch_and_deploy_gh_tag mainapp owner/app latest "$work/main-tag" || true
 check "$(cat "$work/main-tag/origin" 2> /dev/null || true)" https://github.com/owner/app/archive/refs/tags/v1.2.3.tar.gz 'F8 main-app tag consumes app pin'
 fetch_and_deploy_gh_tag dependency owner/app v7.0.0 "$work/dependency-tag"
 check "$(cat "$work/dependency-tag/origin")" https://github.com/owner/app/archive/refs/tags/v7.0.0.tar.gz 'F8 prerequisite tag retains independent explicit identity'
-export GITLAB_TOKEN=fixture-gitlab-token-do-not-log
+# Markers have one meaning across providers, so the GitHub tag deployments above
+# would make the same versions up to date here. Start without markers.
+mkdir -p "$work/home-gitlab"
+export HOME="$work/home-gitlab" GITLAB_TOKEN=fixture-gitlab-token-do-not-log
 fetch_and_deploy_gl_release mainapp owner/app tag latest "$work/gitlab-tag" || true
 check "$(cat "$work/gitlab-tag/origin" 2> /dev/null || true)" 'https://gitlab.com/api/v4/projects/owner%2Fapp/repository/archive.tar.gz?sha=v1.2.3&ref_type=tags' 'F8 GitLab tag-only source consumes main-app pin'
 check "$(head -n1 "$work/gitlab-archives" 2> /dev/null | cut -d' ' -f1 || true)" yes 'GitLab tag archive receives existing private authentication'
