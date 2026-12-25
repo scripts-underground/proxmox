@@ -75,16 +75,47 @@ function restore_clean_start() {
   fi
 }
 
+function clean_interface_ready() {
+  local addresses line
+  addresses=$(pct exec "$1" -- ip -4 addr show dev "$2" 2> /dev/null) || addresses=''
+  if [[ "$addresses" == *'inet '* ]]; then return 0; fi
+  addresses=$(pct exec "$1" -- ip -6 addr show dev "$2" scope global 2> /dev/null) || addresses=''
+  while IFS= read -r line; do
+    if [[ "$line" == *'inet6 '* && ! "$line" =~ tentative|dadfailed ]]; then return 0; fi
+  done <<< "$addresses"
+  return 1
+}
+
+# A container that was just started has no address yet. Same probe and 20 tries
+# as the installer, on any of its configured interfaces.
+function wait_clean_network() {
+  local container=$1 attempt interface
+  shift
+  [[ $# -gt 0 ]] || return 0
+  for attempt in {1..20}; do
+    for interface in "$@"; do
+      if clean_interface_ready "$container" "$interface"; then return 0; fi
+    done
+    [[ "$attempt" == 20 ]] || sleep 1
+  done
+  printf 'Container %s got no network address after %s tries.\n' "$container" "$attempt" >&2
+  return 69
+}
+
 function run_lxc_clean() {
   local container=$1 config key value os='' template=0 state payload
-  local owned_start=0 status=0 cleanup_status
+  local owned_start=0 status=0 cleanup_status interfaces=()
   if config=$(pct config "$container"); then :; else
     status=$?
     printf 'Container %s config query failed (status %s).\n' "$container" "$status" >&2
     return "$status"
   fi
   while read -r key value; do
-    case "$key" in ostype:) os=$value ;; template:) template=$value ;; esac
+    case "$key" in
+      ostype:) os=$value ;;
+      template:) template=$value ;;
+      net[0-9]*:) if [[ ",$value" =~ ,name=([^,]+) ]]; then interfaces+=("${BASH_REMATCH[1]}"); fi ;;
+    esac
   done <<< "$config"
   if [[ "$template" == 1 || ! "$os" =~ ^(debian|ubuntu|alpine)$ ]]; then
     printf 'Skipping container %s (template or unsupported OS).\n' "$container"
@@ -104,6 +135,8 @@ function run_lxc_clean() {
       if [[ "$state" != running ]]; then
         printf 'Container %s did not reach running state after start.\n' "$container" >&2
         status=69
+      elif wait_clean_network "$container" "${interfaces[@]}"; then :; else
+        status=$?
       fi
     else
       status=$?

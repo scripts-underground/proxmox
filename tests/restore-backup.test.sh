@@ -913,6 +913,67 @@ _backup_copy() {
             self.unmount(parent)
         self.assertEqual(snapshot(self.store), saved)
 
+    def test_staging_roots_keep_only_safe_candidates(self):
+        # Nothing is written here: only names and existing ancestors are checked.
+        select = 'declare -a roots=(); _backup_safe_stage_roots roots '
+        for tmpdir, coverage, store, expected in (
+                ('', '/srv/app', '/srv/store', '/var/tmp /opt'),
+                ('', '/opt', '/srv/store', '/var/tmp'),
+                ('', '/srv/app', '/opt', '/var/tmp'),
+                ('', '/var', '/srv/store', '/opt'),
+                ('', '/opt/app', '/opt/store', '/var/tmp /opt'),
+                ('/srv/scratch', '/opt', '/srv/store', '/srv/scratch')):
+            with self.subTest(tmpdir=tmpdir, coverage=coverage, store=store):
+                self.assertEqual(self.call(f'TMPDIR={tmpdir}\n{select}{coverage} {store}\n[[ "${{roots[*]}}" == "{expected}" ]]'), 0)
+        for tmpdir, coverage, store in (('', '/opt', '/var'), ('/opt/scratch', '/opt', '/srv/store'),
+                                        ('/srv/store/scratch', '/opt', '/srv/store')):
+            with self.subTest(tmpdir=tmpdir, coverage=coverage, store=store):
+                self.assertEqual(self.call(f'TMPDIR={tmpdir}\n{select}{coverage} {store}'), 252)
+                self.assertIn(b'No backup staging root outside', self.output)
+
+    def test_partial_restore_of_opt_stages_in_var_tmp(self):
+        # /opt is a real staging candidate, so this runs in a small private root.
+        root = self.base / 'root'
+        for name in ('usr', 'proc', 'dev', 'tmp', 'var/tmp', 'source', 'external', 'opt/app/data'):
+            (root / name).mkdir(parents=True)
+        for name in ('bin', 'sbin', 'lib', 'lib64'):
+            (root / name).symlink_to('usr/' + name)
+        (root / 'dev/fd').symlink_to('/proc/self/fd')
+        (root / 'dev/null').touch()  # a plain file is enough for discarded output
+        shutil.copy(ROOT / 'misc/tools.func', root / 'source/tools.func')
+        self.bind(root, root)  # findmnt needs a mount to report for /var/tmp
+        self.bind('/usr', root / 'usr')
+        self.bind('/proc', root / 'proc')
+        config, external = root / 'opt/app/config', root / 'external'
+        config.write_bytes(b'original')
+        (external / 'row').write_bytes(b'mounted bytes')
+
+        def run(body):
+            code = '''set -euo pipefail
+source /source/tools.func
+msg_info() { :; }; msg_ok() { :; }
+msg_warn() { printf 'WARN %s\n' "$*" >&2; }; msg_error() { printf 'ERROR %s\n' "$*" >&2; }
+''' + body
+            result = subprocess.run(['chroot', str(root), '/bin/bash', '-c', code], capture_output=True, timeout=20,
+                                    env=dict(PATH='/usr/sbin:/usr/bin', HOME='/', LC_ALL='C', BACKUP_DIR='/store', NSAPP='app'))
+            self.output = result.stdout + result.stderr
+            return result.returncode
+
+        self.assertEqual(run('create_backup /opt'), 0, self.output)
+        self.bind(external, root / 'opt/app/data')
+        saved = snapshot(root / 'store')
+        config.write_bytes(b'changed by the update')
+        self.assertEqual(run('TMPDIR=/opt; restore_backup'), 252)
+        self.assertIn(b'No backup staging root outside', self.output)
+        self.assertEqual(config.read_bytes(), b'changed by the update')
+        # A live mount keeps the restore partial, but its siblings come back.
+        self.assertEqual(run('restore_backup'), 252)
+        self.assertIn(b'Backup restore incomplete', self.output)
+        self.assertEqual(config.read_bytes(), b'original')
+        self.assertEqual((external / 'row').read_bytes(), b'mounted bytes')
+        self.assertEqual(snapshot(root / 'store'), saved)
+        self.assertEqual(list((root / 'var/tmp').iterdir()), [])
+
     def test_mutation_mount_plan_option_contract_and_native_status(self):
         self.assertEqual(self.call('''
 declare -A observed=()

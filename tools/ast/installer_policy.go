@@ -176,18 +176,127 @@ func installerHasDownloadOutput(stmts []*syntax.Stmt) bool {
 	for _, stmt := range stmts {
 		for _, producer := range installerStreamCalls(stmt, false) {
 			args := installerCommandArgs(getCallExpr(producer))
-			if len(args) > 0 {
-				name, literal := shellLiteralWord(args[0])
-				if literal && (name == "curl" || name == "wget") {
-					return true
-				}
+			if installerDownloadsToStdout(args) {
+				return true
 			}
 		}
 	}
 	return false
 }
 
-// Follow connected pipelines through groups, subshells and &&/||. An
+// The options that decide where a downloader writes the body, and the short
+// options whose operand must not be read as further options.
+type downloaderOptions struct {
+	output   byte
+	long     string
+	remote   byte // saves under the remote name, without an operand
+	operands string
+}
+
+var (
+	curlOptions = downloaderOptions{'o', "--output", 'O', "AbcCdDeEFHKmoPQrtTuUwxXyYz"}
+	wgetOptions = downloaderOptions{'O', "--output-document", 0, "aABDeiIloOPQRtTUwX"}
+)
+
+// curl writes to stdout unless told otherwise, and its first output option
+// belongs to its first URL. wget writes a file unless its last one says stdout.
+func installerDownloadsToStdout(args []*syntax.Word) bool {
+	if len(args) == 0 {
+		return false
+	}
+	name, literal := shellLiteralWord(args[0])
+	if !literal {
+		return false
+	}
+	switch name {
+	case "curl":
+		outputs := installerOutputs(args[1:], curlOptions)
+		return len(outputs) == 0 || outputs[0]
+	case "wget":
+		outputs := installerOutputs(args[1:], wgetOptions)
+		return len(outputs) > 0 && outputs[len(outputs)-1]
+	}
+	return false
+}
+
+// installerOutputs lists the literal output options in order: true for stdout,
+// false for a file. An operand that is not literal counts as a file.
+func installerOutputs(args []*syntax.Word, options downloaderOptions) []bool {
+	var outputs []bool
+	for i := 0; i < len(args); i++ {
+		arg, literal := shellLiteralWord(args[i])
+		if !literal || len(arg) < 2 || arg[0] != '-' {
+			continue
+		}
+		if strings.HasPrefix(arg, "--") {
+			if value, joined := strings.CutPrefix(arg, options.long+"="); joined {
+				outputs = append(outputs, installerStdoutPath(value))
+			} else if arg == options.long && i+1 < len(args) {
+				i++
+				value, _ := shellLiteralWord(args[i])
+				outputs = append(outputs, installerStdoutPath(value))
+			} else if options.remote != 0 && (arg == "--remote-name" || arg == "--remote-name-all") {
+				outputs = append(outputs, false)
+			}
+			continue
+		}
+		for j := 1; j < len(arg); j++ {
+			if arg[j] == options.remote {
+				outputs = append(outputs, false)
+				continue
+			}
+			if strings.IndexByte(options.operands, arg[j]) < 0 {
+				continue
+			}
+			value := arg[j+1:]
+			if value == "" && i+1 < len(args) {
+				i++
+				value, _ = shellLiteralWord(args[i])
+			}
+			if arg[j] == options.output {
+				outputs = append(outputs, installerStdoutPath(value))
+			}
+			break
+		}
+	}
+	return outputs
+}
+
+func installerStdoutPath(path string) bool {
+	return path == "-" || path == "/dev/stdout" || path == "/dev/fd/1"
+}
+
+// installerCompoundStmts returns the statements that share a compound command's
+// stdin and stdout, conditions included.
+func installerCompoundStmts(command syntax.Command) []*syntax.Stmt {
+	switch cmd := command.(type) {
+	case *syntax.Block:
+		return cmd.Stmts
+	case *syntax.Subshell:
+		return cmd.Stmts
+	case *syntax.BinaryCmd:
+		return []*syntax.Stmt{cmd.X, cmd.Y}
+	case *syntax.IfClause:
+		var stmts []*syntax.Stmt
+		for clause := cmd; clause != nil; clause = clause.Else {
+			stmts = slices.Concat(stmts, clause.Cond, clause.Then)
+		}
+		return stmts
+	case *syntax.WhileClause:
+		return slices.Concat(cmd.Cond, cmd.Do)
+	case *syntax.ForClause:
+		return cmd.Do
+	case *syntax.CaseClause:
+		var stmts []*syntax.Stmt
+		for _, item := range cmd.Items {
+			stmts = append(stmts, item.Stmts...)
+		}
+		return stmts
+	}
+	return nil
+}
+
+// Follow connected pipelines through compound commands and &&/||. An
 // intermediate filter does not establish completed transport before execution.
 // Do not walk into arguments, substitutions or function declarations looking
 // for a downloader: those commands do not supply this stream directly.
@@ -200,14 +309,9 @@ func installerStreamCalls(stmt *syntax.Stmt, input bool) []*syntax.Stmt {
 			return nil
 		}
 	}
-	var stmts []*syntax.Stmt
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.CallExpr:
 		return []*syntax.Stmt{stmt}
-	case *syntax.Block:
-		stmts = cmd.Stmts
-	case *syntax.Subshell:
-		stmts = cmd.Stmts
 	case *syntax.BinaryCmd:
 		if cmd.Op.String() == "|" || cmd.Op.String() == "|&" {
 			near, far := cmd.Y, cmd.X
@@ -220,10 +324,9 @@ func installerStreamCalls(stmt *syntax.Stmt, input bool) []*syntax.Stmt {
 			}
 			return calls
 		}
-		stmts = []*syntax.Stmt{cmd.X, cmd.Y}
 	}
 	var calls []*syntax.Stmt
-	for _, child := range stmts {
+	for _, child := range installerCompoundStmts(stmt.Cmd) {
 		calls = append(calls, installerStreamCalls(child, input)...)
 	}
 	return calls
@@ -240,21 +343,15 @@ func installerConnectsStream(stmt *syntax.Stmt) bool {
 			return false
 		}
 	}
-	var stmts []*syntax.Stmt
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.CallExpr:
 		return true
-	case *syntax.Block:
-		stmts = cmd.Stmts
-	case *syntax.Subshell:
-		stmts = cmd.Stmts
 	case *syntax.BinaryCmd:
 		if cmd.Op.String() == "|" || cmd.Op.String() == "|&" {
 			return installerConnectsStream(cmd.X) && installerConnectsStream(cmd.Y)
 		}
-		stmts = []*syntax.Stmt{cmd.X, cmd.Y}
 	}
-	for _, child := range stmts {
+	for _, child := range installerCompoundStmts(stmt.Cmd) {
 		if installerConnectsStream(child) {
 			return true
 		}

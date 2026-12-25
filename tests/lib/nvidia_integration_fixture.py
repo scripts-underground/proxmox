@@ -456,7 +456,8 @@ header_info() {{ :; }}
 prompt_features() {{ SELECTED_FEATURES=({features}); }}
 select_lxc_cts() {{ SELECTED_CTIDS={'"987654 987655"' if name == 'main-multi' else '987654'}; }}
 '''
-    common_stale = ('gpu_config_node() { return 0; }; gpu_write_lxc_config() { printf "stale-common\\n" >> "$NVIDIA_WORK/events"; }'
+    common_stale = ('gpu_config_node() { return 0; }; gpu_write_lxc_config() { printf "stale-common\\n" >> "$NVIDIA_WORK/events"; }; '
+                    'usb_write_lxc_config() { printf "stale-usb\\n" >> "$NVIDIA_WORK/events"; }'
                     if scenario.startswith('common-') else ':')
     real_setup = ''
     if name.startswith('main-real-'):
@@ -571,7 +572,8 @@ printf 'operator-selection:%s:%s\\n' "${{SELECTED_FEATURES[*]}}" "$SELECTED_CTID
         check(name + ' no producer effects', False, (WORK / 'events').exists())
         check(name + ' no config or CT effects', (base + sections, ''), (conf.read_text(), effects))
         check(name + ' precise missing common-owner diagnostic', True,
-              'Shared device configuration support unavailable' in result.stderr)
+              'Shared device configuration support unavailable; nothing was changed' in result.stderr)
+        check(name + ' no false Updated', False, 'Updated:' in result.stdout)
     if name == 'main-real-usb':
         check(name + ' container configuration', True, '/dev/ttyUSB0 dev/ttyUSB0 ' in conf.read_text().split('[pve:pending]')[0])
         check(name + ' reported after publication', True, 'Updated:' in result.stdout)

@@ -27,6 +27,8 @@ Jekyll::Hooks.register :site, :post_read do |site|
 
   data = JSON.parse(File.read(scripts_path))
   site.data['scripts_index'] = data
+  # _config.dev.yml can point the pages at a local server instead.
+  site.config['scripts_base_url'] ||= AgentArtifacts.scripts_base(site.source)
 
   # Server-rendered cards and details use the same display tags as scripts.json.
   registry = CatalogueTags.new(site.data.fetch('tags'))

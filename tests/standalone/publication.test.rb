@@ -4,6 +4,7 @@ require 'fileutils'
 require 'tmpdir'
 require_relative '../../tools/logo-publication'
 require_relative '../../tools/publication-repository'
+require_relative '../../tools/agent-artifacts'
 
 def check(actual, expected, message)
   abort "FAIL #{message}: expected #{expected.inspect}, got #{actual.inspect}" unless actual == expected
@@ -38,6 +39,19 @@ Dir.mktmpdir('publication-') do |root|
   rejects('malformed identity is an error') { repository.resolve(root, env: {'GITHUB_REPOSITORY' => 'not a repository'}) }
   check(repository.from_url('https://github.com/owner/name.with.dots'), %w[owner name.with.dots], 'HTTPS origin without suffix')
   check(repository.expand('https://raw.example/{owner}/{repo}/main', %w[a b]), 'https://raw.example/a/b/main', 'mirror template')
+
+  # Pages and agent artifacts read the same mirrors for the same repository.
+  mirrors = "github:\n  url: https://raw.example/{owner}/{repo}/main\nother:\n  url: https://other.example/{owner}/{repo}\n"
+  write(root, '_data/mirrors.yml', mirrors)
+  [{}, {'PAGES_REPO_NWO' => 'pages/site'}, {'GITHUB_REPOSITORY' => 'ci/fork', 'PAGES_REPO_NWO' => 'pages/site'}].each do |env|
+    base = "https://raw.example/#{repository.resolve(root, env: env).join('/')}/main"
+    check(AgentArtifacts.published_mirrors(root, env: env).fetch('github'), {'url' => base}, "artifact base for #{env}")
+    check(AgentArtifacts.scripts_base(root, env: env), base, "page base for #{env}")
+  end
+  write(root, '_data/mirrors.yml', mirrors.sub("github:\n", "github:\n  enabled: false\n"))
+  check(AgentArtifacts.scripts_base(root, env: {}), 'https://other.example/someone/fork', 'pages skip a disabled mirror')
+  include_source = File.read(File.expand_path('../../_includes/install_command.html', __dir__))
+  check(include_source.include?('site.github'), false, 'the page command has no repository source of its own')
 
   logos = LogoPublication
   write(root, 'assets/logos/kept.webp', 'kept')

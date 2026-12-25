@@ -1277,13 +1277,16 @@ get_system_arch() {
 # authoritative, including tmpfs. Otherwise admit an existing writable disk root;
 # never silently let mktemp choose a RAM-backed default.
 _tools_stage_dir() {
+  # Roots after the label replace the usual ones for callers that must avoid some.
   local label="${1:-tools-stage}" root kind
+  local -a roots=("${@:2}")
   [[ "$label" =~ ^[a-zA-Z0-9_-]+$ ]] || return 65
   if [[ -n "${TMPDIR:-}" ]]; then
     mktemp -d -- "$TMPDIR/$label.XXXXXXXX"
     return $?
   fi
-  for root in /var/tmp /opt; do
+  [[ ${#roots[@]} -gt 0 ]] || roots=(/var/tmp /opt)
+  for root in "${roots[@]}"; do
     [[ -d "$root" && -w "$root" && -x "$root" ]] || continue
     kind=$(findmnt -rn -T "$root" -o FSTYPE) || continue
     case "$kind" in '' | tmpfs | ramfs) continue ;; esac
@@ -1972,22 +1975,33 @@ _backup_restore_projected() {
   done
 }
 
-_backup_restore_partial() {
-  local _backup_stage _backup_root _backup_result=0 _backup_cleanup=0
-  local -a _backup_stage_roots=("${TMPDIR:-/var/tmp}")
-  # Admit the staging owner's possible roots before it creates a destination.
-  # The usual explicit disk TMPDIR remains authoritative.
-  [[ -n "${TMPDIR:-}" ]] || _backup_stage_roots+=(/opt)
-  for _backup_root in "${_backup_stage_roots[@]}"; do
-    _backup_root=${_backup_root%/}
-    _backup_check_directory "$_backup_root" || return $?
-    if [[ "$_backup_root" == "$2" || "$_backup_root" == "$2/"* ||
-      "$_backup_root" == "$6" || "$_backup_root" == "$6/"* ]]; then
-      msg_error "Backup staging root overlaps restore coverage/store: $_backup_root"
-      return 252
+_backup_safe_stage_roots() {
+  # Keep the staging roots outside the restored tree ($2) and the store ($3).
+  # An explicit TMPDIR stays the only candidate, as in _tools_stage_dir.
+  local _backup_candidate
+  local -a _backup_candidates=("${TMPDIR:-/var/tmp}")
+  local -n _backup_safe_roots_out="$1"
+  _backup_safe_roots_out=()
+  [[ -n "${TMPDIR:-}" ]] || _backup_candidates+=(/opt)
+  for _backup_candidate in "${_backup_candidates[@]}"; do
+    _backup_candidate=${_backup_candidate%/}
+    _backup_check_directory "$_backup_candidate" || continue
+    if [[ "$_backup_candidate" != "$2" && "$_backup_candidate" != "$2/"* &&
+      "$_backup_candidate" != "$3" && "$_backup_candidate" != "$3/"* ]]; then
+      _backup_safe_roots_out+=("$_backup_candidate")
     fi
   done
-  _backup_stage=$(_tools_stage_dir backup-restore) || return $?
+  [[ ${#_backup_safe_roots_out[@]} -gt 0 ]] || {
+    msg_error "No backup staging root outside restore coverage/store: ${_backup_candidates[*]}"
+    return 252
+  }
+}
+
+_backup_restore_partial() {
+  local _backup_stage _backup_result=0 _backup_cleanup=0
+  local -a _backup_stage_roots=()
+  _backup_safe_stage_roots _backup_stage_roots "$2" "$6" || return $?
+  _backup_stage=$(_tools_stage_dir backup-restore "${_backup_stage_roots[@]}") || return $?
   if _backup_separate_store "$2" "$_backup_stage" && _backup_separate_store "$6" "$_backup_stage"; then
     _backup_restore_projected "$1" "$2" "$_backup_stage" "$3" "$4" "$5" || _backup_result=$?
   else

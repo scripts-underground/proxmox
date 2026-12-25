@@ -85,16 +85,12 @@ bundle exec jekyll build
 bundle exec jekyll serve --livereload
 ```
 
-The install commands on generated pages use `site.github.repository_nwo` from the
-`jekyll-github-metadata` plugin. Locally without a GitHub token, it falls back
-to `scripts-underground/proxmox` as the default repo. Pages render
-fine — the base URL in install commands will just point to the fallback repo
-instead of your fork.
-
-To test with your own fork's URLs, set a GitHub token:
+The install commands on generated pages point at the repository in
+`GITHUB_REPOSITORY`, then `PAGES_REPO_NWO`, then the checkout's `origin` remote. A
+checkout of your fork therefore shows your fork's URLs. To choose another one:
 
 ```bash
-JEKYLL_GITHUB_TOKEN=your_token bundle exec jekyll serve
+PAGES_REPO_NWO=owner/repo bundle exec jekyll serve
 ```
 
 #### Docker (no Ruby install)

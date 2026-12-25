@@ -54,7 +54,7 @@ module AgentArtifacts
       raise Error, 'duplicate LXC slug in scripts.json' unless @scripts.map { |s| s['slug'] }.uniq.size == @scripts.size
       @registry = YAML.safe_load(read('tools/agent/lxc-variables.yml'))
       @tag_registry = CatalogueTags.load(root)
-      @mirrors = AgentArtifacts.enabled_mirrors(YAML.safe_load(read('_data/mirrors.yml')), PublicationRepository.resolve(root))
+      @mirrors = AgentArtifacts.published_mirrors(root)
       @documents, @asts, @sources = {}, {}, {}
       @scripts.each do |script|
         slug = script.fetch('slug')
@@ -91,6 +91,16 @@ module AgentArtifacts
       [lines.fetch(first - 1).byteslice(start_col - 1..), *lines[first...(last - 1)],
        lines.fetch(last - 1).byteslice(0, end_col - 1)].join("\n")
     end
+  end
+
+  # Website commands and agent artifacts both take their script URLs from here.
+  def self.published_mirrors(root, env: ENV)
+    enabled_mirrors(YAML.safe_load(File.read(File.join(root, '_data/mirrors.yml'))), PublicationRepository.resolve(root, env: env))
+  end
+
+  # Pages show one command; it uses the first enabled mirror.
+  def self.scripts_base(root, env: ENV)
+    published_mirrors(root, env: env).values.first.fetch('url')
   end
 
   def self.enabled_mirrors(mirrors, repository)

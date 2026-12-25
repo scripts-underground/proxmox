@@ -18,6 +18,8 @@ SOURCE = Path(__file__).resolve().parents[2]
 CHECKS = []
 OWNER = 'scripts-underground/scrutiny-collector'
 STATE = 'var/lib/scripts-underground/scrutiny-collector'
+# The state directory is renamed to this generated sibling before it is deleted.
+RETIRED = '/var/lib/scripts-underground/.scrutiny-collector.*'
 EXE = 'opt/scrutiny/scrutiny-collector'
 CONFIG = 'opt/scrutiny/config/collector.yaml'
 SERVICE = 'etc/systemd/system/scrutiny-collector.service'
@@ -86,6 +88,9 @@ def finish(rc=0,out=''):
  if out:print(out,end='')
  sys.exit(rc)
 if fault is not None:
+ if fault.get('kind') in ('killed-before','killed-after'):
+  if fault['kind']=='killed-after':subprocess.run(['/usr/bin/'+tool,*a],check=True)
+  os.kill(os.getppid(),9);sys.exit(1)
  if tool=='curl' and '-o' in a:
   target=pathlib.Path(a[a.index('-o')+1])
   if fault.get('kind')=='directory':target.mkdir()
@@ -613,15 +618,15 @@ def uninstall_cases(work):
         ('remove-payload', {'rm:/' + TIMER: dict(rc=67)}, 67),
         ('reload', {'systemctl:daemon-reload': dict(rc=68)}, 68),
         ('remove-markers', {'rm:/' + STATE + '/.installed': dict(rc=69)}, 69),
-        ('remove-owner', {'rm:/' + STATE + '/.owner': dict(rc=70)}, 70),
-        ('remove-state', {'rmdir:/' + STATE: dict(rc=71)}, 71),
+        ('retire-state', {'mv:' + RETIRED: dict(rc=70)}, 70),
     ]
     for label, faults, expected in rows:
         case = fixture(work, 'uninstall-' + label)
         invoke(case, 0)
         before = snapshot(case, [CONFIG, *PROTECTED])
         payload = snapshot(case, [EXE, SERVICE, TIMER])
-        revise(case, faults=faults, env={'SCRUTINY_COLLECTOR_ACTION': 'uninstall'})
+        # Exact keys match as patterns too, so rows can name generated paths.
+        revise(case, faults=faults, patterns=faults, env={'SCRUTINY_COLLECTOR_ACTION': 'uninstall'})
         result = invoke(case, expected)
         check(case.name + ' native input/dashboard retained', before, snapshot(case, [CONFIG, *PROTECTED]))
         check(case.name + ' no package retirement', [], events(case, 'apt'))
@@ -634,6 +639,31 @@ def uninstall_cases(work):
             invoke(case, 0)
         check(case.name + ' exact managed files retired', [None] * 4,
               [snapshot(case, [p])[p] for p in (EXE, SERVICE, TIMER, STATE)])
+    # Killed around the retirement, the next plain run installs again.
+    for label, key, kind in (('before-retire', 'mv:' + RETIRED, 'killed-before'), ('after-retire', 'mv:' + RETIRED, 'killed-after'),
+                             ('before-delete', 'rm:' + RETIRED, 'killed-before')):
+        case = fixture(work, 'uninstall-killed-' + label)
+        invoke(case, 0)
+        before = snapshot(case, [CONFIG, *PROTECTED])
+        revise(case, patterns={key: dict(kind=kind)}, env={'SCRUTINY_COLLECTOR_ACTION': 'uninstall'})
+        invoke(case, -9)
+        check(case.name + ' state directory never stays without its owner', label == 'before-retire',
+              (case / 'root' / STATE).exists())
+        check(case.name + ' owner marker follows the directory', label == 'before-retire',
+              (case / 'root' / STATE / '.owner').exists())
+        revise(case, env={'SCRUTINY_COLLECTOR_ACTION': ''})
+        invoke(case, 0)
+        check(case.name + ' rerun completes the installation', True, installed(case))
+        check(case.name + ' native input/dashboard retained', before, snapshot(case, [CONFIG, *PROTECTED]))
+    case = fixture(work, 'uninstall-delete-failed')
+    invoke(case, 0)
+    revise(case, patterns={'rm:' + RETIRED: dict(rc=71)}, env={'SCRUTINY_COLLECTOR_ACTION': 'uninstall'})
+    result = invoke(case, 71)
+    check(case.name + ' leftover directory is named', True, 'stage retained: /var/lib/scripts-underground/.scrutiny-collector.' in result['stderr'])
+    check(case.name + ' no success message', False, 'Collector uninstalled.' in result['stdout'])
+    revise(case, env={'SCRUTINY_COLLECTOR_ACTION': ''})
+    invoke(case, 0)
+    check(case.name + ' does not block a new installation', True, installed(case))
     case = fixture(work, 'uninstall-incomplete')
     write(case / 'root' / STATE / '.owner', OWNER + '\n', 0o600)
     revise(case, env={'SCRUTINY_COLLECTOR_ACTION': 'uninstall'})
