@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compactInputSchema } from '../src/schema-compact';
+import { compactInputSchema, compactOutputSchema } from '../src/schema-compact';
 
 test('compaction removes generated metadata but preserves input constraints', () => {
   const constraints = {
@@ -81,4 +81,36 @@ test('compaction leaves schema-like property names and literal values intact', (
     },
   };
   assert.deepEqual(compactInputSchema(schema), schema);
+});
+
+test('output compaction preserves nulls and constraints while removing permissive object keywords', () => {
+  const nullable = { anyOf: [{ anyOf: [{ type: 'string' }, { type: 'null' }] }] };
+  const literal = { additionalProperties: {}, propertyNames: { type: 'string' } };
+  const keyConstraint = { type: 'string', pattern: '^var_' };
+  const schema = {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    type: 'object', additionalProperties: false,
+    properties: {
+      next_cursor: nullable,
+      literal: { const: literal },
+      details: { type: 'object', additionalProperties: {}, propertyNames: { type: 'string' } },
+      values: { type: 'object', additionalProperties: nullable, propertyNames: keyConstraint },
+    },
+    $defs: { rows: { type: 'array', items: { type: 'object', additionalProperties: {} } } },
+  };
+  const before = structuredClone(schema);
+  assert.deepEqual(compactOutputSchema(schema), {
+    type: 'object', additionalProperties: false,
+    properties: {
+      next_cursor: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      literal: { const: literal },
+      details: { type: 'object' },
+      values: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'null' }] }, propertyNames: keyConstraint },
+    },
+    $defs: { rows: { type: 'array', items: { type: 'object' } } },
+  });
+  const input = compactInputSchema(schema);
+  assert.deepEqual((input.properties as typeof schema.properties).details, schema.properties.details);
+  assert.deepEqual((input.properties as typeof schema.properties).next_cursor, { anyOf: [{ type: 'string' }] });
+  assert.deepEqual(schema, before);
 });

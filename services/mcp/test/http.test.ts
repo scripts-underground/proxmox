@@ -202,6 +202,15 @@ test('SDK client validates all schemas on compact/detail/error/truncation paths'
     }));
     const tools = (await client.listTools()).tools;
     const validators = new Map(tools.map(tool => [tool.name, new AjvJsonSchemaValidator().getValidator(tool.outputSchema!)]));
+    for (const [name, wrong] of [
+      ['search_scripts', { items: [{ slug: 'fixture', title: 'Fixture', tags: [], snippet: 'Server', matched: [false] }] }],
+      ['get_script_variables', { items: [{ name: 'var_brg', label: 42, default: {}, domain: {} }] }],
+      ['plan_deployment', { values: [{ name: 'var_ctid', effective: null, emitted: 'yes' }] }],
+      ['plan_deployment', { host_facts: { status: 'unchecked', items: [{ id: 'ctid_available', target: [], requirement: 'Check ID.' }] } }],
+      ['build_install_command', { errors: [{ code: 'invalid_value', variable: 'var_cpu', message: false, guidance: 'Read the descriptor.' }] }],
+    ] as const) assert.equal(validators.get(name)!(wrong).valid, false, name);
+    assert.equal(validators.get('search_scripts')!({ next_cursor: null }).valid, true);
+    assert.equal(validators.get('plan_deployment')!({ values: [{ name: 'var_ctid', effective: null, emitted: false }] }).valid, true);
     const identity = { type: 'lxc', slug: 'fixture' };
     async function call(name: string, args: Record<string, unknown>) {
       const response = await client.callTool({ name, arguments: args });
