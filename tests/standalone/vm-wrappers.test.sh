@@ -316,7 +316,7 @@ done
 # Docker operating systems
 debian=https://cloud.debian.org/images/cloud ubuntu=https://cloud-images.ubuntu.com
 while read -r os cloud_init used image; do
-  answers=(["SELECT OS"]=$os [CLOUD - INIT]=$cloud_init)
+  answers=(["SELECT OS"]=$os ["CLOUD-INIT"]=$cloud_init)
   run docker-vm
   check "$(cat "$work/url") $(settings | cut -d ' ' -f 14)" "$image $used" "docker $os with Cloud-Init $cloud_init"
 done << EOF

@@ -331,7 +331,8 @@ homepage_failure_assert() {
       local stage
       stage=$(cat "$c/retained-stage")
       check "$(test -d "$stage" && printf retained || printf missing)" retained "$app/$mode/$variant failed cleanup retains exact metadata stage"
-      check "$(grep -cF "retained at $stage" "$output" || true)" 1 "$app/$mode/$variant reports recovery path"
+      # The error handler also replays the log, where the same message is tagged.
+      check "$(grep -F "retained at $stage" "$output" | grep -cvF '] [ERROR] ' || true)" 1 "$app/$mode/$variant reports recovery path"
       check "$(grep -cxF cleanup48 "$c/faults" || true)" 1 "$app/$mode/$variant actual owned-tree cleanup reaches failed rm"
       sha256sum "$stage/release.json" > "$c/retained-metadata-before-retry"
       ;;

@@ -16,10 +16,13 @@ runtime_hooks_setup() {
   release_outcomes_setup
   local payload="$c/payloads/${release_components[0]}" path
   for path in "${kept_paths[@]}" "${unshipped_paths[@]}" "${replaced_paths[@]}"; do
-    mkdir -p "$(dirname "$c$kept_root/$path")" "$(dirname "$payload/$path")"
+    mkdir -p "$(dirname "$c$kept_root/$path")"
     printf 'installed %s\n' "$path" > "$c$kept_root/$path"
   done
-  for path in "${kept_paths[@]}" "${replaced_paths[@]}"; do printf 'release %s\n' "$path" > "$payload/$path"; done
+  for path in "${kept_paths[@]}" "${replaced_paths[@]}"; do
+    mkdir -p "$(dirname "$payload/$path")"
+    printf 'release %s\n' "$path" > "$payload/$path"
+  done
   for path in "${kept_paths[@]}"; do
     chmod 0600 "$c$kept_root/$path"
     command chown 12345:12346 "$c$kept_root/$path"

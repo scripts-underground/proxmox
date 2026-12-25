@@ -105,6 +105,9 @@ jobs:
         with:
           go-version: '1.25'
           cache-dependency-path: tools/ast/go.sum
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
       - name: Test the AST and policy tools
         run: go test -C tools/ast ./...
       - name: Test the framework, update hooks and helpers

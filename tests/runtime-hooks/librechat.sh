@@ -24,6 +24,8 @@ librechat_observe_selection() {
 }
 runtime_hooks_model() {
   release_outcomes_model
+  # Order is asserted per invocation; a failed first attempt also asks for RAG.
+  : > "$c/events"
   CHECK_UPDATE_RELEASE=stale
   cleanup_lxc() { librechat_observe_selection; }
   ensure_log_on_host() { librechat_observe_selection; }

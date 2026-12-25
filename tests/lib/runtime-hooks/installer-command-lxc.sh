@@ -9,8 +9,10 @@ runtime_hooks_variant() {
 }
 runtime_hooks_model() {
   mount --bind "$c/root" /root
-  export INSTALL_LOG="$BUILD_LOG" SESSION_ID=installer-command
-  : > "$INSTALL_LOG"
+  export SESSION_ID=installer-command
+  : > "$BUILD_LOG"
+  # Only container creation sets INSTALL_LOG; an update run never has it.
+  if [[ "$APP_ROLE" == install ]]; then export INSTALL_LOG="$BUILD_LOG"; fi
   msg_info() { :; }
   msg_ok() { printf 'ok %s\n' "$*"; }
   msg_warn() { :; }

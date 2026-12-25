@@ -214,9 +214,10 @@ vm_start_script
     rc, out, err = run('vm-menu-' + branch, code)
     check('VM actual ' + branch + ' menu status', (0, b''), (rc, err))
     check('VM actual ' + branch + ' callback', True, ('settings-' + branch).encode() in out)
+# addon_init prints nothing itself; the bootstrap renders the header after it.
 addon_header = next(body for path, body in headers if path.name == 'filebrowser.sh')
 rc, out, err = run('addon-init', 'set -euo pipefail; ' + addon_header + '\n' + prefix +
-                   f'APP=FileBrowser; source {quote(SOURCE / "misc/addon_lxc.func")}; addon_init; printf "slug:%s" "$APP_SLUG"')
+                   f'APP=FileBrowser; source {quote(SOURCE / "misc/addon_lxc.func")}; addon_init; render_header; printf "slug:%s" "$APP_SLUG"')
 check('actual addon init preserves custom header dispatch', (0, b''), (rc, err))
 check('actual addon init slug consumer', True, b'slug:filebrowser' in out and len(out) > 40)
 

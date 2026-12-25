@@ -465,13 +465,12 @@ done
 for marker in current legacy; do
   for status in 1 17 22; do
     reset_case
-    PRINT_OWNER=_gh_version_from_tag PRINT_RC=$status
+    # The normalizer prints the stripped version, whichever spelling was stored.
+    PRINT_OWNER=_gh_version_from_tag PRINT_RC=$status PRINT_VALUE=1.0.0
     if [[ "$marker" == current ]]; then
       printf 1.0.0 > "$HOME/.myapp"
-      PRINT_VALUE=1.0.0
     else
       printf v1.0.0 > /opt/myapp_version.txt
-      PRINT_VALUE=v1.0.0
     fi
     expected=$status
     [[ "$status" != 1 ]] || expected=22
@@ -518,6 +517,7 @@ for app in forgejo readeck; do
   sed -n '/^function update_script() {/,/^}/p' "$ROOT/scripts/lxc/$app.sh" > "$work/$app.sh"
   for outcome in error unchanged; do
     reset_case
+    # shellcheck disable=SC2034 # read by the sourced update_script
     APP=$app
     mkdir -p "/opt/$app"
     printf 2.0.0 > "$HOME/.$app"

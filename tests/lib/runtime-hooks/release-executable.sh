@@ -348,6 +348,12 @@ release_executable_selected_assert() {
   fi
 }
 
+# A bundle initializes the framework twice, so the models record the identity on
+# each pass. Every pass must see the one baked application name.
+release_executable_identity_assert() {
+  check "$(cut -d'|' -f1 "$c/identities" | sort -u)" "$release_display" "$app/$variant $1"
+}
+
 runtime_hooks_assert() {
   release_executable_state_assert
   local latest=1 tags=0 consumer_status=0
@@ -402,7 +408,7 @@ runtime_hooks_assert() {
     publish-binary | publish-marker) check "$(cat "$c/publication-faults")" "$fault" "$app/$variant actual publication fault reached" ;;
     version-producer) check "$(cat "$c/version-producer")" "$release_display latest" "$app/$variant failed identity producer checked before effects" ;;
   esac
-  check "$(grep -c "^$release_display|" "$c/identities" || true)" 1 "$app/$variant actual generated APP identity"
+  release_executable_identity_assert 'actual generated APP identity'
   sha256sum "$c/local/sbin/update" > "$c/updater-before-retry"
 }
 

@@ -212,7 +212,10 @@ fetch_and_deploy_gh_tag mainapp owner/app latest "$work/main-tag" || true
 check "$(cat "$work/main-tag/origin" 2> /dev/null || true)" https://github.com/owner/app/archive/refs/tags/v1.2.3.tar.gz 'F8 main-app tag consumes app pin'
 fetch_and_deploy_gh_tag dependency owner/app v7.0.0 "$work/dependency-tag"
 check "$(cat "$work/dependency-tag/origin")" https://github.com/owner/app/archive/refs/tags/v7.0.0.tar.gz 'F8 prerequisite tag retains independent explicit identity'
-export GITLAB_TOKEN=fixture-gitlab-token-do-not-log
+# Markers have one meaning across providers, so the GitHub tag deployments above
+# would make the same versions up to date here. Start without markers.
+mkdir -p "$work/home-gitlab"
+export HOME="$work/home-gitlab" GITLAB_TOKEN=fixture-gitlab-token-do-not-log
 fetch_and_deploy_gl_release mainapp owner/app tag latest "$work/gitlab-tag" || true
 check "$(cat "$work/gitlab-tag/origin" 2> /dev/null || true)" 'https://gitlab.com/api/v4/projects/owner%2Fapp/repository/archive.tar.gz?sha=v1.2.3&ref_type=tags' 'F8 GitLab tag-only source consumes main-app pin'
 check "$(head -n1 "$work/gitlab-archives" 2> /dev/null | cut -d' ' -f1 || true)" yes 'GitLab tag archive receives existing private authentication'

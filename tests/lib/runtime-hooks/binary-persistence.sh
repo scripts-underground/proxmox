@@ -108,7 +108,12 @@ binary_persistence_model() {
     case "$APP_FAULT" in
       checker) return 17 ;;
       checker-one) return 1 ;;
-      checker22) return 22 ;;
+      checker22)
+        # A failed transfer, not an HTTP refusal: without a status the selector
+        # would rightly fall back to the repository's real Git tags.
+        [[ -z "$format" ]] || printf 200
+        return 22
+        ;;
     esac
     case "$url" in
       "https://api.github.com/repos/$binary_repo/releases/latest")

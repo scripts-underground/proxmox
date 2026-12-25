@@ -73,13 +73,15 @@ addon_release_setup() {
   code_path="/opt/$app"
   config_path="/opt/$app.env"
   service_path="$c/etc/systemd/system/$app.service"
+  # Context is read before source declarations, then baked by the real producer.
+  # The script's default unit path is the real /etc of the machine running this.
+  printf 'var_addon_service_path=%q\n' "$service_path" > "$c/context.sh"
   : > "$c/npm-calls"
   : > "$c/shutdown-before-removal"
   printf 'enabled\n' > "$c/service-enabled"
   if [[ "$variant" == custom-* ]]; then
     code_path=/opt/exporter-custom-code
-    # Context is read before source declarations, then baked by the real producer.
-    printf 'var_addon_install_path=%q\n' "$code_path" > "$c/context.sh"
+    printf 'var_addon_install_path=%q\n' "$code_path" >> "$c/context.sh"
     mkdir -p "$c/opt/$app"
     printf 'unrelated default-path sentinel\nkeep these bytes\n' > "$c/default-before"
     cp "$c/default-before" "$c/opt/$app/code"

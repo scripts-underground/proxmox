@@ -3,13 +3,31 @@
 # release, package and service effects are modeled; app paths are private mounts.
 set -euo pipefail
 ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
+
+# The /var/lib entry holding the workspace, unless the managed root already does.
+workspace_state_entry() {
+  local entry="${1#/var/lib/}"
+  [[ "$entry" != "$1" ]] || return 0
+  entry="${entry%%/*}"
+  [[ "$entry" == scripts-underground ]] || printf '%s\n' "$entry"
+}
+
 if [[ "${1:-}" == --child ]]; then
   c="$CASE_ROOT"
   mount --bind "$c/opt" /opt
   mount --bind "$c/units" /etc/systemd/system
+  # The framework creates this on first use; a fresh guest may not have it yet.
+  mkdir -p /var/lib/scripts-underground
   # Retain the disk workspace while hiding all other guest application state.
+  # Workspace storage beside the managed root is parked on /mnt meanwhile.
+  entry=$(workspace_state_entry "$c")
+  if [[ -n "$entry" ]]; then
+    mkdir "$c/state/$entry"
+    mount --bind "/var/lib/$entry" /mnt
+  fi
   python3 "$ROOT/tests/lib/fixture_mounts.py" preserve-root "$c/state/scripts-underground" "$c/mount-projection.json" "$ROOT" "$c"
   mount --rbind "$c/state" /var/lib
+  if [[ -n "$entry" ]]; then mount --move /mnt "/var/lib/$entry"; fi
   [[ -r "$ROOT/misc/tools.func" && -d "$c" ]] || {
     printf 'Cannot preserve source/temp paths under managed metadata\n' >&2
     exit 65

@@ -138,7 +138,9 @@ scrutiny_model() {
       return "$status"
     }
     body=$(jq 'if (.tag_name | type) != "string" then . else .assets += [{name:"scrutiny-web-frontend.tar.gz",browser_download_url:("https://fixture.invalid/" + .tag_name + "/frontend/scrutiny-web-frontend.tar.gz")}] end' <<< "$body") || return $?
-    if [[ "$APP_FAULT" == frontend-wrong-tag && "$url" == */releases/tags/* ]]; then
+    # An update also looks its executable up by tag. Only the frontend lookup, which
+    # follows the executable download, may answer with another release.
+    if [[ "$APP_FAULT" == frontend-wrong-tag && "$url" == */releases/tags/* && -s "$c/downloads" ]]; then
       body=$(jq '.tag_name="v9.0.0"' <<< "$body") || return $?
     fi
     if [[ -n "$output" ]]; then printf '%s' "$body" > "$output"; else printf '%s' "$body"; fi
@@ -278,7 +280,8 @@ scrutiny_model() {
     command ln "$@"
   }
   rm() {
-    if [[ "$APP_FAULT" == cleanup* && "${!#}" == "$c/tmp/scrutiny-runtime."* ]]; then return 56; fi
+    # Only removal of the stage itself fails, not of the helpers' files inside it.
+    if [[ "$APP_FAULT" == cleanup* && "${!#}" =~ ^"$c/tmp/scrutiny-runtime."[^/]+$ ]]; then return 56; fi
     command rm "$@"
   }
   [[ "$APP_FAULT" != trace ]] || set -x
@@ -601,7 +604,7 @@ scrutiny_fresh_assert() {
   check "$(grep -c '/releases/latest$' "$c/requests" || true)" "$latest" "$app/$variant single main latest selection"
   check "$(grep -c "/releases/tags/$release_tag\$" "$c/requests" || true)" "$tags" "$app/$variant frontend consumes main raw tag"
   check "$(grep -c '/v9.0.0/' "$c/downloads" || true)" 0 "$app/$variant no moving-latest frontend"
-  check "$(grep -c '^Scrutiny|' "$c/identities" || true)" 1 "$app/$variant real main application identity"
+  release_executable_identity_assert 'real main application identity'
   if [[ "$expected" == 0 ]]; then
     check "$(cat "$c/started-path")" /opt/scrutiny/scrutiny-web "$app/$variant actual unit path consumed"
     head -n "$(wc -l < "$c/consumer-selected")" "$c/started-consumer" > "$c/started-persistent"
@@ -625,7 +628,8 @@ scrutiny_fresh_assert() {
   esac
   if [[ "$fault" == cleanup* ]]; then
     check "$(find "$c/tmp" -maxdepth 1 -name 'scrutiny-runtime.*' | wc -l)" 1 "$app/$variant failed cleanup retains owned stage"
-    check "$(grep -c 'Scrutiny runtime stage retained at' "$c/output" || true)" 1 "$app/$variant retained stage reported"
+    # The error handler also prints the log tail, which repeats the message as "[ERROR] ...".
+    check "$(grep 'Scrutiny runtime stage retained at' "$c/output" | grep -vcF '[ERROR]' || true)" 1 "$app/$variant retained stage reported"
   else
     check "$(find "$c/tmp" -maxdepth 1 -name 'scrutiny-runtime.*' | wc -l)" 0 "$app/$variant runtime stage retired"
   fi
