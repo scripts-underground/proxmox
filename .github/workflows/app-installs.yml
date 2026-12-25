@@ -8,6 +8,9 @@ on:
       - scripts/lxc/pingvin-share.sh
       - scripts/lxc/storyteller.sh
       - scripts/lxc/scrutiny.sh
+      - scripts/lxc/influxdb.sh
+      - scripts/lxc/redis.sh
+      - scripts/lxc/sftpgo.sh
       - misc/**
       - tests/installs/**
       - .github/workflows/app-installs.yml
@@ -24,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [hedgedoc, pingvin-share, storyteller, scrutiny]
+        app: [hedgedoc, pingvin-share, storyteller, scrutiny, influxdb, redis, sftpgo]
     steps:
       - uses: actions/checkout@v6
         with:

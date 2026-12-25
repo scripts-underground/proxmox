@@ -453,16 +453,20 @@ check_kept() {
 # The command from the website, with the framework's own settings for an unattended
 # default install. dev_mode=keep leaves a failed container in place for the logs.
 install_app() {
-  local address urls
+  local address output urls
   step "Install $APP_NAME"
   REPO_BASE=$REPO_BASE mode=default dev_mode=keep var_brg=$BRIDGE LANG=en_US.UTF-8 \
     bash -c "$(curl -fsSL "$REPO_BASE/scripts/lxc/$APP_NAME.sh")" < /dev/null 2>&1 |
     tee "$EVIDENCE/install-output.log" || fail 'The install command failed'
 
   address=$(guest_address)
-  urls=$(sed 's/\x1b\[[0-9;]*m//g' "$EVIDENCE/install-output.log" | grep -oE "http://${address//./\\.}(:[0-9]+)?") ||
-    fail 'The install command did not print a URL'
-  BASE=${urls%%$'\n'*}
+  output=$(sed 's/\x1b\[[0-9;]*m//g' "$EVIDENCE/install-output.log")
+  # Apps without a web page print only their address and port.
+  urls=$(grep -oE "http://${address//./\\.}(:[0-9]+)?" <<< "$output") ||
+    urls=$(grep -oE "${address//./\\.}:[0-9]+" <<< "$output") ||
+    fail 'The install command did not print an address'
+  BASE=http://${urls%%$'\n'*}
+  BASE=${BASE/http:\/\/http:/http:}
   printf 'Advertised URL: %s\n' "$BASE"
 }
 
@@ -537,7 +541,8 @@ main() {
   mkdir -p "$EVIDENCE"
   trap finish EXIT
   trap 'printf "Failed at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
-  # Defines UNITS, app_serves, app_create and app_kept.
+  # Defines UNITS, app_serves, app_create and app_kept, and NO_UPDATE_MESSAGE for an
+  # app that is updated from its package repository every time.
   # shellcheck source=/dev/null
   source "$ROOT/tests/installs/$APP_NAME.sh"
 
@@ -554,14 +559,17 @@ main() {
   check_kept 'after storing it'
 
   step 'Update when there is nothing newer'
-  run_update 'No update available'
+  run_update "${NO_UPDATE_MESSAGE:-No update available}"
   check_working 'after the update command'
   check_kept 'after the update command'
 
-  step 'Update by force'
-  run_update 'Updated successfully' --clean
-  check_working 'after the forced update'
-  check_kept 'after the forced update'
+  # Only updates that compare releases can be up to date, and then be forced.
+  if [[ -z "${NO_UPDATE_MESSAGE:-}" ]]; then
+    step 'Update by force'
+    run_update 'Updated successfully' --clean
+    check_working 'after the forced update'
+    check_kept 'after the forced update'
+  fi
 
   step 'Restart the container'
   restart_container
