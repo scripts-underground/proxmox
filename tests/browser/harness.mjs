@@ -37,6 +37,8 @@ export async function serveSite(directory, base) {
   }
 
   async function answer(pathname) {
+    // Browsers ask for this on their own, whatever icon the page names.
+    if (pathname === '/favicon.ico') return { status: 404, type: 'text/plain', body: 'not found' };
     if (!pathname.startsWith(base + '/')) {
       site.escaped.push(pathname);
       return { status: 404, type: 'text/plain', body: 'outside the base path' };
