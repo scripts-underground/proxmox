@@ -23,10 +23,12 @@ if [[ "${1:-}" == --child ]]; then
   ensure_dependencies() { :; }
   setup_nodejs() { :; }
   systemctl() { printf '%s\n' "$*" >> "$c/services"; }
-  check_for_gh_release() {
-    [[ "$FAULT" != metadata ]] || return 37
-    return 0
+  # Keep the real checker/request/selection owner; faults enter at HTTP transport.
+  getent() {
+    [[ "$*" == 'hosts api.github.com' ]] || return 97
+    printf '127.0.0.1 api.github.com\n'
   }
+  sleep() { :; }
   pnpm() { [[ "$FAULT" != build ]] || return 52; }
   curl() {
     local out='' format='' url=''
@@ -42,14 +44,21 @@ if [[ "${1:-}" == --child ]]; then
       https:*) url="$1" ;; esac
       shift
     done
-    if [[ "$url" == *raw.githubusercontent.com* ]]; then
-      cat "$MAINTENANCE_NEXT_REFERENCES/zigbee2mqtt/package.json"
-      return 0
-    fi
+    case "$url" in
+      https://raw.githubusercontent.com/Koenkk/zigbee2mqtt/master/package.json)
+        cat "$MAINTENANCE_NEXT_REFERENCES/zigbee2mqtt/package.json"
+        return 0
+        ;;
+      https://api.github.com/repos/Koenkk/zigbee2mqtt/releases/latest | https://api.github.com/repos/Koenkk/zigbee2mqtt/releases/tags/2.14.2)
+        [[ "$FAULT" != metadata ]] || return 37
+        ;;
+      *) return 97 ;;
+    esac
     if [[ -n "$out" ]]; then printf '{"tag_name":"2.14.2","assets":[]}' > "$out"; else printf '{"tag_name":"2.14.2","assets":[]}'; fi
     [[ -z "$format" ]] || printf 200
   }
   curl_download() {
+    [[ "$2" == https://github.com/Koenkk/zigbee2mqtt/archive/refs/tags/2.14.2.tar.gz ]] || return 97
     [[ "$FAULT" != download ]] || return 22
     command tar -czf "$1" -C "$c" payload
   }

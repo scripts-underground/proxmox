@@ -66,12 +66,17 @@ PY
 fi
 
 : "${TMPDIR:?disk-backed TMPDIR required}"
-systemd-detect-virt --vm --quiet || exit 1
-case "$(realpath -e "$TMPDIR")" in /tmp | /tmp/*) exit 1 ;; esac
-case "$(findmnt -rn -T "$TMPDIR" -o FSTYPE)" in '' | tmpfs | ramfs) exit 1 ;; esac
+refuse() {
+  printf 'LazyLibrarian venv test cannot run: %s\n' "$1" >&2
+  exit 1
+}
+systemd-detect-virt --vm --quiet || refuse 'a virtual machine is required'
+case "$(realpath -e "$TMPDIR")" in /tmp | /tmp/*) refuse 'TMPDIR must be outside /tmp' ;; esac
+case "$(findmnt -rn -T "$TMPDIR" -o FSTYPE)" in '' | tmpfs | ramfs) refuse 'TMPDIR must be on disk' ;; esac
 # Prerequisites are independently staged by the assigned VM owner, not fetched here.
-uv=$(command -v uv)
-python=$(realpath "$(command -v python3.12)")
+uv=$(command -v uv) || refuse 'uv is not installed'
+python=$(command -v python3.12) || refuse 'python3.12 is not installed'
+python=$(realpath "$python")
 work=$(mktemp -d "$TMPDIR/lazylibrarian-venv.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 failures=0
@@ -84,7 +89,8 @@ check() {
 for mode in no yes; do
   c="$work/$mode"
   mkdir -p "$c/"{opt,units,state,home,cache,bin,payload/src}
-  ln -s "$uv" "$c/bin/uv"
+  # A copy, because uv may be installed under the /opt that the child replaces.
+  cp -L -- "$uv" "$c/bin/uv"
   ln -s "$python" "$c/bin/python3.12"
   sed '/^# framework bootstrap/,$d' "$ROOT/scripts/lxc/lazylibrarian.sh" > "$c/hooks.sh"
   cat > "$c/payload/pyproject.toml" << 'TOML'
