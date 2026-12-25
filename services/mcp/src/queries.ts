@@ -1,12 +1,12 @@
 // Plain read workflows, independent of MCP/Worker transport and schemas.
 import { Artifacts, ToolError, type DeploymentSection } from './data';
-import { assertCursorScope, decodeCursor, page, summary, windowPage } from './catalogue';
+import { assertCursorScope, decodeCursor, searchSummary, windowPage } from './catalogue';
 import { canonicalTags, compare, queryWords, runSearch, SEARCH_VERSION } from './search';
 import { buildCommand } from './command';
 import { GitRefs } from './git-refs';
 import { resultSize, RESULT_BUDGET } from './results';
 import { fitProse, type ProseField } from './prose';
-import { projectCompatibility, projectVariables } from './projection';
+import { projectCompatibility, projectFlags, projectVariables } from './projection';
 import { deploymentPlan, deploymentSummary, sectionContents, sectionPage, variableScope } from './deployment';
 
 interface PageInput { revision?: string; cursor?: string; limit: number }
@@ -26,7 +26,7 @@ export class Queries {
     assertCursorScope(cursor, scope);
     const found = runSearch(index, args.query, args.tags);
     const extra: { suggestions?: typeof found.suggestions; guidance?: string } = found.items.length ? {} : { suggestions: found.suggestions, guidance: found.guidance };
-    const items = found.hits.map(({ entry, matched }) => ({ ...summary(entry, manifest.revision), matched }));
+    const items = found.hits.map(({ entry, matched }) => ({ ...searchSummary(entry), matched }));
     return windowPage(items, offset, args.limit, manifest.revision, scope, (rows, pagination, recover) => {
       const output = { ...extra, ...(found.warnings.length ? { warnings: found.warnings } : {}), items: rows.map(row => ({ ...row })), total: items.length, ...pagination };
       return fitProse(output, recover ? output.items.map((row, i) => ({ object: row, key: 'title', field: `items/${i}/title`,
@@ -37,8 +37,8 @@ export class Queries {
     const prefix = args.prefix?.trim().toLowerCase() ?? '';
     const scope = JSON.stringify(['tags', prefix]);
     const { manifest, offset } = await this.window(args, scope);
-    const tags = await this.data.tags(manifest);
-    return page(Object.entries(tags).filter(([tag]) => tag.startsWith(prefix)).sort(([a], [b]) => compare(a, b)).map(([tag, count]) => ({ tag, count })), offset, args.limit, manifest.revision, scope);
+    const tags = Object.entries(await this.data.tags(manifest)).filter(([tag]) => tag.startsWith(prefix)).sort(([a], [b]) => compare(a, b));
+    return windowPage(tags, offset, args.limit, manifest.revision, scope, rows => ({ tags: Object.fromEntries(rows), total: tags.length }));
   }
   async script(args: Identity & { field?: string; offset?: number; length?: number; section?: DeploymentSection; cursor?: string; limit?: number; include_evidence?: boolean }) {
     if (args.section && (args.field !== undefined || args.offset !== undefined || args.length !== undefined)) throw new ToolError('invalid_value', 'section paging and field/offset/length reads are mutually exclusive.');
@@ -73,8 +73,13 @@ export class Queries {
       }
     }
     if (args.offset !== undefined || args.length !== undefined) throw new ToolError('invalid_value', 'offset and length require field.');
-    const { variables, source, ...metadata } = detail;
-    const output = { ...metadata, deployment: deploymentSummary(detail), variable_names: variables.map(v => v.name), revision: manifest.revision };
+    const { variables, source, flags, compatibility, ...metadata } = detail;
+    const scriptVariableNames = variables.filter(v => v.origin === 'script').map(v => v.name);
+    const frameworkVariableNames = variables.filter(v => v.origin === 'framework').map(v => v.name);
+    const compactCompatibility = projectCompatibility(compatibility);
+    const output = { ...metadata, ...projectFlags(flags), deployment: deploymentSummary(detail),
+      script_variable_names: scriptVariableNames, framework_variable_names: frameworkVariableNames,
+      ...(compactCompatibility ? { compatibility: compactCompatibility } : {}), revision: manifest.revision };
     return fitProse(output, ['description', 'title', 'notes_markdown'].map(key => ({ object: output, key, field: key,
       follow_up: { tool: 'get_script', args: { type: 'lxc', slug: args.slug, revision: manifest.revision, field: `/${key}` } } })));
   }
@@ -89,7 +94,7 @@ export class Queries {
     const selected = names ? names.map(name => byName.get(name)!) : detail.variables.filter(v => selectedScope === 'all' || v.origin === selectedScope);
     const frameworkNames = !names && selectedScope === 'script' ? detail.variables.filter(v => v.origin === 'framework').map(v => v.name) : [];
     const dynamic = args.include_dynamic ? await this.git.suggestions(detail.variables) : undefined;
-    const compatibility = projectCompatibility(detail.compatibility, args.include_evidence);
+    const compatibility = args.include_evidence ? detail.compatibility : undefined;
     // One cursor walks descriptors then inherited names. This bounds name-only
     // discovery too, without dropping names or inventing a second page stream.
     const rows = [...selected.map(variable => ({ variable })), ...frameworkNames.map(name => ({ name }))];

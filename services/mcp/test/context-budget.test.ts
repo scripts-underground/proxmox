@@ -38,6 +38,7 @@ test('advertised MCP instructions and tools stay within the recorded context bud
 
   for (const tool of tools) {
     assert.doesNotMatch(JSON.stringify(tool.inputSchema), /"\$schema"\s*:|-?9007199254740991/, tool.name);
+    assert.doesNotMatch(JSON.stringify(tool.outputSchema), /"\$schema"\s*:|-?9007199254740991|"additionalProperties":\{\}|"propertyNames":\{"type":"string"\}/, tool.name);
     assert.equal(Object.hasOwn(tool._meta ?? {}, 'anthropic/alwaysLoad'), false, tool.name);
   }
 });

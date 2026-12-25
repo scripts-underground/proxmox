@@ -202,6 +202,23 @@ test('SDK client validates all schemas on compact/detail/error/truncation paths'
     }));
     const tools = (await client.listTools()).tools;
     const validators = new Map(tools.map(tool => [tool.name, new AjvJsonSchemaValidator().getValidator(tool.outputSchema!)]));
+    for (const [name, wrong] of [
+      ['search_scripts', { items: [{ slug: 'fixture', title: 'Fixture', tags: [], snippet: 'Server', matched: [false] }] }],
+      ['get_script', { framework_variable_names: [42] }],
+      ['get_script_variables', { items: [{ name: 'var_brg', label: 42, default: {}, domain: {} }] }],
+      ['plan_deployment', { values: [{ name: 'var_ctid', effective: null, emitted: 'yes' }] }],
+      ['plan_deployment', { host_facts: { status: 'unchecked', items: [{ id: 'ctid_available', target: [], requirement: 'Check ID.' }] } }],
+      ['plan_deployment', { host_facts: { status: 'unchecked', items: [{ id: 'ctid_available', target: { var_ctid: null } }] } }],
+      ['build_install_command', { errors: [{ code: 'invalid_value', variable: 'var_cpu', message: false, guidance: 'Read the descriptor.' }] }],
+    ] as const) assert.equal(validators.get(name)!(wrong).valid, false, name);
+    for (const name of ['build_install_command', 'plan_deployment']) {
+      const validate = validators.get(name)!;
+      assert.equal(validate({ installer_tracking_ref: 'main', installer_pinned: false }).valid, true, name);
+      assert.equal(validate({ installer_tracking_ref: 'release' }).valid, false, name);
+      assert.equal(validate({ installer_pinned: true }).valid, false, name);
+    }
+    assert.equal(validators.get('search_scripts')!({ next_cursor: null }).valid, true);
+    assert.equal(validators.get('plan_deployment')!({ values: [{ name: 'var_ctid', effective: null, emitted: false }] }).valid, true);
     const identity = { type: 'lxc', slug: 'fixture' };
     async function call(name: string, args: Record<string, unknown>) {
       const response = await client.callTool({ name, arguments: args });
@@ -216,6 +233,7 @@ test('SDK client validates all schemas on compact/detail/error/truncation paths'
     await call('search_scripts', { query: 'absent' });
     await call('list_tags', {});
     const script = await call('get_script', identity);
+    assert.deepEqual(script.structuredContent!.framework_variable_names, ['var_brg']);
     assert.deepEqual(script.structuredContent!.deployment, { authored: deployment.authored, observed: deployment.observed,
       framework: deployment.framework, sections: { effects: { total: 0 } } }, 'compact deployment metadata survives the output schema');
     assert.ok(script.structuredContent!.truncated);

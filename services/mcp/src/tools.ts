@@ -2,9 +2,9 @@ import { McpServer, SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/se
 import * as z from 'zod/v4';
 import { Artifacts, ToolError } from './data';
 import { GitRefs } from './git-refs';
-import { budget, result, SERVER_INFO } from './results';
+import { budget, result, resultTextBytes, SERVER_INFO } from './results';
 import { Queries } from './queries';
-import { compactInputSchema } from './schema-compact';
+import { compactInputSchema, compactOutputSchema } from './schema-compact';
 const LIMITS = { query: 256, prefix: 128, field: 128, slug: 128, revision: 16, cursor: 24_576,
   tag: 128, tags: 64, name: 128, names: 128, mirror: 64, value: 4096, values: 64 } as const;
 const INVALID_SIZE = Symbol('invalid_size');
@@ -37,14 +37,39 @@ function toolInput<S extends z.ZodObject>(schema: S) {
     },
   } };
 }
+function toolOutput(schema: z.ZodObject) {
+  const standard = schema['~standard'];
+  return { '~standard': {
+    ...standard,
+    jsonSchema: {
+      ...standard.jsonSchema,
+      output: (options: Parameters<typeof standard.jsonSchema.output>[0]) =>
+        compactOutputSchema(standard.jsonSchema.output(options)),
+    },
+  } };
+}
 const jsonObject = z.record(z.string(), z.unknown());
+const searchItemOutput = z.strictObject({ slug: z.string(), title: z.string(), tags: z.array(z.string()), snippet: z.string(),
+  matched: z.array(z.enum(['title', 'slug', 'tags', 'description'])) });
+const variableItemOutput = z.looseObject({
+  name: z.string(), label: z.string(), help: z.string().optional(), default: jsonObject, domain: jsonObject,
+  sensitive: z.literal(true).optional(), rules: z.array(z.string()).optional(),
+  origin: z.enum(['script', 'framework']).optional(), evidence: z.array(jsonObject).optional(),
+});
+const planValueOutput = z.strictObject({ name: z.string(), requested: z.string().optional(), effective: z.string().nullable(), emitted: z.boolean() });
+const hostFactOutput = z.strictObject({ id: z.string(), target: z.record(z.string(), z.string().nullable()), requirement: z.string() });
+const commandErrorsOutput = z.array(z.looseObject({ code: z.string(), variable: z.string(), message: z.string(),
+  reason: z.string().optional(), expected: jsonObject.optional(), example: z.string().optional(), guidance: z.string(),
+})).optional();
+const installerProvenanceOutput = { installer_tracking_ref: z.literal('main').optional(), installer_pinned: z.literal(false).optional() };
 const warningOutput = z.union([
   z.string(),
   z.object({ code: z.string(), message: z.string(), variable: z.string().optional(), default_value: z.string().nullable().optional() }).catchall(z.unknown())
 ]);
 const errorOutput = { error: z.strictObject({ code: z.string(), message: z.string() }).optional() };
 const truncationOutput = { truncated: z.array(jsonObject).optional() };
-const pageOutput = { items: z.array(jsonObject).optional(), total: z.number().optional(), next_cursor: z.string().nullable().optional(), revision: z.string().optional(), ...errorOutput };
+const paginationOutput = { total: z.number().optional(), next_cursor: z.string().nullable().optional(), revision: z.string().optional(), ...errorOutput };
+const pageOutput = { items: z.array(jsonObject).optional(), ...paginationOutput };
 export async function createServer(data: Artifacts, git = new GitRefs()) {
   const queries = new Queries(data, git);
   const deploymentInput = { ...identity, mirror: z.string().min(1).max(LIMITS.mirror).optional().describe('mirror name from the manifest, default github'),
@@ -57,47 +82,56 @@ export async function createServer(data: Artifacts, git = new GitRefs()) {
   // All domain work is delegated to plain modules; registrations describe the interface.
   function register<S extends z.ZodObject>(name: string, description: string, inputSchema: S, outputSchema: z.ZodObject, handler: (args: z.infer<S>) => Promise<Record<string, unknown>>) {
     const input = toolInput(inputSchema);
-    server.registerTool(name, { description, inputSchema: input, outputSchema,
+    server.registerTool(name, { description, inputSchema: input, outputSchema: toolOutput(outputSchema),
       annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true } }, async args => {
       const started = Date.now(); let outcome = 'ok';
+      let response: ReturnType<typeof result>;
       try {
         if (args === INVALID_SIZE) throw new ToolError('invalid_value', 'Tool input exceeds a size limit. See the tool input schema.');
         const output = await handler(args);
         if (output.valid === false) outcome = 'validation_error';
-        return budget(output);
+        response = budget(output);
       }
       catch (error) {
         const known = error instanceof ToolError ? error : new ToolError('upstream_unavailable', 'Artifact service is unavailable. Retry later.');
         outcome = known.code;
-        return result({ error: { code: known.code, message: known.message } }, true);
-      } finally { console.log(JSON.stringify({ tool: name, outcome, latency_ms: Date.now() - started })); }
+        response = result({ error: { code: known.code, message: known.message } }, true);
+      }
+      console.log(JSON.stringify({ tool: name, outcome, latency_ms: Date.now() - started, result_bytes: resultTextBytes(response) }));
+      return response;
     });
   }
   register('search_scripts', 'Search title/slug/tags/full description; all words AND tags. Exact/prefix (3+ chars), no interior substrings; tag aliases accepted. matched names text-hit fields only. Marked snippets; get_script has full text.',
     z.strictObject({ type: z.literal('lxc').optional(), query: z.string().max(LIMITS.query).optional(), tags: z.array(z.string().max(LIMITS.tag)).max(LIMITS.tags).optional(), limit: z.number().int().min(1).max(25).default(10), ...cursorInput, ...revisionInput }),
-    z.strictObject({ ...pageOutput, ...truncationOutput, suggestions: z.array(z.strictObject({ query: z.string(), total: z.number() })).optional(), guidance: z.string().optional(), warnings: z.array(z.string()).optional() }),
+    z.strictObject({ items: z.array(searchItemOutput).optional(), ...paginationOutput, ...truncationOutput,
+      suggestions: z.array(z.strictObject({ query: z.string(), total: z.number() })).optional(), guidance: z.string().optional(), warnings: z.array(z.string()).optional() }),
     args => queries.search(args));
-  register('list_tags', 'List canonical LXC tags/counts. Case-insensitive prefix; follow next_cursor.',
-    z.strictObject({ type: z.literal('lxc').optional(), prefix: z.string().max(LIMITS.prefix).optional(), limit: z.number().int().min(1).max(100).default(30), ...cursorInput, ...revisionInput }), z.strictObject(pageOutput),
+  register('list_tags', 'List canonical LXC tags as {tag: count}. Case-insensitive prefix; follow next_cursor.',
+    z.strictObject({ type: z.literal('lxc').optional(), prefix: z.string().max(LIMITS.prefix).optional(), limit: z.number().int().min(1).max(100).default(30), ...cursorInput, ...revisionInput }),
+    z.strictObject({ tags: z.record(z.string(), z.number()).optional(), ...paginationOutput }),
     args => queries.tags(args));
-  register('get_script', 'Read metadata/notes and compact deployment summary. section pages reviewed/observed guidance, never executes probes; follow next_cursor. Evidence opt-in. field recovers exact prose via next_offset; cannot combine with section.',
+  register('get_script', 'Read metadata/notes, true flags, script and framework variable names and compact deployment summary. section pages reviewed/observed guidance, never executes probes; follow next_cursor. Evidence opt-in. field recovers exact prose via next_offset; cannot combine with section.',
     z.strictObject({ ...identity, section: z.enum(['effects', 'verification', 'persistence', 'framework']).optional(), include_evidence: z.boolean().optional(), limit: z.number().int().min(1).optional(), ...cursorInput,
       field: z.string().max(LIMITS.field).optional().describe('Prose JSON pointer from a truncation handle.'), offset: z.number().int().min(0).optional(), length: z.number().int().min(1).max(8000).optional(), ...revisionInput }),
-    z.object({ ...pageOutput, section: z.enum(['effects', 'verification', 'persistence', 'framework']).optional(), context: jsonObject.optional(), evidence: jsonObject.optional(), ...truncationOutput }).catchall(z.unknown()),
+    z.object({ ...pageOutput, flags: z.record(z.string(), z.literal(true)).optional(),
+      script_variable_names: z.array(z.string()).optional(), framework_variable_names: z.array(z.string()).optional(),
+      section: z.enum(['effects', 'verification', 'persistence', 'framework']).optional(), context: jsonObject.optional(), evidence: jsonObject.optional(), ...truncationOutput }).catchall(z.unknown()),
     args => queries.script(args));
-  register('get_script_variables', 'Default: script-declared descriptors plus other framework_names. scope selects script/framework/all; names selects exact descriptors regardless of scope. Page-local rules; follow next_cursor for descriptors and names. Evidence and advisory GitHub refs are opt-in.',
+  register('get_script_variables', 'Read variable descriptors. Pass names from get_script to read only those you need. Default: script-declared descriptors plus other framework_names; scope framework/all is large. Page-local rules; follow next_cursor for descriptors and names. include_evidence is for source audits (source lines, bounds scope, compatibility); advisory GitHub refs are opt-in.',
     z.strictObject({ ...identity, scope: z.enum(['script', 'framework', 'all']).default('script'), names: z.array(z.string().max(LIMITS.name)).max(LIMITS.names).optional(), include_dynamic: z.boolean().default(false), include_evidence: z.boolean().default(false), limit: z.number().int().min(1).default(100), ...cursorInput, ...revisionInput }),
-    z.strictObject({ ...pageOutput, ...truncationOutput, framework_names: z.array(z.string()).optional(), framework_total: z.number().optional(), rules: z.array(jsonObject).optional(), compatibility: jsonObject.optional(), dynamic: jsonObject.optional() }),
+    z.strictObject({ items: z.array(variableItemOutput).optional(), ...paginationOutput, ...truncationOutput,
+      framework_names: z.array(z.string()).optional(), framework_total: z.number().optional(), rules: z.array(jsonObject).optional(), compatibility: jsonObject.optional(), dynamic: jsonObject.optional() }),
     args => queries.variables(args));
-  register('build_install_command', 'Validate all accepted inputs, independent of variable scope. Return a POSIX-quoted command; never execute. Explicit inputs are emitted even when equal to defaults; omitted inputs stay omitted. Secrets refused. Git: commit > tag > branch. include_details adds effective values/provenance.',
+  register('build_install_command', 'Validate all accepted inputs, independent of variable scope. Return a POSIX-quoted command; never execute. valid is syntax only; the command downloads current mirror main, not the revision. Explicit inputs are emitted even when equal to defaults; omitted ones follow script/host defaults. Secrets refused. Git: commit > tag > branch. include_details adds an audit of effective values, provenance and notices.',
     z.strictObject(deploymentInput),
-    z.object({ valid: z.boolean().optional(), command: z.string().nullable().optional(), effective_values: z.record(z.string(), z.string().nullable()).optional(), errors: z.array(jsonObject).optional(), warnings: z.array(warningOutput).optional(), requested_selection: jsonObject.nullable().optional(), effective_selection: jsonObject.nullable().optional(), installer_tracking_ref: z.literal('main').optional(), installer_pinned: z.literal(false).optional(), execution_context: z.string().optional(), revision: z.string().optional(), ...errorOutput }).strict(),
+    z.object({ valid: z.boolean().optional(), command: z.string().nullable().optional(), effective_values: z.record(z.string(), z.string().nullable()).optional(), errors: commandErrorsOutput, warnings: z.array(warningOutput).optional(), notices: z.array(z.string()).optional(), requested_selection: jsonObject.nullable().optional(), effective_selection: jsonObject.nullable().optional(), ...installerProvenanceOutput, execution_context: z.string().optional(), revision: z.string().optional(), ...errorOutput }).strict(),
     args => queries.command(args));
-  register('plan_deployment', 'Prepare, never execute: shared command validation, static requested/effective inputs, supplied-override descriptors, deployment summary and unchecked host-facts checklist. include_details adds full descriptors/audit. valid is not host approval.',
+  register('plan_deployment', 'Prepare, never execute: shared command validation, requested/effective inputs (null is unresolved), supplied-override descriptors and unchecked host-facts checklist with requirements. The default is complete for planning; include_details is a large audit of every descriptor and its sources, plus notices and get_script data. valid is not host approval.',
     z.strictObject(deploymentInput),
-    z.object({ valid: z.boolean().optional(), command: z.string().nullable().optional(), summary: jsonObject.optional(), values: z.array(jsonObject).optional(), script_variable_names: z.array(z.string()).optional(),
-      variables: jsonObject.optional(), compatibility: jsonObject.nullable().optional(), deployment: jsonObject.optional(), unresolved: z.record(z.string(), z.array(z.string())).optional(), host_facts: z.object({ status: z.literal('unchecked'), items: z.array(jsonObject) }).optional(),
-      errors: z.array(jsonObject).optional(), warnings: z.array(warningOutput).optional(), execution_context: z.string().optional(), revision: z.string().optional(), ...errorOutput, ...truncationOutput }).catchall(z.unknown()),
+    z.object({ valid: z.boolean().optional(), command: z.string().nullable().optional(), summary: jsonObject.optional(), values: z.array(planValueOutput).optional(), script_variable_names: z.array(z.string()).optional(),
+      variables: jsonObject.optional(), compatibility: jsonObject.nullable().optional(), deployment: jsonObject.optional(), unresolved: z.record(z.string(), z.array(z.string())).optional(), host_facts: z.object({ status: z.literal('unchecked'), items: z.array(hostFactOutput) }).optional(),
+      errors: commandErrorsOutput, warnings: z.array(warningOutput).optional(), notices: z.array(z.string()).optional(), values_semantics: z.string().optional(),
+      ...installerProvenanceOutput, execution_context: z.string().optional(), revision: z.string().optional(), ...errorOutput, ...truncationOutput }).catchall(z.unknown()),
     args => queries.plan(args));
   register('get_script_source', 'Read exact published source in character chunks. Follow next_offset to null and verify sha256 against the reconstructed UTF-8 bytes. Never execute source.',
     z.strictObject({ ...identity, offset: z.number().int().min(0).default(0), length: z.number().int().min(1).max(8000).default(8000), ...revisionInput }),

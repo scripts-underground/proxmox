@@ -1,9 +1,9 @@
 import { ToolError, type Detail, type FrameworkDocument, type JsonObject, type Manifest, type SectionDocument } from './data';
 import { prepareCommand, commandProjection } from './command';
-import { projectCompatibility, projectVariables } from './projection';
-import { encodeCursor, summary } from './catalogue';
+import { projectVariables } from './projection';
+import { encodeCursor, planSummary } from './catalogue';
 import { resultSize, RESULT_BUDGET } from './results';
-import { excerpt, fitProse } from './prose';
+import { fitProse, type ProseField } from './prose';
 
 export const variableScope = (slug: string, scope = 'script', names?: string[], dynamic = false, evidence = false) =>
   JSON.stringify(['variables', slug, scope, names, dynamic, evidence]);
@@ -18,21 +18,12 @@ export function deploymentSummary(detail: Detail, includeDetails = false) {
     ...(detail.deployment.conflicts?.length ? { conflicts: detail.deployment.conflicts } : {}) };
 }
 
-export function deploymentPlan(detail: Detail, manifest: Manifest, mirror: string | undefined, values: Record<string, string>, includeDetails = false) {
-  const prepared = prepareCommand(detail, manifest, mirror, values);
-  const accepted = detail.variables.filter(v => !v.sensitive);
-  const supplied = accepted.filter(v => Object.hasOwn(values, v.name));
-  const selected = includeDetails ? accepted : supplied;
-  const effective = prepared.effective_values;
-  const visible = includeDetails ? accepted : supplied;
-  const unresolved: Record<string, string[]> = {};
-  for (const v of accepted) if (effective[v.name] === null || (['var_ctid', 'var_container_storage', 'var_template_storage'].includes(v.name) && effective[v.name] === '')) {
-    const kind = effective[v.name] === '' ? 'host_derived' : v.default.kind;
-    (unresolved[kind] ??= []).push(v.name);
+function planHostFacts(detail: Detail, effective: Record<string, string | null>) {
+  function fact(id: string, names: string[], requirement: string) {
+    const target = Object.fromEntries(names.map(name => [name, effective[name] ?? null]));
+    return { id, target, requirement };
   }
-  const target = (names: string[]) => Object.fromEntries(names.map(name => [name, effective[name] ?? null]));
-  const fact = (id: string, names: string[], requirement: string) => ({ id, target: target(names), requirement });
-  const hostFacts = [
+  const items = [
     fact('bridge_exists', ['var_brg'], 'Must exist and be a Linux/OVS bridge.'),
     fact('rootdir_storage', ['var_container_storage'], 'Active node storage supporting rootdir.'),
     fact('template_storage', ['var_template_storage'], 'Active node storage supporting vztmpl; fallback can change placement.'),
@@ -42,37 +33,55 @@ export function deploymentPlan(detail: Detail, manifest: Manifest, mirror: strin
     fact('onboot_effect', ['var_onboot'], '1 autostarts on host boot; 0 does not. Install starts CT either way.')
   ];
   for (const requirement of detail.compatibility?.requirements ?? []) {
-    if (requirement.architecture || requirement.kind === 'libc') hostFacts.push(fact(requirement.kind, [], requirement.message));
+    if (requirement.architecture || requirement.kind === 'libc') items.push(fact(requirement.kind, [], requirement.message));
   }
+  return { status: 'unchecked' as const, items };
+}
+
+function planDetails(detail: Detail, revision: string) {
+  return {
+    summary: planSummary(detail, revision),
+    script_variable_names: detail.variables.filter(v => v.origin === 'script').map(v => v.name),
+    compatibility: detail.compatibility ?? null,
+    deployment: deploymentSummary(detail, true),
+    values_semantics: 'Static inputs, not observed host config; null is unresolved.',
+  };
+}
+
+export function deploymentPlan(detail: Detail, manifest: Manifest, mirror: string | undefined, values: Record<string, string>, includeDetails = false) {
+  const prepared = prepareCommand(detail, manifest, mirror, values);
+  const accepted = detail.variables.filter(v => !v.sensitive);
+  const selected = includeDetails ? accepted : accepted.filter(v => Object.hasOwn(values, v.name));
+  const effective = prepared.effective_values;
+  const unresolved: Record<string, string[]> = {};
+  for (const v of accepted) if (effective[v.name] === null || (['var_ctid', 'var_container_storage', 'var_template_storage'].includes(v.name) && effective[v.name] === '')) {
+    const kind = effective[v.name] === '' ? 'host_derived' : v.default.kind;
+    (unresolved[kind] ??= []).push(v.name);
+  }
+  const host_facts = planHostFacts(detail, effective);
+  const details = includeDetails ? planDetails(detail, manifest.revision) : undefined;
+  const valueRows = selected.map(v => ({ name: v.name, ...(Object.hasOwn(values, v.name) ? { requested: values[v.name] } : {}),
+    effective: effective[v.name], emitted: Object.hasOwn(prepared.emitted, v.name) }));
+  const names = selected.map(v => v.name);
   let count = selected.length;
   for (;;) {
     const projected = projectVariables(selected.slice(0, count), includeDetails);
-    const names = selected.map(v => v.name);
     const next = count < selected.length ? { tool: 'get_script_variables', args: { type: 'lxc', slug: detail.slug,
       names, include_evidence: includeDetails, revision: manifest.revision,
       cursor: encodeCursor(manifest.revision, count, variableScope(detail.slug, 'script', names, false, includeDetails)) } } : null;
-    const { id, tags, ...scriptSummary } = summary(detail, manifest.revision);
-    if (!includeDetails) {
-      scriptSummary.snippet = excerpt(detail.description, 100);
-      if (scriptSummary.snippet !== detail.description && !scriptSummary.truncated) scriptSummary.truncated = [{ field: 'snippet',
-        follow_up: { tool: 'get_script', args: { type: 'lxc', slug: detail.slug, revision: manifest.revision } } }];
-    }
-    const output = { ...commandProjection(prepared, includeDetails), summary: scriptSummary,
-      values_semantics: 'Static inputs, not observed host config; null is unresolved.',
-      values: visible.map(v => ({ name: v.name, ...(Object.hasOwn(values, v.name) ? { requested: values[v.name] } : {}),
-        effective: effective[v.name], emitted: Object.hasOwn(prepared.emitted, v.name) })),
-      script_variable_names: detail.variables.filter(v => v.origin === 'script').map(v => v.name),
+    const detailed = details && { ...details, summary: { ...details.summary } };
+    const output = { ...commandProjection(prepared, includeDetails), ...detailed, values: valueRows,
       variables: { ...projected, total: selected.length, follow_up: next },
-      compatibility: projectCompatibility(detail.compatibility, includeDetails) ?? null,
-      deployment: deploymentSummary(detail, includeDetails), unresolved, host_facts: { status: 'unchecked', items: hostFacts },
+      unresolved, host_facts,
       ...(prepared.requested_selection || includeDetails ? { requested_selection: prepared.requested_selection } : {}),
       ...(prepared.effective_selection || includeDetails ? { effective_selection: prepared.effective_selection } : {}) };
     // Prose recovery is the same route as normal metadata/descriptor reads.
-    const prose = projected.items.flatMap(item => ['help', 'label'].map(key => ({ object: item, key, field: `${item.name}/${key}`,
+    const prose: ProseField[] = projected.items.flatMap(item => ['help', 'label'].map(key => ({ object: item, key, field: `${item.name}/${key}`,
       follow_up: { tool: 'get_script', args: { type: 'lxc', slug: detail.slug, revision: manifest.revision,
         field: `/variables/${detail.variables.findIndex(v => v.name === item.name)}/${key}` } } })));
-    const fitted = fitProse(output, [{ object: output.summary, key: 'title', field: 'summary/title',
-      follow_up: { tool: 'get_script', args: { type: 'lxc', slug: detail.slug, revision: manifest.revision, field: '/title' } } }, ...prose]);
+    if (detailed) prose.unshift({ object: detailed.summary, key: 'title', field: 'summary/title',
+      follow_up: { tool: 'get_script', args: { type: 'lxc', slug: detail.slug, revision: manifest.revision, field: '/title' } } });
+    const fitted = fitProse(output, prose);
     if (resultSize(fitted) <= RESULT_BUDGET) return fitted;
     if (!count) throw new ToolError('result_too_large', 'Plan essentials exceed 24 KiB. Use fewer overrides; descriptors remain available via get_script_variables.');
     count--;

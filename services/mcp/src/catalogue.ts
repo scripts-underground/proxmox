@@ -22,13 +22,13 @@ export function decodeCursor(cursor: string | undefined, scope?: string): Cursor
     return value;
   } catch { throw invalidCursor(); }
 }
-export function summary({ id, slug, title, description, tags }: Entry, revision: string) {
+export function searchSummary({ slug, title, description, tags }: Entry) {
+  return { slug, title, tags, snippet: excerpt(description, 160) };
+}
+export function planSummary({ slug, title, description }: Entry, revision: string) {
   const snippet = excerpt(description, 160);
   const truncated: Truncation[] = snippet === description ? [] : [{ field: 'snippet', follow_up: { tool: 'get_script', args: { type: 'lxc', slug, revision } } }];
-  return { id, slug, title, tags, snippet, ...(truncated.length ? { truncated } : {}) };
-}
-export function page<T, E extends Record<string, unknown> = Record<string, unknown>>(items: T[], offset: number, limit: number, revision: string, scope: string, extra: E = {} as E) {
-  return windowPage(items, offset, limit, revision, scope, rows => ({ ...extra, items: rows, total: items.length }));
+  return { slug, title, snippet, ...(truncated.length ? { truncated } : {}) };
 }
 export function windowPage<T, R extends Record<string, unknown>>(items: T[], offset: number, limit: number, revision: string, scope: string, render: (rows: T[], pagination: { next_cursor: string | null; revision: string }, recover: boolean) => R) {
   let count = Math.min(limit, Math.max(0, items.length - offset));

@@ -72,7 +72,9 @@ test('plan and command share all validation; no secret value can enter any plan 
     for (const include of [false, true]) {
       const plan = deploymentPlan(detail, manifest, 'enabled_fixture', values, include);
       const command = buildCommand(detail, manifest, 'enabled_fixture', values, include);
-      for (const key of ['command', 'valid', 'errors', 'warnings', 'revision', 'execution_context'] as const) assert.deepEqual(plan[key], command[key]);
+      for (const key of ['command', 'valid', 'errors', 'warnings', 'revision', 'installer_tracking_ref', 'installer_pinned', 'notices', 'execution_context'] as const) assert.deepEqual(plan[key], command[key]);
+      assert.equal(plan.installer_tracking_ref, 'main');
+      assert.equal(plan.installer_pinned, false);
       assert.ok(!JSON.stringify(plan).includes('NEVER_ECHO_THIS'));
       assert.ok(resultSize(plan) <= RESULT_BUDGET);
     }
@@ -83,10 +85,83 @@ test('plan and command share all validation; no secret value can enter any plan 
   assert.equal(plan.host_facts.status, 'unchecked');
   assert.deepEqual(plan.host_facts.items.find(f => f.id === 'onboot_effect')!.target, { var_onboot: '0' });
   assert.deepEqual(plan.unresolved, { host_derived: ['var_container_storage', 'var_template_storage'], expression: ['var_expression'] });
-  assert.ok(!plan.script_variable_names.includes('var_onboot'));
+  for (const key of ['summary', 'script_variable_names', 'compatibility', 'deployment', 'values_semantics', 'notices', 'execution_context']) {
+    assert.equal(Object.hasOwn(plan, key), false, key);
+  }
+  const detailed = deploymentPlan(detail, manifest, 'enabled_fixture', {}, true);
+  assert.deepEqual(detailed.summary, { slug: detail.slug, title: detail.title, snippet: detail.description });
+  assert.deepEqual(detailed.compatibility, detail.compatibility);
+  assert.deepEqual(detailed.deployment, detail.deployment);
+  assert.deepEqual(detailed.script_variable_names, detail.variables.filter(v => v.origin === 'script').map(v => v.name));
+  assert.ok(!detailed.script_variable_names!.includes('var_onboot'));
+  assert.match(detailed.values_semantics!, /null is unresolved/);
+  assert.ok(detailed.notices?.some(notice => /Host\/expression defaults are unresolved/.test(notice)));
+  assert.equal(detailed.execution_context, detail.execution_context);
   delete detail.deployment;
-  assert.deepEqual(deploymentPlan(detail, manifest, 'enabled_fixture', {}).deployment, { authored: { status: 'not_authored' } });
+  assert.deepEqual(deploymentPlan(detail, manifest, 'enabled_fixture', {}, true).deployment, { authored: { status: 'not_authored' } });
   assert.throws(() => deploymentPlan(detail, manifest, 'codeberg', {}), { code: 'invalid_value', message: /enabled_fixture/ });
+});
+test('default and detailed plans preserve the same host facts with full requirements', async () => {
+  const { detail, manifest } = await fixture(detail => {
+    detail.compatibility!.requirements.push(
+      { kind: 'arch', architecture: 'amd64', message: 'Requires an AMD64 host.', evidence: [] },
+      { kind: 'libc', message: 'Requires glibc.', evidence: [] },
+    );
+  });
+  const normal = deploymentPlan(detail, manifest, 'enabled_fixture', {});
+  const detailed = deploymentPlan(detail, manifest, 'enabled_fixture', {}, true);
+  const full = {
+    bridge_exists: 'Must exist and be a Linux/OVS bridge.',
+    rootdir_storage: 'Active node storage supporting rootdir.',
+    template_storage: 'Active node storage supporting vztmpl; fallback can change placement.',
+    ctid_available: 'ID/configs/volumes free just before install; not reserved; occupied ID may be replaced.',
+    template_available: 'OS/version/host-architecture template usable or downloadable to template storage; record archive.',
+    free_resources: 'Free CPU/RAM/root disk plus template download/staging space.',
+    onboot_effect: '1 autostarts on host boot; 0 does not. Install starts CT either way.',
+    arch: 'Requires an AMD64 host.',
+    libc: 'Requires glibc.',
+  };
+  for (const plan of [normal, detailed]) {
+    assert.deepEqual(plan.host_facts.items.map(({ id, requirement }) => [id, requirement]), Object.entries(full));
+    for (const item of plan.host_facts.items) assert.ok(Object.hasOwn(item, 'requirement'));
+    assert.deepEqual(plan.warnings, ['Requires an AMD64 host.', 'Requires glibc.']);
+  }
+  assert.deepEqual(normal.host_facts, detailed.host_facts);
+});
+
+test('compact plans keep Git selections when present', async () => {
+  const { detail, manifest } = await fixture(detail => {
+    detail.variables.push(variable('var_lxc_git_tag', '', 'script'));
+  });
+  const plan = deploymentPlan(detail, manifest, 'enabled_fixture', { var_lxc_git_tag: 'v1' });
+  const expected = { mode: 'tag', variable: 'var_lxc_git_tag', value: 'v1' };
+  assert.deepEqual(plan.requested_selection, expected);
+  assert.deepEqual(plan.effective_selection, expected);
+  assert.deepEqual(plan.warnings, ['Git checkout: tag v1.']);
+});
+
+test('detailed plan summaries keep title and snippet recovery', async () => {
+  const { detail, manifest, queries } = await fixture(detail => {
+    detail.title = '\u00e9'.repeat(9000);
+    detail.description = 'A notes app. '.repeat(20);
+  });
+  const plan = deploymentPlan(detail, manifest, 'enabled_fixture', {}, true);
+  assert.ok(resultSize(plan) <= RESULT_BUDGET);
+  assert.match(plan.summary!.title, / \[truncated\]$/);
+  const title = plan.truncated?.find(mark => mark.field === 'summary/title')?.follow_up;
+  assert.ok(title);
+  let offset: number | null = 0, restored = '';
+  do {
+    const chunk = await queries.script({ ...title.args as { slug: string; revision: string; field: string }, offset });
+    assert.ok('text' in chunk);
+    restored += chunk.text;
+    offset = chunk.next_offset;
+  } while (offset !== null);
+  assert.equal(restored, detail.title);
+  assert.match(plan.summary!.snippet, / \[truncated\]$/);
+  assert.deepEqual(plan.summary!.truncated?.[0].follow_up, {
+    tool: 'get_script', args: { type: 'lxc', slug: detail.slug, revision: manifest.revision },
+  });
 });
 test('plan emits explicit default-equal values and marks unrequested defaults as not emitted', async () => {
   const { detail, manifest } = await fixture();

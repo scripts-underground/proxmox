@@ -84,6 +84,11 @@ try {
     validators.set(tool.name, new AjvJsonSchemaValidator().getValidator(tool.outputSchema));
   }
   const commandSchema = list.tools.find(t => t.name === 'build_install_command').outputSchema;
+  const planSchema = list.tools.find(t => t.name === 'plan_deployment').outputSchema;
+  for (const field of ['installer_tracking_ref', 'installer_pinned']) {
+    assert.ok(Object.hasOwn(commandSchema.properties, field), field);
+    assert.deepEqual(planSchema.properties[field], commandSchema.properties[field]);
+  }
   assert.equal(list.tools.find(t => t.name === 'search_scripts').inputSchema.properties.limit.default, 10);
   assert.equal(list.tools.find(t => t.name === 'list_tags').inputSchema.properties.limit.default, 30);
   assert.equal(list.tools.find(t => t.name === 'get_script_variables').inputSchema.properties.scope.default, 'script');
@@ -134,12 +139,14 @@ try {
       assert.equal(page.total, expected.length);
       assert.equal(page.revision, manifest.revision);
       if (frameworkNames.length) assert.equal(page.framework_total, frameworkNames.length);
+      assert.deepEqual(page.compatibility, args.include_evidence ? original.compatibility : undefined);
       assert.deepEqual([...new Set(page.items.flatMap(v => v.rules ?? []))].sort(), page.rules.map(r => r.id).sort());
       for (const v of page.items) {
         const source = expected.find(p => p.name === v.name); assert.ok(source, v.name);
         const { rules, ...descriptor } = v;
         assert.deepEqual(descriptor, { name: source.name, label: source.label, ...(source.help !== null ? { help: source.help } : {}),
-          default: { ...source.default, ...(!source.default.operator ? { empty_semantics: source.empty_semantics } : {}) }, domain: source.domain,
+          default: { ...source.default, ...(!source.default.operator ? { empty_semantics: source.empty_semantics } : {}) },
+          domain: args.include_evidence ? source.domain : compactDomain(source.domain),
           ...(source.sensitive ? { sensitive: true } : {}), ...(args.include_evidence ? { origin: source.origin, evidence: source.evidence } : {}) });
         assert.deepEqual((rules ?? []).map(id => { const { id: _, ...rule } = page.rules.find(r => r.id === id); return rule; }), source.rules ?? []);
       }
@@ -149,10 +156,24 @@ try {
     assert.deepEqual(results.flatMap(page => page.framework_names ?? []), frameworkNames);
     return { items, total: expected.length, pages: results.length };
   }
+  function compactDomain({ bounds_scope, ...domain }) {
+    return domain;
+  }
+  function compactCompatibility(compatibility) {
+    const { declared_target, package_managers, requirements } = withoutEvidence(compatibility);
+    return { declared_target,
+      package_managers: [...new Map(package_managers.map(fact => [JSON.stringify(fact), fact])).values()],
+      requirements };
+  }
   async function metadata(slug) {
     const source = await detail(slug), actual = await ok('get_script', { type: 'lxc', slug, revision: manifest.revision });
-    const { variables, source: _, deployment, ...expected } = source;
-    assert.deepEqual(actual, { ...expected, deployment: compactDeployment(deployment), variable_names: variables.map(v => v.name), revision: manifest.revision });
+    const { variables, source: _, deployment, flags, compatibility, ...expected } = source;
+    const trueFlags = Object.entries(flags).filter(([, value]) => value);
+    assert.deepEqual(actual, { ...expected, deployment: compactDeployment(deployment),
+      ...(trueFlags.length ? { flags: Object.fromEntries(trueFlags) } : {}),
+      script_variable_names: variables.filter(v => v.origin === 'script').map(v => v.name),
+      framework_variable_names: variables.filter(v => v.origin === 'framework').map(v => v.name),
+      ...(compatibility ? { compatibility: compactCompatibility(compatibility) } : {}), revision: manifest.revision });
     if (source.deployment?.framework) await artifact(source.deployment.framework.artifact_path);
     return actual;
   }
@@ -168,40 +189,38 @@ try {
   assert.ok(found.items[0].matched.includes('title'));
   const cataloguePages = await pages('search_scripts', { limit: 25, revision: manifest.revision });
   for (const page of cataloguePages) assert.equal(page.total, catalogue.scripts.length);
-  assert.deepEqual(cataloguePages.flatMap(page => page.items.map(v => v.id)).sort(), catalogue.scripts.map(v => v.id).sort());
+  assert.deepEqual(cataloguePages.flatMap(page => page.items.map(v => v.slug)).sort(), catalogue.scripts.map(v => v.slug).sort());
   assert.ok(cataloguePages.every(page => page.items.every(item => item.matched.length === 0)), 'Tag filters/empty query are not word hits');
   const tagPages = await pages('list_tags', { limit: 100, revision: manifest.revision });
   for (const page of tagPages) assert.equal(page.total, Object.keys(tagCounts).length);
-  assert.deepEqual(tagPages.flatMap(page => page.items), Object.keys(tagCounts).sort().map(tag => ({ tag, count: tagCounts[tag] })));
+  assert.deepEqual(tagPages.flatMap(page => Object.entries(page.tags)), Object.keys(tagCounts).sort().map(tag => [tag, tagCounts[tag]]));
   const media = await ok('search_scripts', { query: 'media server' });
   assert.equal(media.items.length, Math.min(media.total, 10));
-  assert.ok(media.items.every(item => !('url' in item) && !('description' in item) && item.id && typeof item.snippet === 'string'));
-  for (const item of media.items.filter(item => item.truncated)) {
-    assert.match(item.snippet, / \[truncated\]$/);
-    const follow = item.truncated.find(t => t.field === 'snippet').follow_up;
-    const full = await ok(follow.tool, follow.args);
+  for (const item of media.items) assert.deepEqual(Object.keys(item).sort(), ['matched', 'slug', 'snippet', 'tags', 'title']);
+  for (const item of media.items.filter(item => item.snippet.endsWith(' [truncated]'))) {
+    const full = await ok('get_script', { type: 'lxc', slug: item.slug, revision: media.revision });
     assert.equal(full.description, (await detail(item.slug)).description);
     assert.ok(full.description.length > item.snippet.length);
   }
   const tagsDefault = await ok('list_tags', {});
   assert.equal(tagsDefault.total, Object.keys(tagCounts).length);
-  assert.deepEqual(tagsDefault.items, Object.keys(tagCounts).sort().slice(0, 30).map(tag => ({ tag, count: tagCounts[tag] })));
+  assert.deepEqual(Object.entries(tagsDefault.tags), Object.keys(tagCounts).sort().slice(0, 30).map(tag => [tag, tagCounts[tag]]));
   const tag = Object.keys(tagCounts).sort()[0];
   const tagged = await pages('search_scripts', { tags: [tag], revision: manifest.revision });
   for (const page of tagged) assert.equal(page.total, tagCounts[tag]);
-  assert.deepEqual(tagged.flatMap(page => page.items.map(v => v.id)).sort(), catalogue.scripts.filter(v => v.tags.includes(tag)).map(v => v.id).sort());
+  assert.deepEqual(tagged.flatMap(page => page.items.map(v => v.slug)).sort(), catalogue.scripts.filter(v => v.tags.includes(tag)).map(v => v.slug).sort());
   const prefix = tag.slice(0, 1).toUpperCase();
   const prefixed = await pages('list_tags', { prefix, revision: manifest.revision });
   const matchingTags = Object.keys(tagCounts).sort().filter(tag => tag.startsWith(prefix.toLowerCase()));
   for (const page of prefixed) assert.equal(page.total, matchingTags.length);
-  assert.deepEqual(prefixed.flatMap(page => page.items), matchingTags.map(tag => ({ tag, count: tagCounts[tag] })));
-  await metadata(identity.slug);
+  assert.deepEqual(prefixed.flatMap(page => Object.entries(page.tags)), matchingTags.map(tag => [tag, tagCounts[tag]]));
+  const script = await metadata(identity.slug);
   const descriptors = (await variables(identity)).items;
   for (const name of ['var_lxc_git_repo', 'var_lxc_git_tag', 'var_lxc_pinned_commit', 'var_cpu']) assert.ok(descriptors.some(v => v.name === name), name);
   assert.equal(descriptors.length, published.variables.filter(v => v.origin === 'script').length);
   for (const v of descriptors) {
     const original = published.variables.find(p => p.name === v.name);
-    assert.deepEqual(v.domain, original.domain);
+    assert.deepEqual(v.domain, compactDomain(original.domain));
     assert.deepEqual(v.default, { ...original.default, ...(!original.default.operator ? { empty_semantics: original.empty_semantics } : {}) });
     assert.equal(v.origin, undefined); assert.equal(v.evidence, undefined);
   }
@@ -211,7 +230,10 @@ try {
   assert.equal(all.items.length, published.variables.length);
   const framework = await variables({ ...identity, scope: 'framework' });
   assert.equal(framework.items.length, published.variables.filter(v => v.origin === 'framework').length);
-  const targeted = await variables({ ...identity, names: ['var_brg', 'var_cpu'] });
+  const targeted = await variables({ ...identity, names: [
+    script.framework_variable_names.find(name => name === 'var_brg'),
+    script.script_variable_names.find(name => name === 'var_cpu'),
+  ] });
   assert.deepEqual(targeted.items.map(v => v.name), ['var_brg', 'var_cpu']);
   assert.equal((await variables({ ...identity, names: [] })).items.length, 0);
   const onboot = published.variables.find(v => v.name === 'var_onboot');
@@ -240,9 +262,12 @@ try {
   const tagOverride = `${published.variables.find(v => v.name === 'var_lxc_git_tag').default.value || 'v3.6.0'}-integration`;
   const command = await ok('build_install_command', { ...identity, mirror, values: { var_lxc_git_tag: tagOverride, var_cpu: cpuOverride } });
   assert.equal(command.valid, true); assert.ok(command.command.includes(`var_cpu='${cpuOverride}'`)); assert.ok(command.command.includes(`var_lxc_git_tag='${tagOverride}'`));
-  assert.equal(command.effective_values, undefined); assert.equal(command.installer_pinned, undefined);
-  assert.ok(command.warnings.some(w => typeof w === 'string' && /not downloads.*main/.test(w)));
+  assert.equal(command.effective_values, undefined);
+  assert.equal(command.installer_tracking_ref, 'main'); assert.equal(command.installer_pinned, false);
+  assert.equal(command.notices, undefined);
+  assert.ok(command.warnings.some(w => typeof w === 'string' && /Git checkout:/.test(w)));
   const detailedCommand = await ok('build_install_command', { ...identity, mirror, values: {}, include_details: true });
+  assert.ok(detailedCommand.notices.some(notice => /not downloads.*main/.test(notice)));
   assert.doesNotMatch(detailedCommand.command, / var_cpu=/);
   const github = await ok('build_install_command', { ...identity, mirror: 'github', values: {} });
   const catalogueResponse = await fetch(`${artifactsBase}/scripts.json`);
@@ -268,6 +293,8 @@ try {
   for (const [values, code] of [[{ not_a_variable: 'x' }, 'unknown_variable'], [{ [sensitiveName]: 'NEVER_ECHO_THIS' }, 'sensitive_variable'], [{ var_cpu: String(BigInt(cpu.domain.min) - 1n) }, 'invalid_value']]) {
     const invalid = await ok('build_install_command', { ...identity, mirror, values });
     assert.equal(invalid.valid, false); assert.equal(invalid.command, null); assert.ok(invalid.errors.some(e => e.code === code));
+    assert.equal(invalid.installer_tracking_ref, 'main'); assert.equal(invalid.installer_pinned, false);
+    assert.equal(invalid.notices, undefined);
     assert.ok(invalid.errors.every(e => e.guidance.includes('get_script_variables')));
     assert.ok(!JSON.stringify(invalid).includes('NEVER_ECHO_THIS'));
   }
@@ -299,6 +326,11 @@ try {
   const incompatible = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror, values: { var_os: 'alpine', var_version: '3.22' } });
   assert.equal(incompatible.command, null);
   assert.ok(incompatible.errors.some(e => e.code === 'incompatible_os' && e.evidence.length));
+  const incompatiblePlan = await ok('plan_deployment', { type: 'lxc', slug: 'jellyfin', mirror, values: { var_os: 'alpine', var_version: '3.22' } });
+  assert.equal(incompatiblePlan.valid, false); assert.equal(incompatiblePlan.command, null);
+  assert.deepEqual(incompatiblePlan.errors, incompatible.errors);
+  assert.equal(incompatiblePlan.installer_tracking_ref, 'main'); assert.equal(incompatiblePlan.installer_pinned, false);
+  assert.equal(incompatiblePlan.notices, undefined);
   for (const variable of ['var_ram', 'var_disk']) {
     const domain = (await detail('jellyfin')).variables.find(v => v.name === variable).domain;
     const invalid = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror, values: { [variable]: String(BigInt(domain.max) + 1n) }, include_details: true });
@@ -328,15 +360,33 @@ try {
   for (const slug of ['globnotes', 'cops', 'jellyfin']) {
     const original = await detail(slug);
     const inputs = { type: 'lxc', slug, mirror, values: { var_brg: 'backbone', var_onboot: '0' }, revision: manifest.revision };
+    let defaultHostFacts;
     for (const include_details of [false, true]) {
       const plan = await ok('plan_deployment', { ...inputs, include_details });
       const command = await ok('build_install_command', { ...inputs, include_details });
-      for (const key of ['valid', 'command', 'errors', 'warnings', 'revision', 'execution_context']) assert.deepEqual(plan[key], command[key]);
-      assert.deepEqual(plan.deployment, include_details ? original.deployment : compactDeployment(original.deployment));
+      for (const key of ['valid', 'command', 'errors', 'warnings', 'revision', 'installer_tracking_ref', 'installer_pinned', 'execution_context', 'notices']) assert.deepEqual(plan[key], command[key]);
+      assert.equal(plan.installer_tracking_ref, 'main'); assert.equal(plan.installer_pinned, false);
+      if (include_details) {
+        assert.deepEqual(plan.deployment, original.deployment ?? compactDeployment());
+        assert.equal(plan.summary.slug, slug);
+        assert.deepEqual(plan.compatibility, original.compatibility ?? null);
+        assert.deepEqual(plan.script_variable_names, original.variables.filter(v => v.origin === 'script').map(v => v.name));
+        assert.match(plan.values_semantics, /null is unresolved/);
+      } else {
+        for (const key of ['summary', 'script_variable_names', 'compatibility', 'deployment', 'values_semantics', 'notices', 'execution_context']) {
+          assert.equal(Object.hasOwn(plan, key), false, key);
+        }
+      }
       assert.equal(plan.host_facts.status, 'unchecked');
-      assert.deepEqual(plan.host_facts.items.find(f => f.id === 'bridge_exists').target, { var_brg: 'backbone' });
-      assert.deepEqual(plan.host_facts.items.find(f => f.id === 'onboot_effect').target, { var_onboot: '0' });
-      assert.deepEqual(plan.script_variable_names, original.variables.filter(v => v.origin === 'script').map(v => v.name));
+      assert.deepEqual(plan.host_facts.items.find(f => f.id === 'bridge_exists'), {
+        id: 'bridge_exists', target: { var_brg: 'backbone' }, requirement: 'Must exist and be a Linux/OVS bridge.',
+      });
+      assert.deepEqual(plan.host_facts.items.find(f => f.id === 'onboot_effect'), {
+        id: 'onboot_effect', target: { var_onboot: '0' }, requirement: '1 autostarts on host boot; 0 does not. Install starts CT either way.',
+      });
+      for (const fact of plan.host_facts.items) assert.match(fact.requirement, /\S/, fact.id);
+      if (include_details) assert.deepEqual(plan.host_facts, defaultHostFacts);
+      else defaultHostFacts = plan.host_facts;
       const descriptorNames = [...plan.variables.items.map(v => v.name)];
       if (plan.variables.follow_up) {
         const follow = plan.variables.follow_up;
