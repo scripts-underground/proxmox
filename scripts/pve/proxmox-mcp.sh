@@ -233,6 +233,13 @@ function select_mcp_host() {
   return 1
 }
 
+function probe_celld_health() {
+  local response
+  response=$(curl_download --noproxy '*' --max-time 1 --max-filesize 256 --write-out '\n%{http_code}' \
+    "http://$MCP_PROBE_ADDRESS:$MCP_PORT/.well-known/celld/health" 2> /dev/null) &&
+    [[ "$response" == '{"ok":true}'$'\n200' ]]
+}
+
 function probe_mcp_host() {
   local response
   response=$(curl_download --noproxy '*' --max-time 1 --max-filesize 256 --header "Host: $1" "http://$MCP_PROBE_ADDRESS:$MCP_PORT/" 2> /dev/null) &&
@@ -240,9 +247,9 @@ function probe_mcp_host() {
 }
 
 function wait_for_service() {
-  local attempt
-  for ((attempt = 0; attempt < 20; attempt++)); do
-    if systemctl is-active --quiet "$APP" && probe_mcp_host "$MCP_PROBE_HOST"; then
+  local attempt deadline=$((SECONDS + 30))
+  for ((attempt = 0; attempt < 60 && SECONDS < deadline; attempt++)); do
+    if systemctl is-active --quiet "$APP" && probe_celld_health && probe_mcp_host "$MCP_PROBE_HOST"; then
       return 0
     fi
     sleep 0.5
@@ -267,6 +274,8 @@ Group=proxmox-mcp
 WorkingDirectory=/opt/proxmox-mcp/app
 Environment=HOME=/var/lib/proxmox-mcp
 Environment=TMPDIR=/var/lib/proxmox-mcp/tmp
+# Single-node installs have no fleet; page cache or ZFS ARC can trip celld's 76% gate.
+Environment=CELLD_READY_FLEET_GATE_MS=0
 EnvironmentFile=/etc/proxmox-mcp/service.env
 ExecStart=/opt/proxmox-mcp/celld/celld dev . --no-watch --host ${MCP_BIND} --port ${MCP_PORT}
 Restart=on-failure

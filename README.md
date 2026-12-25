@@ -2,6 +2,27 @@
 
 Proxmox scripts — upstream picks, community additions, fork-friendly.
 
+## MCP Server
+
+The [public MCP endpoint](https://proxmox-mcp.scripts-underground.workers.dev/mcp)
+lets agents browse the read-only LXC catalogue. No account, credentials, or
+server setup is required.
+
+OpenCode V2:
+
+```sh
+opencode mcp add proxmox-mcp --url https://proxmox-mcp.scripts-underground.workers.dev/mcp
+```
+
+Claude Code:
+
+```sh
+claude mcp add --transport http proxmox-mcp https://proxmox-mcp.scripts-underground.workers.dev/mcp
+```
+
+To run your own instance, see the [self-hosted Proxmox installer](_pve/proxmox-mcp.md)
+and [Worker documentation](services/mcp/README.md).
+
 ## Development
 
 The normal test route is **guest-first**: edit source in your checkout, then

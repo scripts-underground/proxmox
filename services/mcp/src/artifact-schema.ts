@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { deploymentSummarySchema, hasDeploymentIdentity } from './deployment-artifact-schema';
+import { knownRevisionPath, slugPattern, sourcePath } from './artifact-publication';
 
 // Trusted consumer schemas. Never load validation rules from the same upstream
 // that supplies the data. Exported wire types are inferred from these guards.
 const text = z.string();
-const slug = text.regex(/^[a-z0-9][a-z0-9._-]*$/);
+const slug = text.regex(slugPattern);
 const version = z.literal(1);
 const digest = text.regex(/^[a-f0-9]{64}$/);
 const count = z.int().nonnegative();
@@ -51,7 +52,7 @@ const detail = entry.extend({
   source: z.object({ path: text, artifact_path: text, sha256: digest }), compatibility: compatibility.optional(),
   deployment: deploymentSummarySchema.optional(),
 }).refine(item => hasEntryIdentity(item) && item.source.path === `scripts/lxc/${item.slug}.sh` &&
-  item.source.artifact_path === `source/lxc/${item.slug}.sh` && (!item.deployment || hasDeploymentIdentity(item.slug, item.deployment)));
+  item.source.artifact_path === sourcePath(item.slug) && (!item.deployment || hasDeploymentIdentity(item.slug, item.deployment)));
 
 function isHttpBase(value: string) {
   if (!/^https?:\/\/[a-z0-9.[\]:_-]+(?:\/[a-z0-9._~/%-]*)?$/i.test(value)) return false;
@@ -69,9 +70,8 @@ function hasSafeInventory(value: { revision: string; artifacts: { path: string }
   // Old builds listed public schema aliases; new builds list revisioned schemas.
   const paths = new Set<string>();
   const prefix = `agent/v1/${value.revision}/`;
-  const known = /^(?:index\.json|tags\.json|scripts\/lxc\/[a-z0-9][a-z0-9._-]*\.json|source\/lxc\/[a-z0-9][a-z0-9._-]*\.sh|framework\/lxc\.json|deployment\/lxc\/[a-z0-9][a-z0-9._-]*\/(?:effects|verification|persistence)\.json|schema\/(?:manifest|index|tags|script|deployment-authored|deployment-section|framework-lxc)\.json)$/;
   for (const { path } of value.artifacts) {
-    if (paths.has(path) || !((path.startsWith(prefix) && known.test(path.slice(prefix.length))) ||
+    if (paths.has(path) || !((path.startsWith(prefix) && knownRevisionPath.test(path.slice(prefix.length))) ||
       /^agent\/v1\/schema\/(?:manifest|index|tags|script)\.json$/.test(path))) return false;
     paths.add(path);
   }

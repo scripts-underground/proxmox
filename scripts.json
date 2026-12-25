@@ -1,7 +1,7 @@
 {
   "meta": {
-    "generated_at": "2026-12-12T04:49:12Z",
-    "total": 650
+    "generated_at": "2026-12-23T02:23:34Z",
+    "total": 658
   },
   "commands": [
     "github"
@@ -10412,6 +10412,106 @@
       ]
     },
     {
+      "slug": "communico",
+      "title": "Communico",
+      "type": "lxc",
+      "tags": [
+        "chat",
+        "communication",
+        "matrix"
+      ],
+      "by": "alexindigo",
+      "co_author": null,
+      "repo": "https://github.com/thrudhame/communico",
+      "site": "https://github.com/thrudhame/communico",
+      "port": 80,
+      "cpu": 2,
+      "ram": 2048,
+      "disk": 8,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/communico.webp",
+      "description": "Self-host a Matrix Home (Lighthouse) or a public Facade (Buoy) with one standalone executable. Home provides Matrix messaging and a browser Admin UI; a paired Facade gives Home a public entry point. See the [DigitalOcean one-click Facade guide](https://github.com/thrudhame/communico/blob/v0.1.3/deploy/digitalocean/README.md) to launch and pair a public Droplet with your Home server.",
+      "page": "/lxc/communico/",
+      "script": "/scripts/lxc/communico.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/communico.sh'"
+      },
+      "created_at": "2026-12-22T18:13:56-08:00",
+      "updated_at": "2026-12-22T18:13:56-08:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": false,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_arm64",
+        "var_cpu",
+        "var_disk",
+        "var_lxc_tmpdir",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+        {
+          "name": "communico.service",
+          "path": "/etc/systemd/system/communico.service",
+          "user": "",
+          "required": true
+        }
+      ],
+      "openrc_services": [
+
+      ],
+      "service_managers": [
+        "systemd"
+      ],
+      "users": [
+        {
+          "name": "communico",
+          "source": "useradd",
+          "line": 82
+        }
+      ],
+      "interactive_prompts": [
+
+      ]
+    },
+    {
       "slug": "configarr",
       "title": "Configarr",
       "type": "lxc",
@@ -18631,7 +18731,7 @@
         "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/globnotes.sh'"
       },
       "created_at": "2026-08-13T00:00:01-07:00",
-      "updated_at": "2026-12-09T08:55:36-08:00",
+      "updated_at": "2026-12-21T00:33:59-08:00",
       "hooks": {
         "header_info": false,
         "install_script": true,
@@ -18692,7 +18792,7 @@
         {
           "name": "globnotes",
           "source": "useradd",
-          "line": 674
+          "line": 768
         }
       ],
       "interactive_prompts": [
@@ -18977,6 +19077,108 @@
       ],
       "users": [
 
+      ],
+      "interactive_prompts": [
+
+      ]
+    },
+    {
+      "slug": "goatcounter",
+      "title": "GoatCounter",
+      "type": "lxc",
+      "tags": [
+        "analytics",
+        "privacy"
+      ],
+      "by": "CanbiZ",
+      "co_author": [
+        "alexindigo"
+      ],
+      "repo": "https://github.com/arp242/goatcounter",
+      "site": "https://www.goatcounter.com/",
+      "port": 80,
+      "cpu": 1,
+      "ram": 512,
+      "disk": 2,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/goatcounter.webp",
+      "description": "Collect privacy-friendly website analytics with GoatCounter's lightweight dashboard and tracking integration.",
+      "page": "/lxc/goatcounter/",
+      "script": "/scripts/lxc/goatcounter.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/goatcounter.sh'"
+      },
+      "created_at": "2026-12-16T06:47:27-08:00",
+      "updated_at": "2026-12-16T06:47:27-08:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": false,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_arm64",
+        "var_cpu",
+        "var_disk",
+        "var_lxc_admin_email",
+        "var_lxc_domain",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+        {
+          "name": "goatcounter.service",
+          "path": "/etc/systemd/system/goatcounter.service",
+          "user": "goatcounter",
+          "required": true
+        }
+      ],
+      "openrc_services": [
+
+      ],
+      "service_managers": [
+        "systemd"
+      ],
+      "users": [
+        {
+          "name": "goatcounter",
+          "source": "useradd",
+          "line": 34
+        }
       ],
       "interactive_prompts": [
 
@@ -20118,6 +20320,97 @@
           "name": "root",
           "source": "implicit"
         }
+      ],
+      "interactive_prompts": [
+
+      ]
+    },
+    {
+      "slug": "haproxy",
+      "title": "HAProxy",
+      "type": "lxc",
+      "tags": [
+        "network",
+        "proxy"
+      ],
+      "by": "CanbiZ",
+      "co_author": [
+        "alexindigo"
+      ],
+      "repo": "https://github.com/haproxy/haproxy",
+      "site": "https://www.haproxy.org/",
+      "port": 80,
+      "cpu": 1,
+      "ram": 512,
+      "disk": 4,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/haproxy.webp",
+      "description": "Use HAProxy to load-balance TCP and HTTP traffic across your own backend services.",
+      "page": "/lxc/haproxy/",
+      "script": "/scripts/lxc/haproxy.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/haproxy.sh'"
+      },
+      "created_at": "2026-12-16T04:32:02-08:00",
+      "updated_at": "2026-12-16T04:32:02-08:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": false,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_arm64",
+        "var_cpu",
+        "var_disk",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+
+      ],
+      "openrc_services": [
+
+      ],
+      "service_managers": [
+
+      ],
+      "users": [
+
       ],
       "interactive_prompts": [
 
@@ -28826,6 +29119,107 @@
         {
           "name": "root",
           "source": "implicit"
+        }
+      ],
+      "interactive_prompts": [
+
+      ]
+    },
+    {
+      "slug": "mailpit",
+      "title": "Mailpit",
+      "type": "lxc",
+      "tags": [
+        "email",
+        "development",
+        "developer-tools"
+      ],
+      "by": "CanbiZ",
+      "co_author": [
+        "alexindigo"
+      ],
+      "repo": "https://github.com/axllent/mailpit",
+      "site": "https://mailpit.axllent.org/",
+      "port": 80,
+      "cpu": 1,
+      "ram": 512,
+      "disk": 2,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/mailpit.webp",
+      "description": "Capture emails from development and test applications in an SMTP server with a web inbox and API.",
+      "page": "/lxc/mailpit/",
+      "script": "/scripts/lxc/mailpit.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/mailpit.sh'"
+      },
+      "created_at": "2026-12-16T02:41:06-08:00",
+      "updated_at": "2026-12-16T03:36:38-08:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": false,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_arm64",
+        "var_cpu",
+        "var_disk",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+        {
+          "name": "mailpit.service",
+          "path": "/etc/systemd/system/mailpit.service",
+          "user": "mailpit",
+          "required": true
+        }
+      ],
+      "openrc_services": [
+
+      ],
+      "service_managers": [
+        "systemd"
+      ],
+      "users": [
+        {
+          "name": "mailpit",
+          "source": "useradd",
+          "line": 27
         }
       ],
       "interactive_prompts": [
@@ -41372,6 +41766,108 @@
       ]
     },
     {
+      "slug": "proxmox-mcp",
+      "title": "Proxmox Scripts MCP",
+      "type": "lxc",
+      "tags": [
+        "proxmox",
+        "ai"
+      ],
+      "by": "alexindigo",
+      "co_author": null,
+      "repo": "https://github.com/scripts-underground/proxmox",
+      "site": "https://github.com/scripts-underground/proxmox",
+      "port": 80,
+      "cpu": 1,
+      "ram": 512,
+      "disk": 4,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/proxmox-mcp.webp",
+      "description": "Use the [public hosted endpoint](https://proxmox-mcp.scripts-underground.workers.dev/mcp) with no installation required, or use this LXC script to self-host on your own network. Proxmox Scripts MCP is a read-only server for the scripts-underground LXC catalogue. Clients can search scripts, read notes and configuration options, and generate install commands as text.",
+      "page": "/lxc/proxmox-mcp/",
+      "script": "/scripts/lxc/proxmox-mcp.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/proxmox-mcp.sh'"
+      },
+      "created_at": "2026-12-13T22:30:49-08:00",
+      "updated_at": "2026-12-13T22:59:44-08:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": true,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_cpu",
+        "var_disk",
+        "var_hostname",
+        "var_lxc_artifacts",
+        "var_lxc_celld_sha256",
+        "var_lxc_celld_version",
+        "var_lxc_port",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+        {
+          "name": "proxmox-mcp.service",
+          "path": "/etc/systemd/system/proxmox-mcp.service",
+          "user": "proxmox-mcp",
+          "required": true
+        }
+      ],
+      "openrc_services": [
+
+      ],
+      "service_managers": [
+        "systemd"
+      ],
+      "users": [
+        {
+          "name": "proxmox-mcp",
+          "source": "useradd",
+          "line": 54
+        }
+      ],
+      "interactive_prompts": [
+
+      ]
+    },
+    {
       "slug": "ps5-mqtt",
       "title": "PS5-MQTT",
       "type": "lxc",
@@ -43784,6 +44280,102 @@
         {
           "name": "root",
           "source": "implicit"
+        }
+      ],
+      "interactive_prompts": [
+
+      ]
+    },
+    {
+      "slug": "rss-bridge",
+      "title": "RSS-Bridge",
+      "type": "lxc",
+      "tags": [
+        "rss"
+      ],
+      "by": "CanbiZ",
+      "co_author": [
+        "alexindigo"
+      ],
+      "repo": "https://github.com/RSS-Bridge/rss-bridge",
+      "site": "https://rss-bridge.org/",
+      "port": 80,
+      "cpu": 1,
+      "ram": 512,
+      "disk": 4,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/rss-bridge.webp",
+      "description": "RSS-Bridge generates RSS and Atom feeds for websites that do not publish their own feeds. This installation uses Nginx, PHP-FPM and native curl.",
+      "page": "/lxc/rss-bridge/",
+      "script": "/scripts/lxc/rss-bridge.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/rss-bridge.sh'"
+      },
+      "created_at": "2026-12-18T04:36:59-08:00",
+      "updated_at": "2026-12-18T05:26:04-08:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": false,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_arm64",
+        "var_cpu",
+        "var_disk",
+        "var_lxc_rss_bridge_php",
+        "var_lxc_rss_bridge_release",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+
+      ],
+      "openrc_services": [
+
+      ],
+      "service_managers": [
+
+      ],
+      "users": [
+        {
+          "name": "rss-bridge",
+          "source": "useradd",
+          "line": 383
         }
       ],
       "interactive_prompts": [
@@ -52691,6 +53283,107 @@
       ]
     },
     {
+      "slug": "unpackerr",
+      "title": "Unpackerr",
+      "type": "lxc",
+      "tags": [
+        "arr",
+        "automation",
+        "download-utility"
+      ],
+      "by": "CanbiZ",
+      "co_author": [
+        "alexindigo"
+      ],
+      "repo": "https://github.com/Unpackerr/unpackerr",
+      "site": "https://unpackerr.zip/",
+      "port": "",
+      "cpu": 1,
+      "ram": 512,
+      "disk": 2,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/unpackerr.webp",
+      "description": "Automatically extract completed archives from a watched folder into a separate output directory.",
+      "page": "/lxc/unpackerr/",
+      "script": "/scripts/lxc/unpackerr.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/unpackerr.sh'"
+      },
+      "created_at": "2026-12-16T07:49:32-08:00",
+      "updated_at": "2026-12-16T07:49:32-08:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": false,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_arm64",
+        "var_cpu",
+        "var_disk",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+        {
+          "name": "unpackerr.service",
+          "path": "/etc/systemd/system/unpackerr.service",
+          "user": "unpackerr",
+          "required": true
+        }
+      ],
+      "openrc_services": [
+
+      ],
+      "service_managers": [
+        "systemd"
+      ],
+      "users": [
+        {
+          "name": "unpackerr",
+          "source": "useradd",
+          "line": 26
+        }
+      ],
+      "interactive_prompts": [
+
+      ]
+    },
+    {
       "slug": "upgopher",
       "title": "Upgopher",
       "type": "lxc",
@@ -52914,7 +53607,7 @@
         "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/uptimekuma.sh'"
       },
       "created_at": "2026-07-21T01:46:27-04:00",
-      "updated_at": "2026-12-04T01:04:08-08:00",
+      "updated_at": "2026-12-12T00:59:52-08:00",
       "hooks": {
         "header_info": false,
         "install_script": true,
@@ -53338,6 +54031,107 @@
       ],
       "users": [
 
+      ],
+      "interactive_prompts": [
+
+      ]
+    },
+    {
+      "slug": "victorialogs",
+      "title": "VictoriaLogs",
+      "type": "lxc",
+      "tags": [
+        "logging",
+        "monitoring"
+      ],
+      "by": "opastorello",
+      "co_author": [
+        "alexindigo"
+      ],
+      "repo": "https://github.com/VictoriaMetrics/VictoriaLogs",
+      "site": "https://victoriametrics.com/products/victorialogs/",
+      "port": 80,
+      "cpu": 2,
+      "ram": 2048,
+      "disk": 10,
+      "pinned_commit": null,
+      "has_pinned_commit": false,
+      "git_repo": null,
+      "has_git_repo": false,
+      "git_branch": null,
+      "has_git_branch": false,
+      "git_tag": null,
+      "has_git_tag": false,
+      "image": null,
+      "logo": "/assets/logos/victorialogs.webp",
+      "description": "Collect, store and query logs with the single-node VictoriaLogs server.",
+      "page": "/lxc/victorialogs/",
+      "script": "/scripts/lxc/victorialogs.sh",
+      "install": {
+        "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/lxc/victorialogs.sh'"
+      },
+      "created_at": "2026-12-16T05:34:35-08:00",
+      "updated_at": "2026-12-16T05:34:35-08:00",
+      "hooks": {
+        "header_info": false,
+        "install_script": true,
+        "post_build_script": false,
+        "post_install_script": true,
+        "pre_build_script": false,
+        "uninstall_script": false,
+        "update_script": true
+      },
+      "hook_order": [
+        "install_script",
+        "post_install_script",
+        "update_script"
+      ],
+      "has_docker": false,
+      "has_podman": false,
+      "has_external": false,
+      "has_download": false,
+      "has_piped_download": false,
+      "has_sudo": false,
+      "has_eval": false,
+      "has_git": false,
+      "has_npm": false,
+      "has_yarn": false,
+      "has_pnpm": false,
+      "has_pip": false,
+      "has_cargo": false,
+      "has_go": false,
+      "has_global": false,
+      "overrides": [
+        "var_arm64",
+        "var_cpu",
+        "var_disk",
+        "var_lxc_release",
+        "var_os",
+        "var_ram",
+        "var_tags",
+        "var_unprivileged",
+        "var_version"
+      ],
+      "systemd_services": [
+        {
+          "name": "victorialogs.service",
+          "path": "/etc/systemd/system/victorialogs.service",
+          "user": "victorialogs",
+          "required": true
+        }
+      ],
+      "openrc_services": [
+
+      ],
+      "service_managers": [
+        "systemd"
+      ],
+      "users": [
+        {
+          "name": "victorialogs",
+          "source": "useradd",
+          "line": 30
+        }
       ],
       "interactive_prompts": [
 
@@ -60370,7 +61164,7 @@
         "github": "REPO_BASE='https://raw.githubusercontent.com/scripts-underground/proxmox/main' bash -c 'run_installer() { local installer; installer=$(curl -fsSL -- \"$REPO_BASE/$1\") && [ -n \"$installer\" ] && exec bash -c \"$installer\"; }; run_installer \"$1\"' bash 'scripts/pve/proxmox-mcp.sh'"
       },
       "created_at": "2026-12-03T18:59:28-08:00",
-      "updated_at": "2026-12-11T01:01:50-08:00",
+      "updated_at": "2026-12-13T23:39:03-08:00",
       "hooks": {
         "header_info": true,
         "install_script": false,

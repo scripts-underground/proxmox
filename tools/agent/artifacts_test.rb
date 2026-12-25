@@ -460,10 +460,12 @@ class AgentArtifactsTest < Minitest::Test
       index = JSON.parse(File.read("#{out}/agent/v1/#{first['revision']}/index.json"))
       assert index['scripts'].all? { |s| s['url'].start_with?('https://example.test/') }
       patterns = []
+      sections_by_slug = {}
       index['scripts'].each do |s|
         assert_equal @loader.scripts.find { |original| original['slug'] == s['slug'] }['description'], s['description']
         refute s.key?('search'), 'tokens are prepared only by the ESM search owner'
         detail = JSON.parse(File.read("#{out}/agent/v1/#{first['revision']}/scripts/lxc/#{s['slug']}.json"))
+        sections_by_slug[s['slug']] = detail.fetch('deployment').fetch('sections').keys
         detail['variables'].each do |variable|
           pattern = variable.fetch('domain')['pattern']
           patterns << [s['slug'], variable['name'], pattern] unless pattern.nil?
@@ -473,8 +475,41 @@ class AgentArtifactsTest < Minitest::Test
           assert_equal s[resource].to_s, variable['default']['value'], "#{s['slug']}/#{resource}"
         end
       end
+      expected = AgentArtifacts::Publication.expected_paths(AgentArtifacts::Publication::CONTRACT,
+                                                            index['scripts'].map { |s| s['slug'] }, sections_by_slug)
+      assert_equal expected, first['artifacts'].to_set { |a| a.fetch('path').delete_prefix("agent/v1/#{first['revision']}/") }
       assert_mcp_patterns_compile(patterns)
       assert_equal CatalogueTags.load(ROOT).aliases, index['tag_aliases']
+    end
+  end
+
+  def test_publication_fixture_parity
+    contract_dir = File.join(__dir__, 'contract')
+    contract = JSON.parse(File.read(File.join(contract_dir, 'publication.json')))
+    fixture = JSON.parse(File.read(File.join(contract_dir, 'publication-fixture.json')))
+    assert_equal fixture.fetch('expected').to_set,
+                 AgentArtifacts::Publication.expected_paths(contract, fixture.fetch('slugs'), fixture.fetch('sections_by_slug'))
+  end
+
+  def test_writer_rejects_missing_and_extra_payload_paths_before_publication
+    deployments = AgentArtifacts::DeploymentBuilder.new(@loader)
+    build = deployments.method(:build)
+    summary, sections = build.call(@script, builder.build(@script))
+    effects = 'deployment/lxc/cops/effects.json'
+    extra = 'deployment/lxc/fixture/effects.json'
+    cases = {"missing" => [effects, sections.reject { |path, _| path == effects }],
+             "extra" => [extra, sections.merge(extra => sections.fetch(effects))]}
+    cases.each do |kind, (path, payload)|
+      changed_build = ->(script, variables) { script['slug'] == @script['slug'] ? [summary, payload] : build.call(script, variables) }
+      deployments.stub(:build, changed_build) do
+        AgentArtifacts::DeploymentBuilder.stub(:new, deployments) do
+          Dir.mktmpdir('agent-inventory-', ENV.fetch('TMPDIR')) do |out|
+            error = assert_raises(AgentArtifacts::Error) { AgentArtifacts::Writer.new(@loader, out, 'https://example.test').run }
+            assert_includes error.message, "#{kind} [#{path.inspect}]"
+            assert_empty Dir.children(out)
+          end
+        end
+      end
     end
   end
 
@@ -678,7 +713,7 @@ class AgentArtifactsTest < Minitest::Test
   def test_fixture_authored_globnotes_schema_crosschecks_and_missing_metadata
     refs = validate_deployment(authored)
     assert refs.values.flatten.all? { |r| r['review_status'] != 'needs_review' }
-    assert_includes refs['gn3-endpoint'][0]['url'], '/blob/c71ced306779af0734625c05a6a2fc71ef74ef9f/'
+    assert_includes refs['gn3-endpoint'][0]['url'], '/blob/214f6e145787973cebfcd9d7888b5f54329fd256/'
     summary, sections = deployment_builder.build(globnotes, deployment_variables)
     assert_equal 'current', summary['authored']['status']
     assert_equal 'deno', summary['authored']['runtimes'][0]['name']
@@ -738,7 +773,7 @@ class AgentArtifactsTest < Minitest::Test
     assert_equal value.fetch('evidence').keys.sort, refs.keys.sort
     assert refs.values.flatten.none? { |ref| ref['review_status'] == 'needs_review' }
     assert_equal '_lxc/globnotes.md', refs.fetch('gn-notes').first.fetch('file')
-    assert_equal '3.0.0', value.dig('reviewed_against', 'application', 'version')
+    assert_equal '3.1.1', value.dig('reviewed_against', 'application', 'version')
     assert_equal 80, value['listeners'].find { |listener| listener['primary'] }['port_default']
     roots = value['persistence'].to_h { |root| [root['id'], root.dig('path', 'default')] }
     assert_equal '/var/lib/globnotes/notes', roots.fetch('notes')
