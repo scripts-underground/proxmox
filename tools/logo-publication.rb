@@ -30,8 +30,10 @@ module LogoPublication
     pattern = /^(logo:[ \t]*)(["']?)#{Regexp.escape("/#{old_path}")}\2[ \t]*$/
     Dir.glob(File.join(root, PAGES)).sort.select do |page|
       content = File.read(page)
-      next if (updated = content.sub(pattern) { "#{$1}/#{new_path}" }) == content
-      File.write(page, updated)
+      front_matter = content[/\A---\n.*?^---$/m] or next
+      updated = front_matter.sub(pattern) { "#{$1}/#{new_path}" }
+      next if updated == front_matter
+      File.write(page, updated + content.delete_prefix(front_matter))
     end
   end
 
