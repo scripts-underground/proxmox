@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "restic-rest-server",
   "type": "lxc",
-  "total_lines": 159,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/restic/rest-server\n\n# shellcheck disable=SC2034\nAPP=\"Restic REST Server\"\nvar_tags=\"${var_tags:-backup}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_lxc_git_repo=\"${var_lxc_git_repo:-restic/rest-server}\"\n\nfunction install_script() {\n  # Nested so the cold install bundle carries the complete credential owner.\n  rest_server_provision_credentials() (\n    set +x\n    set +a\n    umask 077\n    local account=/opt/rest-server/data/.htpasswd credentials=/root/rest-server.creds\n    local account_stage='' credentials_stage='' password='' step='' status=0 published=0\n    export -n password\n\n    rest_server_credentials_cleanup() {\n      local result=$? cleanup_status=0\n      if [[ -n \"$account_stage\" ]]; then rm -f -- \"$account_stage\" || cleanup_status=$?; fi\n      if [[ -n \"$credentials_stage\" ]]; then rm -f -- \"$credentials_stage\" || cleanup_status=$?; fi\n      if [[ \"$cleanup_status\" != 0 ]]; then\n        printf 'Restic REST Server: credential stage cleanup failed (status %s).\\n' \"$cleanup_status\" \u003e\u00262\n        [[ \"$result\" != 0 ]] || result=$cleanup_status\n      fi\n      if [[ \"$result\" != 0 \u0026\u0026 \"$published\" == 1 ]]; then\n        printf 'Restic REST Server: recovery credentials retained at %s inside the container.\\n' \"$credentials\" \u003e\u00262\n      fi\n      exit \"$result\"\n    }\n    trap rest_server_credentials_cleanup EXIT\n\n    if [[ -e \"$account\" || -L \"$account\" || -e \"$credentials\" || -L \"$credentials\" ]]; then\n      printf 'Restic REST Server: credentials already exist; use the existing installation/update route. No account was replaced.\\n' \u003e\u00262\n      return 65\n    fi\n\n    rest_server_credentials_publish() {\n      step='password generation'\n      password=$(openssl rand -hex 24) || return $?\n      [[ \"$password\" =~ ^[0-9a-f]{48}$ ]] || return 65\n      step='credential staging'\n      credentials_stage=$(mktemp /root/.rest-server.creds.XXXXXXXX) || return $?\n      step='account staging'\n      account_stage=$(mktemp /opt/rest-server/data/.htpasswd.XXXXXXXX) || return $?\n      step='credential writing'\n      printf 'Restic REST Server credentials\\nUsername: %s\\nPassword: %s\\n' admin \"$password\" \u003e \"$credentials_stage\" || return $?\n      step='bcrypt generation'\n      htpasswd -B -i -c \"$account_stage\" admin \u003c\u003c\u003c \"$password\" \u003e /dev/null || return $?\n      step='credential permissions'\n      chown root:root \"$credentials_stage\" \"$account_stage\" || return $?\n      chmod 0600 \"$credentials_stage\" \"$account_stage\" || return $?\n      step='bcrypt verification'\n      htpasswd -v -i \"$account_stage\" admin \u003c\u003c\u003c \"$password\" \u003e /dev/null || return $?\n      step='credential publication'\n      ln -T -- \"$credentials_stage\" \"$credentials\" || return $?\n      published=1\n      rm -- \"$credentials_stage\" || return $?\n      credentials_stage=''\n      step='account publication'\n      ln -T -- \"$account_stage\" \"$account\" || return $?\n      rm -- \"$account_stage\" || return $?\n      account_stage=''\n    }\n    rest_server_credentials_publish || status=$?\n    if [[ \"$status\" != 0 ]]; then\n      printf 'Restic REST Server: %s failed (status %s).\\n' \"$step\" \"$status\" \u003e\u00262\n    fi\n    return \"$status\"\n  )\n\n  local SYS_ARCH requested_release\n  requested_release=$(_app_release_version \"$APP\" latest) || return $?\n  SYS_ARCH=$(get_system_arch) || return $?\n  [[ \"$SYS_ARCH\" == amd64 || \"$SYS_ARCH\" == arm64 ]] || return 65\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y apache2-utils || return $?\n  msg_ok \"Installed Dependencies\"\n\n  mkdir -p /opt/rest-server || return $?\n  _gh_deploy_archive_binary \"rest-server\" \"$var_lxc_git_repo\" \"$requested_release\" \"/opt/rest-server/rest-server\" \"rest-server_*_linux_${SYS_ARCH}.tar.gz\" \"rest-server\" || return $?\n  mkdir -p /opt/rest-server/data || return $?\n  rest_server_provision_credentials || return $?\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/rest-server.service || return $?\n[Unit]\nDescription=Restic REST Server\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nExecStart=/opt/rest-server/rest-server --path /opt/rest-server/data --listen :80\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now rest-server || return $?\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}The REST API is available at:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n  echo -e \"${INFO}${YW}HTTP username: admin. Read PASSWORD from /root/rest-server.creds inside the container.${CL}\"\n  echo -e \"${INFO}${YW}Client repository: rest:http://admin:PASSWORD@${IP}/REPOSITORY/${CL}\"\n  echo -e \"${INFO}${YW}The restic repository encryption password is separate from this HTTP login.${CL}\"\n}\n\nfunction update_script() {\n  render_header\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /opt/rest-server/rest-server ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  local requested_release\n  requested_release=$(_app_release_version \"$APP\" latest) || return $?\n  if check_for_gh_release \"rest-server\" \"$var_lxc_git_repo\" \"$requested_release\"; then\n    local SYS_ARCH\n    SYS_ARCH=$(get_system_arch) || return $?\n    [[ \"$SYS_ARCH\" == amd64 || \"$SYS_ARCH\" == arm64 ]] || return 65\n    systemctl stop rest-server\n    mkdir -p /opt/rest-server || return $?\n    _gh_deploy_archive_binary \"rest-server\" \"$var_lxc_git_repo\" \"$CHECK_UPDATE_RELEASE\" \"/opt/rest-server/rest-server\" \"rest-server_*_linux_${SYS_ARCH}.tar.gz\" \"rest-server\" || return $?\n    systemctl start rest-server\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"restic-rest-server\" -- \"$@\"\n",
+  "total_lines": 160,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/restic/rest-server\n\n# shellcheck disable=SC2034\nAPP=\"Restic REST Server\"\nvar_tags=\"${var_tags:-backup}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_lxc_git_repo=\"${var_lxc_git_repo:-restic/rest-server}\"\n\nfunction install_script() {\n  # Nested so the cold install bundle carries the complete credential owner.\n  rest_server_provision_credentials() (\n    set +x\n    set +a\n    umask 077\n    local account=/opt/rest-server/data/.htpasswd credentials=/root/rest-server.creds\n    local account_stage='' credentials_stage='' password='' step='' status=0 published=0\n    export -n password\n\n    rest_server_credentials_cleanup() {\n      local result=$? cleanup_status=0\n      if [[ -n \"$account_stage\" ]]; then rm -f -- \"$account_stage\" || cleanup_status=$?; fi\n      if [[ -n \"$credentials_stage\" ]]; then rm -f -- \"$credentials_stage\" || cleanup_status=$?; fi\n      if [[ \"$cleanup_status\" != 0 ]]; then\n        printf 'Restic REST Server: credential stage cleanup failed (status %s).\\n' \"$cleanup_status\" \u003e\u00262\n        [[ \"$result\" != 0 ]] || result=$cleanup_status\n      fi\n      if [[ \"$result\" != 0 \u0026\u0026 \"$published\" == 1 ]]; then\n        printf 'Restic REST Server: recovery credentials retained at %s inside the container.\\n' \"$credentials\" \u003e\u00262\n      fi\n      exit \"$result\"\n    }\n    trap rest_server_credentials_cleanup EXIT\n\n    if [[ -e \"$account\" || -L \"$account\" || -e \"$credentials\" || -L \"$credentials\" ]]; then\n      printf 'Restic REST Server: credentials already exist; use the existing installation/update route. No account was replaced.\\n' \u003e\u00262\n      return 65\n    fi\n\n    rest_server_credentials_publish() {\n      step='password generation'\n      password=$(openssl rand -hex 24) || return $?\n      [[ \"$password\" =~ ^[0-9a-f]{48}$ ]] || return 65\n      step='credential staging'\n      credentials_stage=$(mktemp /root/.rest-server.creds.XXXXXXXX) || return $?\n      step='account staging'\n      account_stage=$(mktemp /opt/rest-server/data/.htpasswd.XXXXXXXX) || return $?\n      step='credential writing'\n      printf 'Restic REST Server credentials\\nUsername: %s\\nPassword: %s\\n' admin \"$password\" \u003e \"$credentials_stage\" || return $?\n      step='bcrypt generation'\n      htpasswd -B -i -c \"$account_stage\" admin \u003c\u003c\u003c \"$password\" \u003e /dev/null || return $?\n      step='credential permissions'\n      chown root:root \"$credentials_stage\" \"$account_stage\" || return $?\n      chmod 0600 \"$credentials_stage\" \"$account_stage\" || return $?\n      step='bcrypt verification'\n      htpasswd -v -i \"$account_stage\" admin \u003c\u003c\u003c \"$password\" \u003e /dev/null || return $?\n      step='credential publication'\n      ln -T -- \"$credentials_stage\" \"$credentials\" || return $?\n      published=1\n      rm -- \"$credentials_stage\" || return $?\n      credentials_stage=''\n      step='account publication'\n      ln -T -- \"$account_stage\" \"$account\" || return $?\n      rm -- \"$account_stage\" || return $?\n      account_stage=''\n    }\n    rest_server_credentials_publish || status=$?\n    if [[ \"$status\" != 0 ]]; then\n      printf 'Restic REST Server: %s failed (status %s).\\n' \"$step\" \"$status\" \u003e\u00262\n    fi\n    return \"$status\"\n  )\n\n  local SYS_ARCH requested_release\n  requested_release=$(_app_release_version \"$APP\" latest) || return $?\n  SYS_ARCH=$(get_system_arch) || return $?\n  [[ \"$SYS_ARCH\" == amd64 || \"$SYS_ARCH\" == arm64 ]] || return 65\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y apache2-utils || return $?\n  msg_ok \"Installed Dependencies\"\n\n  mkdir -p /opt/rest-server || return $?\n  _gh_deploy_archive_binary \"rest-server\" \"$var_lxc_git_repo\" \"$requested_release\" \"/opt/rest-server/rest-server\" \"rest-server_*_linux_${SYS_ARCH}.tar.gz\" \"rest-server\" || return $?\n  mkdir -p /opt/rest-server/data || return $?\n  rest_server_provision_credentials || return $?\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/rest-server.service || return $?\n[Unit]\nDescription=Restic REST Server\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nExecStart=/opt/rest-server/rest-server --path /opt/rest-server/data --listen :80\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now rest-server || return $?\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}The REST API is available at:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n  echo -e \"${INFO}${YW}HTTP username: admin. Read PASSWORD from /root/rest-server.creds inside the container.${CL}\"\n  echo -e \"${INFO}${YW}Client repository: rest:http://admin:PASSWORD@${IP}/REPOSITORY/${CL}\"\n  echo -e \"${INFO}${YW}The restic repository encryption password is separate from this HTTP login.${CL}\"\n  echo -e \"${INFO}${YW}The login travels over plain HTTP, so use this server only on a trusted network or through an encrypted tunnel.${CL}\"\n}\n\nfunction update_script() {\n  render_header\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /opt/rest-server/rest-server ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  local requested_release\n  requested_release=$(_app_release_version \"$APP\" latest) || return $?\n  if check_for_gh_release \"rest-server\" \"$var_lxc_git_repo\" \"$requested_release\"; then\n    local SYS_ARCH\n    SYS_ARCH=$(get_system_arch) || return $?\n    [[ \"$SYS_ARCH\" == amd64 || \"$SYS_ARCH\" == arm64 ]] || return 65\n    systemctl stop rest-server\n    mkdir -p /opt/rest-server || return $?\n    _gh_deploy_archive_binary \"rest-server\" \"$var_lxc_git_repo\" \"$CHECK_UPDATE_RELEASE\" \"/opt/rest-server/rest-server\" \"rest-server_*_linux_${SYS_ARCH}.tar.gz\" \"rest-server\" || return $?\n    systemctl start rest-server\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"restic-rest-server\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -130,6 +130,7 @@
     "  echo -e \"${INFO}${YW}HTTP username: admin. Read PASSWORD from /root/rest-server.creds inside the container.${CL}\"",
     "  echo -e \"${INFO}${YW}Client repository: rest:http://admin:PASSWORD@${IP}/REPOSITORY/${CL}\"",
     "  echo -e \"${INFO}${YW}The restic repository encryption password is separate from this HTTP login.${CL}\"",
+    "  echo -e \"${INFO}${YW}The login travels over plain HTTP, so use this server only on a trusted network or through an encrypted tunnel.${CL}\"",
     "}",
     "",
     "function update_script() {",
@@ -217,7 +218,7 @@
     {
       "name": "post_install_script",
       "start_line": 118,
-      "end_line": 126,
+      "end_line": 127,
       "name_span": {
         "start_line": 118,
         "start_col": 10,
@@ -228,12 +229,12 @@
     },
     {
       "name": "update_script",
-      "start_line": 128,
-      "end_line": 154,
+      "start_line": 129,
+      "end_line": 155,
       "name_span": {
-        "start_line": 128,
+        "start_line": 129,
         "start_col": 10,
-        "end_line": 128,
+        "end_line": 129,
         "end_col": 23,
         "kind": ""
       }
@@ -1020,15 +1021,15 @@
       "end_col": 11
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 29,
       "start_col": 15,
       "end_line": 29,
       "end_col": 23
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 29,
       "start_col": 15,
       "end_line": 29,
@@ -3966,809 +3967,844 @@
       "end_col": 104
     },
     {
+      "kind": "command",
+      "start_line": 126,
+      "start_col": 3,
+      "end_line": 126,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 126,
+      "start_col": 11,
+      "end_line": 126,
+      "end_col": 141
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 126,
+      "start_col": 12,
+      "end_line": 126,
+      "end_col": 19
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 126,
+      "start_col": 19,
+      "end_line": 126,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 126,
+      "start_col": 135,
+      "end_line": 126,
+      "end_col": 140
+    },
+    {
       "kind": "operator",
       "op": "}",
-      "start_line": 126,
+      "start_line": 127,
       "start_col": 1,
-      "end_line": 126,
+      "end_line": 127,
       "end_col": 2
     },
     {
       "kind": "keyword",
       "op": "function",
-      "start_line": 128,
+      "start_line": 129,
       "start_col": 1,
-      "end_line": 128,
+      "end_line": 129,
       "end_col": 9
     },
     {
       "kind": "function-name",
-      "start_line": 128,
+      "start_line": 129,
       "start_col": 10,
-      "end_line": 128,
+      "end_line": 129,
       "end_col": 23
     },
     {
       "kind": "operator",
       "op": "{",
-      "start_line": 128,
-      "start_col": 26,
-      "end_line": 128,
-      "end_col": 27
-    },
-    {
-      "kind": "command",
       "start_line": 129,
-      "start_col": 3,
+      "start_col": 26,
       "end_line": 129,
-      "end_col": 16
+      "end_col": 27
     },
     {
       "kind": "command",
       "start_line": 130,
       "start_col": 3,
       "end_line": 130,
-      "end_col": 26
+      "end_col": 16
     },
     {
       "kind": "command",
       "start_line": 131,
       "start_col": 3,
       "end_line": 131,
+      "end_col": 26
+    },
+    {
+      "kind": "command",
+      "start_line": 132,
+      "start_col": 3,
+      "end_line": 132,
       "end_col": 28
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 133,
+      "start_line": 134,
       "start_col": 3,
-      "end_line": 133,
+      "end_line": 134,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 133,
+      "start_line": 134,
       "start_col": 6,
-      "end_line": 133,
+      "end_line": 134,
       "end_col": 8
     },
     {
       "kind": "test-operator",
       "op": "!",
-      "start_line": 133,
+      "start_line": 134,
       "start_col": 9,
-      "end_line": 133,
+      "end_line": 134,
       "end_col": 10
     },
     {
       "kind": "test-operator",
       "op": "-f",
-      "start_line": 133,
+      "start_line": 134,
       "start_col": 11,
-      "end_line": 133,
+      "end_line": 134,
       "end_col": 13
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 133,
+      "start_line": 134,
       "start_col": 43,
-      "end_line": 133,
+      "end_line": 134,
       "end_col": 45
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 133,
+      "start_line": 134,
       "start_col": 45,
-      "end_line": 133,
+      "end_line": 134,
       "end_col": 46
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 133,
+      "start_line": 134,
       "start_col": 47,
-      "end_line": 133,
+      "end_line": 134,
       "end_col": 51
-    },
-    {
-      "kind": "command",
-      "start_line": 134,
-      "start_col": 5,
-      "end_line": 134,
-      "end_col": 14
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 134,
-      "start_col": 15,
-      "end_line": 134,
-      "end_col": 46
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 134,
-      "start_col": 19,
-      "end_line": 134,
-      "end_col": 25
     },
     {
       "kind": "command",
       "start_line": 135,
       "start_col": 5,
       "end_line": 135,
+      "end_col": 14
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 135,
+      "start_col": 15,
+      "end_line": 135,
+      "end_col": 46
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 135,
+      "start_col": 19,
+      "end_line": 135,
+      "end_col": 25
+    },
+    {
+      "kind": "command",
+      "start_line": 136,
+      "start_col": 5,
+      "end_line": 136,
       "end_col": 9
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 136,
+      "start_line": 137,
       "start_col": 3,
-      "end_line": 136,
+      "end_line": 137,
       "end_col": 5
     },
     {
       "kind": "keyword",
       "op": "local",
-      "start_line": 138,
+      "start_line": 139,
       "start_col": 3,
-      "end_line": 138,
+      "end_line": 139,
       "end_col": 8
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 138,
+      "start_line": 139,
       "start_col": 9,
-      "end_line": 138,
+      "end_line": 139,
       "end_col": 26
     },
     {
       "kind": "var-name",
-      "start_line": 138,
+      "start_line": 139,
       "start_col": 9,
-      "end_line": 138,
+      "end_line": 139,
       "end_col": 26
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 139,
+      "start_line": 140,
       "start_col": 3,
-      "end_line": 139,
+      "end_line": 140,
       "end_col": 58
     },
     {
       "kind": "var-name",
-      "start_line": 139,
+      "start_line": 140,
       "start_col": 3,
-      "end_line": 139,
+      "end_line": 140,
       "end_col": 20
     },
     {
       "kind": "cmd-subst",
-      "start_line": 139,
+      "start_line": 140,
       "start_col": 21,
-      "end_line": 139,
+      "end_line": 140,
       "end_col": 58
     },
     {
       "kind": "command",
-      "start_line": 139,
+      "start_line": 140,
       "start_col": 23,
-      "end_line": 139,
+      "end_line": 140,
       "end_col": 43
     },
     {
       "kind": "string-dq",
-      "start_line": 139,
+      "start_line": 140,
       "start_col": 44,
-      "end_line": 139,
+      "end_line": 140,
       "end_col": 50
     },
     {
       "kind": "param-exp",
-      "start_line": 139,
+      "start_line": 140,
       "start_col": 45,
-      "end_line": 139,
+      "end_line": 140,
       "end_col": 49
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 139,
+      "start_line": 140,
       "start_col": 59,
-      "end_line": 139,
+      "end_line": 140,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 139,
+      "start_line": 140,
       "start_col": 62,
-      "end_line": 139,
+      "end_line": 140,
       "end_col": 68
     },
     {
       "kind": "param-exp",
-      "start_line": 139,
+      "start_line": 140,
       "start_col": 69,
-      "end_line": 139,
+      "end_line": 140,
       "end_col": 71
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 140,
+      "start_line": 141,
       "start_col": 3,
-      "end_line": 140,
+      "end_line": 141,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 140,
+      "start_line": 141,
       "start_col": 6,
-      "end_line": 140,
+      "end_line": 141,
       "end_col": 26
     },
     {
       "kind": "string-dq",
-      "start_line": 140,
+      "start_line": 141,
       "start_col": 27,
-      "end_line": 140,
+      "end_line": 141,
       "end_col": 40
     },
     {
       "kind": "string-dq",
-      "start_line": 140,
+      "start_line": 141,
       "start_col": 41,
-      "end_line": 140,
+      "end_line": 141,
       "end_col": 60
     },
     {
       "kind": "param-exp",
-      "start_line": 140,
+      "start_line": 141,
       "start_col": 42,
-      "end_line": 140,
+      "end_line": 141,
       "end_col": 59
     },
     {
       "kind": "string-dq",
-      "start_line": 140,
+      "start_line": 141,
       "start_col": 61,
-      "end_line": 140,
+      "end_line": 141,
       "end_col": 81
     },
     {
       "kind": "param-exp",
-      "start_line": 140,
+      "start_line": 141,
       "start_col": 62,
-      "end_line": 140,
+      "end_line": 141,
       "end_col": 80
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 140,
+      "start_line": 141,
       "start_col": 81,
-      "end_line": 140,
+      "end_line": 141,
       "end_col": 82
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 140,
+      "start_line": 141,
       "start_col": 83,
-      "end_line": 140,
+      "end_line": 141,
       "end_col": 87
     },
     {
       "kind": "keyword",
       "op": "local",
-      "start_line": 141,
+      "start_line": 142,
       "start_col": 5,
-      "end_line": 141,
+      "end_line": 142,
       "end_col": 10
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 141,
+      "start_line": 142,
       "start_col": 11,
-      "end_line": 141,
+      "end_line": 142,
       "end_col": 19
     },
     {
       "kind": "var-name",
-      "start_line": 141,
+      "start_line": 142,
       "start_col": 11,
-      "end_line": 141,
+      "end_line": 142,
       "end_col": 19
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 142,
+      "start_line": 143,
       "start_col": 5,
-      "end_line": 142,
+      "end_line": 143,
       "end_col": 32
     },
     {
       "kind": "var-name",
-      "start_line": 142,
+      "start_line": 143,
       "start_col": 5,
-      "end_line": 142,
+      "end_line": 143,
       "end_col": 13
     },
     {
       "kind": "cmd-subst",
-      "start_line": 142,
+      "start_line": 143,
       "start_col": 14,
-      "end_line": 142,
+      "end_line": 143,
       "end_col": 32
     },
     {
       "kind": "command",
-      "start_line": 142,
+      "start_line": 143,
       "start_col": 16,
-      "end_line": 142,
+      "end_line": 143,
       "end_col": 31
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 142,
+      "start_line": 143,
       "start_col": 33,
-      "end_line": 142,
+      "end_line": 143,
       "end_col": 35
     },
     {
       "kind": "command",
-      "start_line": 142,
+      "start_line": 143,
       "start_col": 36,
-      "end_line": 142,
+      "end_line": 143,
       "end_col": 42
     },
     {
       "kind": "param-exp",
-      "start_line": 142,
+      "start_line": 143,
       "start_col": 43,
-      "end_line": 142,
+      "end_line": 143,
       "end_col": 45
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 143,
+      "start_line": 144,
       "start_col": 5,
-      "end_line": 143,
+      "end_line": 144,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 143,
+      "start_line": 144,
       "start_col": 8,
-      "end_line": 143,
+      "end_line": 144,
       "end_col": 19
     },
     {
       "kind": "param-exp",
-      "start_line": 143,
+      "start_line": 144,
       "start_col": 9,
-      "end_line": 143,
+      "end_line": 144,
       "end_col": 18
     },
     {
       "kind": "test-operator",
       "op": "==",
-      "start_line": 143,
+      "start_line": 144,
       "start_col": 20,
-      "end_line": 143,
+      "end_line": 144,
       "end_col": 22
     },
     {
       "kind": "test-operator",
       "op": "||",
-      "start_line": 143,
+      "start_line": 144,
       "start_col": 29,
-      "end_line": 143,
+      "end_line": 144,
       "end_col": 31
     },
     {
       "kind": "string-dq",
-      "start_line": 143,
+      "start_line": 144,
       "start_col": 32,
-      "end_line": 143,
+      "end_line": 144,
       "end_col": 43
     },
     {
       "kind": "param-exp",
-      "start_line": 143,
+      "start_line": 144,
       "start_col": 33,
-      "end_line": 143,
+      "end_line": 144,
       "end_col": 42
     },
     {
       "kind": "test-operator",
       "op": "==",
-      "start_line": 143,
+      "start_line": 144,
       "start_col": 44,
-      "end_line": 143,
+      "end_line": 144,
       "end_col": 46
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 143,
+      "start_line": 144,
       "start_col": 53,
-      "end_line": 143,
+      "end_line": 144,
       "end_col": 55
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 143,
+      "start_line": 144,
       "start_col": 56,
-      "end_line": 143,
+      "end_line": 144,
       "end_col": 58
     },
     {
       "kind": "command",
-      "start_line": 143,
-      "start_col": 59,
-      "end_line": 143,
-      "end_col": 65
-    },
-    {
-      "kind": "command",
       "start_line": 144,
-      "start_col": 5,
+      "start_col": 59,
       "end_line": 144,
-      "end_col": 14
+      "end_col": 65
     },
     {
       "kind": "command",
       "start_line": 145,
       "start_col": 5,
       "end_line": 145,
+      "end_col": 14
+    },
+    {
+      "kind": "command",
+      "start_line": 146,
+      "start_col": 5,
+      "end_line": 146,
       "end_col": 10
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 145,
+      "start_line": 146,
       "start_col": 31,
-      "end_line": 145,
+      "end_line": 146,
       "end_col": 33
     },
     {
       "kind": "command",
-      "start_line": 145,
+      "start_line": 146,
       "start_col": 34,
-      "end_line": 145,
+      "end_line": 146,
       "end_col": 40
     },
     {
       "kind": "param-exp",
-      "start_line": 145,
+      "start_line": 146,
       "start_col": 41,
-      "end_line": 145,
+      "end_line": 146,
       "end_col": 43
-    },
-    {
-      "kind": "command",
-      "start_line": 146,
-      "start_col": 5,
-      "end_line": 146,
-      "end_col": 30
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 146,
-      "start_col": 31,
-      "end_line": 146,
-      "end_col": 44
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 146,
-      "start_col": 45,
-      "end_line": 146,
-      "end_col": 64
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 146,
-      "start_col": 46,
-      "end_line": 146,
-      "end_col": 63
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 146,
-      "start_col": 65,
-      "end_line": 146,
-      "end_col": 88
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 146,
-      "start_col": 66,
-      "end_line": 146,
-      "end_col": 87
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 146,
-      "start_col": 89,
-      "end_line": 146,
-      "end_col": 119
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 146,
-      "start_col": 120,
-      "end_line": 146,
-      "end_col": 160
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 146,
-      "start_col": 141,
-      "end_line": 146,
-      "end_col": 152
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 146,
-      "start_col": 161,
-      "end_line": 146,
-      "end_col": 174
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 146,
-      "start_col": 175,
-      "end_line": 146,
-      "end_col": 177
-    },
-    {
-      "kind": "command",
-      "start_line": 146,
-      "start_col": 178,
-      "end_line": 146,
-      "end_col": 184
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 146,
-      "start_col": 185,
-      "end_line": 146,
-      "end_col": 187
     },
     {
       "kind": "command",
       "start_line": 147,
       "start_col": 5,
       "end_line": 147,
-      "end_col": 14
+      "end_col": 30
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 147,
+      "start_col": 31,
+      "end_line": 147,
+      "end_col": 44
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 147,
+      "start_col": 45,
+      "end_line": 147,
+      "end_col": 64
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 147,
+      "start_col": 46,
+      "end_line": 147,
+      "end_col": 63
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 147,
+      "start_col": 65,
+      "end_line": 147,
+      "end_col": 88
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 147,
+      "start_col": 66,
+      "end_line": 147,
+      "end_col": 87
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 147,
+      "start_col": 89,
+      "end_line": 147,
+      "end_col": 119
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 147,
+      "start_col": 120,
+      "end_line": 147,
+      "end_col": 160
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 147,
+      "start_col": 141,
+      "end_line": 147,
+      "end_col": 152
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 147,
+      "start_col": 161,
+      "end_line": 147,
+      "end_col": 174
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 147,
+      "start_col": 175,
+      "end_line": 147,
+      "end_col": 177
+    },
+    {
+      "kind": "command",
+      "start_line": 147,
+      "start_col": 178,
+      "end_line": 147,
+      "end_col": 184
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 147,
+      "start_col": 185,
+      "end_line": 147,
+      "end_col": 187
     },
     {
       "kind": "command",
       "start_line": 148,
       "start_col": 5,
       "end_line": 148,
+      "end_col": 14
+    },
+    {
+      "kind": "command",
+      "start_line": 149,
+      "start_col": 5,
+      "end_line": 149,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 148,
+      "start_line": 149,
       "start_col": 12,
-      "end_line": 148,
+      "end_line": 149,
       "end_col": 35
     },
     {
       "kind": "keyword",
       "op": "else",
-      "start_line": 149,
+      "start_line": 150,
       "start_col": 3,
-      "end_line": 149,
+      "end_line": 150,
       "end_col": 7
     },
     {
       "kind": "keyword",
       "op": "local",
-      "start_line": 150,
+      "start_line": 151,
       "start_col": 5,
-      "end_line": 150,
+      "end_line": 151,
       "end_col": 10
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 150,
+      "start_line": 151,
       "start_col": 11,
-      "end_line": 150,
+      "end_line": 151,
       "end_col": 28
     },
     {
       "kind": "var-name",
-      "start_line": 150,
+      "start_line": 151,
       "start_col": 11,
-      "end_line": 150,
+      "end_line": 151,
       "end_col": 25
     },
     {
       "kind": "param-exp",
-      "start_line": 150,
+      "start_line": 151,
       "start_col": 26,
-      "end_line": 150,
+      "end_line": 151,
       "end_col": 28
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 5,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 8,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 25
     },
     {
       "kind": "param-exp",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 9,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 24
     },
     {
       "kind": "test-operator",
       "op": "==",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 26,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 28
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 31,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 33
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 34,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 36
     },
     {
       "kind": "command",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 37,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 43
     },
     {
       "kind": "string-dq",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 44,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 61
     },
     {
       "kind": "param-exp",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 45,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 60
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 152,
+      "start_line": 153,
       "start_col": 3,
-      "end_line": 152,
+      "end_line": 153,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 153,
+      "start_line": 154,
       "start_col": 3,
-      "end_line": 153,
+      "end_line": 154,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 154,
+      "start_line": 155,
       "start_col": 1,
-      "end_line": 154,
+      "end_line": 155,
       "end_col": 2
-    },
-    {
-      "kind": "comment",
-      "start_line": 156,
-      "start_col": 1,
-      "end_line": 156,
-      "end_col": 22
     },
     {
       "kind": "comment",
       "start_line": 157,
       "start_col": 1,
       "end_line": 157,
+      "end_col": 22
+    },
+    {
+      "kind": "comment",
+      "start_line": 158,
+      "start_col": 1,
+      "end_line": 158,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 158,
+      "start_line": 159,
       "start_col": 1,
-      "end_line": 158,
+      "end_line": 159,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 158,
+      "start_line": 159,
       "start_col": 8,
-      "end_line": 158,
+      "end_line": 159,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 158,
+      "start_line": 159,
       "start_col": 10,
-      "end_line": 158,
+      "end_line": 159,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 158,
+      "start_line": 159,
       "start_col": 21,
-      "end_line": 158,
+      "end_line": 159,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 158,
+      "start_line": 159,
       "start_col": 22,
-      "end_line": 158,
+      "end_line": 159,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 158,
+      "start_line": 159,
       "start_col": 66,
-      "end_line": 158,
+      "end_line": 159,
       "end_col": 86
     },
     {
       "kind": "string-dq",
-      "start_line": 158,
+      "start_line": 159,
       "start_col": 90,
-      "end_line": 158,
+      "end_line": 159,
       "end_col": 94
     },
     {
       "kind": "param-exp",
-      "start_line": 158,
+      "start_line": 159,
       "start_col": 91,
-      "end_line": 158,
+      "end_line": 159,
       "end_col": 93
     }
   ],
-  "bootstrap_line": 158,
+  "bootstrap_line": 159,
   "hooks": {
     "header_info": false,
     "install_script": true,

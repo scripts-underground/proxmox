@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "scrutiny-collector",
   "type": "pve",
-  "total_lines": 441,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/AnalogJ/scrutiny\n\nset -euo pipefail\n\n# shellcheck disable=SC2034  # read by the framework\nAPP=\"Scrutiny-Collector\"\nvar_collector_api_endpoint=\"${var_collector_api_endpoint:-}\"\nvar_collector_host_id=\"${var_collector_host_id:-}\"\nCOLLECTOR_ROOT=\"/opt/scrutiny\"\nCOLLECTOR_STATE=\"/var/lib/scripts-underground/scrutiny-collector\"\nCOLLECTOR_SERVICE=\"/etc/systemd/system/scrutiny-collector.service\"\nCOLLECTOR_TIMER=\"/etc/systemd/system/scrutiny-collector.timer\"\nCOLLECTOR_OWNER=\"scripts-underground/scrutiny-collector\"\nCOLLECTOR_STAGE=\"\"\nCOLLECTOR_FILE_STAGE=\"\"\nCOLLECTOR_STATE_STAGE=\"\"\nCOLLECTOR_CONFIG=\"\"\n\nfunction collector_error() {\n  printf 'Scrutiny collector: %s\\n' \"$*\" \u003e\u00262\n  return 65\n}\n\nfunction collector_cleanup() {\n  local status=$? cleanup_status=0 path\n  trap - EXIT\n  for path in \"$COLLECTOR_FILE_STAGE\" \"$COLLECTOR_STATE_STAGE\" \"$COLLECTOR_STAGE\"; do\n    [[ -n \"$path\" ]] || continue\n    rm -rf -- \"$path\" || {\n      cleanup_status=$?\n      printf 'Scrutiny collector stage retained: %s\\n' \"$path\" \u003e\u00262\n    }\n  done\n  if declare -F stop_spinner \u003e /dev/null; then stop_spinner || true; fi\n  [[ \"$status\" != 0 ]] || status=$cleanup_status\n  exit \"$status\"\n}\n\nfunction collector_install_traps() {\n  trap collector_cleanup EXIT\n  trap 'exit 129' HUP\n  trap 'exit 130' INT\n  trap 'exit 143' TERM\n}\n\nfunction collector_require_pve() {\n  [[ \"$EUID\" == 0 ]] || {\n    collector_error 'Run as root on the PVE machine that owns the disks.'\n    return $?\n  }\n  command -v pveversion \u003e /dev/null || {\n    collector_error 'Proxmox VE is required.'\n    return $?\n  }\n  pveversion \u003e /dev/null || return $?\n}\n\nfunction collector_load_framework() {\n  local file source_status\n  # No framework wrapper exists yet. Checked transport is the only pre-lock\n  # package work; the app-owned lifecycle never sources a partial response.\n  STD=''\n  if ! command -v curl \u003e /dev/null; then\n    $STD apt update || return $?\n    $STD apt install -y curl || return $?\n    command -v curl \u003e /dev/null || return 127\n  fi\n  COLLECTOR_STAGE=$(mktemp -d \"${TMPDIR:-/var/tmp}/scrutiny-collector.XXXXXXXX\") || return $?\n  for file in core.func error_handler.func tools.func; do\n    curl -fsSL --connect-timeout 10 --max-time 120 -o \"$COLLECTOR_STAGE/$file\" \"$REPO_BASE/misc/$file\" || return $?\n    [[ -f \"$COLLECTOR_STAGE/$file\" \u0026\u0026 -s \"$COLLECTOR_STAGE/$file\" \u0026\u0026 ! -L \"$COLLECTOR_STAGE/$file\" ]] || return 65\n  done\n  for file in core.func error_handler.func tools.func; do\n    source_status=0\n    # shellcheck disable=SC1090\n    source \"$COLLECTOR_STAGE/$file\" || source_status=$?\n    # Shared helpers can install traps at source time. This standalone command\n    # owns its lifetime even when a helper returns a failure after installing them.\n    collector_install_traps\n    [[ \"$source_status\" == 0 ]] || return \"$source_status\"\n  done\n  load_functions || return $?\n}\n\nfunction collector_has_marker() {\n  local path=\"$COLLECTOR_STATE/$1\" value\n  [[ -f \"$path\" \u0026\u0026 ! -L \"$path\" ]] || return 1\n  value=$(cat -- \"$path\") || return $?\n  [[ \"$value\" == \"$COLLECTOR_OWNER\" ]]\n}\n\nfunction collector_check_paths() {\n  local path\n  for path in \"$COLLECTOR_ROOT\" \"$COLLECTOR_STATE\" \"$COLLECTOR_STATE/home\"; do\n    if [[ -L \"$path\" || (-e \"$path\" \u0026\u0026 ! -d \"$path\") ]]; then\n      collector_error \"Expected a directory, not an alias or file: $path\"\n      return $?\n    fi\n  done\n  for path in \"$COLLECTOR_ROOT/scrutiny-collector\" \"$COLLECTOR_SERVICE\" \"$COLLECTOR_TIMER\" \\\n    \"$COLLECTOR_STATE/.owner\" \"$COLLECTOR_STATE/.installed\" \"$COLLECTOR_STATE/home/.scrutiny-collector\"; do\n    if [[ -L \"$path\" || (-e \"$path\" \u0026\u0026 ! -f \"$path\") ]]; then\n      collector_error \"Expected an owned regular file: $path\"\n      return $?\n    fi\n  done\n  if collector_has_marker .owner; then\n    for path in \"$COLLECTOR_SERVICE\" \"$COLLECTOR_TIMER\"; do\n      if [[ -e \"$path\" ]]; then\n        grep -Fxq -- \"# $COLLECTOR_OWNER\" \"$path\" || {\n          collector_error \"Unit has no collector ownership comment: $path\"\n          return $?\n        }\n      fi\n    done\n  else\n    for path in \"$COLLECTOR_STATE\" \"$COLLECTOR_ROOT/scrutiny-collector\" \"$COLLECTOR_SERVICE\" \"$COLLECTOR_TIMER\"; do\n      if [[ -e \"$path\" ]]; then\n        collector_error \"Refusing an occupied path without collector ownership: $path\"\n        return $?\n      fi\n    done\n  fi\n}\n\nfunction collector_select_action() {\n  local action=\"${SCRUTINY_COLLECTOR_ACTION:-}\"\n  case \"$action\" in\n    '' | update | uninstall | abort) ;;\n    *)\n      collector_error 'SCRUTINY_COLLECTOR_ACTION must be update, uninstall or abort.'\n      return $?\n      ;;\n  esac\n  if [[ \"$action\" == abort ]]; then\n    printf '%s\\n' abort\n  elif collector_has_marker .owner; then\n    if collector_has_marker .installed; then\n      if [[ -z \"$action\" ]]; then\n        read -rp 'Already installed: update / uninstall / abort [abort]: ' action || true\n        action=\"${action:-abort}\"\n      fi\n      case \"$action\" in\n        update | uninstall | abort) printf '%s\\n' \"$action\" ;;\n        *)\n          collector_error 'Choose update, uninstall or abort.'\n          return $?\n          ;;\n      esac\n    elif [[ \"$action\" == uninstall ]]; then\n      printf '%s\\n' uninstall\n    else\n      printf '%s\\n' install\n    fi\n  elif [[ -n \"$action\" ]]; then\n    collector_error 'No owned Scrutiny collector installation found.'\n    return $?\n  else\n    printf '%s\\n' install\n  fi\n}\n\nfunction collector_claim_state() {\n  if collector_has_marker .owner; then return 0; fi\n  mkdir -p -- \"${COLLECTOR_STATE%/*}\" || return $?\n  COLLECTOR_STATE_STAGE=$(mktemp -d \"${COLLECTOR_STATE%/*}/.scrutiny-collector.XXXXXXXX\") || return $?\n  printf '%s\\n' \"$COLLECTOR_OWNER\" \u003e \"$COLLECTOR_STATE_STAGE/.owner\" || return $?\n  chmod 0600 \"$COLLECTOR_STATE_STAGE/.owner\" || return $?\n  mv -nT -- \"$COLLECTOR_STATE_STAGE\" \"$COLLECTOR_STATE\" || return $?\n  [[ ! -d \"$COLLECTOR_STATE_STAGE\" ]] || return 65\n  COLLECTOR_STATE_STAGE=''\n}\n\nfunction collector_select_config() {\n  local path\n  COLLECTOR_CONFIG=\"$COLLECTOR_ROOT/config/collector.yaml\"\n  for path in \"$COLLECTOR_ROOT/config/collector.yaml\" \"$COLLECTOR_ROOT/config/collector.yml\"; do\n    if [[ -e \"$path\" || -L \"$path\" ]]; then\n      [[ -f \"$path\" ]] || {\n        collector_error \"Expected regular native config: $path\"\n        return $?\n      }\n      # An existing regular referent is input only; do not change its link,\n      # bytes or mode. YAML takes precedence over YML just as upstream does.\n      COLLECTOR_CONFIG=\"$path\"\n      return 0\n    fi\n  done\n}\n\nfunction collector_normalize_endpoint() {\n  local endpoint=$1 authority port\n  # The native consumer resolves relative api/... paths against this base.\n  # Query/fragment or an empty authority cannot describe that base.\n  if [[ ! \"$endpoint\" =~ ^https?://[^/?#[:space:]]+(/[^?#[:space:]]*)?$ || \"$endpoint\" == *[[:cntrl:]]* ]]; then\n    collector_error 'Enter an absolute HTTP(S) dashboard endpoint, with an optional base path and no query or fragment.'\n    return $?\n  fi\n  authority=${endpoint#*://}\n  authority=${authority%%/*}\n  authority=${authority##*@}\n  if [[ ! \"$authority\" =~ ^(\\[[[:xdigit:]:.]+\\]|[[:alnum:]_][[:alnum:]_.-]*)(:([0-9]{1,5}))?$ ]]; then\n    collector_error 'The dashboard endpoint requires a host and an optional numeric port.'\n    return $?\n  fi\n  port=${BASH_REMATCH[3]}\n  if [[ -n \"$port\" ]] \u0026\u0026 ((10#$port \u003c 1 || 10#$port \u003e 65535)); then\n    collector_error 'The dashboard endpoint port must be from 1 to 65535.'\n    return $?\n  fi\n  while [[ \"$endpoint\" == */ ]]; do endpoint=${endpoint%/}; done\n  printf '%s/\\n' \"$endpoint\"\n}\n\nfunction collector_publish_file() {\n  local destination=$1 mode=$2\n  chmod \"$mode\" \"$COLLECTOR_FILE_STAGE\" || return $?\n  mv -T -- \"$COLLECTOR_FILE_STAGE\" \"$destination\" || return $?\n  COLLECTOR_FILE_STAGE=''\n}\n\nfunction collector_prepare_config() {\n  local endpoint=\"$var_collector_api_endpoint\" host_id=\"$var_collector_host_id\"\n  collector_select_config || return $?\n  [[ ! -f \"$COLLECTOR_CONFIG\" ]] || return 0\n  if [[ -z \"$endpoint\" ]]; then\n    read -rp 'Scrutiny dashboard HTTP(S) endpoint (required): ' endpoint || true\n  fi\n  endpoint=$(collector_normalize_endpoint \"$endpoint\") || return $?\n  if [[ -z \"$host_id\" ]]; then host_id=$(hostname -s) || return $?; fi\n  [[ -n \"$host_id\" ]] || {\n    collector_error 'The collector host label is empty.'\n    return $?\n  }\n  mkdir -p -- \"$COLLECTOR_ROOT/config\" || return $?\n  COLLECTOR_FILE_STAGE=$(mktemp \"$COLLECTOR_ROOT/config/.collector.yaml.XXXXXXXX\") || return $?\n  jq -n --arg endpoint \"$endpoint\" --arg host_id \"$host_id\" \\\n    '{version: 1, host: {id: $host_id}, api: {endpoint: $endpoint}}' \u003e \"$COLLECTOR_FILE_STAGE\" || return $?\n  collector_publish_file \"$COLLECTOR_CONFIG\" 0600 || return $?\n}\n\nfunction collector_deploy() {\n  local version=$1 architecture\n  architecture=$(get_system_arch) || return $?\n  case \"$architecture\" in\n    amd64 | arm64) ;;\n    *)\n      collector_error \"Unsupported collector architecture: $architecture\"\n      return $?\n      ;;\n  esac\n  HOME=\"$COLLECTOR_STATE/home\" USE_ORIGINAL_FILENAME=false fetch_and_deploy_gh_release \\\n    scrutiny-collector AnalogJ/scrutiny singlefile \"$version\" \"$COLLECTOR_ROOT\" \\\n    \"scrutiny-collector-metrics-linux-${architecture}\" || return $?\n}\n\nfunction collector_prepare_units() {\n  if [[ ! -f \"$COLLECTOR_SERVICE\" ]]; then\n    COLLECTOR_FILE_STAGE=$(mktemp \"${COLLECTOR_SERVICE%/*}/.scrutiny-collector.service.XXXXXXXX\") || return $?\n    cat \u003e \"$COLLECTOR_FILE_STAGE\" \u003c\u003c 'EOF' || return $?\n# scripts-underground/scrutiny-collector\n[Unit]\nDescription=Scrutiny SMART collector\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nUser=root\nWorkingDirectory=/opt/scrutiny\nEnvironment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nExecStart=/opt/scrutiny/scrutiny-collector run\nEOF\n    collector_publish_file \"$COLLECTOR_SERVICE\" 0644 || return $?\n  fi\n  if [[ ! -f \"$COLLECTOR_TIMER\" ]]; then\n    COLLECTOR_FILE_STAGE=$(mktemp \"${COLLECTOR_TIMER%/*}/.scrutiny-collector.timer.XXXXXXXX\") || return $?\n    cat \u003e \"$COLLECTOR_FILE_STAGE\" \u003c\u003c 'EOF' || return $?\n# scripts-underground/scrutiny-collector\n[Unit]\nDescription=Daily Scrutiny SMART collection\n\n[Timer]\nOnCalendar=*-*-* 02:00:00\nPersistent=true\nRandomizedDelaySec=30\nUnit=scrutiny-collector.service\n\n[Install]\nWantedBy=timers.target\nEOF\n    collector_publish_file \"$COLLECTOR_TIMER\" 0644 || return $?\n  fi\n}\n\nfunction collector_mark_installed() {\n  COLLECTOR_FILE_STAGE=$(mktemp \"$COLLECTOR_STATE/.installed.XXXXXXXX\") || return $?\n  printf '%s\\n' \"$COLLECTOR_OWNER\" \u003e \"$COLLECTOR_FILE_STAGE\" || return $?\n  collector_publish_file \"$COLLECTOR_STATE/.installed\" 0600 || return $?\n}\n\nfunction collector_unit_state() {\n  local unit=$1 output line load='' active=''\n  output=$(systemctl show -p LoadState -p ActiveState \"$unit\") || return $?\n  while IFS= read -r line; do\n    case \"$line\" in\n      LoadState=*)\n        [[ -z \"$load\" ]] || return 65\n        load=${line#*=}\n        ;;\n      ActiveState=*)\n        [[ -z \"$active\" ]] || return 65\n        active=${line#*=}\n        ;;\n      *) return 65 ;;\n    esac\n  done \u003c\u003c\u003c \"$output\"\n  case \"$load\" in loaded | not-found | stub | bad-setting | error | merged | masked) ;; *) return 65 ;; esac\n  case \"$active\" in active | reloading | inactive | failed | activating | deactivating | maintenance | refreshing) ;; *) return 65 ;; esac\n  printf '%s %s\\n' \"$load\" \"$active\"\n}\n\nfunction collector_stop_unit() {\n  local unit=$1 kind=$2 state\n  state=$(collector_unit_state \"$unit\") || return $?\n  # Missing inactive units are normal after a partially completed uninstall.\n  # A missing but still active unit must still go through checked control.\n  case \"$state\" in\n    'not-found inactive' | 'not-found failed') ;;\n    *)\n      if [[ \"$kind\" == timer ]]; then\n        systemctl disable --now \"$unit\" || return $?\n      else\n        systemctl stop \"$unit\" || return $?\n      fi\n      ;;\n  esac\n  state=$(collector_unit_state \"$unit\") || return $?\n  case \"$state\" in\n    *' inactive' | *' failed') return 0 ;;\n    *)\n      collector_error \"Unit has not stopped: $unit ($state)\"\n      return $?\n      ;;\n  esac\n}\n\nfunction install_script() {\n  local version\n  collector_claim_state || return $?\n  mkdir -p -- \"$COLLECTOR_STATE/home\" || return $?\n  $STD apt install -y smartmontools jq ca-certificates || return $?\n  collector_prepare_config || return $?\n  version=$(_app_release_version scrutiny-collector latest) || return $?\n  # A pending install is not a version-only update. Force the payload if a\n  # prior attempt published a marker but did not finish installation.\n  FORCE_DEPLOY=1 collector_deploy \"$version\" || return $?\n  collector_prepare_units || return $?\n  systemctl daemon-reload || return $?\n  systemctl start scrutiny-collector.service || return $?\n  systemctl enable --now scrutiny-collector.timer || return $?\n  collector_mark_installed || return $?\n}\n\nfunction post_install_script() {\n  printf '%s\\n' 'Scrutiny collector process completed; daily timer enabled.'\n  printf 'Native configuration: %s\\n' \"$COLLECTOR_CONFIG\"\n  printf '%s\\n' 'Check the dashboard for device metrics and journalctl -u scrutiny-collector.service for device results.'\n  printf '%s\\n' 'Process success does not certify metric delivery. Re-run this script to update or uninstall.'\n}\n\nfunction update_script() {\n  if HOME=\"$COLLECTOR_STATE/home\" check_for_gh_release scrutiny-collector AnalogJ/scrutiny; then\n    collector_deploy \"$CHECK_UPDATE_RELEASE\" || return $?\n    printf '%s\\n' 'Collector executable updated; the next activation uses it. Configuration and timer retained.'\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n}\n\nfunction uninstall_script() {\n  local status\n  collector_select_config || return $?\n  collector_stop_unit scrutiny-collector.timer timer || return $?\n  collector_stop_unit scrutiny-collector.service service || return $?\n  rm -f -- \"$COLLECTOR_ROOT/scrutiny-collector\" \"$COLLECTOR_SERVICE\" \"$COLLECTOR_TIMER\" || return $?\n  systemctl daemon-reload || return $?\n  rm -f -- \"$COLLECTOR_STATE/home/.scrutiny-collector\" \"$COLLECTOR_STATE/.installed\" || return $?\n  if [[ -d \"$COLLECTOR_STATE/home\" ]]; then\n    rmdir --ignore-fail-on-non-empty -- \"$COLLECTOR_STATE/home\" || return $?\n  fi\n  rm -f -- \"$COLLECTOR_STATE/.owner\" || return $?\n  rmdir --ignore-fail-on-non-empty -- \"$COLLECTOR_STATE\" || {\n    status=$?\n    # Keep retry authority after a failed state-directory retirement.\n    printf '%s\\n' \"$COLLECTOR_OWNER\" \u003e \"$COLLECTOR_STATE/.owner\" || return $?\n    return \"$status\"\n  }\n  printf 'Collector uninstalled. Native configuration retained: %s\\n' \"$COLLECTOR_CONFIG\"\n}\n\nfunction collector_main() {\n  local action\n  collector_require_pve || return $?\n  # Reject invalid/abort requests before even bootstrap transport effects.\n  case \"${SCRUTINY_COLLECTOR_ACTION:-}\" in\n    '' | update | uninstall) ;;\n    abort)\n      printf 'Aborted.\\n'\n      return 0\n      ;;\n    *)\n      collector_error 'SCRUTINY_COLLECTOR_ACTION must be update, uninstall or abort.'\n      return $?\n      ;;\n  esac\n  collector_install_traps\n  collector_load_framework || return $?\n  app_maintenance_begin scrutiny-collector || return $?\n  collector_check_paths || return $?\n  action=$(collector_select_action) || return $?\n  case \"$action\" in\n    install)\n      install_script || return $?\n      post_install_script\n      ;;\n    update) update_script ;;\n    uninstall) uninstall_script ;;\n    abort) printf 'Aborted.\\n' ;;\n  esac\n}\n\ncollector_main \"$@\"\n",
+  "total_lines": 450,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/AnalogJ/scrutiny\n\nset -euo pipefail\n\n# shellcheck disable=SC2034  # read by the framework\nAPP=\"Scrutiny-Collector\"\nvar_collector_api_endpoint=\"${var_collector_api_endpoint:-}\"\nvar_collector_host_id=\"${var_collector_host_id:-}\"\nCOLLECTOR_ROOT=\"/opt/scrutiny\"\nCOLLECTOR_STATE=\"/var/lib/scripts-underground/scrutiny-collector\"\nCOLLECTOR_SERVICE=\"/etc/systemd/system/scrutiny-collector.service\"\nCOLLECTOR_TIMER=\"/etc/systemd/system/scrutiny-collector.timer\"\nCOLLECTOR_OWNER=\"scripts-underground/scrutiny-collector\"\nCOLLECTOR_STAGE=\"\"\nCOLLECTOR_FILE_STAGE=\"\"\nCOLLECTOR_STATE_STAGE=\"\"\nCOLLECTOR_CONFIG=\"\"\n\nfunction collector_error() {\n  printf 'Scrutiny collector: %s\\n' \"$*\" \u003e\u00262\n  return 65\n}\n\nfunction collector_cleanup() {\n  local status=$? cleanup_status=0 path\n  trap - EXIT\n  for path in \"$COLLECTOR_FILE_STAGE\" \"$COLLECTOR_STATE_STAGE\" \"$COLLECTOR_STAGE\"; do\n    [[ -n \"$path\" ]] || continue\n    rm -rf -- \"$path\" || {\n      cleanup_status=$?\n      printf 'Scrutiny collector stage retained: %s\\n' \"$path\" \u003e\u00262\n    }\n  done\n  if declare -F stop_spinner \u003e /dev/null; then stop_spinner || true; fi\n  [[ \"$status\" != 0 ]] || status=$cleanup_status\n  exit \"$status\"\n}\n\nfunction collector_install_traps() {\n  trap collector_cleanup EXIT\n  trap 'exit 129' HUP\n  trap 'exit 130' INT\n  trap 'exit 143' TERM\n}\n\nfunction collector_require_pve() {\n  [[ \"$EUID\" == 0 ]] || {\n    collector_error 'Run as root on the PVE machine that owns the disks.'\n    return $?\n  }\n  command -v pveversion \u003e /dev/null || {\n    collector_error 'Proxmox VE is required.'\n    return $?\n  }\n  pveversion \u003e /dev/null || return $?\n}\n\nfunction collector_load_framework() {\n  local file source_status\n  # No framework wrapper exists yet. Checked transport is the only pre-lock\n  # package work; the app-owned lifecycle never sources a partial response.\n  STD=''\n  if ! command -v curl \u003e /dev/null; then\n    $STD apt update || return $?\n    $STD apt install -y curl || return $?\n    command -v curl \u003e /dev/null || return 127\n  fi\n  COLLECTOR_STAGE=$(mktemp -d \"${TMPDIR:-/var/tmp}/scrutiny-collector.XXXXXXXX\") || return $?\n  for file in core.func error_handler.func tools.func; do\n    curl -fsSL --connect-timeout 10 --max-time 120 -o \"$COLLECTOR_STAGE/$file\" \"$REPO_BASE/misc/$file\" || return $?\n    [[ -f \"$COLLECTOR_STAGE/$file\" \u0026\u0026 -s \"$COLLECTOR_STAGE/$file\" \u0026\u0026 ! -L \"$COLLECTOR_STAGE/$file\" ]] || return 65\n  done\n  for file in core.func error_handler.func tools.func; do\n    source_status=0\n    # shellcheck disable=SC1090\n    source \"$COLLECTOR_STAGE/$file\" || source_status=$?\n    # Shared helpers can install traps at source time. This standalone command\n    # owns its lifetime even when a helper returns a failure after installing them.\n    collector_install_traps\n    [[ \"$source_status\" == 0 ]] || return \"$source_status\"\n  done\n  load_functions || return $?\n}\n\nfunction collector_has_marker() {\n  local path=\"$COLLECTOR_STATE/$1\" value\n  [[ -f \"$path\" \u0026\u0026 ! -L \"$path\" ]] || return 1\n  value=$(cat -- \"$path\") || return $?\n  [[ \"$value\" == \"$COLLECTOR_OWNER\" ]]\n}\n\nfunction collector_check_paths() {\n  local path\n  for path in \"$COLLECTOR_ROOT\" \"$COLLECTOR_STATE\" \"$COLLECTOR_STATE/home\"; do\n    if [[ -L \"$path\" || (-e \"$path\" \u0026\u0026 ! -d \"$path\") ]]; then\n      collector_error \"Expected a directory, not an alias or file: $path\"\n      return $?\n    fi\n  done\n  for path in \"$COLLECTOR_ROOT/scrutiny-collector\" \"$COLLECTOR_SERVICE\" \"$COLLECTOR_TIMER\" \\\n    \"$COLLECTOR_STATE/.owner\" \"$COLLECTOR_STATE/.installed\" \"$COLLECTOR_STATE/home/.scrutiny-collector\"; do\n    if [[ -L \"$path\" || (-e \"$path\" \u0026\u0026 ! -f \"$path\") ]]; then\n      collector_error \"Expected an owned regular file: $path\"\n      return $?\n    fi\n  done\n  if collector_has_marker .owner; then\n    for path in \"$COLLECTOR_SERVICE\" \"$COLLECTOR_TIMER\"; do\n      if [[ -e \"$path\" ]]; then\n        grep -Fxq -- \"# $COLLECTOR_OWNER\" \"$path\" || {\n          collector_error \"Unit has no collector ownership comment: $path\"\n          return $?\n        }\n      fi\n    done\n  else\n    for path in \"$COLLECTOR_STATE\" \"$COLLECTOR_ROOT/scrutiny-collector\" \"$COLLECTOR_SERVICE\" \"$COLLECTOR_TIMER\"; do\n      if [[ -e \"$path\" ]]; then\n        collector_error \"Refusing an occupied path without collector ownership: $path\"\n        return $?\n      fi\n    done\n  fi\n}\n\nfunction collector_select_action() {\n  local action=\"${SCRUTINY_COLLECTOR_ACTION:-}\"\n  case \"$action\" in\n    '' | update | uninstall | abort) ;;\n    *)\n      collector_error 'SCRUTINY_COLLECTOR_ACTION must be update, uninstall or abort.'\n      return $?\n      ;;\n  esac\n  if [[ \"$action\" == abort ]]; then\n    printf '%s\\n' abort\n  elif collector_has_marker .owner; then\n    if collector_has_marker .installed; then\n      if [[ -z \"$action\" ]]; then\n        read -rp 'Already installed: update / uninstall / abort [abort]: ' action || true\n        action=\"${action:-abort}\"\n      fi\n      case \"$action\" in\n        update | uninstall | abort) printf '%s\\n' \"$action\" ;;\n        *)\n          collector_error 'Choose update, uninstall or abort.'\n          return $?\n          ;;\n      esac\n    elif [[ \"$action\" == uninstall ]]; then\n      printf '%s\\n' uninstall\n    else\n      printf '%s\\n' install\n    fi\n  elif [[ -n \"$action\" ]]; then\n    collector_error 'No owned Scrutiny collector installation found.'\n    return $?\n  else\n    printf '%s\\n' install\n  fi\n}\n\nfunction collector_claim_state() {\n  if collector_has_marker .owner; then return 0; fi\n  mkdir -p -- \"${COLLECTOR_STATE%/*}\" || return $?\n  COLLECTOR_STATE_STAGE=$(mktemp -d \"${COLLECTOR_STATE%/*}/.scrutiny-collector.XXXXXXXX\") || return $?\n  printf '%s\\n' \"$COLLECTOR_OWNER\" \u003e \"$COLLECTOR_STATE_STAGE/.owner\" || return $?\n  chmod 0600 \"$COLLECTOR_STATE_STAGE/.owner\" || return $?\n  mv -nT -- \"$COLLECTOR_STATE_STAGE\" \"$COLLECTOR_STATE\" || return $?\n  [[ ! -d \"$COLLECTOR_STATE_STAGE\" ]] || return 65\n  COLLECTOR_STATE_STAGE=''\n}\n\nfunction collector_select_config() {\n  local path\n  COLLECTOR_CONFIG=\"$COLLECTOR_ROOT/config/collector.yaml\"\n  for path in \"$COLLECTOR_ROOT/config/collector.yaml\" \"$COLLECTOR_ROOT/config/collector.yml\"; do\n    if [[ -e \"$path\" || -L \"$path\" ]]; then\n      [[ -f \"$path\" ]] || {\n        collector_error \"Expected regular native config: $path\"\n        return $?\n      }\n      # An existing regular referent is input only; do not change its link,\n      # bytes or mode. YAML takes precedence over YML just as upstream does.\n      COLLECTOR_CONFIG=\"$path\"\n      return 0\n    fi\n  done\n}\n\nfunction collector_normalize_endpoint() {\n  local endpoint=$1 authority port\n  # The native consumer resolves relative api/... paths against this base.\n  # Query/fragment or an empty authority cannot describe that base.\n  if [[ ! \"$endpoint\" =~ ^https?://[^/?#[:space:]]+(/[^?#[:space:]]*)?$ || \"$endpoint\" == *[[:cntrl:]]* ]]; then\n    collector_error 'Enter an absolute HTTP(S) dashboard endpoint, with an optional base path and no query or fragment.'\n    return $?\n  fi\n  authority=${endpoint#*://}\n  authority=${authority%%/*}\n  authority=${authority##*@}\n  if [[ ! \"$authority\" =~ ^(\\[[[:xdigit:]:.]+\\]|[[:alnum:]_][[:alnum:]_.-]*)(:([0-9]{1,5}))?$ ]]; then\n    collector_error 'The dashboard endpoint requires a host and an optional numeric port.'\n    return $?\n  fi\n  port=${BASH_REMATCH[3]}\n  if [[ -n \"$port\" ]] \u0026\u0026 ((10#$port \u003c 1 || 10#$port \u003e 65535)); then\n    collector_error 'The dashboard endpoint port must be from 1 to 65535.'\n    return $?\n  fi\n  while [[ \"$endpoint\" == */ ]]; do endpoint=${endpoint%/}; done\n  printf '%s/\\n' \"$endpoint\"\n}\n\nfunction collector_publish_file() {\n  local destination=$1 mode=$2\n  chmod \"$mode\" \"$COLLECTOR_FILE_STAGE\" || return $?\n  mv -T -- \"$COLLECTOR_FILE_STAGE\" \"$destination\" || return $?\n  COLLECTOR_FILE_STAGE=''\n}\n\nfunction collector_prepare_config() {\n  local endpoint=\"$var_collector_api_endpoint\" host_id=\"$var_collector_host_id\"\n  collector_select_config || return $?\n  [[ ! -f \"$COLLECTOR_CONFIG\" ]] || return 0\n  if [[ -z \"$endpoint\" ]]; then\n    read -rp 'Scrutiny dashboard HTTP(S) endpoint (required): ' endpoint || true\n  fi\n  endpoint=$(collector_normalize_endpoint \"$endpoint\") || return $?\n  if [[ -z \"$host_id\" ]]; then host_id=$(hostname -s) || return $?; fi\n  [[ -n \"$host_id\" ]] || {\n    collector_error 'The collector host label is empty.'\n    return $?\n  }\n  mkdir -p -- \"$COLLECTOR_ROOT/config\" || return $?\n  COLLECTOR_FILE_STAGE=$(mktemp \"$COLLECTOR_ROOT/config/.collector.yaml.XXXXXXXX\") || return $?\n  jq -n --arg endpoint \"$endpoint\" --arg host_id \"$host_id\" \\\n    '{version: 1, host: {id: $host_id}, api: {endpoint: $endpoint}}' \u003e \"$COLLECTOR_FILE_STAGE\" || return $?\n  collector_publish_file \"$COLLECTOR_CONFIG\" 0600 || return $?\n}\n\nfunction collector_deploy() {\n  local version=$1 architecture\n  architecture=$(get_system_arch) || return $?\n  case \"$architecture\" in\n    amd64 | arm64) ;;\n    *)\n      collector_error \"Unsupported collector architecture: $architecture\"\n      return $?\n      ;;\n  esac\n  HOME=\"$COLLECTOR_STATE/home\" USE_ORIGINAL_FILENAME=false fetch_and_deploy_gh_release \\\n    scrutiny-collector AnalogJ/scrutiny singlefile \"$version\" \"$COLLECTOR_ROOT\" \\\n    \"scrutiny-collector-metrics-linux-${architecture}\" || return $?\n}\n\nfunction collector_prepare_units() {\n  if [[ ! -f \"$COLLECTOR_SERVICE\" ]]; then\n    COLLECTOR_FILE_STAGE=$(mktemp \"${COLLECTOR_SERVICE%/*}/.scrutiny-collector.service.XXXXXXXX\") || return $?\n    cat \u003e \"$COLLECTOR_FILE_STAGE\" \u003c\u003c 'EOF' || return $?\n# scripts-underground/scrutiny-collector\n[Unit]\nDescription=Scrutiny SMART collector\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nUser=root\nWorkingDirectory=/opt/scrutiny\nEnvironment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nExecStart=/opt/scrutiny/scrutiny-collector run\nEOF\n    collector_publish_file \"$COLLECTOR_SERVICE\" 0644 || return $?\n  fi\n  if [[ ! -f \"$COLLECTOR_TIMER\" ]]; then\n    COLLECTOR_FILE_STAGE=$(mktemp \"${COLLECTOR_TIMER%/*}/.scrutiny-collector.timer.XXXXXXXX\") || return $?\n    cat \u003e \"$COLLECTOR_FILE_STAGE\" \u003c\u003c 'EOF' || return $?\n# scripts-underground/scrutiny-collector\n[Unit]\nDescription=Daily Scrutiny SMART collection\n\n[Timer]\nOnCalendar=*-*-* 02:00:00\nPersistent=true\nRandomizedDelaySec=30\nUnit=scrutiny-collector.service\n\n[Install]\nWantedBy=timers.target\nEOF\n    collector_publish_file \"$COLLECTOR_TIMER\" 0644 || return $?\n  fi\n}\n\nfunction collector_mark_installed() {\n  COLLECTOR_FILE_STAGE=$(mktemp \"$COLLECTOR_STATE/.installed.XXXXXXXX\") || return $?\n  printf '%s\\n' \"$COLLECTOR_OWNER\" \u003e \"$COLLECTOR_FILE_STAGE\" || return $?\n  collector_publish_file \"$COLLECTOR_STATE/.installed\" 0600 || return $?\n}\n\nfunction collector_unit_state() {\n  local unit=$1 output line load='' active=''\n  output=$(systemctl show -p LoadState -p ActiveState \"$unit\") || return $?\n  while IFS= read -r line; do\n    case \"$line\" in\n      LoadState=*)\n        [[ -z \"$load\" ]] || return 65\n        load=${line#*=}\n        ;;\n      ActiveState=*)\n        [[ -z \"$active\" ]] || return 65\n        active=${line#*=}\n        ;;\n      *) return 65 ;;\n    esac\n  done \u003c\u003c\u003c \"$output\"\n  case \"$load\" in loaded | not-found | stub | bad-setting | error | merged | masked) ;; *) return 65 ;; esac\n  case \"$active\" in active | reloading | inactive | failed | activating | deactivating | maintenance | refreshing) ;; *) return 65 ;; esac\n  printf '%s %s\\n' \"$load\" \"$active\"\n}\n\nfunction collector_stop_unit() {\n  local unit=$1 kind=$2 state\n  state=$(collector_unit_state \"$unit\") || return $?\n  # Missing inactive units are normal after a partially completed uninstall.\n  # A missing but still active unit must still go through checked control.\n  case \"$state\" in\n    'not-found inactive' | 'not-found failed') ;;\n    *)\n      if [[ \"$kind\" == timer ]]; then\n        systemctl disable --now \"$unit\" || return $?\n      else\n        systemctl stop \"$unit\" || return $?\n      fi\n      ;;\n  esac\n  state=$(collector_unit_state \"$unit\") || return $?\n  case \"$state\" in\n    *' inactive' | *' failed') return 0 ;;\n    *)\n      collector_error \"Unit has not stopped: $unit ($state)\"\n      return $?\n      ;;\n  esac\n}\n\nfunction install_script() {\n  local version\n  collector_claim_state || return $?\n  mkdir -p -- \"$COLLECTOR_STATE/home\" || return $?\n  $STD apt install -y smartmontools jq ca-certificates || return $?\n  collector_prepare_config || return $?\n  version=$(_app_release_version scrutiny-collector latest) || return $?\n  # A pending install is not a version-only update. Force the payload if a\n  # prior attempt published a marker but did not finish installation.\n  FORCE_DEPLOY=1 collector_deploy \"$version\" || return $?\n  collector_prepare_units || return $?\n  systemctl daemon-reload || return $?\n  systemctl start scrutiny-collector.service || return $?\n  systemctl enable --now scrutiny-collector.timer || return $?\n  collector_mark_installed || return $?\n}\n\nfunction post_install_script() {\n  printf '%s\\n' 'Scrutiny collector process completed; daily timer enabled.'\n  printf 'Native configuration: %s\\n' \"$COLLECTOR_CONFIG\"\n  printf '%s\\n' 'Check the dashboard for device metrics and journalctl -u scrutiny-collector.service for device results.'\n  printf '%s\\n' 'Process success does not certify metric delivery. Re-run this script to update or uninstall.'\n}\n\nfunction update_script() {\n  if HOME=\"$COLLECTOR_STATE/home\" check_for_gh_release scrutiny-collector AnalogJ/scrutiny; then\n    collector_deploy \"$CHECK_UPDATE_RELEASE\" || return $?\n    printf '%s\\n' 'Collector executable updated; the next activation uses it. Configuration and timer retained.'\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n}\n\n# Ownership and the state directory must go together: a directory left without\n# its marker looks like somebody else's to the next run. Files we did not create\n# stay where they are, and then only the marker is removed.\nfunction collector_retire_state() {\n  local other\n  other=$(find \"$COLLECTOR_STATE\" -mindepth 1 ! -path \"$COLLECTOR_STATE/.owner\" -print -quit) || return $?\n  if [[ -n \"$other\" ]]; then\n    rm -f -- \"$COLLECTOR_STATE/.owner\" || return $?\n    return 0\n  fi\n  COLLECTOR_STATE_STAGE=$(mktemp -d \"${COLLECTOR_STATE%/*}/.scrutiny-collector.XXXXXXXX\") || return $?\n  mv -T -- \"$COLLECTOR_STATE\" \"$COLLECTOR_STATE_STAGE\" || return $?\n  rm -rf -- \"$COLLECTOR_STATE_STAGE\" || return $?\n  COLLECTOR_STATE_STAGE=''\n}\n\nfunction uninstall_script() {\n  collector_select_config || return $?\n  collector_stop_unit scrutiny-collector.timer timer || return $?\n  collector_stop_unit scrutiny-collector.service service || return $?\n  rm -f -- \"$COLLECTOR_ROOT/scrutiny-collector\" \"$COLLECTOR_SERVICE\" \"$COLLECTOR_TIMER\" || return $?\n  systemctl daemon-reload || return $?\n  rm -f -- \"$COLLECTOR_STATE/home/.scrutiny-collector\" \"$COLLECTOR_STATE/.installed\" || return $?\n  if [[ -d \"$COLLECTOR_STATE/home\" ]]; then\n    rmdir --ignore-fail-on-non-empty -- \"$COLLECTOR_STATE/home\" || return $?\n  fi\n  collector_retire_state || return $?\n  printf 'Collector uninstalled. Native configuration retained: %s\\n' \"$COLLECTOR_CONFIG\"\n}\n\nfunction collector_main() {\n  local action\n  collector_require_pve || return $?\n  # Reject invalid/abort requests before even bootstrap transport effects.\n  case \"${SCRUTINY_COLLECTOR_ACTION:-}\" in\n    '' | update | uninstall) ;;\n    abort)\n      printf 'Aborted.\\n'\n      return 0\n      ;;\n    *)\n      collector_error 'SCRUTINY_COLLECTOR_ACTION must be update, uninstall or abort.'\n      return $?\n      ;;\n  esac\n  collector_install_traps\n  collector_load_framework || return $?\n  app_maintenance_begin scrutiny-collector || return $?\n  collector_check_paths || return $?\n  action=$(collector_select_action) || return $?\n  case \"$action\" in\n    install)\n      install_script || return $?\n      post_install_script\n      ;;\n    update) update_script ;;\n    uninstall) uninstall_script ;;\n    abort) printf 'Aborted.\\n' ;;\n  esac\n}\n\ncollector_main \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -392,8 +392,23 @@
     "  fi",
     "}",
     "",
+    "# Ownership and the state directory must go together: a directory left without",
+    "# its marker looks like somebody else's to the next run. Files we did not create",
+    "# stay where they are, and then only the marker is removed.",
+    "function collector_retire_state() {",
+    "  local other",
+    "  other=$(find \"$COLLECTOR_STATE\" -mindepth 1 ! -path \"$COLLECTOR_STATE/.owner\" -print -quit) || return $?",
+    "  if [[ -n \"$other\" ]]; then",
+    "    rm -f -- \"$COLLECTOR_STATE/.owner\" || return $?",
+    "    return 0",
+    "  fi",
+    "  COLLECTOR_STATE_STAGE=$(mktemp -d \"${COLLECTOR_STATE%/*}/.scrutiny-collector.XXXXXXXX\") || return $?",
+    "  mv -T -- \"$COLLECTOR_STATE\" \"$COLLECTOR_STATE_STAGE\" || return $?",
+    "  rm -rf -- \"$COLLECTOR_STATE_STAGE\" || return $?",
+    "  COLLECTOR_STATE_STAGE=''",
+    "}",
+    "",
     "function uninstall_script() {",
-    "  local status",
     "  collector_select_config || return $?",
     "  collector_stop_unit scrutiny-collector.timer timer || return $?",
     "  collector_stop_unit scrutiny-collector.service service || return $?",
@@ -403,13 +418,7 @@
     "  if [[ -d \"$COLLECTOR_STATE/home\" ]]; then",
     "    rmdir --ignore-fail-on-non-empty -- \"$COLLECTOR_STATE/home\" || return $?",
     "  fi",
-    "  rm -f -- \"$COLLECTOR_STATE/.owner\" || return $?",
-    "  rmdir --ignore-fail-on-non-empty -- \"$COLLECTOR_STATE\" || {",
-    "    status=$?",
-    "    # Keep retry authority after a failed state-directory retirement.",
-    "    printf '%s\\n' \"$COLLECTOR_OWNER\" \u003e \"$COLLECTOR_STATE/.owner\" || return $?",
-    "    return \"$status\"",
-    "  }",
+    "  collector_retire_state || return $?",
     "  printf 'Collector uninstalled. Native configuration retained: %s\\n' \"$COLLECTOR_CONFIG\"",
     "}",
     "",
@@ -701,25 +710,37 @@
       }
     },
     {
-      "name": "uninstall_script",
-      "start_line": 388,
-      "end_line": 407,
+      "name": "collector_retire_state",
+      "start_line": 391,
+      "end_line": 402,
       "name_span": {
-        "start_line": 388,
+        "start_line": 391,
         "start_col": 10,
-        "end_line": 388,
+        "end_line": 391,
+        "end_col": 32,
+        "kind": ""
+      }
+    },
+    {
+      "name": "uninstall_script",
+      "start_line": 404,
+      "end_line": 416,
+      "name_span": {
+        "start_line": 404,
+        "start_col": 10,
+        "end_line": 404,
         "end_col": 26,
         "kind": ""
       }
     },
     {
       "name": "collector_main",
-      "start_line": 409,
-      "end_line": 438,
+      "start_line": 418,
+      "end_line": 447,
       "name_span": {
-        "start_line": 409,
+        "start_line": 418,
         "start_col": 10,
-        "end_line": 409,
+        "end_line": 418,
         "end_col": 24,
         "kind": ""
       }
@@ -915,8 +936,8 @@
       "end_line": 9
     },
     {
-      "start_line": 440,
-      "end_line": 440
+      "start_line": 449,
+      "end_line": 449
     }
   ],
   "heredocs": [
@@ -3380,15 +3401,15 @@
       "end_col": 8
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 99,
       "start_col": 9,
       "end_line": 99,
       "end_col": 13
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 99,
       "start_col": 9,
       "end_line": 99,
@@ -8286,14 +8307,14 @@
       "end_col": 37
     },
     {
-      "kind": "string-sq",
+      "kind": "heredoc-delim",
       "start_line": 266,
       "start_col": 38,
       "end_line": 266,
       "end_col": 43
     },
     {
-      "kind": "heredoc-delim",
+      "kind": "string-sq",
       "start_line": 266,
       "start_col": 38,
       "end_line": 266,
@@ -8552,14 +8573,14 @@
       "end_col": 37
     },
     {
-      "kind": "heredoc-delim",
+      "kind": "string-sq",
       "start_line": 284,
       "start_col": 38,
       "end_line": 284,
       "end_col": 43
     },
     {
-      "kind": "string-sq",
+      "kind": "heredoc-delim",
       "start_line": 284,
       "start_col": 38,
       "end_line": 284,
@@ -10964,407 +10985,335 @@
       "end_col": 2
     },
     {
-      "kind": "keyword",
-      "op": "function",
+      "kind": "comment",
       "start_line": 388,
       "start_col": 1,
       "end_line": 388,
+      "end_col": 79
+    },
+    {
+      "kind": "comment",
+      "start_line": 389,
+      "start_col": 1,
+      "end_line": 389,
+      "end_col": 81
+    },
+    {
+      "kind": "comment",
+      "start_line": 390,
+      "start_col": 1,
+      "end_line": 390,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "function",
+      "start_line": 391,
+      "start_col": 1,
+      "end_line": 391,
       "end_col": 9
     },
     {
       "kind": "function-name",
-      "start_line": 388,
+      "start_line": 391,
       "start_col": 10,
-      "end_line": 388,
-      "end_col": 26
+      "end_line": 391,
+      "end_col": 32
     },
     {
       "kind": "operator",
       "op": "{",
-      "start_line": 388,
-      "start_col": 29,
-      "end_line": 388,
-      "end_col": 30
+      "start_line": 391,
+      "start_col": 35,
+      "end_line": 391,
+      "end_col": 36
     },
     {
       "kind": "keyword",
       "op": "local",
-      "start_line": 389,
+      "start_line": 392,
       "start_col": 3,
-      "end_line": 389,
+      "end_line": 392,
       "end_col": 8
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 389,
+      "start_line": 392,
       "start_col": 9,
-      "end_line": 389,
-      "end_col": 15
+      "end_line": 392,
+      "end_col": 14
     },
     {
       "kind": "var-name",
-      "start_line": 389,
+      "start_line": 392,
       "start_col": 9,
-      "end_line": 389,
+      "end_line": 392,
+      "end_col": 14
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 393,
+      "start_col": 3,
+      "end_line": 393,
+      "end_col": 94
+    },
+    {
+      "kind": "var-name",
+      "start_line": 393,
+      "start_col": 3,
+      "end_line": 393,
+      "end_col": 8
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 393,
+      "start_col": 9,
+      "end_line": 393,
+      "end_col": 94
+    },
+    {
+      "kind": "command",
+      "start_line": 393,
+      "start_col": 11,
+      "end_line": 393,
       "end_col": 15
     },
     {
-      "kind": "function-call",
-      "start_line": 390,
-      "start_col": 3,
-      "end_line": 390,
-      "end_col": 26
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 390,
-      "start_col": 27,
-      "end_line": 390,
-      "end_col": 29
-    },
-    {
-      "kind": "command",
-      "start_line": 390,
-      "start_col": 30,
-      "end_line": 390,
-      "end_col": 36
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 390,
-      "start_col": 37,
-      "end_line": 390,
-      "end_col": 39
-    },
-    {
-      "kind": "function-call",
-      "start_line": 391,
-      "start_col": 3,
-      "end_line": 391,
-      "end_col": 22
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 391,
-      "start_col": 54,
-      "end_line": 391,
-      "end_col": 56
-    },
-    {
-      "kind": "command",
-      "start_line": 391,
-      "start_col": 57,
-      "end_line": 391,
-      "end_col": 63
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 391,
-      "start_col": 64,
-      "end_line": 391,
-      "end_col": 66
-    },
-    {
-      "kind": "function-call",
-      "start_line": 392,
-      "start_col": 3,
-      "end_line": 392,
-      "end_col": 22
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 392,
-      "start_col": 58,
-      "end_line": 392,
-      "end_col": 60
-    },
-    {
-      "kind": "command",
-      "start_line": 392,
-      "start_col": 61,
-      "end_line": 392,
-      "end_col": 67
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 392,
-      "start_col": 68,
-      "end_line": 392,
-      "end_col": 70
-    },
-    {
-      "kind": "command",
+      "kind": "string-dq",
       "start_line": 393,
-      "start_col": 3,
+      "start_col": 16,
       "end_line": 393,
-      "end_col": 5
+      "end_col": 34
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 393,
+      "start_col": 17,
+      "end_line": 393,
+      "end_col": 33
     },
     {
       "kind": "string-dq",
       "start_line": 393,
-      "start_col": 12,
+      "start_col": 55,
       "end_line": 393,
-      "end_col": 48
+      "end_col": 80
     },
     {
       "kind": "param-exp",
       "start_line": 393,
-      "start_col": 13,
-      "end_line": 393,
-      "end_col": 28
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 393,
-      "start_col": 49,
-      "end_line": 393,
-      "end_col": 69
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 393,
-      "start_col": 50,
-      "end_line": 393,
-      "end_col": 68
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 393,
-      "start_col": 70,
-      "end_line": 393,
-      "end_col": 88
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 393,
-      "start_col": 71,
-      "end_line": 393,
-      "end_col": 87
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 393,
-      "start_col": 89,
-      "end_line": 393,
-      "end_col": 91
-    },
-    {
-      "kind": "command",
-      "start_line": 393,
-      "start_col": 92,
-      "end_line": 393,
-      "end_col": 98
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 393,
-      "start_col": 99,
-      "end_line": 393,
-      "end_col": 101
-    },
-    {
-      "kind": "command",
-      "start_line": 394,
-      "start_col": 3,
-      "end_line": 394,
-      "end_col": 12
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 394,
-      "start_col": 27,
-      "end_line": 394,
-      "end_col": 29
-    },
-    {
-      "kind": "command",
-      "start_line": 394,
-      "start_col": 30,
-      "end_line": 394,
-      "end_col": 36
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 394,
-      "start_col": 37,
-      "end_line": 394,
-      "end_col": 39
-    },
-    {
-      "kind": "command",
-      "start_line": 395,
-      "start_col": 3,
-      "end_line": 395,
-      "end_col": 5
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 395,
-      "start_col": 12,
-      "end_line": 395,
-      "end_col": 55
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 395,
-      "start_col": 13,
-      "end_line": 395,
-      "end_col": 29
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 395,
       "start_col": 56,
-      "end_line": 395,
-      "end_col": 85
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 395,
-      "start_col": 57,
-      "end_line": 395,
-      "end_col": 73
+      "end_line": 393,
+      "end_col": 72
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 395,
-      "start_col": 86,
-      "end_line": 395,
-      "end_col": 88
+      "start_line": 393,
+      "start_col": 95,
+      "end_line": 393,
+      "end_col": 97
     },
     {
       "kind": "command",
-      "start_line": 395,
-      "start_col": 89,
-      "end_line": 395,
-      "end_col": 95
+      "start_line": 393,
+      "start_col": 98,
+      "end_line": 393,
+      "end_col": 104
     },
     {
       "kind": "param-exp",
-      "start_line": 395,
-      "start_col": 96,
-      "end_line": 395,
-      "end_col": 98
+      "start_line": 393,
+      "start_col": 105,
+      "end_line": 393,
+      "end_col": 107
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 396,
+      "start_line": 394,
       "start_col": 3,
-      "end_line": 396,
+      "end_line": 394,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 396,
+      "start_line": 394,
       "start_col": 6,
-      "end_line": 396,
+      "end_line": 394,
       "end_col": 8
     },
     {
       "kind": "test-operator",
-      "op": "-d",
-      "start_line": 396,
+      "op": "-n",
+      "start_line": 394,
       "start_col": 9,
-      "end_line": 396,
+      "end_line": 394,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 396,
+      "start_line": 394,
       "start_col": 12,
-      "end_line": 396,
-      "end_col": 35
+      "end_line": 394,
+      "end_col": 20
     },
     {
       "kind": "param-exp",
-      "start_line": 396,
+      "start_line": 394,
       "start_col": 13,
-      "end_line": 396,
-      "end_col": 29
+      "end_line": 394,
+      "end_col": 19
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 396,
-      "start_col": 36,
-      "end_line": 396,
-      "end_col": 38
+      "start_line": 394,
+      "start_col": 21,
+      "end_line": 394,
+      "end_col": 23
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 396,
-      "start_col": 38,
-      "end_line": 396,
-      "end_col": 39
+      "start_line": 394,
+      "start_col": 23,
+      "end_line": 394,
+      "end_col": 24
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 396,
-      "start_col": 40,
-      "end_line": 396,
-      "end_col": 44
+      "start_line": 394,
+      "start_col": 25,
+      "end_line": 394,
+      "end_col": 29
     },
     {
       "kind": "command",
-      "start_line": 397,
+      "start_line": 395,
       "start_col": 5,
-      "end_line": 397,
-      "end_col": 10
+      "end_line": 395,
+      "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 397,
-      "start_col": 41,
-      "end_line": 397,
-      "end_col": 64
+      "start_line": 395,
+      "start_col": 14,
+      "end_line": 395,
+      "end_col": 39
     },
     {
       "kind": "param-exp",
-      "start_line": 397,
-      "start_col": 42,
-      "end_line": 397,
-      "end_col": 58
+      "start_line": 395,
+      "start_col": 15,
+      "end_line": 395,
+      "end_col": 31
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 397,
-      "start_col": 65,
-      "end_line": 397,
-      "end_col": 67
+      "start_line": 395,
+      "start_col": 40,
+      "end_line": 395,
+      "end_col": 42
     },
     {
       "kind": "command",
-      "start_line": 397,
-      "start_col": 68,
-      "end_line": 397,
-      "end_col": 74
+      "start_line": 395,
+      "start_col": 43,
+      "end_line": 395,
+      "end_col": 49
     },
     {
       "kind": "param-exp",
-      "start_line": 397,
-      "start_col": 75,
-      "end_line": 397,
-      "end_col": 77
+      "start_line": 395,
+      "start_col": 50,
+      "end_line": 395,
+      "end_col": 52
+    },
+    {
+      "kind": "command",
+      "start_line": 396,
+      "start_col": 5,
+      "end_line": 396,
+      "end_col": 11
     },
     {
       "kind": "keyword",
       "op": "fi",
+      "start_line": 397,
+      "start_col": 3,
+      "end_line": 397,
+      "end_col": 5
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 398,
       "start_col": 3,
       "end_line": 398,
-      "end_col": 5
+      "end_col": 90
+    },
+    {
+      "kind": "var-name",
+      "start_line": 398,
+      "start_col": 3,
+      "end_line": 398,
+      "end_col": 24
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 398,
+      "start_col": 25,
+      "end_line": 398,
+      "end_col": 90
+    },
+    {
+      "kind": "command",
+      "start_line": 398,
+      "start_col": 27,
+      "end_line": 398,
+      "end_col": 33
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 398,
+      "start_col": 37,
+      "end_line": 398,
+      "end_col": 89
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 398,
+      "start_col": 38,
+      "end_line": 398,
+      "end_col": 59
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 398,
+      "start_col": 91,
+      "end_line": 398,
+      "end_col": 93
+    },
+    {
+      "kind": "command",
+      "start_line": 398,
+      "start_col": 94,
+      "end_line": 398,
+      "end_col": 100
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 398,
+      "start_col": 101,
+      "end_line": 398,
+      "end_col": 103
     },
     {
       "kind": "command",
@@ -11378,7 +11327,7 @@
       "start_line": 399,
       "start_col": 12,
       "end_line": 399,
-      "end_col": 37
+      "end_col": 30
     },
     {
       "kind": "param-exp",
@@ -11388,736 +11337,1065 @@
       "end_col": 29
     },
     {
-      "kind": "operator",
-      "op": "||",
+      "kind": "string-dq",
       "start_line": 399,
-      "start_col": 38,
+      "start_col": 31,
       "end_line": 399,
-      "end_col": 40
-    },
-    {
-      "kind": "command",
-      "start_line": 399,
-      "start_col": 41,
-      "end_line": 399,
-      "end_col": 47
+      "end_col": 55
     },
     {
       "kind": "param-exp",
       "start_line": 399,
-      "start_col": 48,
+      "start_col": 32,
       "end_line": 399,
-      "end_col": 50
+      "end_col": 54
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 399,
+      "start_col": 56,
+      "end_line": 399,
+      "end_col": 58
+    },
+    {
+      "kind": "command",
+      "start_line": 399,
+      "start_col": 59,
+      "end_line": 399,
+      "end_col": 65
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 399,
+      "start_col": 66,
+      "end_line": 399,
+      "end_col": 68
     },
     {
       "kind": "command",
       "start_line": 400,
       "start_col": 3,
       "end_line": 400,
-      "end_col": 8
+      "end_col": 5
     },
     {
       "kind": "string-dq",
       "start_line": 400,
-      "start_col": 39,
+      "start_col": 13,
       "end_line": 400,
-      "end_col": 57
+      "end_col": 37
     },
     {
       "kind": "param-exp",
       "start_line": 400,
-      "start_col": 40,
+      "start_col": 14,
       "end_line": 400,
-      "end_col": 56
+      "end_col": 36
     },
     {
       "kind": "operator",
       "op": "||",
       "start_line": 400,
-      "start_col": 58,
+      "start_col": 38,
       "end_line": 400,
-      "end_col": 60
+      "end_col": 40
     },
     {
-      "kind": "operator",
-      "op": "{",
+      "kind": "command",
       "start_line": 400,
-      "start_col": 61,
+      "start_col": 41,
       "end_line": 400,
-      "end_col": 62
+      "end_col": 47
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 400,
+      "start_col": 48,
+      "end_line": 400,
+      "end_col": 50
     },
     {
       "kind": "var-assign",
       "op": "=",
       "start_line": 401,
-      "start_col": 5,
+      "start_col": 3,
       "end_line": 401,
-      "end_col": 14
+      "end_col": 27
     },
     {
       "kind": "var-name",
       "start_line": 401,
-      "start_col": 5,
+      "start_col": 3,
       "end_line": 401,
-      "end_col": 11
+      "end_col": 24
     },
     {
-      "kind": "param-exp",
+      "kind": "string-sq",
       "start_line": 401,
-      "start_col": 12,
+      "start_col": 25,
       "end_line": 401,
-      "end_col": 14
+      "end_col": 27
     },
     {
-      "kind": "comment",
+      "kind": "operator",
+      "op": "}",
       "start_line": 402,
-      "start_col": 5,
-      "end_line": 402,
-      "end_col": 70
-    },
-    {
-      "kind": "command",
-      "start_line": 403,
-      "start_col": 5,
-      "end_line": 403,
-      "end_col": 11
-    },
-    {
-      "kind": "string-sq",
-      "start_line": 403,
-      "start_col": 12,
-      "end_line": 403,
-      "end_col": 18
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 403,
-      "start_col": 19,
-      "end_line": 403,
-      "end_col": 37
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 403,
-      "start_col": 20,
-      "end_line": 403,
-      "end_col": 36
-    },
-    {
-      "kind": "operator",
-      "op": "\u003e",
-      "start_line": 403,
-      "start_col": 38,
-      "end_line": 403,
-      "end_col": 39
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 403,
-      "start_col": 40,
-      "end_line": 403,
-      "end_col": 65
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 403,
-      "start_col": 41,
-      "end_line": 403,
-      "end_col": 57
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 403,
-      "start_col": 66,
-      "end_line": 403,
-      "end_col": 68
-    },
-    {
-      "kind": "command",
-      "start_line": 403,
-      "start_col": 69,
-      "end_line": 403,
-      "end_col": 75
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 403,
-      "start_col": 76,
-      "end_line": 403,
-      "end_col": 78
-    },
-    {
-      "kind": "command",
-      "start_line": 404,
-      "start_col": 5,
-      "end_line": 404,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 404,
-      "start_col": 12,
-      "end_line": 404,
-      "end_col": 21
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 404,
-      "start_col": 13,
-      "end_line": 404,
-      "end_col": 20
-    },
-    {
-      "kind": "operator",
-      "op": "}",
-      "start_line": 405,
-      "start_col": 3,
-      "end_line": 405,
-      "end_col": 4
-    },
-    {
-      "kind": "command",
-      "start_line": 406,
-      "start_col": 3,
-      "end_line": 406,
-      "end_col": 9
-    },
-    {
-      "kind": "string-sq",
-      "start_line": 406,
-      "start_col": 10,
-      "end_line": 406,
-      "end_col": 70
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 406,
-      "start_col": 71,
-      "end_line": 406,
-      "end_col": 90
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 406,
-      "start_col": 72,
-      "end_line": 406,
-      "end_col": 89
-    },
-    {
-      "kind": "operator",
-      "op": "}",
-      "start_line": 407,
       "start_col": 1,
-      "end_line": 407,
+      "end_line": 402,
       "end_col": 2
     },
     {
       "kind": "keyword",
       "op": "function",
-      "start_line": 409,
+      "start_line": 404,
       "start_col": 1,
-      "end_line": 409,
+      "end_line": 404,
       "end_col": 9
     },
     {
       "kind": "function-name",
-      "start_line": 409,
+      "start_line": 404,
       "start_col": 10,
+      "end_line": 404,
+      "end_col": 26
+    },
+    {
+      "kind": "operator",
+      "op": "{",
+      "start_line": 404,
+      "start_col": 29,
+      "end_line": 404,
+      "end_col": 30
+    },
+    {
+      "kind": "function-call",
+      "start_line": 405,
+      "start_col": 3,
+      "end_line": 405,
+      "end_col": 26
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 405,
+      "start_col": 27,
+      "end_line": 405,
+      "end_col": 29
+    },
+    {
+      "kind": "command",
+      "start_line": 405,
+      "start_col": 30,
+      "end_line": 405,
+      "end_col": 36
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 405,
+      "start_col": 37,
+      "end_line": 405,
+      "end_col": 39
+    },
+    {
+      "kind": "function-call",
+      "start_line": 406,
+      "start_col": 3,
+      "end_line": 406,
+      "end_col": 22
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 406,
+      "start_col": 54,
+      "end_line": 406,
+      "end_col": 56
+    },
+    {
+      "kind": "command",
+      "start_line": 406,
+      "start_col": 57,
+      "end_line": 406,
+      "end_col": 63
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 406,
+      "start_col": 64,
+      "end_line": 406,
+      "end_col": 66
+    },
+    {
+      "kind": "function-call",
+      "start_line": 407,
+      "start_col": 3,
+      "end_line": 407,
+      "end_col": 22
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 407,
+      "start_col": 58,
+      "end_line": 407,
+      "end_col": 60
+    },
+    {
+      "kind": "command",
+      "start_line": 407,
+      "start_col": 61,
+      "end_line": 407,
+      "end_col": 67
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 407,
+      "start_col": 68,
+      "end_line": 407,
+      "end_col": 70
+    },
+    {
+      "kind": "command",
+      "start_line": 408,
+      "start_col": 3,
+      "end_line": 408,
+      "end_col": 5
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 408,
+      "start_col": 12,
+      "end_line": 408,
+      "end_col": 48
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 408,
+      "start_col": 13,
+      "end_line": 408,
+      "end_col": 28
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 408,
+      "start_col": 49,
+      "end_line": 408,
+      "end_col": 69
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 408,
+      "start_col": 50,
+      "end_line": 408,
+      "end_col": 68
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 408,
+      "start_col": 70,
+      "end_line": 408,
+      "end_col": 88
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 408,
+      "start_col": 71,
+      "end_line": 408,
+      "end_col": 87
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 408,
+      "start_col": 89,
+      "end_line": 408,
+      "end_col": 91
+    },
+    {
+      "kind": "command",
+      "start_line": 408,
+      "start_col": 92,
+      "end_line": 408,
+      "end_col": 98
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 408,
+      "start_col": 99,
+      "end_line": 408,
+      "end_col": 101
+    },
+    {
+      "kind": "command",
+      "start_line": 409,
+      "start_col": 3,
       "end_line": 409,
+      "end_col": 12
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 409,
+      "start_col": 27,
+      "end_line": 409,
+      "end_col": 29
+    },
+    {
+      "kind": "command",
+      "start_line": 409,
+      "start_col": 30,
+      "end_line": 409,
+      "end_col": 36
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 409,
+      "start_col": 37,
+      "end_line": 409,
+      "end_col": 39
+    },
+    {
+      "kind": "command",
+      "start_line": 410,
+      "start_col": 3,
+      "end_line": 410,
+      "end_col": 5
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 410,
+      "start_col": 12,
+      "end_line": 410,
+      "end_col": 55
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 410,
+      "start_col": 13,
+      "end_line": 410,
+      "end_col": 29
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 410,
+      "start_col": 56,
+      "end_line": 410,
+      "end_col": 85
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 410,
+      "start_col": 57,
+      "end_line": 410,
+      "end_col": 73
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 410,
+      "start_col": 86,
+      "end_line": 410,
+      "end_col": 88
+    },
+    {
+      "kind": "command",
+      "start_line": 410,
+      "start_col": 89,
+      "end_line": 410,
+      "end_col": 95
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 410,
+      "start_col": 96,
+      "end_line": 410,
+      "end_col": 98
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 411,
+      "start_col": 3,
+      "end_line": 411,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 411,
+      "start_col": 6,
+      "end_line": 411,
+      "end_col": 8
+    },
+    {
+      "kind": "test-operator",
+      "op": "-d",
+      "start_line": 411,
+      "start_col": 9,
+      "end_line": 411,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 411,
+      "start_col": 12,
+      "end_line": 411,
+      "end_col": 35
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 411,
+      "start_col": 13,
+      "end_line": 411,
+      "end_col": 29
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 411,
+      "start_col": 36,
+      "end_line": 411,
+      "end_col": 38
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 411,
+      "start_col": 38,
+      "end_line": 411,
+      "end_col": 39
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 411,
+      "start_col": 40,
+      "end_line": 411,
+      "end_col": 44
+    },
+    {
+      "kind": "command",
+      "start_line": 412,
+      "start_col": 5,
+      "end_line": 412,
+      "end_col": 10
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 412,
+      "start_col": 41,
+      "end_line": 412,
+      "end_col": 64
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 412,
+      "start_col": 42,
+      "end_line": 412,
+      "end_col": 58
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 412,
+      "start_col": 65,
+      "end_line": 412,
+      "end_col": 67
+    },
+    {
+      "kind": "command",
+      "start_line": 412,
+      "start_col": 68,
+      "end_line": 412,
+      "end_col": 74
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 412,
+      "start_col": 75,
+      "end_line": 412,
+      "end_col": 77
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 413,
+      "start_col": 3,
+      "end_line": 413,
+      "end_col": 5
+    },
+    {
+      "kind": "function-call",
+      "start_line": 414,
+      "start_col": 3,
+      "end_line": 414,
+      "end_col": 25
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 414,
+      "start_col": 26,
+      "end_line": 414,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 414,
+      "start_col": 29,
+      "end_line": 414,
+      "end_col": 35
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 414,
+      "start_col": 36,
+      "end_line": 414,
+      "end_col": 38
+    },
+    {
+      "kind": "command",
+      "start_line": 415,
+      "start_col": 3,
+      "end_line": 415,
+      "end_col": 9
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 415,
+      "start_col": 10,
+      "end_line": 415,
+      "end_col": 70
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 415,
+      "start_col": 71,
+      "end_line": 415,
+      "end_col": 90
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 415,
+      "start_col": 72,
+      "end_line": 415,
+      "end_col": 89
+    },
+    {
+      "kind": "operator",
+      "op": "}",
+      "start_line": 416,
+      "start_col": 1,
+      "end_line": 416,
+      "end_col": 2
+    },
+    {
+      "kind": "keyword",
+      "op": "function",
+      "start_line": 418,
+      "start_col": 1,
+      "end_line": 418,
+      "end_col": 9
+    },
+    {
+      "kind": "function-name",
+      "start_line": 418,
+      "start_col": 10,
+      "end_line": 418,
       "end_col": 24
     },
     {
       "kind": "operator",
       "op": "{",
-      "start_line": 409,
+      "start_line": 418,
       "start_col": 27,
-      "end_line": 409,
+      "end_line": 418,
       "end_col": 28
     },
     {
       "kind": "keyword",
       "op": "local",
-      "start_line": 410,
+      "start_line": 419,
       "start_col": 3,
-      "end_line": 410,
+      "end_line": 419,
       "end_col": 8
     },
     {
       "kind": "var-name",
-      "start_line": 410,
+      "start_line": 419,
       "start_col": 9,
-      "end_line": 410,
+      "end_line": 419,
       "end_col": 15
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 410,
+      "start_line": 419,
       "start_col": 9,
-      "end_line": 410,
+      "end_line": 419,
       "end_col": 15
     },
     {
       "kind": "function-call",
-      "start_line": 411,
+      "start_line": 420,
       "start_col": 3,
-      "end_line": 411,
+      "end_line": 420,
       "end_col": 24
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 411,
+      "start_line": 420,
       "start_col": 25,
-      "end_line": 411,
+      "end_line": 420,
       "end_col": 27
     },
     {
       "kind": "command",
-      "start_line": 411,
+      "start_line": 420,
       "start_col": 28,
-      "end_line": 411,
+      "end_line": 420,
       "end_col": 34
     },
     {
       "kind": "param-exp",
-      "start_line": 411,
+      "start_line": 420,
       "start_col": 35,
-      "end_line": 411,
+      "end_line": 420,
       "end_col": 37
     },
     {
       "kind": "comment",
-      "start_line": 412,
+      "start_line": 421,
       "start_col": 3,
-      "end_line": 412,
+      "end_line": 421,
       "end_col": 75
     },
     {
       "kind": "keyword",
       "op": "case",
-      "start_line": 413,
+      "start_line": 422,
       "start_col": 3,
-      "end_line": 413,
+      "end_line": 422,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 413,
+      "start_line": 422,
       "start_col": 8,
-      "end_line": 413,
+      "end_line": 422,
       "end_col": 40
     },
     {
       "kind": "param-exp",
-      "start_line": 413,
+      "start_line": 422,
       "start_col": 9,
-      "end_line": 413,
+      "end_line": 422,
       "end_col": 39
     },
     {
       "kind": "keyword",
       "op": "in",
-      "start_line": 413,
+      "start_line": 422,
       "start_col": 41,
-      "end_line": 413,
+      "end_line": 422,
       "end_col": 43
     },
     {
       "kind": "string-sq",
-      "start_line": 414,
+      "start_line": 423,
       "start_col": 5,
-      "end_line": 414,
+      "end_line": 423,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 414,
+      "start_line": 423,
       "start_col": 30,
-      "end_line": 414,
+      "end_line": 423,
       "end_col": 32
     },
     {
       "kind": "command",
-      "start_line": 416,
+      "start_line": 425,
       "start_col": 7,
-      "end_line": 416,
+      "end_line": 425,
       "end_col": 13
     },
     {
       "kind": "string-sq",
-      "start_line": 416,
+      "start_line": 425,
       "start_col": 14,
-      "end_line": 416,
+      "end_line": 425,
       "end_col": 26
     },
     {
       "kind": "command",
-      "start_line": 417,
+      "start_line": 426,
       "start_col": 7,
-      "end_line": 417,
+      "end_line": 426,
       "end_col": 13
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 418,
+      "start_line": 427,
       "start_col": 7,
-      "end_line": 418,
+      "end_line": 427,
       "end_col": 9
     },
     {
       "kind": "function-call",
-      "start_line": 420,
+      "start_line": 429,
       "start_col": 7,
-      "end_line": 420,
+      "end_line": 429,
       "end_col": 22
     },
     {
       "kind": "string-sq",
-      "start_line": 420,
+      "start_line": 429,
       "start_col": 23,
-      "end_line": 420,
+      "end_line": 429,
       "end_col": 86
     },
     {
       "kind": "command",
-      "start_line": 421,
+      "start_line": 430,
       "start_col": 7,
-      "end_line": 421,
+      "end_line": 430,
       "end_col": 13
     },
     {
       "kind": "param-exp",
-      "start_line": 421,
+      "start_line": 430,
       "start_col": 14,
-      "end_line": 421,
+      "end_line": 430,
       "end_col": 16
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 422,
+      "start_line": 431,
       "start_col": 7,
-      "end_line": 422,
+      "end_line": 431,
       "end_col": 9
     },
     {
       "kind": "keyword",
       "op": "esac",
-      "start_line": 423,
+      "start_line": 432,
       "start_col": 3,
-      "end_line": 423,
+      "end_line": 432,
       "end_col": 7
     },
     {
       "kind": "function-call",
-      "start_line": 424,
+      "start_line": 433,
       "start_col": 3,
-      "end_line": 424,
+      "end_line": 433,
       "end_col": 26
     },
     {
       "kind": "function-call",
-      "start_line": 425,
+      "start_line": 434,
       "start_col": 3,
-      "end_line": 425,
+      "end_line": 434,
       "end_col": 27
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 425,
+      "start_line": 434,
       "start_col": 28,
-      "end_line": 425,
+      "end_line": 434,
       "end_col": 30
     },
     {
       "kind": "command",
-      "start_line": 425,
+      "start_line": 434,
       "start_col": 31,
-      "end_line": 425,
+      "end_line": 434,
       "end_col": 37
     },
     {
       "kind": "param-exp",
-      "start_line": 425,
+      "start_line": 434,
       "start_col": 38,
-      "end_line": 425,
+      "end_line": 434,
       "end_col": 40
     },
     {
       "kind": "command",
-      "start_line": 426,
+      "start_line": 435,
       "start_col": 3,
-      "end_line": 426,
+      "end_line": 435,
       "end_col": 24
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 426,
+      "start_line": 435,
       "start_col": 44,
-      "end_line": 426,
+      "end_line": 435,
       "end_col": 46
     },
     {
       "kind": "command",
-      "start_line": 426,
+      "start_line": 435,
       "start_col": 47,
-      "end_line": 426,
+      "end_line": 435,
       "end_col": 53
     },
     {
       "kind": "param-exp",
-      "start_line": 426,
+      "start_line": 435,
       "start_col": 54,
-      "end_line": 426,
+      "end_line": 435,
       "end_col": 56
     },
     {
       "kind": "function-call",
-      "start_line": 427,
+      "start_line": 436,
       "start_col": 3,
-      "end_line": 427,
+      "end_line": 436,
       "end_col": 24
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 427,
+      "start_line": 436,
       "start_col": 25,
-      "end_line": 427,
+      "end_line": 436,
       "end_col": 27
     },
     {
       "kind": "command",
-      "start_line": 427,
+      "start_line": 436,
       "start_col": 28,
-      "end_line": 427,
+      "end_line": 436,
       "end_col": 34
     },
     {
       "kind": "param-exp",
-      "start_line": 427,
+      "start_line": 436,
       "start_col": 35,
-      "end_line": 427,
+      "end_line": 436,
       "end_col": 37
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 428,
+      "start_line": 437,
       "start_col": 3,
-      "end_line": 428,
+      "end_line": 437,
       "end_col": 36
     },
     {
       "kind": "var-name",
-      "start_line": 428,
+      "start_line": 437,
       "start_col": 3,
-      "end_line": 428,
+      "end_line": 437,
       "end_col": 9
     },
     {
       "kind": "cmd-subst",
-      "start_line": 428,
+      "start_line": 437,
       "start_col": 10,
-      "end_line": 428,
+      "end_line": 437,
       "end_col": 36
     },
     {
       "kind": "function-call",
-      "start_line": 428,
+      "start_line": 437,
       "start_col": 12,
-      "end_line": 428,
+      "end_line": 437,
       "end_col": 35
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 428,
+      "start_line": 437,
       "start_col": 37,
-      "end_line": 428,
+      "end_line": 437,
       "end_col": 39
     },
     {
       "kind": "command",
-      "start_line": 428,
+      "start_line": 437,
       "start_col": 40,
-      "end_line": 428,
+      "end_line": 437,
       "end_col": 46
     },
     {
       "kind": "param-exp",
-      "start_line": 428,
+      "start_line": 437,
       "start_col": 47,
-      "end_line": 428,
+      "end_line": 437,
       "end_col": 49
     },
     {
       "kind": "keyword",
       "op": "case",
-      "start_line": 429,
+      "start_line": 438,
       "start_col": 3,
-      "end_line": 429,
+      "end_line": 438,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 429,
+      "start_line": 438,
       "start_col": 8,
-      "end_line": 429,
+      "end_line": 438,
       "end_col": 17
     },
     {
       "kind": "param-exp",
-      "start_line": 429,
+      "start_line": 438,
       "start_col": 9,
-      "end_line": 429,
+      "end_line": 438,
       "end_col": 16
     },
     {
       "kind": "keyword",
       "op": "in",
-      "start_line": 429,
+      "start_line": 438,
       "start_col": 18,
-      "end_line": 429,
+      "end_line": 438,
       "end_col": 20
     },
     {
       "kind": "function-call",
-      "start_line": 431,
+      "start_line": 440,
       "start_col": 7,
-      "end_line": 431,
+      "end_line": 440,
       "end_col": 21
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 431,
+      "start_line": 440,
       "start_col": 22,
-      "end_line": 431,
+      "end_line": 440,
       "end_col": 24
     },
     {
       "kind": "command",
-      "start_line": 431,
+      "start_line": 440,
       "start_col": 25,
-      "end_line": 431,
+      "end_line": 440,
       "end_col": 31
     },
     {
       "kind": "param-exp",
-      "start_line": 431,
+      "start_line": 440,
       "start_col": 32,
-      "end_line": 431,
+      "end_line": 440,
       "end_col": 34
     },
     {
       "kind": "function-call",
-      "start_line": 432,
+      "start_line": 441,
       "start_col": 7,
-      "end_line": 432,
+      "end_line": 441,
       "end_col": 26
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 433,
+      "start_line": 442,
       "start_col": 7,
-      "end_line": 433,
+      "end_line": 442,
       "end_col": 9
     },
     {
       "kind": "function-call",
-      "start_line": 434,
+      "start_line": 443,
       "start_col": 13,
-      "end_line": 434,
+      "end_line": 443,
       "end_col": 26
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 434,
+      "start_line": 443,
       "start_col": 27,
-      "end_line": 434,
+      "end_line": 443,
       "end_col": 29
     },
     {
       "kind": "function-call",
-      "start_line": 435,
+      "start_line": 444,
       "start_col": 16,
-      "end_line": 435,
+      "end_line": 444,
       "end_col": 32
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 435,
+      "start_line": 444,
       "start_col": 33,
-      "end_line": 435,
+      "end_line": 444,
       "end_col": 35
     },
     {
       "kind": "command",
-      "start_line": 436,
+      "start_line": 445,
       "start_col": 12,
-      "end_line": 436,
+      "end_line": 445,
       "end_col": 18
     },
     {
       "kind": "string-sq",
-      "start_line": 436,
+      "start_line": 445,
       "start_col": 19,
-      "end_line": 436,
+      "end_line": 445,
       "end_col": 31
     },
     {
       "kind": "operator",
       "op": ";;",
-      "start_line": 436,
+      "start_line": 445,
       "start_col": 32,
-      "end_line": 436,
+      "end_line": 445,
       "end_col": 34
     },
     {
       "kind": "keyword",
       "op": "esac",
-      "start_line": 437,
+      "start_line": 446,
       "start_col": 3,
-      "end_line": 437,
+      "end_line": 446,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 438,
+      "start_line": 447,
       "start_col": 1,
-      "end_line": 438,
+      "end_line": 447,
       "end_col": 2
     },
     {
       "kind": "function-call",
-      "start_line": 440,
+      "start_line": 449,
       "start_col": 1,
-      "end_line": 440,
+      "end_line": 449,
       "end_col": 15
     },
     {
       "kind": "string-dq",
-      "start_line": 440,
+      "start_line": 449,
       "start_col": 16,
-      "end_line": 440,
+      "end_line": 449,
       "end_col": 20
     },
     {
       "kind": "param-exp",
-      "start_line": 440,
+      "start_line": 449,
       "start_col": 17,
-      "end_line": 440,
+      "end_line": 449,
       "end_col": 19
     }
   ],
