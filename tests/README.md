@@ -4,7 +4,8 @@
 
 `tests/ci` runs everything that needs only a disposable VM, root and disk scratch
 space: `tests/standalone/`, the registered fixtures without external inputs, and each
-`tests/runtime-hooks/` member. Every pull request runs it, and a failure stops the
+`tests/runtime-hooks/` member. Some suites bind themselves to a prepared guest before
+they start; CI runs the body of those that need nothing else from it. Every pull request runs it, and a failure stops the
 deployment. It ends with the list of suites it did not run. Those need the prepared
 guest and `tests/run`.
 

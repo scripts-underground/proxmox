@@ -19,6 +19,22 @@ from test_registry import INPUT_BINDINGS, REGISTRY
 
 # The hooks group runs its members one by one; the rest are steps of the workflow.
 ELSEWHERE = {'maintenance-runtime-hooks', 'go-unit', 'go-ast', 'catalogue', 'logos'}
+# Bodies of suites whose entrypoint also binds them to a prepared, shared guest. This
+# machine is thrown away afterwards, so it runs them without that binding.
+LIB = str(ROOT / 'tests/lib') + '/'
+BODIES = {
+    'gitlab-release-selection': ['bash', LIB + 'gitlab-release-selection.fixture.sh'],
+    'installer-transport': ['unshare', '--mount', '--net', '--propagation', 'private', '--',
+                            'python3', '-B', LIB + 'installer_transport_fixture.py'],
+    'maintenance-cron-update': ['python3', '-B', LIB + 'maintenance_cron_update_fixture.py', str(ROOT)],
+    'maintenance-current-hardening': ['python3', '-B', LIB + 'maintenance_current_hardening_fixture.py', str(ROOT)],
+    'maintenance-package-force': ['python3', '-B', LIB + 'package_force_fixture.py'],
+    'maintenance-update-menu': ['python3', '-B', LIB + 'update_menu_fixture.py', str(ROOT)],
+    'migration-dragonfly': ['python3', '-B', LIB + 'dragonfly_fixture.py', str(ROOT)],
+    'pve-maintenance': ['python3', '-B', LIB + 'pve_maintenance_fixture.py'],
+    'release-package-selection': ['bash', LIB + 'release-package-selection.fixture.sh'],
+    'scrutiny-collector': ['python3', '-B', LIB + 'scrutiny_collector_fixture.py'],
+}
 HOOK_RESULT = 'RUNTIME_HOOKS_RESULT '
 RUNNERS = {'.sh': 'bash', '.rb': 'ruby', '.cjs': 'node', '.py': 'python3'}
 
@@ -29,10 +45,13 @@ def standalone():
 
 
 def fixtures():
-    """Registered fixture suites that take no context and no external input."""
+    """Registered fixture suites that need no prepared guest and no external input."""
     tests, skipped = {}, []
     for name, suite in sorted(REGISTRY.items()):
         if name in ELSEWHERE:
+            continue
+        if name in BODIES:
+            tests[name] = BODIES[name]
             continue
         needs_guest = (
             'fixture' not in suite.modes
