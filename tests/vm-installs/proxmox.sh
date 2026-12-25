@@ -45,7 +45,7 @@ setup_machine() {
 }
 
 free_kib() {
-  df -Pk --output=avail "$1" | tail -n 1
+  df -k --output=avail "$1" | tail -n 1
 }
 
 # Working disks go where the space is: some runners have a second, larger disk.

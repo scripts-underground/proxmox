@@ -327,7 +327,7 @@ EOF
 configure_storage() {
   local path=/var/lib/vz
   # Some runners have most of their free space on a second disk.
-  if mountpoint -q /mnt && (($(df -Pk --output=avail /mnt | tail -n 1) > $(df -Pk --output=avail /var/lib | tail -n 1))); then
+  if mountpoint -q /mnt && (($(df -k --output=avail /mnt | tail -n 1) > $(df -k --output=avail /var/lib | tail -n 1))); then
     path=/mnt/vz
   fi
   mkdir -p /etc/pve/lxc "$path"
