@@ -65,14 +65,13 @@ func validateReleaseChecks(file *syntax.File, collection ScriptType, slug string
 				if len(otherwise) < 2 {
 					return true
 				}
-				decl, ok := otherwise[0].Cmd.(*syntax.DeclClause)
-				if !ok || decl.Variant.Value != "local" || len(decl.Args) != 1 || decl.Args[0].Name == nil {
+				prefix, name := releaseStatusCapture(otherwise[0])
+				if name == "" {
 					return true
 				}
-				name := decl.Args[0].Name.Value
-				// Parse the supported contract with the caller's local variable name;
+				// Parse the supported contract with the caller's own variable name;
 				// compare its complete syntax rather than substring evidence.
-				expected, err := syntax.NewParser().Parse(strings.NewReader(fmt.Sprintf("local %s=$?\n[[ \"$%s\" == 1 ]] || return \"$%s\"\n", name, name, name)), "release-contract")
+				expected, err := syntax.NewParser().Parse(strings.NewReader(fmt.Sprintf("%s%s=$?\n[[ \"$%s\" == 1 ]] || return \"$%s\"\n", prefix, name, name, name)), "release-contract")
 				if err == nil && releaseStatementsEqual(otherwise[:2], expected.Stmts) {
 					accepted[call] = true
 				}
@@ -82,11 +81,28 @@ func validateReleaseChecks(file *syntax.File, collection ScriptType, slug string
 		syntax.Walk(fn.Body, func(node syntax.Node) bool {
 			call, ok := node.(*syntax.CallExpr)
 			if ok && isReleaseChecker(call) && !accepted[call] {
-				*violations = append(*violations, fmt.Sprintf("  scripts/%s/%s.sh:%d: release check: cannot establish non-1 error propagation; use direct if/else with local status=$? and [[ \"$status\" == 1 ]] || return \"$status\"", collection, slug, call.Pos().Line()))
+				*violations = append(*violations, fmt.Sprintf("  scripts/%s/%s.sh:%d: release check: cannot establish non-1 error propagation; use direct if/else with status=$? (or local status=$?) and [[ \"$status\" == 1 ]] || return \"$status\"", collection, slug, call.Pos().Line()))
 			}
 			return true
 		})
 	}
+}
+
+// Both `local status=$?` and `status=$?` keep the checker's status. Return the
+// declaration prefix and variable name of a single capture, or an empty name.
+// The caller still compares the complete statement, including the $? value.
+func releaseStatusCapture(stmt *syntax.Stmt) (prefix, name string) {
+	switch cmd := stmt.Cmd.(type) {
+	case *syntax.DeclClause:
+		if cmd.Variant.Value == "local" && len(cmd.Args) == 1 && cmd.Args[0].Name != nil {
+			return "local ", cmd.Args[0].Name.Value
+		}
+	case *syntax.CallExpr:
+		if len(cmd.Args) == 0 && len(cmd.Assigns) == 1 && cmd.Assigns[0].Name != nil {
+			return "", cmd.Assigns[0].Name.Value
+		}
+	}
+	return "", ""
 }
 
 func isReleaseChecker(call *syntax.CallExpr) bool {

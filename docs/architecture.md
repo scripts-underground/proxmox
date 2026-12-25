@@ -1610,7 +1610,7 @@ cannot retain pending for a checker error swallowed by a successful hook.
 `tools/ast` checks literal `check_for_gh_release`, `check_for_codeberg_release`,
 `check_for_gl_release` and `check_for_gh_tag` calls in maintained LXC/addon update
 hooks against the
-established positive `if` with an immediate local status capture in `else`,
+established positive `if` with an immediate status capture (`status=$?`, with or without `local`) in `else`,
 followed by `[[ "$status" == 1 ]] || return "$status"`. No-update messages or
 cleanup may follow those two guards. Independent component checks keep their own
 selection: corresponding deployments consume that check's raw tag, captured

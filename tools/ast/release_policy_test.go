@@ -132,6 +132,30 @@ func TestReleaseCheckerInputs(t *testing.T) {
 	}
 }
 
+func TestReleaseStatusCapture(t *testing.T) {
+	for _, tc := range []struct{ src, prefix, name string }{
+		{`local status=$?`, "local ", "status"},
+		{`status=$?`, "", "status"},
+		{`export status=$?`, "", ""},
+		{`local status=$? other=1`, "", ""},
+		{`status=$? other=1`, "", ""},
+		{`status=$? true`, "", ""},
+		{`true`, "", ""},
+		{`{ status=$?; }`, "", ""},
+	} {
+		t.Run(tc.src, func(t *testing.T) {
+			file, err := syntax.NewParser().Parse(strings.NewReader(tc.src), "capture")
+			if err != nil {
+				t.Fatal(err)
+			}
+			prefix, name := releaseStatusCapture(file.Stmts[0])
+			if prefix != tc.prefix || name != tc.name {
+				t.Fatalf("capture=(%q, %q); want (%q, %q)", prefix, name, tc.prefix, tc.name)
+			}
+		})
+	}
+}
+
 func TestReleaseStatementUndecorated(t *testing.T) {
 	for _, stmt := range []*syntax.Stmt{
 		nil, {Negated: true}, {Background: true}, {Disown: true}, {Coprocess: true},

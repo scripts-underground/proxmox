@@ -127,6 +127,11 @@ fi`
 		bad        bool
 	}{
 		{"tri-state", good, false},
+		{"predeclared-status", "local release_status\n" + strings.Replace(good, "local release_status=$?", "release_status=$?", 1), false},
+		{"declaration-resets-status", strings.Replace(good, "local release_status=$?", "local release_status\nrelease_status=$?", 1), true},
+		{"predeclared-literal", strings.Replace(good, "local release_status=$?", "release_status=1", 1), true},
+		{"predeclared-other-variable", strings.Replace(good, "local release_status=$?", "other=$?", 1), true},
+		{"predeclared-command-prefix", strings.Replace(good, "local release_status=$?", "release_status=$? true", 1), true},
 		{"no-update-output", strings.Replace(good, "\nfi", "\nmsg_ok 'No update'; cleanup; return 0\nfi", 1), false},
 		{"no-else", `if check_for_gh_release app owner/repo; then :; fi; exit`, true},
 		{"boolean", `check_for_gh_release app owner/repo || true`, true},
