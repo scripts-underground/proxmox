@@ -2,7 +2,7 @@
 # Launcher admission against a recording docker, and preview ownership with real locks.
 set -euo pipefail
 
-ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/..")
+ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
 work=$(mktemp -d)
 stop_preview() { [[ ! -f "$work/preview.pid" ]] || kill "$(cat "$work/preview.pid")" 2> /dev/null || true; }
 trap 'stop_preview; rm -rf "$work"' EXIT

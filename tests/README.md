@@ -1,5 +1,15 @@
 # Tests
 
+## What CI runs
+
+`tests/ci` runs everything that needs only a disposable VM, root and disk scratch
+space: `tests/standalone/`, the registered fixtures without external inputs, and each
+`tests/runtime-hooks/` member. Every pull request runs it, and a failure stops the
+deployment. It ends with the list of suites it did not run. Those need the prepared
+guest and `tests/run`.
+
+New tests that need no guest context go in `tests/standalone/`.
+
 ## Per-app runtime hooks
 
 `maintenance-runtime-hooks` remains one registered suite with the same public

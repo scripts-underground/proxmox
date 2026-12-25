@@ -2,8 +2,8 @@
 # Repository identity, logo selection and logo references used by the site build.
 require 'fileutils'
 require 'tmpdir'
-require_relative '../tools/logo-publication'
-require_relative '../tools/publication-repository'
+require_relative '../../tools/logo-publication'
+require_relative '../../tools/publication-repository'
 
 def check(actual, expected, message)
   abort "FAIL #{message}: expected #{expected.inspect}, got #{actual.inspect}" unless actual == expected
