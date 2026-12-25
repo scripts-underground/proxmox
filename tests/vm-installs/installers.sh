@@ -356,7 +356,7 @@ check_login() {
   password=$(sed -nE 's/.*Console login: root, password: ([^ ]+)$/\1/p' <<< "$OUTPUT")
   [[ -n "$password" ]] || fail 'The installer did not print the root password'
   facts=$(python3 "$ROOT/tests/vm-installs/serial-login.py" "/var/run/qemu-server/$VMID.serial0" "$password" \
-    'ip -4 route get 10.0.2.2; lsblk -bdno SIZE /dev/sda; hostname' "$(boot_limit)" "$EVIDENCE/$CURRENT-serial.log") ||
+    'ip -4 route get 10.0.2.2; lsblk -bdno SIZE /dev/sda; uname -n' "$(boot_limit)" "$EVIDENCE/$CURRENT-serial.log") ||
     fail 'root cannot log in with the printed password'
   printf 'Inside the VM:\n%s\n' "$facts"
   grep -qE ' src 10\.0\.2\.[0-9]+' <<< "$facts" || fail 'The VM has no address from DHCP'
@@ -459,6 +459,8 @@ check_nvidia() {
   TMPDIR=/var/tmp python3 -B "$ROOT/tests/lib/nvidia_integration_fixture.py" "$ROOT" \
     > "$EVIDENCE/nvidia.log" 2>&1 || {
     grep -v '^PASS' "$EVIDENCE/nvidia.log" || true
+    echo 'What the tools said, by number of cases:'
+    grep -hoE '"stderr": ".+"' /var/tmp/nvidia-integration.*/*.json | cut -c 1-300 | sort | uniq -c | sort -rn | head -n 30 || true
     fail 'The NVIDIA integration suite failed'
   }
   tail -n 1 "$EVIDENCE/nvidia.log"
