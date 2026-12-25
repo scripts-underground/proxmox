@@ -4140,6 +4140,13 @@ _diagnose_deb_failure() {
   fi
 }
 
+# cd keeps a leading "//", so pwd -P can spell the root "//". Reduce the named
+# variable to one slash before it is compared with / or with mount paths.
+_deploy_single_root_slash() {
+  local -n _deploy_resolved_path="$1"
+  [[ "$_deploy_resolved_path" != //* ]] || _deploy_resolved_path=${_deploy_resolved_path#/}
+}
+
 # Replace the contents of a deployment target with an extracted, non-empty tree.
 #   $1 - extracted source directory
 #   $2 - target directory
@@ -4168,7 +4175,9 @@ _deploy_replace_contents() {
   done
   [[ -n "$target" && "$target" != / ]] || return 252
   source=$(cd -- "$source" && pwd -P) || return 252
-  [[ "$target/" != "$source/"* && ! "$source" -ef "$target" ]] || return 252
+  _deploy_single_root_slash source
+  # Every target is inside /, which the prefix comparison cannot express.
+  [[ "$source" != / && "$target/" != "$source/"* && ! "$source" -ef "$target" ]] || return 252
   # Establish protection without following a declared path through a live link.
   for entry in "${keep[@]}"; do
     path='' rest="$entry"
@@ -4224,6 +4233,7 @@ _deploy_replace_contents() {
     _deploy_remove_owned_trees "$stage"
     return 252
   }
+  _deploy_single_root_slash target
   if [[ "$target" == / || "$source/" == "$target/"* ]]; then
     _deploy_remove_owned_trees "$stage"
     return 252
@@ -4413,6 +4423,7 @@ _deploy_removal_mount_path() {
   }
   _deploy_removal_physical=${_deploy_removal_physical%.}
   _deploy_removal_physical=${_deploy_removal_physical%$'\n'}
+  _deploy_single_root_slash _deploy_removal_physical
   if [[ -n "$_deploy_removal_leaf" ]]; then
     _deploy_removal_physical="${_deploy_removal_physical%/}/$_deploy_removal_leaf"
   fi

@@ -104,6 +104,47 @@ unset -f cp
 [[ -z "$(find "$CASE/target" -name '.deploy-aside*')" ]]
 printf 'PASS failed copy restores the old files and keeps the old marker\n'
 
+# Bash can spell the root "//". Even if the guard fails, nothing here may reach
+# the real root: a path outside the scratch directory is logged and refused.
+fresh root
+ln -s / "$CASE/root-link"
+: > "$CASE/effects"
+scratch=$(realpath "$work")
+scratch_only() {
+  local argument
+  for argument in "${@:2}"; do
+    [[ "$argument" != -* ]] || continue
+    if [[ "$(realpath -m -- "$argument")/" != "$scratch"/* ]]; then
+      printf '%s\n' "$*" >> "$CASE/effects"
+      return 1
+    fi
+  done
+  command "$@"
+}
+rm() { scratch_only rm "$@"; }
+mv() { scratch_only mv "$@"; }
+cp() { scratch_only cp "$@"; }
+mktemp() { scratch_only mktemp "$@"; }
+refuses_root() {
+  local rc=0
+  _deploy_replace_contents "$1" "$2" "$3" || rc=$?
+  [[ "$rc" == 252 && ! -s "$CASE/effects" ]] || {
+    printf 'FAIL source=%s target=%s clean=%s status=%s effects=%s\n' "$1" "$2" "$3" "$rc" "$(< "$CASE/effects")"
+    exit 1
+  }
+  [[ -z "$(find "$TMPDIR" -name 'deploy-source.*')" ]]
+}
+for clean in 0 1; do
+  for root in // "$CASE/root-link" "$CASE/root-link/"; do
+    refuses_root "$work/src/app" "$root" "$clean"
+    refuses_root "$root" "$CASE/target" "$clean"
+  done
+  refuses_root / "$CASE/target" "$clean"
+done
+unset -f rm mv cp mktemp
+[[ "$(< "$CASE/target/content")" == 'old payload' ]]
+printf 'PASS every spelling of the root is refused as target and source before any effect\n'
+
 # Extraction roots are private; only their entries belong in the app directory.
 mkdir -m 700 "$work/private"
 mkdir "$work/private/bin"
