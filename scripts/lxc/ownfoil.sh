@@ -78,7 +78,7 @@ function update_script() {
     cp -r /opt/ownfoil/app/config /opt/ownfoil_data_backup
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "ownfoil" "a1ex4/ownfoil" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "ownfoil" "a1ex4/ownfoil" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Installing Dependencies"
     cd /opt/ownfoil || exit
@@ -95,6 +95,9 @@ function update_script() {
     systemctl start ownfoil
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

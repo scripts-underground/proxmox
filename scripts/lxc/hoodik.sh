@@ -74,11 +74,14 @@ function update_script() {
     msg_ok "Stopped Service"
     ARCH=$(uname -m)
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "hoodik" "hudikhq/hoodik" "prebuild" "latest" "/opt/hoodik" "*${ARCH}.tar.gz"
+    _gh_deploy_archive_binary "hoodik" "hudikhq/hoodik" "$CHECK_UPDATE_RELEASE" "/opt/hoodik/hoodik" "*${ARCH}.tar.gz" "hoodik"
     msg_info "Starting Service"
     systemctl start hoodik
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -64,12 +64,15 @@ function update_script() {
     systemctl stop whodb
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "whodb" "clidey/whodb" "singlefile" "latest" "/opt/whodb" "whodb-*-linux-$(get_system_arch)"
+    fetch_and_deploy_gh_release "whodb" "clidey/whodb" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/whodb" "whodb-*-linux-$(get_system_arch)"
 
     msg_info "Starting Service"
     systemctl start whodb
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

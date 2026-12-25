@@ -361,8 +361,11 @@ function update_script() {
   if check_for_gh_release "step-badger" "lukasz-lobocki/step-badger"; then
     ARCH=$(uname -m)
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
-    fetch_and_deploy_gh_release "step-badger" "lukasz-lobocki/step-badger" "prebuild" "latest" "/opt/step-badger" "step-badger_Linux_${ARCH}.tar.gz"
+    fetch_and_deploy_gh_release "step-badger" "lukasz-lobocki/step-badger" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/step-badger" "step-badger_Linux_${ARCH}.tar.gz"
     msg_ok "Updated step-badger"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

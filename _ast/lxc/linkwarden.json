@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "linkwarden",
   "type": "lxc",
-  "total_lines": 160,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://linkwarden.app/ | Github: https://github.com/linkwarden/linkwarden\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Linkwarden\"\nvar_tags=\"${var_tags:-documents-notes}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-12}\"\nvar_os=\"${var_os:-ubuntu}\"\nvar_version=\"${var_version:-24.04}\"\nvar_arm64=\"${var_arm64:-yes}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    make \\\n    build-essential\n  msg_ok \"Installed Dependencies\"\n\n  NODE_VERSION=\"22\" setup_nodejs\n  PG_VERSION=\"16\" setup_postgresql\n  RUST_CRATES=\"monolith\" setup_rust\n  PG_DB_NAME=\"linkwardendb\" PG_DB_USER=\"linkwarden\" setup_postgresql_db\n\n  read -r -p \"${TAB3}Would you like to add Adminer? \u003cy/N\u003e \" prompt\n  if [[ \"${prompt,,}\" =~ ^(y|yes)$ ]]; then\n    setup_adminer\n  fi\n\n  fetch_and_deploy_gh_release \"linkwarden\" \"linkwarden/linkwarden\" \"tarball\"\n\n  msg_info \"Installing Linkwarden (Patience)\"\n  SECRET_KEY=\"$(head /dev/urandom | tr -dc A-Za-z0-9 | head -c 32)\"\n  echo \"Linkwarden Secret: $SECRET_KEY\" \u003e\u003e \"${HOME}/linkwarden.creds\"\n  cd /opt/linkwarden || exit\n  yarn_ver=\"4.12.0\"\n  if [[ -f package.json ]]; then\n    pkg_manager=$(jq -r '.packageManager // empty' package.json 2\u003e /dev/null || true)\n    if [[ -n \"$pkg_manager\" \u0026\u0026 \"$pkg_manager\" == yarn@* ]]; then\n      yarn_spec=\"${pkg_manager#yarn@}\"\n      yarn_ver=\"${yarn_spec%%+*}\"\n    fi\n  fi\n  if command -v corepack \u003e /dev/null 2\u003e\u00261; then\n    $STD corepack enable\n    $STD corepack prepare \"yarn@${yarn_ver}\" --activate || true\n  fi\n  $STD yarn\n  $STD npx playwright install-deps\n  $STD npx playwright install\n  cat \u003c\u003c EOF \u003e /opt/linkwarden/.env\nNEXTAUTH_SECRET=${SECRET_KEY}\nNEXTAUTH_URL=http://${LOCAL_IP}:3000\nDATABASE_URL=postgresql://${PG_DB_USER}:${PG_DB_PASS}@localhost:5432/${PG_DB_NAME}\nEOF\n  $STD yarn prisma:generate\n  $STD yarn web:build\n  $STD yarn prisma:deploy\n  rm -rf ~/.cargo/registry ~/.cargo/git ~/.cargo/.package-cache\n  rm -rf /root/.cache/yarn\n  rm -rf /opt/linkwarden/.next/cache\n  msg_ok \"Installed Linkwarden\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/linkwarden.service\n[Unit]\nDescription=Linkwarden Service\nAfter=network.target\n\n[Service]\nType=exec\nEnvironment=PATH=$PATH\nWorkingDirectory=/opt/linkwarden\nExecStart=/usr/bin/yarn concurrently:start\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now linkwarden\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/linkwarden ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"linkwarden\" \"linkwarden/linkwarden\"; then\n    NODE_VERSION=\"22\" NODE_MODULE=\"yarn@latest\" setup_nodejs\n    msg_info \"Stopping Service\"\n    systemctl stop linkwarden\n    msg_ok \"Stopped Service\"\n\n    RUST_CRATES=\"monolith\" setup_rust\n\n    msg_info \"Backing up data\"\n    mv /opt/linkwarden/.env /opt/.env\n    [ -d /opt/linkwarden/data ] \u0026\u0026 mv /opt/linkwarden/data /opt/data.bak\n    rm -rf /opt/linkwarden\n    msg_ok \"Backed up data\"\n\n    fetch_and_deploy_gh_release \"linkwarden\" \"linkwarden/linkwarden\" \"tarball\"\n\n    msg_info \"Updating Linkwarden\"\n    cd /opt/linkwarden || exit\n    yarn_ver=\"4.12.0\"\n    if [[ -f package.json ]]; then\n      pkg_manager=$(jq -r '.packageManager // empty' package.json 2\u003e /dev/null || true)\n      if [[ -n \"$pkg_manager\" \u0026\u0026 \"$pkg_manager\" == yarn@* ]]; then\n        yarn_spec=\"${pkg_manager#yarn@}\"\n        yarn_ver=\"${yarn_spec%%+*}\"\n      fi\n    fi\n    if command -v corepack \u003e /dev/null 2\u003e\u00261; then\n      $STD corepack enable\n      $STD corepack prepare \"yarn@${yarn_ver}\" --activate || true\n    fi\n    $STD yarn\n    $STD npx playwright install-deps\n    $STD npx playwright install\n    mv /opt/.env /opt/linkwarden/.env\n    $STD yarn prisma:generate\n    $STD yarn web:build\n    $STD yarn prisma:deploy\n    [ -d /opt/data.bak ] \u0026\u0026 mv /opt/data.bak /opt/linkwarden/data\n    rm -rf ~/.cargo/registry ~/.cargo/git ~/.cargo/.package-cache\n    rm -rf /root/.cache/yarn\n    rm -rf /opt/linkwarden/.next/cache\n    msg_ok \"Updated Linkwarden\"\n\n    msg_info \"Starting Service\"\n    systemctl start linkwarden\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"linkwarden\" -- \"$@\"\n",
+  "total_lines": 164,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://linkwarden.app/ | Github: https://github.com/linkwarden/linkwarden\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Linkwarden\"\nvar_tags=\"${var_tags:-documents-notes}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-12}\"\nvar_os=\"${var_os:-ubuntu}\"\nvar_version=\"${var_version:-24.04}\"\nvar_arm64=\"${var_arm64:-yes}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    make \\\n    build-essential\n  msg_ok \"Installed Dependencies\"\n\n  NODE_VERSION=\"22\" setup_nodejs\n  PG_VERSION=\"16\" setup_postgresql\n  RUST_CRATES=\"monolith\" setup_rust\n  PG_DB_NAME=\"linkwardendb\" PG_DB_USER=\"linkwarden\" setup_postgresql_db\n\n  read -r -p \"${TAB3}Would you like to add Adminer? \u003cy/N\u003e \" prompt\n  if [[ \"${prompt,,}\" =~ ^(y|yes)$ ]]; then\n    setup_adminer\n  fi\n\n  fetch_and_deploy_gh_release \"linkwarden\" \"linkwarden/linkwarden\" \"tarball\"\n\n  msg_info \"Installing Linkwarden (Patience)\"\n  SECRET_KEY=\"$(head /dev/urandom | tr -dc A-Za-z0-9 | head -c 32)\"\n  echo \"Linkwarden Secret: $SECRET_KEY\" \u003e\u003e \"${HOME}/linkwarden.creds\"\n  cd /opt/linkwarden || exit\n  yarn_ver=\"4.12.0\"\n  if [[ -f package.json ]]; then\n    pkg_manager=$(jq -r '.packageManager // empty' package.json 2\u003e /dev/null || true)\n    if [[ -n \"$pkg_manager\" \u0026\u0026 \"$pkg_manager\" == yarn@* ]]; then\n      yarn_spec=\"${pkg_manager#yarn@}\"\n      yarn_ver=\"${yarn_spec%%+*}\"\n    fi\n  fi\n  if command -v corepack \u003e /dev/null 2\u003e\u00261; then\n    $STD corepack enable\n    $STD corepack prepare \"yarn@${yarn_ver}\" --activate || true\n  fi\n  $STD yarn\n  $STD npx playwright install-deps\n  $STD npx playwright install\n  cat \u003c\u003c EOF \u003e /opt/linkwarden/.env\nNEXTAUTH_SECRET=${SECRET_KEY}\nNEXTAUTH_URL=http://${LOCAL_IP}:3000\nDATABASE_URL=postgresql://${PG_DB_USER}:${PG_DB_PASS}@localhost:5432/${PG_DB_NAME}\nEOF\n  $STD yarn prisma:generate\n  $STD yarn web:build\n  $STD yarn prisma:deploy\n  rm -rf ~/.cargo/registry ~/.cargo/git ~/.cargo/.package-cache\n  rm -rf /root/.cache/yarn\n  rm -rf /opt/linkwarden/.next/cache\n  msg_ok \"Installed Linkwarden\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/linkwarden.service\n[Unit]\nDescription=Linkwarden Service\nAfter=network.target\n\n[Service]\nType=exec\nEnvironment=PATH=$PATH\nWorkingDirectory=/opt/linkwarden\nExecStart=/usr/bin/yarn concurrently:start\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now linkwarden\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/linkwarden ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"linkwarden\" \"linkwarden/linkwarden\"; then\n    # As on install, yarn comes from corepack below; npm refuses to replace it.\n    NODE_VERSION=\"22\" setup_nodejs\n    msg_info \"Stopping Service\"\n    systemctl stop linkwarden\n    msg_ok \"Stopped Service\"\n\n    RUST_CRATES=\"monolith\" setup_rust\n\n    msg_info \"Backing up data\"\n    mv /opt/linkwarden/.env /opt/.env\n    [ -d /opt/linkwarden/data ] \u0026\u0026 mv /opt/linkwarden/data /opt/data.bak\n    rm -rf /opt/linkwarden\n    msg_ok \"Backed up data\"\n\n    fetch_and_deploy_gh_release \"linkwarden\" \"linkwarden/linkwarden\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n\n    msg_info \"Updating Linkwarden\"\n    cd /opt/linkwarden || exit\n    yarn_ver=\"4.12.0\"\n    if [[ -f package.json ]]; then\n      pkg_manager=$(jq -r '.packageManager // empty' package.json 2\u003e /dev/null || true)\n      if [[ -n \"$pkg_manager\" \u0026\u0026 \"$pkg_manager\" == yarn@* ]]; then\n        yarn_spec=\"${pkg_manager#yarn@}\"\n        yarn_ver=\"${yarn_spec%%+*}\"\n      fi\n    fi\n    if command -v corepack \u003e /dev/null 2\u003e\u00261; then\n      $STD corepack enable\n      $STD corepack prepare \"yarn@${yarn_ver}\" --activate || true\n    fi\n    $STD yarn\n    $STD npx playwright install-deps\n    $STD npx playwright install\n    mv /opt/.env /opt/linkwarden/.env\n    $STD yarn prisma:generate\n    $STD yarn web:build\n    $STD yarn prisma:deploy\n    [ -d /opt/data.bak ] \u0026\u0026 mv /opt/data.bak /opt/linkwarden/data\n    rm -rf ~/.cargo/registry ~/.cargo/git ~/.cargo/.package-cache\n    rm -rf /root/.cache/yarn\n    rm -rf /opt/linkwarden/.next/cache\n    msg_ok \"Updated Linkwarden\"\n\n    msg_info \"Starting Service\"\n    systemctl start linkwarden\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"linkwarden\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -110,7 +110,8 @@
     "    exit",
     "  fi",
     "  if check_for_gh_release \"linkwarden\" \"linkwarden/linkwarden\"; then",
-    "    NODE_VERSION=\"22\" NODE_MODULE=\"yarn@latest\" setup_nodejs",
+    "    # As on install, yarn comes from corepack below; npm refuses to replace it.",
+    "    NODE_VERSION=\"22\" setup_nodejs",
     "    msg_info \"Stopping Service\"",
     "    systemctl stop linkwarden",
     "    msg_ok \"Stopped Service\"",
@@ -123,7 +124,7 @@
     "    rm -rf /opt/linkwarden",
     "    msg_ok \"Backed up data\"",
     "",
-    "    fetch_and_deploy_gh_release \"linkwarden\" \"linkwarden/linkwarden\" \"tarball\"",
+    "    fetch_and_deploy_gh_release \"linkwarden\" \"linkwarden/linkwarden\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "",
     "    msg_info \"Updating Linkwarden\"",
     "    cd /opt/linkwarden || exit",
@@ -156,6 +157,9 @@
     "    systemctl start linkwarden",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -194,7 +198,7 @@
     {
       "name": "update_script",
       "start_line": 97,
-      "end_line": 154,
+      "end_line": 158,
       "name_span": {
         "start_line": 97,
         "start_col": 10,
@@ -2201,774 +2205,766 @@
       "end_col": 69
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "comment",
       "start_line": 106,
       "start_col": 5,
       "end_line": 106,
+      "end_col": 80
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 107,
+      "start_col": 5,
+      "end_line": 107,
       "end_col": 22
     },
     {
       "kind": "var-name",
-      "start_line": 106,
+      "start_line": 107,
       "start_col": 5,
-      "end_line": 106,
+      "end_line": 107,
       "end_col": 17
     },
     {
       "kind": "string-dq",
-      "start_line": 106,
+      "start_line": 107,
       "start_col": 18,
-      "end_line": 106,
+      "end_line": 107,
       "end_col": 22
     },
     {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 106,
-      "start_col": 23,
-      "end_line": 106,
-      "end_col": 48
-    },
-    {
-      "kind": "var-name",
-      "start_line": 106,
-      "start_col": 23,
-      "end_line": 106,
-      "end_col": 34
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 106,
-      "start_col": 35,
-      "end_line": 106,
-      "end_col": 48
-    },
-    {
-      "kind": "command",
-      "start_line": 106,
-      "start_col": 49,
-      "end_line": 106,
-      "end_col": 61
-    },
-    {
       "kind": "command",
       "start_line": 107,
-      "start_col": 5,
+      "start_col": 23,
       "end_line": 107,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 107,
-      "start_col": 14,
-      "end_line": 107,
-      "end_col": 32
+      "end_col": 35
     },
     {
       "kind": "command",
       "start_line": 108,
       "start_col": 5,
       "end_line": 108,
-      "end_col": 14
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 108,
+      "start_col": 14,
+      "end_line": 108,
+      "end_col": 32
     },
     {
       "kind": "command",
       "start_line": 109,
       "start_col": 5,
       "end_line": 109,
+      "end_col": 14
+    },
+    {
+      "kind": "command",
+      "start_line": 110,
+      "start_col": 5,
+      "end_line": 110,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 109,
+      "start_line": 110,
       "start_col": 12,
-      "end_line": 109,
+      "end_line": 110,
       "end_col": 29
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 111,
+      "start_line": 112,
       "start_col": 5,
-      "end_line": 111,
+      "end_line": 112,
       "end_col": 27
     },
     {
       "kind": "var-name",
-      "start_line": 111,
+      "start_line": 112,
       "start_col": 5,
-      "end_line": 111,
+      "end_line": 112,
       "end_col": 16
     },
     {
       "kind": "string-dq",
-      "start_line": 111,
+      "start_line": 112,
       "start_col": 17,
-      "end_line": 111,
+      "end_line": 112,
       "end_col": 27
     },
     {
       "kind": "command",
-      "start_line": 111,
+      "start_line": 112,
       "start_col": 28,
-      "end_line": 111,
+      "end_line": 112,
       "end_col": 38
-    },
-    {
-      "kind": "command",
-      "start_line": 113,
-      "start_col": 5,
-      "end_line": 113,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 113,
-      "start_col": 14,
-      "end_line": 113,
-      "end_col": 31
     },
     {
       "kind": "command",
       "start_line": 114,
       "start_col": 5,
       "end_line": 114,
-      "end_col": 7
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 114,
+      "start_col": 14,
+      "end_line": 114,
+      "end_col": 31
     },
     {
       "kind": "command",
       "start_line": 115,
       "start_col": 5,
       "end_line": 115,
-      "end_col": 6
-    },
-    {
-      "kind": "operator",
-      "op": "\u0026\u0026",
-      "start_line": 115,
-      "start_col": 33,
-      "end_line": 115,
-      "end_col": 35
-    },
-    {
-      "kind": "command",
-      "start_line": 115,
-      "start_col": 36,
-      "end_line": 115,
-      "end_col": 38
+      "end_col": 7
     },
     {
       "kind": "command",
       "start_line": 116,
       "start_col": 5,
       "end_line": 116,
-      "end_col": 7
-    },
-    {
-      "kind": "command",
-      "start_line": 117,
-      "start_col": 5,
-      "end_line": 117,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 117,
-      "start_col": 12,
-      "end_line": 117,
-      "end_col": 28
-    },
-    {
-      "kind": "command",
-      "start_line": 119,
-      "start_col": 5,
-      "end_line": 119,
-      "end_col": 32
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 119,
-      "start_col": 33,
-      "end_line": 119,
-      "end_col": 45
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 119,
-      "start_col": 46,
-      "end_line": 119,
-      "end_col": 69
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 119,
-      "start_col": 70,
-      "end_line": 119,
-      "end_col": 79
-    },
-    {
-      "kind": "command",
-      "start_line": 121,
-      "start_col": 5,
-      "end_line": 121,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 121,
-      "start_col": 14,
-      "end_line": 121,
-      "end_col": 35
-    },
-    {
-      "kind": "command",
-      "start_line": 122,
-      "start_col": 5,
-      "end_line": 122,
-      "end_col": 7
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 122,
-      "start_col": 24,
-      "end_line": 122,
-      "end_col": 26
-    },
-    {
-      "kind": "command",
-      "start_line": 122,
-      "start_col": 27,
-      "end_line": 122,
-      "end_col": 31
-    },
-    {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 123,
-      "start_col": 5,
-      "end_line": 123,
-      "end_col": 22
-    },
-    {
-      "kind": "var-name",
-      "start_line": 123,
-      "start_col": 5,
-      "end_line": 123,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 123,
-      "start_col": 14,
-      "end_line": 123,
-      "end_col": 22
-    },
-    {
-      "kind": "keyword",
-      "op": "if",
-      "start_line": 124,
-      "start_col": 5,
-      "end_line": 124,
-      "end_col": 7
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 124,
-      "start_col": 8,
-      "end_line": 124,
-      "end_col": 10
-    },
-    {
-      "kind": "test-operator",
-      "op": "-f",
-      "start_line": 124,
-      "start_col": 11,
-      "end_line": 124,
-      "end_col": 13
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 124,
-      "start_col": 27,
-      "end_line": 124,
-      "end_col": 29
-    },
-    {
-      "kind": "operator",
-      "op": ";",
-      "start_line": 124,
-      "start_col": 29,
-      "end_line": 124,
-      "end_col": 30
-    },
-    {
-      "kind": "keyword",
-      "op": "then",
-      "start_line": 124,
-      "start_col": 31,
-      "end_line": 124,
-      "end_col": 35
-    },
-    {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 125,
-      "start_col": 7,
-      "end_line": 125,
-      "end_col": 88
-    },
-    {
-      "kind": "var-name",
-      "start_line": 125,
-      "start_col": 7,
-      "end_line": 125,
-      "end_col": 18
-    },
-    {
-      "kind": "cmd-subst",
-      "start_line": 125,
-      "start_col": 19,
-      "end_line": 125,
-      "end_col": 88
-    },
-    {
-      "kind": "command",
-      "start_line": 125,
-      "start_col": 21,
-      "end_line": 125,
-      "end_col": 23
-    },
-    {
-      "kind": "string-sq",
-      "start_line": 125,
-      "start_col": 27,
-      "end_line": 125,
-      "end_col": 53
-    },
-    {
-      "kind": "operator",
-      "op": "\u003e",
-      "start_line": 125,
-      "start_col": 68,
-      "end_line": 125,
-      "end_col": 69
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 125,
-      "start_col": 80,
-      "end_line": 125,
-      "end_col": 82
-    },
-    {
-      "kind": "command",
-      "start_line": 125,
-      "start_col": 83,
-      "end_line": 125,
-      "end_col": 87
-    },
-    {
-      "kind": "keyword",
-      "op": "if",
-      "start_line": 126,
-      "start_col": 7,
-      "end_line": 126,
-      "end_col": 9
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 126,
-      "start_col": 10,
-      "end_line": 126,
-      "end_col": 12
-    },
-    {
-      "kind": "test-operator",
-      "op": "-n",
-      "start_line": 126,
-      "start_col": 13,
-      "end_line": 126,
-      "end_col": 15
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 126,
-      "start_col": 16,
-      "end_line": 126,
-      "end_col": 30
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 126,
-      "start_col": 17,
-      "end_line": 126,
-      "end_col": 29
-    },
-    {
-      "kind": "test-operator",
-      "op": "\u0026\u0026",
-      "start_line": 126,
-      "start_col": 31,
-      "end_line": 126,
-      "end_col": 33
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 126,
-      "start_col": 34,
-      "end_line": 126,
-      "end_col": 48
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 126,
-      "start_col": 35,
-      "end_line": 126,
-      "end_col": 47
-    },
-    {
-      "kind": "test-operator",
-      "op": "==",
-      "start_line": 126,
-      "start_col": 49,
-      "end_line": 126,
-      "end_col": 51
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 126,
-      "start_col": 59,
-      "end_line": 126,
-      "end_col": 61
-    },
-    {
-      "kind": "operator",
-      "op": ";",
-      "start_line": 126,
-      "start_col": 61,
-      "end_line": 126,
-      "end_col": 62
-    },
-    {
-      "kind": "keyword",
-      "op": "then",
-      "start_line": 126,
-      "start_col": 63,
-      "end_line": 126,
-      "end_col": 67
-    },
-    {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 127,
-      "start_col": 9,
-      "end_line": 127,
-      "end_col": 41
-    },
-    {
-      "kind": "var-name",
-      "start_line": 127,
-      "start_col": 9,
-      "end_line": 127,
-      "end_col": 18
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 127,
-      "start_col": 19,
-      "end_line": 127,
-      "end_col": 41
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 127,
-      "start_col": 20,
-      "end_line": 127,
-      "end_col": 40
-    },
-    {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 128,
-      "start_col": 9,
-      "end_line": 128,
-      "end_col": 36
-    },
-    {
-      "kind": "var-name",
-      "start_line": 128,
-      "start_col": 9,
-      "end_line": 128,
-      "end_col": 17
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 128,
-      "start_col": 18,
-      "end_line": 128,
-      "end_col": 36
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 128,
-      "start_col": 19,
-      "end_line": 128,
-      "end_col": 35
-    },
-    {
-      "kind": "keyword",
-      "op": "fi",
-      "start_line": 129,
-      "start_col": 7,
-      "end_line": 129,
-      "end_col": 9
-    },
-    {
-      "kind": "keyword",
-      "op": "fi",
-      "start_line": 130,
-      "start_col": 5,
-      "end_line": 130,
-      "end_col": 7
-    },
-    {
-      "kind": "keyword",
-      "op": "if",
-      "start_line": 131,
-      "start_col": 5,
-      "end_line": 131,
-      "end_col": 7
-    },
-    {
-      "kind": "command",
-      "start_line": 131,
-      "start_col": 8,
-      "end_line": 131,
-      "end_col": 15
-    },
-    {
-      "kind": "operator",
-      "op": "\u003e",
-      "start_line": 131,
-      "start_col": 28,
-      "end_line": 131,
-      "end_col": 29
-    },
-    {
-      "kind": "operator",
-      "op": "\u003e\u0026",
-      "start_line": 131,
-      "start_col": 41,
-      "end_line": 131,
-      "end_col": 43
-    },
-    {
-      "kind": "operator",
-      "op": ";",
-      "start_line": 131,
-      "start_col": 44,
-      "end_line": 131,
-      "end_col": 45
-    },
-    {
-      "kind": "keyword",
-      "op": "then",
-      "start_line": 131,
-      "start_col": 46,
-      "end_line": 131,
-      "end_col": 50
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 132,
-      "start_col": 7,
-      "end_line": 132,
-      "end_col": 11
-    },
-    {
-      "kind": "command",
-      "start_line": 132,
-      "start_col": 12,
-      "end_line": 132,
-      "end_col": 20
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 133,
-      "start_col": 7,
-      "end_line": 133,
-      "end_col": 11
-    },
-    {
-      "kind": "command",
-      "start_line": 133,
-      "start_col": 12,
-      "end_line": 133,
-      "end_col": 20
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 133,
-      "start_col": 29,
-      "end_line": 133,
-      "end_col": 47
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 133,
-      "start_col": 35,
-      "end_line": 133,
-      "end_col": 46
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 133,
-      "start_col": 59,
-      "end_line": 133,
-      "end_col": 61
-    },
-    {
-      "kind": "command",
-      "start_line": 133,
-      "start_col": 62,
-      "end_line": 133,
-      "end_col": 66
-    },
-    {
-      "kind": "keyword",
-      "op": "fi",
-      "start_line": 134,
-      "start_col": 5,
-      "end_line": 134,
-      "end_col": 7
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 135,
-      "start_col": 5,
-      "end_line": 135,
-      "end_col": 9
-    },
-    {
-      "kind": "command",
-      "start_line": 135,
-      "start_col": 10,
-      "end_line": 135,
-      "end_col": 14
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 136,
-      "start_col": 5,
-      "end_line": 136,
-      "end_col": 9
-    },
-    {
-      "kind": "command",
-      "start_line": 136,
-      "start_col": 10,
-      "end_line": 136,
-      "end_col": 13
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 137,
-      "start_col": 5,
-      "end_line": 137,
-      "end_col": 9
-    },
-    {
-      "kind": "command",
-      "start_line": 137,
-      "start_col": 10,
-      "end_line": 137,
-      "end_col": 13
-    },
-    {
-      "kind": "command",
-      "start_line": 138,
-      "start_col": 5,
-      "end_line": 138,
-      "end_col": 7
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 139,
-      "start_col": 5,
-      "end_line": 139,
-      "end_col": 9
-    },
-    {
-      "kind": "command",
-      "start_line": 139,
-      "start_col": 10,
-      "end_line": 139,
-      "end_col": 14
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 140,
-      "start_col": 5,
-      "end_line": 140,
-      "end_col": 9
-    },
-    {
-      "kind": "command",
-      "start_line": 140,
-      "start_col": 10,
-      "end_line": 140,
-      "end_col": 14
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 141,
-      "start_col": 5,
-      "end_line": 141,
-      "end_col": 9
-    },
-    {
-      "kind": "command",
-      "start_line": 141,
-      "start_col": 10,
-      "end_line": 141,
-      "end_col": 14
-    },
-    {
-      "kind": "command",
-      "start_line": 142,
-      "start_col": 5,
-      "end_line": 142,
       "end_col": 6
     },
     {
       "kind": "operator",
       "op": "\u0026\u0026",
-      "start_line": 142,
-      "start_col": 26,
-      "end_line": 142,
+      "start_line": 116,
+      "start_col": 33,
+      "end_line": 116,
+      "end_col": 35
+    },
+    {
+      "kind": "command",
+      "start_line": 116,
+      "start_col": 36,
+      "end_line": 116,
+      "end_col": 38
+    },
+    {
+      "kind": "command",
+      "start_line": 117,
+      "start_col": 5,
+      "end_line": 117,
+      "end_col": 7
+    },
+    {
+      "kind": "command",
+      "start_line": 118,
+      "start_col": 5,
+      "end_line": 118,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 118,
+      "start_col": 12,
+      "end_line": 118,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 142,
-      "start_col": 29,
-      "end_line": 142,
+      "start_line": 120,
+      "start_col": 5,
+      "end_line": 120,
+      "end_col": 32
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 120,
+      "start_col": 33,
+      "end_line": 120,
+      "end_col": 45
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 120,
+      "start_col": 46,
+      "end_line": 120,
+      "end_col": 69
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 120,
+      "start_col": 70,
+      "end_line": 120,
+      "end_col": 79
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 120,
+      "start_col": 80,
+      "end_line": 120,
+      "end_col": 103
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 120,
+      "start_col": 81,
+      "end_line": 120,
+      "end_col": 102
+    },
+    {
+      "kind": "command",
+      "start_line": 122,
+      "start_col": 5,
+      "end_line": 122,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 122,
+      "start_col": 14,
+      "end_line": 122,
+      "end_col": 35
+    },
+    {
+      "kind": "command",
+      "start_line": 123,
+      "start_col": 5,
+      "end_line": 123,
+      "end_col": 7
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 123,
+      "start_col": 24,
+      "end_line": 123,
+      "end_col": 26
+    },
+    {
+      "kind": "command",
+      "start_line": 123,
+      "start_col": 27,
+      "end_line": 123,
       "end_col": 31
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 124,
+      "start_col": 5,
+      "end_line": 124,
+      "end_col": 22
+    },
+    {
+      "kind": "var-name",
+      "start_line": 124,
+      "start_col": 5,
+      "end_line": 124,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 124,
+      "start_col": 14,
+      "end_line": 124,
+      "end_col": 22
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 125,
+      "start_col": 5,
+      "end_line": 125,
+      "end_col": 7
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 125,
+      "start_col": 8,
+      "end_line": 125,
+      "end_col": 10
+    },
+    {
+      "kind": "test-operator",
+      "op": "-f",
+      "start_line": 125,
+      "start_col": 11,
+      "end_line": 125,
+      "end_col": 13
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 125,
+      "start_col": 27,
+      "end_line": 125,
+      "end_col": 29
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 125,
+      "start_col": 29,
+      "end_line": 125,
+      "end_col": 30
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 125,
+      "start_col": 31,
+      "end_line": 125,
+      "end_col": 35
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 126,
+      "start_col": 7,
+      "end_line": 126,
+      "end_col": 88
+    },
+    {
+      "kind": "var-name",
+      "start_line": 126,
+      "start_col": 7,
+      "end_line": 126,
+      "end_col": 18
+    },
+    {
+      "kind": "cmd-subst",
+      "start_line": 126,
+      "start_col": 19,
+      "end_line": 126,
+      "end_col": 88
+    },
+    {
+      "kind": "command",
+      "start_line": 126,
+      "start_col": 21,
+      "end_line": 126,
+      "end_col": 23
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 126,
+      "start_col": 27,
+      "end_line": 126,
+      "end_col": 53
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 126,
+      "start_col": 68,
+      "end_line": 126,
+      "end_col": 69
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 126,
+      "start_col": 80,
+      "end_line": 126,
+      "end_col": 82
+    },
+    {
+      "kind": "command",
+      "start_line": 126,
+      "start_col": 83,
+      "end_line": 126,
+      "end_col": 87
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 127,
+      "start_col": 7,
+      "end_line": 127,
+      "end_col": 9
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 127,
+      "start_col": 10,
+      "end_line": 127,
+      "end_col": 12
+    },
+    {
+      "kind": "test-operator",
+      "op": "-n",
+      "start_line": 127,
+      "start_col": 13,
+      "end_line": 127,
+      "end_col": 15
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 127,
+      "start_col": 16,
+      "end_line": 127,
+      "end_col": 30
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 127,
+      "start_col": 17,
+      "end_line": 127,
+      "end_col": 29
+    },
+    {
+      "kind": "test-operator",
+      "op": "\u0026\u0026",
+      "start_line": 127,
+      "start_col": 31,
+      "end_line": 127,
+      "end_col": 33
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 127,
+      "start_col": 34,
+      "end_line": 127,
+      "end_col": 48
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 127,
+      "start_col": 35,
+      "end_line": 127,
+      "end_col": 47
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 127,
+      "start_col": 49,
+      "end_line": 127,
+      "end_col": 51
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 127,
+      "start_col": 59,
+      "end_line": 127,
+      "end_col": 61
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 127,
+      "start_col": 61,
+      "end_line": 127,
+      "end_col": 62
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 127,
+      "start_col": 63,
+      "end_line": 127,
+      "end_col": 67
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 128,
+      "start_col": 9,
+      "end_line": 128,
+      "end_col": 41
+    },
+    {
+      "kind": "var-name",
+      "start_line": 128,
+      "start_col": 9,
+      "end_line": 128,
+      "end_col": 18
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 128,
+      "start_col": 19,
+      "end_line": 128,
+      "end_col": 41
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 128,
+      "start_col": 20,
+      "end_line": 128,
+      "end_col": 40
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 129,
+      "start_col": 9,
+      "end_line": 129,
+      "end_col": 36
+    },
+    {
+      "kind": "var-name",
+      "start_line": 129,
+      "start_col": 9,
+      "end_line": 129,
+      "end_col": 17
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 129,
+      "start_col": 18,
+      "end_line": 129,
+      "end_col": 36
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 129,
+      "start_col": 19,
+      "end_line": 129,
+      "end_col": 35
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 130,
+      "start_col": 7,
+      "end_line": 130,
+      "end_col": 9
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 131,
+      "start_col": 5,
+      "end_line": 131,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 132,
+      "start_col": 5,
+      "end_line": 132,
+      "end_col": 7
+    },
+    {
+      "kind": "command",
+      "start_line": 132,
+      "start_col": 8,
+      "end_line": 132,
+      "end_col": 15
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e",
+      "start_line": 132,
+      "start_col": 28,
+      "end_line": 132,
+      "end_col": 29
+    },
+    {
+      "kind": "operator",
+      "op": "\u003e\u0026",
+      "start_line": 132,
+      "start_col": 41,
+      "end_line": 132,
+      "end_col": 43
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 132,
+      "start_col": 44,
+      "end_line": 132,
+      "end_col": 45
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 132,
+      "start_col": 46,
+      "end_line": 132,
+      "end_col": 50
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 133,
+      "start_col": 7,
+      "end_line": 133,
+      "end_col": 11
+    },
+    {
+      "kind": "command",
+      "start_line": 133,
+      "start_col": 12,
+      "end_line": 133,
+      "end_col": 20
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 134,
+      "start_col": 7,
+      "end_line": 134,
+      "end_col": 11
+    },
+    {
+      "kind": "command",
+      "start_line": 134,
+      "start_col": 12,
+      "end_line": 134,
+      "end_col": 20
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 134,
+      "start_col": 29,
+      "end_line": 134,
+      "end_col": 47
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 134,
+      "start_col": 35,
+      "end_line": 134,
+      "end_col": 46
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 134,
+      "start_col": 59,
+      "end_line": 134,
+      "end_col": 61
+    },
+    {
+      "kind": "command",
+      "start_line": 134,
+      "start_col": 62,
+      "end_line": 134,
+      "end_col": 66
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 135,
+      "start_col": 5,
+      "end_line": 135,
+      "end_col": 7
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 136,
+      "start_col": 5,
+      "end_line": 136,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 136,
+      "start_col": 10,
+      "end_line": 136,
+      "end_col": 14
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 137,
+      "start_col": 5,
+      "end_line": 137,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 137,
+      "start_col": 10,
+      "end_line": 137,
+      "end_col": 13
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 138,
+      "start_col": 5,
+      "end_line": 138,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 138,
+      "start_col": 10,
+      "end_line": 138,
+      "end_col": 13
+    },
+    {
+      "kind": "command",
+      "start_line": 139,
+      "start_col": 5,
+      "end_line": 139,
+      "end_col": 7
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 140,
+      "start_col": 5,
+      "end_line": 140,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 140,
+      "start_col": 10,
+      "end_line": 140,
+      "end_col": 14
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 141,
+      "start_col": 5,
+      "end_line": 141,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 141,
+      "start_col": 10,
+      "end_line": 141,
+      "end_col": 14
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 142,
+      "start_col": 5,
+      "end_line": 142,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 142,
+      "start_col": 10,
+      "end_line": 142,
+      "end_col": 14
     },
     {
       "kind": "command",
       "start_line": 143,
       "start_col": 5,
       "end_line": 143,
-      "end_col": 7
+      "end_col": 6
+    },
+    {
+      "kind": "operator",
+      "op": "\u0026\u0026",
+      "start_line": 143,
+      "start_col": 26,
+      "end_line": 143,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 143,
+      "start_col": 29,
+      "end_line": 143,
+      "end_col": 31
     },
     {
       "kind": "command",
@@ -2989,27 +2985,20 @@
       "start_line": 146,
       "start_col": 5,
       "end_line": 146,
+      "end_col": 7
+    },
+    {
+      "kind": "command",
+      "start_line": 147,
+      "start_col": 5,
+      "end_line": 147,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 146,
+      "start_line": 147,
       "start_col": 12,
-      "end_line": 146,
-      "end_col": 32
-    },
-    {
-      "kind": "command",
-      "start_line": 148,
-      "start_col": 5,
-      "end_line": 148,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 148,
-      "start_col": 14,
-      "end_line": 148,
+      "end_line": 147,
       "end_col": 32
     },
     {
@@ -3017,138 +3006,257 @@
       "start_line": 149,
       "start_col": 5,
       "end_line": 149,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 149,
+      "start_col": 14,
+      "end_line": 149,
+      "end_col": 32
+    },
+    {
+      "kind": "command",
+      "start_line": 150,
+      "start_col": 5,
+      "end_line": 150,
       "end_col": 14
     },
     {
       "kind": "command",
-      "start_line": 150,
+      "start_line": 151,
       "start_col": 5,
-      "end_line": 150,
+      "end_line": 151,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 150,
+      "start_line": 151,
       "start_col": 12,
-      "end_line": 150,
+      "end_line": 151,
       "end_col": 29
     },
     {
       "kind": "command",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 5,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 151,
+      "start_line": 152,
       "start_col": 12,
-      "end_line": 151,
+      "end_line": 152,
       "end_col": 35
     },
     {
       "kind": "keyword",
-      "op": "fi",
-      "start_line": 152,
-      "start_col": 3,
-      "end_line": 152,
-      "end_col": 5
-    },
-    {
-      "kind": "command",
+      "op": "else",
       "start_line": 153,
       "start_col": 3,
       "end_line": 153,
       "end_col": 7
     },
     {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 154,
+      "start_col": 5,
+      "end_line": 154,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 154,
+      "start_col": 11,
+      "end_line": 154,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 154,
+      "start_col": 11,
+      "end_line": 154,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 154,
+      "start_col": 26,
+      "end_line": 154,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 155,
+      "start_col": 5,
+      "end_line": 155,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 155,
+      "start_col": 8,
+      "end_line": 155,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 155,
+      "start_col": 9,
+      "end_line": 155,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 155,
+      "start_col": 26,
+      "end_line": 155,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 155,
+      "start_col": 31,
+      "end_line": 155,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 155,
+      "start_col": 34,
+      "end_line": 155,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 155,
+      "start_col": 37,
+      "end_line": 155,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 155,
+      "start_col": 44,
+      "end_line": 155,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 155,
+      "start_col": 45,
+      "end_line": 155,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 156,
+      "start_col": 3,
+      "end_line": 156,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 157,
+      "start_col": 3,
+      "end_line": 157,
+      "end_col": 7
+    },
+    {
       "kind": "operator",
       "op": "}",
-      "start_line": 154,
+      "start_line": 158,
       "start_col": 1,
-      "end_line": 154,
+      "end_line": 158,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 156,
+      "start_line": 160,
       "start_col": 1,
-      "end_line": 156,
+      "end_line": 160,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 157,
+      "start_line": 161,
       "start_col": 1,
-      "end_line": 157,
+      "end_line": 161,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 158,
+      "start_line": 162,
       "start_col": 1,
-      "end_line": 158,
+      "end_line": 162,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 159,
+      "start_line": 163,
       "start_col": 1,
-      "end_line": 159,
+      "end_line": 163,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 159,
+      "start_line": 163,
       "start_col": 8,
-      "end_line": 159,
+      "end_line": 163,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 159,
+      "start_line": 163,
       "start_col": 10,
-      "end_line": 159,
+      "end_line": 163,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 159,
+      "start_line": 163,
       "start_col": 21,
-      "end_line": 159,
+      "end_line": 163,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 159,
+      "start_line": 163,
       "start_col": 22,
-      "end_line": 159,
+      "end_line": 163,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 159,
+      "start_line": 163,
       "start_col": 66,
-      "end_line": 159,
+      "end_line": 163,
       "end_col": 78
     },
     {
       "kind": "string-dq",
-      "start_line": 159,
+      "start_line": 163,
       "start_col": 82,
-      "end_line": 159,
+      "end_line": 163,
       "end_col": 86
     },
     {
       "kind": "param-exp",
-      "start_line": 159,
+      "start_line": 163,
       "start_col": 83,
-      "end_line": 159,
+      "end_line": 163,
       "end_col": 85
     }
   ],
-  "bootstrap_line": 159,
+  "bootstrap_line": 163,
   "hooks": {
     "header_info": false,
     "install_script": true,

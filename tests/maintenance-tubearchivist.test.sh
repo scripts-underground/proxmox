@@ -246,6 +246,7 @@ apt() { :; }
 fixture_release() {
   CHECK_UPDATE_RELEASE=v0.6.0
   [[ "$fault" != lookup ]] || return 28
+  case "$fault" in lookup-17 | lookup-22) return "${fault#lookup-}" ;; esac
   [[ "$UPDATE_FORCE" == 1 || "$(cat "$HOME/.tubearchivist")" != 0.6.0 ]]
 }
 check_for_gh_release() { fixture_release; }
@@ -393,6 +394,17 @@ admission_run() {
   run_update
   printf 'admission status=%s\n' "$rc"
 }
+# These retain the recipe unit's controlled checker seam, not provider proof.
+# Both existing wrappers delegate fixture_release, whose due output remains the
+# raw tag asserted by ta_build. Exercise its previously uncalled lookup failure.
+for fault in lookup lookup-17 lookup-22; do
+  admission_run
+  expected_release_status=${fault#lookup-}
+  [[ "$fault" != lookup ]] || expected_release_status=28
+  case_name="emitted recipe preserves lookup status $expected_release_status before configuration, stop or build effects"
+  expect admission_unchanged "$expected_release_status"
+done
+fault=none
 overlap_refuses() (
   local path=$1
   mkdir -p "$path"

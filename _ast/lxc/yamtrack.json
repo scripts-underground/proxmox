@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "yamtrack",
   "type": "lxc",
-  "total_lines": 175,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/FuzzyGrim/Yamtrack\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Yamtrack\"\nvar_tags=\"${var_tags:-media;tracker;movies;anime}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    nginx \\\n    redis-server\n  msg_ok \"Installed Dependencies\"\n\n  PG_VERSION=\"16\" setup_postgresql\n  PG_DB_NAME=\"yamtrack\" PG_DB_USER=\"yamtrack\" setup_postgresql_db\n  PYTHON_VERSION=\"3.12\" setup_uv\n\n  fetch_and_deploy_gh_release \"yamtrack\" \"FuzzyGrim/Yamtrack\" \"tarball\"\n\n  msg_info \"Installing Python Dependencies\"\n  cd /opt/yamtrack || exit\n  $STD uv sync --locked\n  msg_ok \"Installed Python Dependencies\"\n\n  msg_info \"Configuring Yamtrack\"\n  SECRET=$(openssl rand -hex 32)\n  cat \u003c\u003c EOF \u003e /opt/yamtrack/src/.env\nSECRET=${SECRET}\nDB_HOST=localhost\nDB_NAME=${PG_DB_NAME}\nDB_USER=${PG_DB_USER}\nDB_PASSWORD=${PG_DB_PASS}\nDB_PORT=5432\nREDIS_URL=redis://localhost:6379\nURLS=http://${LOCAL_IP}:8000\nEOF\n\n  cd /opt/yamtrack/src || exit\n  $STD /opt/yamtrack/.venv/bin/python manage.py migrate\n  $STD /opt/yamtrack/.venv/bin/python manage.py collectstatic --noinput\n  msg_ok \"Configured Yamtrack\"\n\n  msg_info \"Configuring Nginx\"\n  rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-available/default\n  cp /opt/yamtrack/nginx.conf /etc/nginx/nginx.conf\n  sed -i 's|user abc;|user www-data;|' /etc/nginx/nginx.conf\n  sed -i 's|pid /tmp/nginx.pid;|pid /run/nginx.pid;|' /etc/nginx/nginx.conf\n  sed -i 's|/yamtrack/staticfiles/|/opt/yamtrack/src/staticfiles/|' /etc/nginx/nginx.conf\n  sed -i 's|error_log /dev/stderr|error_log /var/log/nginx/error.log|' /etc/nginx/nginx.conf\n  sed -i 's|access_log /dev/stdout|access_log /var/log/nginx/access.log|' /etc/nginx/nginx.conf\n  $STD nginx -t\n  systemctl enable -q nginx\n  $STD systemctl restart nginx\n  msg_ok \"Configured Nginx\"\n\n  msg_info \"Creating Services\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/yamtrack.service\n[Unit]\nDescription=Yamtrack Gunicorn\nAfter=network.target postgresql.service redis-server.service\nRequires=postgresql.service redis-server.service\n\n[Service]\nType=simple\nWorkingDirectory=/opt/yamtrack/src\nExecStart=/opt/yamtrack/.venv/bin/gunicorn config.wsgi:application -b 127.0.0.1:8001 -w 2 --timeout 120\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/yamtrack-celery.service\n[Unit]\nDescription=Yamtrack Celery Worker\nAfter=network.target postgresql.service redis-server.service yamtrack.service\nRequires=postgresql.service redis-server.service\n\n[Service]\nType=simple\nWorkingDirectory=/opt/yamtrack/src\nExecStart=/opt/yamtrack/.venv/bin/celery -A config worker --beat --scheduler django --loglevel INFO\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  systemctl enable -q --now redis-server yamtrack yamtrack-celery\n  msg_ok \"Created Services\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/yamtrack ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"yamtrack\" \"FuzzyGrim/Yamtrack\"; then\n    msg_info \"Stopping Services\"\n    systemctl stop yamtrack yamtrack-celery\n    msg_ok \"Stopped Services\"\n\n    msg_info \"Backing up Data\"\n    cp /opt/yamtrack/src/.env /opt/yamtrack_env.bak\n    msg_ok \"Backed up Data\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"yamtrack\" \"FuzzyGrim/Yamtrack\" \"tarball\"\n\n    msg_info \"Installing Python Dependencies\"\n    cd /opt/yamtrack || exit\n    $STD uv sync --locked\n    msg_ok \"Installed Python Dependencies\"\n\n    msg_info \"Restoring Data\"\n    cp /opt/yamtrack_env.bak /opt/yamtrack/src/.env\n    rm -f /opt/yamtrack_env.bak\n    msg_ok \"Restored Data\"\n\n    msg_info \"Updating Yamtrack\"\n    cd /opt/yamtrack/src || exit\n    $STD /opt/yamtrack/.venv/bin/python manage.py migrate\n    $STD /opt/yamtrack/.venv/bin/python manage.py collectstatic --noinput\n    msg_ok \"Updated Yamtrack\"\n\n    msg_info \"Updating Nginx Configuration\"\n    cp /opt/yamtrack/nginx.conf /etc/nginx/nginx.conf\n    sed -i 's|user abc;|user www-data;|' /etc/nginx/nginx.conf\n    sed -i 's|pid /tmp/nginx.pid;|pid /run/nginx.pid;|' /etc/nginx/nginx.conf\n    sed -i 's|/yamtrack/staticfiles/|/opt/yamtrack/src/staticfiles/|' /etc/nginx/nginx.conf\n    sed -i 's|error_log /dev/stderr|error_log /var/log/nginx/error.log|' /etc/nginx/nginx.conf\n    sed -i 's|access_log /dev/stdout|access_log /var/log/nginx/access.log|' /etc/nginx/nginx.conf\n    $STD systemctl reload nginx\n    msg_ok \"Updated Nginx Configuration\"\n\n    msg_info \"Starting Services\"\n    systemctl start yamtrack yamtrack-celery\n    msg_ok \"Started Services\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"yamtrack\" -- \"$@\"\n",
+  "total_lines": 178,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/FuzzyGrim/Yamtrack\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Yamtrack\"\nvar_tags=\"${var_tags:-media;tracker;movies;anime}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    nginx \\\n    redis-server\n  msg_ok \"Installed Dependencies\"\n\n  PG_VERSION=\"16\" setup_postgresql\n  PG_DB_NAME=\"yamtrack\" PG_DB_USER=\"yamtrack\" setup_postgresql_db\n  PYTHON_VERSION=\"3.12\" setup_uv\n\n  fetch_and_deploy_gh_release \"yamtrack\" \"FuzzyGrim/Yamtrack\" \"tarball\"\n\n  msg_info \"Installing Python Dependencies\"\n  cd /opt/yamtrack || exit\n  $STD uv sync --locked\n  msg_ok \"Installed Python Dependencies\"\n\n  msg_info \"Configuring Yamtrack\"\n  SECRET=$(openssl rand -hex 32)\n  cat \u003c\u003c EOF \u003e /opt/yamtrack/src/.env\nSECRET=${SECRET}\nDB_HOST=localhost\nDB_NAME=${PG_DB_NAME}\nDB_USER=${PG_DB_USER}\nDB_PASSWORD=${PG_DB_PASS}\nDB_PORT=5432\nREDIS_URL=redis://localhost:6379\nURLS=http://${LOCAL_IP}:8000\nEOF\n\n  cd /opt/yamtrack/src || exit\n  $STD /opt/yamtrack/.venv/bin/python manage.py migrate\n  $STD /opt/yamtrack/.venv/bin/python manage.py collectstatic --noinput\n  msg_ok \"Configured Yamtrack\"\n\n  msg_info \"Configuring Nginx\"\n  rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-available/default\n  cp /opt/yamtrack/nginx.conf /etc/nginx/nginx.conf\n  sed -i 's|user abc;|user www-data;|' /etc/nginx/nginx.conf\n  sed -i 's|pid /tmp/nginx.pid;|pid /run/nginx.pid;|' /etc/nginx/nginx.conf\n  sed -i 's|/yamtrack/staticfiles/|/opt/yamtrack/src/staticfiles/|' /etc/nginx/nginx.conf\n  sed -i 's|error_log /dev/stderr|error_log /var/log/nginx/error.log|' /etc/nginx/nginx.conf\n  sed -i 's|access_log /dev/stdout|access_log /var/log/nginx/access.log|' /etc/nginx/nginx.conf\n  $STD nginx -t\n  systemctl enable -q nginx\n  $STD systemctl restart nginx\n  msg_ok \"Configured Nginx\"\n\n  msg_info \"Creating Services\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/yamtrack.service\n[Unit]\nDescription=Yamtrack Gunicorn\nAfter=network.target postgresql.service redis-server.service\nRequires=postgresql.service redis-server.service\n\n[Service]\nType=simple\nWorkingDirectory=/opt/yamtrack/src\nExecStart=/opt/yamtrack/.venv/bin/gunicorn config.wsgi:application -b 127.0.0.1:8001 -w 2 --timeout 120\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/yamtrack-celery.service\n[Unit]\nDescription=Yamtrack Celery Worker\nAfter=network.target postgresql.service redis-server.service yamtrack.service\nRequires=postgresql.service redis-server.service\n\n[Service]\nType=simple\nWorkingDirectory=/opt/yamtrack/src\nExecStart=/opt/yamtrack/.venv/bin/celery -A config worker --beat --scheduler django --loglevel INFO\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  systemctl enable -q --now redis-server yamtrack yamtrack-celery\n  msg_ok \"Created Services\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/yamtrack ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"yamtrack\" \"FuzzyGrim/Yamtrack\"; then\n    msg_info \"Stopping Services\"\n    systemctl stop yamtrack yamtrack-celery\n    msg_ok \"Stopped Services\"\n\n    msg_info \"Backing up Data\"\n    cp /opt/yamtrack/src/.env /opt/yamtrack_env.bak\n    msg_ok \"Backed up Data\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"yamtrack\" \"FuzzyGrim/Yamtrack\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n\n    msg_info \"Installing Python Dependencies\"\n    cd /opt/yamtrack || exit\n    $STD uv sync --locked\n    msg_ok \"Installed Python Dependencies\"\n\n    msg_info \"Restoring Data\"\n    cp /opt/yamtrack_env.bak /opt/yamtrack/src/.env\n    rm -f /opt/yamtrack_env.bak\n    msg_ok \"Restored Data\"\n\n    msg_info \"Updating Yamtrack\"\n    cd /opt/yamtrack/src || exit\n    $STD /opt/yamtrack/.venv/bin/python manage.py migrate\n    $STD /opt/yamtrack/.venv/bin/python manage.py collectstatic --noinput\n    msg_ok \"Updated Yamtrack\"\n\n    msg_info \"Updating Nginx Configuration\"\n    cp /opt/yamtrack/nginx.conf /etc/nginx/nginx.conf\n    sed -i 's|user abc;|user www-data;|' /etc/nginx/nginx.conf\n    sed -i 's|pid /tmp/nginx.pid;|pid /run/nginx.pid;|' /etc/nginx/nginx.conf\n    sed -i 's|/yamtrack/staticfiles/|/opt/yamtrack/src/staticfiles/|' /etc/nginx/nginx.conf\n    sed -i 's|error_log /dev/stderr|error_log /var/log/nginx/error.log|' /etc/nginx/nginx.conf\n    sed -i 's|access_log /dev/stdout|access_log /var/log/nginx/access.log|' /etc/nginx/nginx.conf\n    $STD systemctl reload nginx\n    msg_ok \"Updated Nginx Configuration\"\n\n    msg_info \"Starting Services\"\n    systemctl start yamtrack yamtrack-celery\n    msg_ok \"Started Services\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"yamtrack\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -139,7 +139,7 @@
     "    cp /opt/yamtrack/src/.env /opt/yamtrack_env.bak",
     "    msg_ok \"Backed up Data\"",
     "",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"yamtrack\" \"FuzzyGrim/Yamtrack\" \"tarball\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"yamtrack\" \"FuzzyGrim/Yamtrack\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "",
     "    msg_info \"Installing Python Dependencies\"",
     "    cd /opt/yamtrack || exit",
@@ -171,6 +171,9 @@
     "    systemctl start yamtrack yamtrack-celery",
     "    msg_ok \"Started Services\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -209,7 +212,7 @@
     {
       "name": "update_script",
       "start_line": 116,
-      "end_line": 169,
+      "end_line": 172,
       "name_span": {
         "start_line": 116,
         "start_col": 10,
@@ -1949,6 +1952,20 @@
       "end_col": 90
     },
     {
+      "kind": "string-dq",
+      "start_line": 135,
+      "start_col": 91,
+      "end_line": 135,
+      "end_col": 114
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 135,
+      "start_col": 92,
+      "end_line": 135,
+      "end_col": 113
+    },
+    {
       "kind": "command",
       "start_line": 137,
       "start_col": 5,
@@ -2302,106 +2319,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 167,
       "start_col": 3,
       "end_line": 167,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 168,
+      "start_col": 5,
+      "end_line": 168,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 168,
+      "start_col": 11,
+      "end_line": 168,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 168,
+      "start_col": 11,
+      "end_line": 168,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 168,
+      "start_col": 26,
+      "end_line": 168,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 169,
+      "start_col": 5,
+      "end_line": 169,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 169,
+      "start_col": 8,
+      "end_line": 169,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 169,
+      "start_col": 9,
+      "end_line": 169,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 169,
+      "start_col": 26,
+      "end_line": 169,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 169,
+      "start_col": 31,
+      "end_line": 169,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 169,
+      "start_col": 34,
+      "end_line": 169,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 169,
+      "start_col": 37,
+      "end_line": 169,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 169,
+      "start_col": 44,
+      "end_line": 169,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 169,
+      "start_col": 45,
+      "end_line": 169,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 170,
+      "start_col": 3,
+      "end_line": 170,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 168,
+      "start_line": 171,
       "start_col": 3,
-      "end_line": 168,
+      "end_line": 171,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 169,
+      "start_line": 172,
       "start_col": 1,
-      "end_line": 169,
+      "end_line": 172,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 171,
+      "start_line": 174,
       "start_col": 1,
-      "end_line": 171,
+      "end_line": 174,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 172,
+      "start_line": 175,
       "start_col": 1,
-      "end_line": 172,
+      "end_line": 175,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 173,
+      "start_line": 176,
       "start_col": 1,
-      "end_line": 173,
+      "end_line": 176,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 174,
+      "start_line": 177,
       "start_col": 1,
-      "end_line": 174,
+      "end_line": 177,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 174,
+      "start_line": 177,
       "start_col": 8,
-      "end_line": 174,
+      "end_line": 177,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 174,
+      "start_line": 177,
       "start_col": 10,
-      "end_line": 174,
+      "end_line": 177,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 174,
+      "start_line": 177,
       "start_col": 21,
-      "end_line": 174,
+      "end_line": 177,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 174,
+      "start_line": 177,
       "start_col": 22,
-      "end_line": 174,
+      "end_line": 177,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 174,
+      "start_line": 177,
       "start_col": 66,
-      "end_line": 174,
+      "end_line": 177,
       "end_col": 76
     },
     {
       "kind": "string-dq",
-      "start_line": 174,
+      "start_line": 177,
       "start_col": 80,
-      "end_line": 174,
+      "end_line": 177,
       "end_col": 84
     },
     {
       "kind": "param-exp",
-      "start_line": 174,
+      "start_line": 177,
       "start_col": 81,
-      "end_line": 174,
+      "end_line": 177,
       "end_col": 83
     }
   ],
-  "bootstrap_line": 174,
+  "bootstrap_line": 177,
   "hooks": {
     "header_info": false,
     "install_script": true,

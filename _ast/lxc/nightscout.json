@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "nightscout",
   "type": "lxc",
-  "total_lines": 116,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: aendel\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/nightscout/cgm-remote-monitor\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Nightscout\"\nvar_tags=\"${var_tags:-health}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-10}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    build-essential \\\n    libssl-dev \\\n    openssl\n  msg_ok \"Installed Dependencies\"\n\n  MONGO_VERSION=\"8.0\" setup_mongodb\n  NODE_VERSION=\"22\" setup_nodejs\n  fetch_and_deploy_gh_release \"nightscout\" \"nightscout/cgm-remote-monitor\" \"tarball\"\n\n  msg_info \"Installing Nightscout\"\n  $STD npm install --prefix /opt/nightscout\n  msg_ok \"Installed Nightscout\"\n\n  msg_info \"Creating Service\"\n  useradd -s /bin/bash -m nightscout\n  chown -R nightscout:nightscout /opt/nightscout\n  API_SECRET=$(openssl rand -hex 16)\n  cat \u003c\u003c EOF \u003e /opt/nightscout/my.env\nMONGO_CONNECTION=mongodb://127.0.0.1:27017/nightscout\nBASE_URL=http://localhost:1337\nAPI_SECRET=${API_SECRET}\nDISPLAY_UNITS=mg/dl\nENABLE=careportal boluscalc food bwp cage sage iage iob cob basal ar2 rawbg pushover bgi pump openaps pvb linear custom\nINSECURE_USE_HTTP=true\nEOF\n  chown nightscout:nightscout /opt/nightscout/my.env\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/nightscout.service\n[Unit]\nDescription=Nightscout CGM Service\nAfter=network.target mongodb.service\n\n[Service]\nType=simple\nUser=nightscout\nWorkingDirectory=/opt/nightscout\nEnvironmentFile=/opt/nightscout/my.env\nExecStart=/usr/bin/npm start\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now nightscout\n  msg_ok \"Created Service\"\n\n  cat \u003c\u003c EOF \u003e ~/nightscout.creds\nNightscout Credentials\nAPI_SECRET: ${API_SECRET}\nEOF\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:1337${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/nightscout ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"nightscout\" \"nightscout/cgm-remote-monitor\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop nightscout\n    msg_ok \"Stopped Service\"\n\n    fetch_and_deploy_gh_release \"nightscout\" \"nightscout/cgm-remote-monitor\" \"tarball\"\n\n    msg_info \"Updating Nightscout\"\n    cd /opt/nightscout || exit\n    $STD npm install\n    msg_ok \"Updated Nightscout\"\n\n    msg_info \"Starting Service\"\n    systemctl start nightscout\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"nightscout\" -- \"$@\"\n",
+  "total_lines": 119,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: aendel\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/nightscout/cgm-remote-monitor\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Nightscout\"\nvar_tags=\"${var_tags:-health}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-10}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    build-essential \\\n    libssl-dev \\\n    openssl\n  msg_ok \"Installed Dependencies\"\n\n  MONGO_VERSION=\"8.0\" setup_mongodb\n  NODE_VERSION=\"22\" setup_nodejs\n  fetch_and_deploy_gh_release \"nightscout\" \"nightscout/cgm-remote-monitor\" \"tarball\"\n\n  msg_info \"Installing Nightscout\"\n  $STD npm install --prefix /opt/nightscout\n  msg_ok \"Installed Nightscout\"\n\n  msg_info \"Creating Service\"\n  useradd -s /bin/bash -m nightscout\n  chown -R nightscout:nightscout /opt/nightscout\n  API_SECRET=$(openssl rand -hex 16)\n  cat \u003c\u003c EOF \u003e /opt/nightscout/my.env\nMONGO_CONNECTION=mongodb://127.0.0.1:27017/nightscout\nBASE_URL=http://localhost:1337\nAPI_SECRET=${API_SECRET}\nDISPLAY_UNITS=mg/dl\nENABLE=careportal boluscalc food bwp cage sage iage iob cob basal ar2 rawbg pushover bgi pump openaps pvb linear custom\nINSECURE_USE_HTTP=true\nEOF\n  chown nightscout:nightscout /opt/nightscout/my.env\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/nightscout.service\n[Unit]\nDescription=Nightscout CGM Service\nAfter=network.target mongodb.service\n\n[Service]\nType=simple\nUser=nightscout\nWorkingDirectory=/opt/nightscout\nEnvironmentFile=/opt/nightscout/my.env\nExecStart=/usr/bin/npm start\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now nightscout\n  msg_ok \"Created Service\"\n\n  cat \u003c\u003c EOF \u003e ~/nightscout.creds\nNightscout Credentials\nAPI_SECRET: ${API_SECRET}\nEOF\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:1337${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/nightscout ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"nightscout\" \"nightscout/cgm-remote-monitor\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop nightscout\n    msg_ok \"Stopped Service\"\n\n    fetch_and_deploy_gh_release \"nightscout\" \"nightscout/cgm-remote-monitor\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n\n    msg_info \"Updating Nightscout\"\n    cd /opt/nightscout || exit\n    $STD npm install\n    msg_ok \"Updated Nightscout\"\n\n    msg_info \"Starting Service\"\n    systemctl start nightscout\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"nightscout\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -101,7 +101,7 @@
     "    systemctl stop nightscout",
     "    msg_ok \"Stopped Service\"",
     "",
-    "    fetch_and_deploy_gh_release \"nightscout\" \"nightscout/cgm-remote-monitor\" \"tarball\"",
+    "    fetch_and_deploy_gh_release \"nightscout\" \"nightscout/cgm-remote-monitor\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "",
     "    msg_info \"Updating Nightscout\"",
     "    cd /opt/nightscout || exit",
@@ -112,6 +112,9 @@
     "    systemctl start nightscout",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -150,7 +153,7 @@
     {
       "name": "update_script",
       "start_line": 83,
-      "end_line": 110,
+      "end_line": 113,
       "name_span": {
         "start_line": 83,
         "start_col": 10,
@@ -425,7 +428,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -1549,6 +1552,20 @@
       "end_col": 87
     },
     {
+      "kind": "string-dq",
+      "start_line": 97,
+      "start_col": 88,
+      "end_line": 97,
+      "end_col": 111
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 97,
+      "start_col": 89,
+      "end_line": 97,
+      "end_col": 110
+    },
+    {
       "kind": "command",
       "start_line": 99,
       "start_col": 5,
@@ -1663,106 +1680,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 108,
       "start_col": 3,
       "end_line": 108,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 109,
+      "start_col": 5,
+      "end_line": 109,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 109,
+      "start_col": 11,
+      "end_line": 109,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 109,
+      "start_col": 11,
+      "end_line": 109,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 109,
+      "start_col": 26,
+      "end_line": 109,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 110,
+      "start_col": 5,
+      "end_line": 110,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 110,
+      "start_col": 8,
+      "end_line": 110,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 110,
+      "start_col": 9,
+      "end_line": 110,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 110,
+      "start_col": 26,
+      "end_line": 110,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 110,
+      "start_col": 31,
+      "end_line": 110,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 110,
+      "start_col": 34,
+      "end_line": 110,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 110,
+      "start_col": 37,
+      "end_line": 110,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 110,
+      "start_col": 44,
+      "end_line": 110,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 110,
+      "start_col": 45,
+      "end_line": 110,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 111,
+      "start_col": 3,
+      "end_line": 111,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 3,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 110,
+      "start_line": 113,
       "start_col": 1,
-      "end_line": 110,
+      "end_line": 113,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 112,
+      "start_line": 115,
       "start_col": 1,
-      "end_line": 112,
+      "end_line": 115,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 113,
+      "start_line": 116,
       "start_col": 1,
-      "end_line": 113,
+      "end_line": 116,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 114,
+      "start_line": 117,
       "start_col": 1,
-      "end_line": 114,
+      "end_line": 117,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 1,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 8,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 10,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 21,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 22,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 66,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 78
     },
     {
       "kind": "string-dq",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 82,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 86
     },
     {
       "kind": "param-exp",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 83,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 85
     }
   ],
-  "bootstrap_line": 115,
+  "bootstrap_line": 118,
   "hooks": {
     "header_info": false,
     "install_script": true,

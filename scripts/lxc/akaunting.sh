@@ -110,7 +110,7 @@ function update_script() {
     cp -r /opt/akaunting/storage /opt/akaunting_storage_backup
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "akaunting" "akaunting/akaunting" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "akaunting" "akaunting/akaunting" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Restoring Data"
     cp /opt/akaunting.env.bak /opt/akaunting/.env
@@ -133,6 +133,9 @@ function update_script() {
     systemctl start caddy
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

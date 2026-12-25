@@ -155,7 +155,7 @@ function update_script() {
     done
     msg_ok "Ensured Database Clients"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "databasus" "databasus/databasus" "tarball" "latest" "/opt/databasus"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "databasus" "databasus/databasus" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/databasus"
 
     msg_info "Updating Databasus"
     export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -189,6 +189,9 @@ function update_script() {
     $STD systemctl start databasus
     msg_ok "Started Databasus"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

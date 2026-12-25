@@ -96,7 +96,7 @@ function update_script() {
       /opt/cryptpad/www/common/onlyoffice/dist \
       /opt/cryptpad/onlyoffice-conf
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "cryptpad" "cryptpad/cryptpad" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "cryptpad" "cryptpad/cryptpad" "tarball" "$CHECK_UPDATE_RELEASE"
 
     restore_backup
 
@@ -114,6 +114,9 @@ function update_script() {
     systemctl start cryptpad
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

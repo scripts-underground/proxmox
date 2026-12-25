@@ -7,18 +7,21 @@
   <meta name="description" content="{% if page.excerpt %}{{ page.excerpt | strip_html }}{% else %}{{ site.description }}{% endif %}">
   {% assign cache = site.time | date: '%s' %}{% if site.github.build_revision %}{% assign cache = site.github.build_revision | truncate: 8, '' | append: '-' | append: cache %}{% endif %}
   <link rel="stylesheet" href="{{ '/assets/css/style.css' | relative_url }}?v={{ cache }}">
-  <link id="site-favicon" rel="icon" type="image/png" href="/favicon-light.png">
+  <link id="site-favicon" rel="icon" type="image/png" href="{{ '/favicon-light.png' | relative_url }}">
   {% include flag_pills.html %}
-  <script src="{{ '/assets/js/cards.js' | relative_url }}?v={{ cache }}"></script>
+  <script>window.siteBase = {{ '/' | relative_url | jsonify }};</script>
+  {% assign scripts = "site-url,cards" %}{% if page.collection_label %}{% assign scripts = "site-url,cards,install-command,script-data,source-renderer,source-viewer" %}{% endif %}{% assign scripts = scripts | split: "," %}
+  {% for name in scripts %}<script src="{{ '/assets/js/' | append: name | append: '.js' | relative_url }}?v={{ cache }}"></script>
+  {% endfor %}
   {% seo %}
 </head>
 <body>
   <header class="site-header">
     <div class="container">
-        <img class="graffiti-bg graffiti-light" src="/assets/site/edgar_friendly_light.png" aria-hidden="true">
-        <img class="graffiti-bg graffiti-dark" src="/assets/site/edgar_friendly_dark.png" aria-hidden="true">
+        <img class="graffiti-bg graffiti-light" src="{{ '/assets/site/edgar_friendly_light.png' | relative_url }}" aria-hidden="true">
+        <img class="graffiti-bg graffiti-dark" src="{{ '/assets/site/edgar_friendly_dark.png' | relative_url }}" aria-hidden="true">
       <div class="header-brand-container">
-        <span class="site-title"><img class="header-logo logo-light" src="/assets/site/logo-light.png" alt="scripts-underground logo"><img class="header-logo logo-dark" src="/assets/site/logo-dark.png" alt="scripts-underground logo"><a href="{{ '/' | relative_url }}">{{ site.title }}</a> <span class="header-sep">|</span> <a href="https://github.com/{{ site.github.repository_nwo | default: 'scripts-underground/proxmox' }}" class="header-github" rel="noopener noreferrer">GitHub</a></span>
+        <span class="site-title"><img class="header-logo logo-light" src="{{ '/assets/site/logo-light.png' | relative_url }}" alt="scripts-underground logo"><img class="header-logo logo-dark" src="{{ '/assets/site/logo-dark.png' | relative_url }}" alt="scripts-underground logo"><a href="{{ '/' | relative_url }}">{{ site.title }}</a> <span class="header-sep">|</span> <a href="https://github.com/{{ site.github.repository_nwo | default: 'scripts-underground/proxmox' }}" class="header-github" rel="noopener noreferrer">GitHub</a></span>
       </div>
       <div class="header-right">
         <span class="header-desc">{{ site.description }}</span>
@@ -42,7 +45,7 @@
       var btn = document.getElementById('theme-toggle');
       var fav = document.getElementById('site-favicon');
       function setFavicon(isDark) {
-        if (fav) fav.href = isDark ? '/favicon-dark.png' : '/favicon-light.png';
+        if (fav) fav.href = isDark ? siteURL('/favicon-dark.png') : siteURL('/favicon-light.png');
       }
       var stored = localStorage.getItem('theme');
       var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;

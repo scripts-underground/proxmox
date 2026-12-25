@@ -169,7 +169,7 @@ function update_script() {
     msg_ok "Stopped Service"
 
     rm -f /usr/local/bin/zitadel
-    fetch_and_deploy_gh_release "zitadel" "zitadel/zitadel" "prebuild" "latest" "/usr/local/bin" "zitadel-linux-$(get_system_arch).tar.gz"
+    fetch_and_deploy_gh_release "zitadel" "zitadel/zitadel" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "zitadel-linux-$(get_system_arch).tar.gz"
 
     msg_info "Updating Zitadel"
     $STD zitadel setup --masterkeyFile /opt/zitadel/.masterkey --config /opt/zitadel/config.yaml --init-projections=true
@@ -179,6 +179,9 @@ function update_script() {
     systemctl start zitadel
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

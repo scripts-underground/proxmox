@@ -48,12 +48,15 @@ function update_script() {
     msg_ok "Stopped Service"
 
     NODE_VERSION="22" setup_nodejs
-    fetch_and_deploy_gh_release "thelounge" "thelounge/thelounge-deb" "binary"
+    fetch_and_deploy_gh_release "thelounge" "thelounge/thelounge-deb" "binary" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Starting Service"
     systemctl start thelounge
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

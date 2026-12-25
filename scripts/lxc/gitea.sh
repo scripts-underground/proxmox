@@ -80,7 +80,7 @@ function update_script() {
     systemctl stop gitea
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "gitea" "go-gitea/gitea" "singlefile" "latest" "/usr/local/bin" "gitea-*-linux-$(get_system_arch)"
+    fetch_and_deploy_gh_release "gitea" "go-gitea/gitea" "singlefile" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "gitea-*-linux-$(get_system_arch)"
     chmod +x /usr/local/bin/gitea
 
     msg_info "Starting Service"
@@ -88,6 +88,8 @@ function update_script() {
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
   else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
     msg_ok "No update required. ${APP} is already at the latest version."
   fi
   exit

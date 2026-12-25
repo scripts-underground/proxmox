@@ -69,12 +69,15 @@ function update_script() {
     msg_info "Stopping Service"
     systemctl stop coredns
     msg_ok "Stopped Service"
-    fetch_and_deploy_gh_release "coredns" "coredns/coredns" "prebuild" "latest" "/usr/local/bin" "coredns_*_linux_$(get_system_arch).tgz"
+    fetch_and_deploy_gh_release "coredns" "coredns/coredns" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "coredns_*_linux_$(get_system_arch).tgz"
     chmod +x /usr/local/bin/coredns
     msg_info "Starting Service"
     systemctl start coredns
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

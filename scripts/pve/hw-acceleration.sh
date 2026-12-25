@@ -30,10 +30,10 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 
 set -euo pipefail
 
-# All GPU providers use one native configuration owner. A failed optional load
-# must not terminate USB selection or leave stale public definitions usable.
+# USB and all GPU providers use one native configuration owner. A failed load
+# must not end the tool or leave stale public definitions usable.
 _GPU_CONFIG_READY=0
-unset -f gpu_config_contents gpu_config_node gpu_write_lxc_config
+unset -f gpu_config_contents gpu_config_node gpu_write_lxc_config usb_write_lxc_config _lxc_write_device_config
 if _gpu_source=$(wget -qO- "$REPO_BASE/tools/pve/gpu-config.func"); then
   if _gpu_functions=$(BASH_ENV=/dev/null /bin/bash -euo pipefail -c '
     source /dev/stdin >&2
@@ -44,7 +44,8 @@ if _gpu_source=$(wget -qO- "$REPO_BASE/tools/pve/gpu-config.func"); then
     if [[ "$_gpu_functions" == *$'\n# GPU_CONFIG_DECLARATIONS_COMPLETE' && -n "${_gpu_functions%$'\n# GPU_CONFIG_DECLARATIONS_COMPLETE'}" ]]; then
       # shellcheck disable=SC1090
       if source /dev/stdin <<< "${_gpu_functions%$'\n# GPU_CONFIG_DECLARATIONS_COMPLETE'}"; then
-        if declare -F gpu_config_node > /dev/null && declare -F gpu_write_lxc_config > /dev/null; then
+        if declare -F gpu_config_node > /dev/null && declare -F gpu_write_lxc_config > /dev/null &&
+          declare -F usb_write_lxc_config > /dev/null && declare -F _lxc_write_device_config > /dev/null; then
           _GPU_CONFIG_READY=1
         fi
       fi
@@ -172,25 +173,12 @@ function select_lxc_cts() {
 }
 
 function apply_usb_passthrough() {
-  local conf="$1"
-  grep -q "ttyUSB" "$conf" 2> /dev/null && return
-  cat << EOF >> "$conf"
-# USB Passthrough
-lxc.cgroup2.devices.allow: a
-lxc.cap.drop:
-lxc.cgroup2.devices.allow: c 188:* rwm
-lxc.cgroup2.devices.allow: c 189:* rwm
-lxc.mount.entry: /dev/serial/by-id  dev/serial/by-id  none bind,optional,create=dir
-lxc.mount.entry: /dev/ttyUSB0       dev/ttyUSB0       none bind,optional,create=file
-lxc.mount.entry: /dev/ttyUSB1       dev/ttyUSB1       none bind,optional,create=file
-lxc.mount.entry: /dev/ttyACM0       dev/ttyACM0       none bind,optional,create=file
-lxc.mount.entry: /dev/ttyACM1       dev/ttyACM1       none bind,optional,create=file
-EOF
+  usb_write_lxc_config "$1"
 }
 
 function gpu_config_support_available() {
-  if [[ "$_GPU_CONFIG_READY" != 1 ]] || ! declare -F gpu_config_node > /dev/null || ! declare -F gpu_write_lxc_config > /dev/null; then
-    msg err "Shared GPU configuration support unavailable; no GPU effects applied"
+  if [[ "$_GPU_CONFIG_READY" != 1 ]] || ! declare -F gpu_config_node > /dev/null || ! declare -F gpu_write_lxc_config > /dev/null || ! declare -F usb_write_lxc_config > /dev/null; then
+    msg err "Shared device configuration support unavailable; nothing was changed"
     return 1
   fi
 }
@@ -221,13 +209,12 @@ function main() {
   local updated_cts=() partial_cts=() failed_cts=() result=0 gpu_minor restart='' rc state
 
   for ctid in $SELECTED_CTIDS; do
-    local conf="/etc/pve/lxc/${ctid}.conf"
     local updated=0
     local failed=0
 
     for feature in "${SELECTED_FEATURES[@]}"; do
       case "$feature" in
-        intel | amd | nvidia)
+        usb | intel | amd | nvidia)
           if ! gpu_config_support_available; then
             failed=1
             continue
@@ -237,7 +224,7 @@ function main() {
       case "$feature" in
         usb)
           msg info "Applying USB passthrough to CT $ctid..."
-          if apply_usb_passthrough "$conf"; then updated=1; else failed=1; fi
+          if apply_usb_passthrough "$ctid"; then updated=1; else failed=1; fi
           ;;
         intel)
           msg info "Applying Intel VAAPI passthrough to CT $ctid..."

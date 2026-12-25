@@ -121,13 +121,16 @@ function update_script() {
       cp /opt/pocket-id/.env /opt/env
     fi
 
-    fetch_and_deploy_gh_release "pocket-id" "pocket-id/pocket-id" "singlefile" "latest" "/opt/pocket-id/" "pocket-id_linux_$(get_system_arch)"
+    fetch_and_deploy_gh_release "pocket-id" "pocket-id/pocket-id" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/pocket-id/" "pocket-id_linux_$(get_system_arch)"
     mv /opt/env /opt/pocket-id/.env
 
     msg_info "Starting Service"
     systemctl start pocketid
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -19,6 +19,7 @@ var_version="${var_version:-13}"
 var_arm64="${var_arm64:-yes}"
 var_unprivileged="${var_unprivileged:-1}"
 var_admin_email="${var_admin_email:-admin@example.com}"
+var_lxc_admin_email="$var_admin_email"
 
 function install_script() {
   setup_yq
@@ -58,7 +59,7 @@ function install_script() {
     -e "s/password = \"MediaManager\"/password = \"$PG_DB_PASS\"/" \
     -e "s/dbname = \"MediaManager\"/dbname = \"$PG_DB_NAME\"/" \
     -e "/^token_secret/s/=.*/= \"$SECRET\"/" \
-    -e "s/admin@example.com/$var_admin_email/" \
+    -e "s/admin@example.com/$var_lxc_admin_email/" \
     -e '/^admin_emails/s/, .*/]/' \
     /opt/mediamanager/config.example.toml > "$CONFIG_DIR"/config.toml
 
@@ -102,7 +103,7 @@ function post_install_script() {
   echo -e "${CREATING}${GN}${APP} setup has been successfully initialized!${CL}"
   echo -e "${INFO}${YW} Access it using the following URL:${CL}"
   echo -e "${TAB}${GATEWAY}${BGN}http://${IP}:8000${CL}"
-  echo -e "${INFO}${YW} Admin email: ${var_admin_email}${CL}"
+  echo -e "${INFO}${YW} Admin email: ${var_lxc_admin_email}${CL}"
   echo -e "${INFO}${YW} Config file: /opt/mm/config/config.toml${CL}"
 }
 
@@ -122,7 +123,7 @@ function update_script() {
     systemctl stop mediamanager
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "MediaManager" "maxdorninger/MediaManager" "tarball" "latest" "/opt/mediamanager"
+    fetch_and_deploy_gh_release "MediaManager" "maxdorninger/MediaManager" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/mediamanager"
     msg_info "Updating MediaManager"
     MM_DIR="/opt/mm"
     export CONFIG_DIR="${MM_DIR}/config"
@@ -151,6 +152,9 @@ function update_script() {
     systemctl start mediamanager
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

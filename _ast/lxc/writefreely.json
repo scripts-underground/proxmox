@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "writefreely",
   "type": "lxc",
-  "total_lines": 116,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: StellaeAlis\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/writefreely/writefreely\n# shellcheck disable=SC2034\nAPP=\"WriteFreely\"\nvar_tags=\"${var_tags:-writing}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y crudini\n  msg_ok \"Installed Dependencies\"\n\n  setup_mariadb\n  MARIADB_DB_NAME=\"writefreely\" MARIADB_DB_USER=\"writefreely\" setup_mariadb_db\n  fetch_and_deploy_gh_release \"writefreely\" \"writefreely/writefreely\" \"prebuild\" \"latest\" \"/opt/writefreely\" \"writefreely_*_linux_$(get_system_arch).tar.gz\"\n\n  msg_info \"Setting up WriteFreely\"\n  cd /opt/writefreely || exit\n  $STD ./writefreely config generate\n  $STD ./writefreely keys generate\n  msg_ok \"Setup WriteFreely\"\n\n  msg_info \"Configuring WriteFreely\"\n  $STD crudini --set config.ini server port 80\n  $STD crudini --set config.ini server bind $LOCAL_IP\n  $STD crudini --set config.ini database username $MARIADB_DB_USER\n  $STD crudini --set config.ini database password $MARIADB_DB_PASS\n  $STD crudini --set config.ini database database $MARIADB_DB_NAME\n  $STD crudini --set config.ini app host http://$LOCAL_IP:80\n  $STD ./writefreely db init\n  ln -s /opt/writefreely/writefreely /usr/local/bin/writefreely\n  msg_ok \"Configured WriteFreely\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/writefreely.service\n[Unit]\nDescription=WriteFreely Service\nAfter=syslog.target network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/writefreely\nExecStart=/opt/writefreely/writefreely\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now writefreely\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/writefreely ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"writefreely\" \"writefreely/writefreely\"; then\n    msg_info \"Stopping Services\"\n    systemctl stop writefreely\n    msg_ok \"Stopped Services\"\n\n    msg_info \"Creating Backup\"\n    mkdir -p /tmp/writefreely_backup\n    cp /opt/writefreely/keys /tmp/writefreely_backup/ 2\u003e /dev/null\n    cp /opt/writefreely/config.ini /tmp/writefreely_backup/ 2\u003e /dev/null\n    msg_ok \"Created Backup\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"writefreely\" \"writefreely/writefreely\" \"prebuild\" \"latest\" \"/opt/writefreely\" \"writefreely_*_linux_$(get_system_arch).tar.gz\"\n\n    msg_info \"Restoring Data\"\n    cp /tmp/writefreely_backup/config.ini /opt/writefreely/ 2\u003e /dev/null\n    cp /tmp/writefreely_backup/keys/* /opt/writefreely/keys/ 2\u003e /dev/null\n    rm -rf /tmp/writefreely_backup\n    msg_ok \"Restored Data\"\n\n    msg_info \"Running Post-Update Tasks\"\n    cd /opt/writefreely || exit\n    $STD ./writefreely db migrate\n    ln -s /opt/writefreely/writefreely /usr/local/bin/writefreely\n    msg_ok \"Ran Post-Update Tasks\"\n\n    msg_info \"Starting Services\"\n    systemctl start writefreely\n    msg_ok \"Started Services\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"writefreely\" -- \"$@\"\n",
+  "total_lines": 119,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: StellaeAlis\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/writefreely/writefreely\n# shellcheck disable=SC2034\nAPP=\"WriteFreely\"\nvar_tags=\"${var_tags:-writing}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y crudini\n  msg_ok \"Installed Dependencies\"\n\n  setup_mariadb\n  MARIADB_DB_NAME=\"writefreely\" MARIADB_DB_USER=\"writefreely\" setup_mariadb_db\n  fetch_and_deploy_gh_release \"writefreely\" \"writefreely/writefreely\" \"prebuild\" \"latest\" \"/opt/writefreely\" \"writefreely_*_linux_$(get_system_arch).tar.gz\"\n\n  msg_info \"Setting up WriteFreely\"\n  cd /opt/writefreely || exit\n  $STD ./writefreely config generate\n  $STD ./writefreely keys generate\n  msg_ok \"Setup WriteFreely\"\n\n  msg_info \"Configuring WriteFreely\"\n  $STD crudini --set config.ini server port 80\n  $STD crudini --set config.ini server bind $LOCAL_IP\n  $STD crudini --set config.ini database username $MARIADB_DB_USER\n  $STD crudini --set config.ini database password $MARIADB_DB_PASS\n  $STD crudini --set config.ini database database $MARIADB_DB_NAME\n  $STD crudini --set config.ini app host http://$LOCAL_IP:80\n  $STD ./writefreely db init\n  ln -s /opt/writefreely/writefreely /usr/local/bin/writefreely\n  msg_ok \"Configured WriteFreely\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/writefreely.service\n[Unit]\nDescription=WriteFreely Service\nAfter=syslog.target network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/writefreely\nExecStart=/opt/writefreely/writefreely\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now writefreely\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/writefreely ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"writefreely\" \"writefreely/writefreely\"; then\n    msg_info \"Stopping Services\"\n    systemctl stop writefreely\n    msg_ok \"Stopped Services\"\n\n    msg_info \"Creating Backup\"\n    mkdir -p /tmp/writefreely_backup\n    cp /opt/writefreely/keys /tmp/writefreely_backup/ 2\u003e /dev/null\n    cp /opt/writefreely/config.ini /tmp/writefreely_backup/ 2\u003e /dev/null\n    msg_ok \"Created Backup\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"writefreely\" \"writefreely/writefreely\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/writefreely\" \"writefreely_*_linux_$(get_system_arch).tar.gz\"\n\n    msg_info \"Restoring Data\"\n    cp /tmp/writefreely_backup/config.ini /opt/writefreely/ 2\u003e /dev/null\n    cp /tmp/writefreely_backup/keys/* /opt/writefreely/keys/ 2\u003e /dev/null\n    rm -rf /tmp/writefreely_backup\n    msg_ok \"Restored Data\"\n\n    msg_info \"Running Post-Update Tasks\"\n    cd /opt/writefreely || exit\n    $STD ./writefreely db migrate\n    ln -s /opt/writefreely/writefreely /usr/local/bin/writefreely\n    msg_ok \"Ran Post-Update Tasks\"\n\n    msg_info \"Starting Services\"\n    systemctl start writefreely\n    msg_ok \"Started Services\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"writefreely\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -96,7 +96,7 @@
     "    cp /opt/writefreely/config.ini /tmp/writefreely_backup/ 2\u003e /dev/null",
     "    msg_ok \"Created Backup\"",
     "",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"writefreely\" \"writefreely/writefreely\" \"prebuild\" \"latest\" \"/opt/writefreely\" \"writefreely_*_linux_$(get_system_arch).tar.gz\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"writefreely\" \"writefreely/writefreely\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/writefreely\" \"writefreely_*_linux_$(get_system_arch).tar.gz\"",
     "",
     "    msg_info \"Restoring Data\"",
     "    cp /tmp/writefreely_backup/config.ini /opt/writefreely/ 2\u003e /dev/null",
@@ -114,6 +114,9 @@
     "    systemctl start writefreely",
     "    msg_ok \"Started Services\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -150,7 +153,7 @@
     {
       "name": "update_script",
       "start_line": 73,
-      "end_line": 112,
+      "end_line": 115,
       "name_span": {
         "start_line": 73,
         "start_col": 10,
@@ -375,7 +378,7 @@
       "start_line": 3,
       "start_col": 1,
       "end_line": 3,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -1673,35 +1676,42 @@
       "start_line": 92,
       "start_col": 100,
       "end_line": 92,
-      "end_col": 108
+      "end_col": 123
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 92,
+      "start_col": 101,
+      "end_line": 92,
+      "end_col": 122
     },
     {
       "kind": "string-dq",
       "start_line": 92,
-      "start_col": 109,
+      "start_col": 124,
       "end_line": 92,
-      "end_col": 127
+      "end_col": 142
     },
     {
       "kind": "string-dq",
       "start_line": 92,
-      "start_col": 128,
+      "start_col": 143,
       "end_line": 92,
-      "end_col": 175
+      "end_col": 190
     },
     {
       "kind": "cmd-subst",
       "start_line": 92,
-      "start_col": 149,
+      "start_col": 164,
       "end_line": 92,
-      "end_col": 167
+      "end_col": 182
     },
     {
       "kind": "command",
       "start_line": 92,
-      "start_col": 151,
+      "start_col": 166,
       "end_line": 92,
-      "end_col": 166
+      "end_col": 181
     },
     {
       "kind": "command",
@@ -1890,92 +1900,197 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 110,
       "start_col": 3,
       "end_line": 110,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 111,
+      "start_col": 5,
+      "end_line": 111,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 111,
+      "start_col": 11,
+      "end_line": 111,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 111,
+      "start_col": 11,
+      "end_line": 111,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 111,
+      "start_col": 26,
+      "end_line": 111,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 112,
+      "start_col": 5,
+      "end_line": 112,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 112,
+      "start_col": 8,
+      "end_line": 112,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 112,
+      "start_col": 9,
+      "end_line": 112,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 112,
+      "start_col": 26,
+      "end_line": 112,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 112,
+      "start_col": 31,
+      "end_line": 112,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 112,
+      "start_col": 34,
+      "end_line": 112,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 112,
+      "start_col": 37,
+      "end_line": 112,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 112,
+      "start_col": 44,
+      "end_line": 112,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 112,
+      "start_col": 45,
+      "end_line": 112,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 113,
+      "start_col": 3,
+      "end_line": 113,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 111,
+      "start_line": 114,
       "start_col": 3,
-      "end_line": 111,
+      "end_line": 114,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 112,
+      "start_line": 115,
       "start_col": 1,
-      "end_line": 112,
+      "end_line": 115,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 114,
+      "start_line": 117,
       "start_col": 1,
-      "end_line": 114,
+      "end_line": 117,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 1,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 8,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 10,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 21,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 22,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 66,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 79
     },
     {
       "kind": "string-dq",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 83,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 87
     },
     {
       "kind": "param-exp",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 84,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 86
     }
   ],
-  "bootstrap_line": 115,
+  "bootstrap_line": 118,
   "hooks": {
     "header_info": false,
     "install_script": true,

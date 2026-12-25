@@ -11,10 +11,10 @@ fi
 ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/..")
 source "$ROOT/misc/tools.func"
 work=$(mktemp -d "$TMPDIR/merge-inplace.XXXXXX")
-mounts=()
+bound_paths=()
 cleanup() {
   local path
-  for path in "${mounts[@]}"; do umount "$path"; done
+  for path in "${bound_paths[@]}"; do umount "$path"; done
   command rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -136,7 +136,7 @@ for owner in aside stage; do
       fi
       mkdir -p "$path"
       mount --bind "$c/external" "$path"
-      mounts+=("$path")
+      bound_paths+=("$path")
       : > "$c/mounted"
     fi
   }
@@ -146,9 +146,9 @@ for owner in aside stage; do
   check "$rc" 252 "$owner late mount reports cleanup failure"
   check "$(cat "$c/external/witness" 2> /dev/null || true)" USER "$owner late mount external bytes survive recursive cleanup"
   check "$(grep -c 'mounted.*retained\|retained.*mount' "$c/output" || true)" 1 "$owner late mount retained location reported"
-  for path in "${mounts[@]}"; do umount "$path"; done
+  for path in "${bound_paths[@]}"; do umount "$path"; done
   if [[ "$owner" == stage ]]; then command rm -rf -- "${path%/late-mount}"; fi
-  mounts=()
+  bound_paths=()
 done
 printf '%s failure(s); native live identity, hardlinks, bytes, success writers, restore conflicts and late mounts\n' "$failures"
 [[ "$failures" == 0 ]]

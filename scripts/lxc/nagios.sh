@@ -106,7 +106,7 @@ function update_script() {
     systemctl stop nagios
     msg_ok "Stopped Nagios"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nagios" "NagiosEnterprises/nagioscore" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nagios" "NagiosEnterprises/nagioscore" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Building Nagios Core"
     cd /opt/nagios || exit
@@ -127,10 +127,13 @@ function update_script() {
     systemctl restart apache2
     systemctl start nagios
     msg_ok "Started Nagios"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if check_for_gh_release "nagios-plugins" "nagios-plugins/nagios-plugins"; then
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nagios-plugins" "nagios-plugins/nagios-plugins" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nagios-plugins" "nagios-plugins/nagios-plugins" "tarball" "$CHECK_UPDATE_RELEASE"
     msg_info "Building Nagios Plugins"
     cd /opt/nagios-plugins || exit
     $STD ./tools/setup
@@ -138,6 +141,9 @@ function update_script() {
     $STD make
     $STD make install
     msg_ok "Built Nagios Plugins"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   msg_info "Restoring Configuration"

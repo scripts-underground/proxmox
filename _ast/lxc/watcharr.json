@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "watcharr",
   "type": "lxc",
-  "total_lines": 109,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Slaviša Arežina (tremor021)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/sbondCo/Watcharr\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Watcharr\"\nvar_tags=\"${var_tags:-media}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y gcc\n  msg_ok \"Installed Dependencies\"\n\n  setup_go\n  NODE_VERSION=\"22\" setup_nodejs\n  fetch_and_deploy_gh_release \"watcharr\" \"sbondCo/Watcharr\" \"tarball\"\n\n  msg_info \"Setup Watcharr\"\n  cd /opt/watcharr || exit\n  $STD npm i\n  $STD npm run build\n  mv ./build ./server/ui\n  cd server || exit\n  export CGO_ENABLED=1 GOOS=linux\n  $STD go mod download\n  $STD go build -o ./watcharr\n  msg_ok \"Setup Watcharr\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/watcharr.service\n[Unit]\nDescription=Watcharr Service\nAfter=network.target\n\n[Service]\nWorkingDirectory=/opt/watcharr/server\nExecStart=/opt/watcharr/server/watcharr\nRestart=always\nUser=root\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now watcharr\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3080${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/watcharr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"watcharr\" \"sbondCo/Watcharr\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop watcharr\n    msg_ok \"Stopped Service\"\n\n    create_backup /opt/watcharr/server/data\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"watcharr\" \"sbondCo/Watcharr\" \"tarball\"\n    restore_backup\n\n    msg_info \"Updating Watcharr\"\n    cd /opt/watcharr || exit\n    export GOOS=linux\n    $STD npm i\n    $STD npm run build\n    mv ./build ./server/ui\n    cd server || exit\n    $STD go mod download\n    $STD go build -o ./watcharr\n    msg_ok \"Updated Watcharr\"\n\n    msg_info \"Starting Service\"\n    systemctl start watcharr\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"watcharr\" -- \"$@\"\n",
+  "total_lines": 112,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Slaviša Arežina (tremor021)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/sbondCo/Watcharr\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Watcharr\"\nvar_tags=\"${var_tags:-media}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y gcc\n  msg_ok \"Installed Dependencies\"\n\n  setup_go\n  NODE_VERSION=\"22\" setup_nodejs\n  fetch_and_deploy_gh_release \"watcharr\" \"sbondCo/Watcharr\" \"tarball\"\n\n  msg_info \"Setup Watcharr\"\n  cd /opt/watcharr || exit\n  $STD npm i\n  $STD npm run build\n  mv ./build ./server/ui\n  cd server || exit\n  export CGO_ENABLED=1 GOOS=linux\n  $STD go mod download\n  $STD go build -o ./watcharr\n  msg_ok \"Setup Watcharr\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/watcharr.service\n[Unit]\nDescription=Watcharr Service\nAfter=network.target\n\n[Service]\nWorkingDirectory=/opt/watcharr/server\nExecStart=/opt/watcharr/server/watcharr\nRestart=always\nUser=root\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now watcharr\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3080${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/watcharr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"watcharr\" \"sbondCo/Watcharr\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop watcharr\n    msg_ok \"Stopped Service\"\n\n    create_backup /opt/watcharr/server/data\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"watcharr\" \"sbondCo/Watcharr\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n    restore_backup\n\n    msg_info \"Updating Watcharr\"\n    cd /opt/watcharr || exit\n    export GOOS=linux\n    $STD npm i\n    $STD npm run build\n    mv ./build ./server/ui\n    cd server || exit\n    $STD go mod download\n    $STD go build -o ./watcharr\n    msg_ok \"Updated Watcharr\"\n\n    msg_info \"Starting Service\"\n    systemctl start watcharr\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"watcharr\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -87,7 +87,7 @@
     "    msg_ok \"Stopped Service\"",
     "",
     "    create_backup /opt/watcharr/server/data",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"watcharr\" \"sbondCo/Watcharr\" \"tarball\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"watcharr\" \"sbondCo/Watcharr\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "    restore_backup",
     "",
     "    msg_info \"Updating Watcharr\"",
@@ -105,6 +105,9 @@
     "    systemctl start watcharr",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -143,7 +146,7 @@
     {
       "name": "update_script",
       "start_line": 68,
-      "end_line": 103,
+      "end_line": 106,
       "name_span": {
         "start_line": 68,
         "start_col": 10,
@@ -368,7 +371,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -382,7 +385,7 @@
       "start_line": 6,
       "start_col": 1,
       "end_line": 6,
-      "end_col": 38
+      "end_col": 40
     },
     {
       "kind": "comment",
@@ -1481,6 +1484,20 @@
       "end_col": 88
     },
     {
+      "kind": "string-dq",
+      "start_line": 83,
+      "start_col": 89,
+      "end_line": 83,
+      "end_col": 112
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 83,
+      "start_col": 90,
+      "end_line": 83,
+      "end_col": 111
+    },
+    {
       "kind": "command",
       "start_line": 84,
       "start_col": 5,
@@ -1696,106 +1713,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 101,
       "start_col": 3,
       "end_line": 101,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 102,
+      "start_col": 5,
+      "end_line": 102,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 102,
+      "start_col": 11,
+      "end_line": 102,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 102,
+      "start_col": 11,
+      "end_line": 102,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 102,
+      "start_col": 26,
+      "end_line": 102,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 103,
+      "start_col": 5,
+      "end_line": 103,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 103,
+      "start_col": 8,
+      "end_line": 103,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 103,
+      "start_col": 9,
+      "end_line": 103,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 103,
+      "start_col": 26,
+      "end_line": 103,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 103,
+      "start_col": 31,
+      "end_line": 103,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 103,
+      "start_col": 34,
+      "end_line": 103,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 103,
+      "start_col": 37,
+      "end_line": 103,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 103,
+      "start_col": 44,
+      "end_line": 103,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 103,
+      "start_col": 45,
+      "end_line": 103,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 104,
+      "start_col": 3,
+      "end_line": 104,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 102,
+      "start_line": 105,
       "start_col": 3,
-      "end_line": 102,
+      "end_line": 105,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 1,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 105,
+      "start_line": 108,
       "start_col": 1,
-      "end_line": 105,
+      "end_line": 108,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 106,
+      "start_line": 109,
       "start_col": 1,
-      "end_line": 106,
+      "end_line": 109,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 107,
+      "start_line": 110,
       "start_col": 1,
-      "end_line": 107,
+      "end_line": 110,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 108,
+      "start_line": 111,
       "start_col": 1,
-      "end_line": 108,
+      "end_line": 111,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 108,
+      "start_line": 111,
       "start_col": 8,
-      "end_line": 108,
+      "end_line": 111,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 108,
+      "start_line": 111,
       "start_col": 10,
-      "end_line": 108,
+      "end_line": 111,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 108,
+      "start_line": 111,
       "start_col": 21,
-      "end_line": 108,
+      "end_line": 111,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 108,
+      "start_line": 111,
       "start_col": 22,
-      "end_line": 108,
+      "end_line": 111,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 108,
+      "start_line": 111,
       "start_col": 66,
-      "end_line": 108,
+      "end_line": 111,
       "end_col": 76
     },
     {
       "kind": "string-dq",
-      "start_line": 108,
+      "start_line": 111,
       "start_col": 80,
-      "end_line": 108,
+      "end_line": 111,
       "end_col": 84
     },
     {
       "kind": "param-exp",
-      "start_line": 108,
+      "start_line": 111,
       "start_col": 81,
-      "end_line": 108,
+      "end_line": 111,
       "end_col": 83
     }
   ],
-  "bootstrap_line": 108,
+  "bootstrap_line": 111,
   "hooks": {
     "header_info": false,
     "install_script": true,

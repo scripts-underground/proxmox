@@ -113,7 +113,7 @@ function update_script() {
     cp -r /opt/solidtime/storage /opt/solidtime_storage_backup
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "solidtime" "solidtime-io/solidtime" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "solidtime" "solidtime-io/solidtime" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Restoring Data"
     cp /opt/solidtime.env.bak /opt/solidtime/.env
@@ -136,6 +136,9 @@ function update_script() {
     systemctl start caddy
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

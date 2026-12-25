@@ -1,5 +1,33 @@
 # Tests
 
+## What CI runs
+
+`tests/ci` runs everything that needs only a disposable VM, root and disk scratch
+space: `tests/standalone/`, the registered fixtures without external inputs, and each
+`tests/runtime-hooks/` member. Some suites bind themselves to a prepared guest before
+they start; CI runs the body of those that need nothing else from it. Every pull request runs it, and a failure stops the
+deployment. It ends with the list of suites it did not run. Those need the prepared
+guest and `tests/run`.
+
+New tests that need no guest context go in `tests/standalone/`.
+
+## Real installs
+
+`.github/workflows/app-installs.yml` installs HedgeDoc, Pingvin Share, Storyteller,
+Scrutiny, InfluxDB, Redis and SFTPGo for real, on pull requests that touch them or `misc/`, or when started by hand.
+For each app `tests/installs/run.sh` runs the normal install command from the checkout,
+uses the app, runs `update` and, where supported, `update --clean`, restarts the container, and
+checks after each step that the app answers and the stored data is still there.
+
+The container is unprivileged LXC made from Proxmox's own Debian 13 template. The whole
+framework runs unchanged; only the Proxmox VE commands (`pct`, `pvesm`, `pveam`, ...)
+are modeled, in `run.sh`. It does not prove anything about Proxmox VE itself or its
+AppArmor profile. The script changes the machine it runs on, so use it only on a
+throwaway one.
+
+To add an app, add `tests/installs/<slug>.sh` with `UNITS`, `app_serves`, `app_create`
+and `app_kept`, and list it in the workflow.
+
 ## Per-app runtime hooks
 
 `maintenance-runtime-hooks` remains one registered suite with the same public
@@ -68,6 +96,34 @@ publication; both addons cover failed recovery, stopped services and cold retry.
 
 Standalone LXC fixtures retain their existing lifecycle and terminal result.
 Aggregator controls exercise refusal and success paths.
+
+## Frozen update menu
+
+`maintenance-update-menu/fixture` exercises the actual core `msg_menu` through
+cold LXC and addon update commands emitted by the shared bundle producer. The
+fixture retains real display/read, initialization, error, maintenance-lock and
+pending owners; it maps persistent state into its disk workspace and models only
+unrelated installation/package/cache-cleanup effects. Both VERBOSE modes cover
+silent first-tag selection (a nonnumeric tag), exact failure status 37, retained pending,
+and successful fresh retry of the identical frozen bytes.
+
+Interactive cases use `pty.fork` to give the child a real controlling terminal.
+They wait for the actual prompt before sending a nondefault tag, empty input or
+an invalid tag; a no-input case waits for the helper's unchanged 10-second timeout.
+The hook captures selected stdout into a separate result file, so assertions
+distinguish terminal title/descriptions/diagnostics from the exact returned tag
+and continued execution. Owned children are reaped and descriptors closed, with
+a finite overall wait guard rather than an execution-speed assertion.
+
+The source-closure check discovers maintained callers, suppresses their bootstrap
+transport for declaration extraction, and records actual callsites against the
+normal runtime inventory's single helper owner. That source check supplements
+the behavioral cold cases. Vaultwarden's release-selection member uses the real
+menu with `PHS_SILENT=1` and keeps its existing component/pending/retry assertions.
+Home Assistant's A5/A6 nondefault menu models remain scoped to installer-transport
+coverage; they do not prove menu behavior. Podman's A8 default/native consumers
+must use the real helper. Run this suite through the normal admitted guest
+entrypoint below; source readback alone does not prove runtime closure.
 
 ## Normal guest entrypoint
 
@@ -237,6 +293,24 @@ acknowledgement beneath independently root-owned safe ancestry outside source.
 The guest application does not issue its own acknowledgement. Missing/stale/wrong
 or unsafe acknowledgement cannot reach destroy. Finalization rechecks identity,
 config, source and declared evidence immediately before exact retirement.
+
+`preservation_contract.py` owns the shared, value-only pending-binding and
+acknowledgement/manifest checks. Callers supply decoded documents, independently
+observed expected facts, the original pending file's byte hash/size/path, and an
+observation time. Creation and manifest hashes retain the existing sorted-key
+JSON encoding; pending hashes cover the original bytes, not reserialized JSON.
+The manifest's 60-second future-clock allowance is transport tolerance.
+
+`NestedOwner` retains custody reads, evidence-file readback, stopped/current
+identity observations and before-effect rechecks. Data validation alone proves
+neither custody nor resource liveness, and grants no publication or retirement
+authority. Offline readers may reuse the data checks after retirement without
+calling the live owner; original consumer/transition/finalization composition
+remains their separate responsibility. `result` and `transition_sha256` must be
+present in the pending binding, but this extraction adds no equality check on
+their values. `workflow-ownership/fixture` exercises pure/live document parity,
+I/O tripwires and lifecycle refusal/order with its recording native adapter;
+these cases are not native PVE proof.
 
 ```bash
 # Inside the assigned guest, using the same independently admitted context:
