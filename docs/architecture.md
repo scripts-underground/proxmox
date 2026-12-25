@@ -349,12 +349,15 @@ thresholds require explicit consent for known older versions; unknown data fails
 CUDA capability does not establish an installed toolkit. The selected device minor
 is independent of menu position, and sparse numbered nodes are eligible.
 
-All three manual GPU providers use `tools/pve/gpu-config.func`, one vendor-neutral
+USB serial and all three manual GPU providers use `tools/pve/gpu-config.func`, one
 configuration owner. Its checked `gpu_config_contents` emitter owns the writer
 and character-metadata closure. Providers retain their public APIs; NVIDIA's
 `nvidia_write_lxc_config` is a compatibility adapter, not another writer. The
 caller separately checked-loads the common owner before selected GPU effects;
-missing/partial support fails that GPU while USB remains independent.
+missing/partial support fails that feature without changes. `usb_write_lxc_config`
+adds only the ttyUSB (188) and ttyACM (166) character majors and their optional
+mounts. It never allows all devices or clears capability drops, and its nodes may be
+absent until an adapter is plugged in.
 The shared owner publishes active `lxc` pairs through native PVE config
 lock/load/check/write APIs. Strict parsing, loss audits and native serializer
 roundtrips must preserve unrelated active fields, foreign pair order, pending and
