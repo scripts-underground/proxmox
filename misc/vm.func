@@ -318,7 +318,8 @@ _vm_image_bytes() {
 #   qm create, which removes its own leftovers if it fails
 # - VM_MEDIA=disk: the image becomes scsi0, grown to VM_DISK_SIZE
 # - VM_MEDIA=installer: scsi0 is an empty disk of VM_DISK_SIZE and the image is
-#   scsi1. The empty disk is not bootable, so the first boot starts the installer
+#   scsi1, which boots until it is removed. SeaBIOS tries only the first hard disk
+#   of the boot order, so the empty one cannot come first and be skipped
 # - Sets _vm_created_id once the VM exists
 # ------------------------------------------------------------------------------
 vm_create() {
@@ -335,7 +336,7 @@ vm_create() {
   if [[ "$VM_BIOS" == ovmf ]]; then args+=(--efidisk0 "$VM_STORAGE:1,efitype=4m,pre-enrolled-keys=0"); fi
 
   if [[ "$VM_MEDIA" == installer ]]; then
-    args+=(--scsi0 "$VM_STORAGE:$gib$cache" --scsi1 "$VM_STORAGE:0,import-from=$VM_FILE" --boot 'order=scsi0;scsi1')
+    args+=(--scsi0 "$VM_STORAGE:$gib$cache" --scsi1 "$VM_STORAGE:0,import-from=$VM_FILE" --boot 'order=scsi1;scsi0')
   else
     bytes=$(_vm_image_bytes "$VM_FILE") && [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || {
       msg_error "The file from $VM_URL is not a disk image"

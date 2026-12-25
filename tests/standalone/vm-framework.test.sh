@@ -299,8 +299,8 @@ contains "$effects" '<--cipassword> <my own>' 'a supplied password is kept'
 
 IMAGE_BYTES=99999999999 create VM_MEDIA=installer VM_DISK_SIZE=32G VM_BIOS=seabios
 check "$status" 0 'an installer is not compared with the disk size'
-contains "$effects" '<--scsi0> <local-lvm:32> <--scsi1> <local-lvm:0,import-from=/stage/image> <--boot> <order=scsi0;scsi1>' \
-  'an installer gets an empty first disk and boots second'
+contains "$effects" '<--scsi0> <local-lvm:32> <--scsi1> <local-lvm:0,import-from=/stage/image> <--boot> <order=scsi1;scsi0>' \
+  'an installer gets an empty first disk and boots before it'
 lacks "$effects" '<resize>' 'an empty disk already has its size'
 
 create VM_DISK_SIZE=3G
