@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "actualbudget",
   "type": "lxc",
-  "total_lines": 138,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://actualbudget.org/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Actual Budget\"\nvar_tags=\"${var_tags:-finance}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    make \\\n    g++\n  msg_ok \"Installed Dependencies\"\n\n  NODE_VERSION=\"22\" setup_nodejs\n  create_self_signed_cert\n\n  msg_info \"Installing Actual Budget\"\n  cd /opt || exit\n  RELEASE=$(get_latest_github_release \"actualbudget/actual\")\n  mkdir -p /opt/actualbudget-data/{server-files,upload,migrate,user-files,migrations,config}\n  chown -R root:root /opt/actualbudget-data\n  chmod -R 755 /opt/actualbudget-data\n\n  cat \u003c\u003c EOF \u003e /opt/actualbudget-data/config.json\n{\n  \"port\": 5006,\n  \"hostname\": \"::\",\n  \"serverFiles\": \"/opt/actualbudget-data/server-files\",\n  \"userFiles\": \"/opt/actualbudget-data/user-files\",\n  \"trustedProxies\": [\n    \"10.0.0.0/8\",\n    \"172.16.0.0/12\",\n    \"192.168.0.0/16\",\n    \"127.0.0.0/8\",\n    \"::1/128\",\n    \"fc00::/7\"\n  ],\n  \"https\": {\n    \"key\": \"/etc/ssl/actualbudget/actualbudget.key\",\n    \"cert\": \"/etc/ssl/actualbudget/actualbudget.crt\"\n  }\n}\nEOF\n  mkdir -p /opt/actualbudget\n  cd /opt/actualbudget || exit\n  $STD npm install --location=global @actual-app/sync-server\n  echo \"${RELEASE}\" \u003e ~/.actualbudget\n  msg_ok \"Installed Actual Budget\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/actualbudget.service\n[Unit]\nDescription=Actual Budget Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nGroup=root\nWorkingDirectory=/opt/actualbudget\nEnvironment=ACTUAL_UPLOAD_FILE_SIZE_LIMIT_MB=20\nEnvironment=ACTUAL_UPLOAD_SYNC_ENCRYPTED_FILE_SYNC_SIZE_LIMIT_MB=50\nEnvironment=ACTUAL_UPLOAD_FILE_SYNC_SIZE_LIMIT_MB=20\nExecStart=/usr/bin/actual-server --config /opt/actualbudget-data/config.json\nRestart=always\nRestartSec=10\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now actualbudget\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}https://${IP}:5006${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f ~/.actualbudget \u0026\u0026 ! -f /opt/actualbudget_version.txt ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  NODE_VERSION=\"22\" setup_nodejs\n  RELEASE=$(get_latest_github_release \"actualbudget/actual\")\n  if [[ -f /opt/actualbudget-data/config.json ]]; then\n    if check_for_gh_release \"actualbudget\" \"actualbudget/actual\"; then\n      msg_info \"Stopping Service\"\n      systemctl stop actualbudget\n      msg_ok \"Stopped Service\"\n\n      msg_info \"Updating Actual Budget to ${RELEASE}\"\n      $STD npm update -g @actual-app/sync-server\n      echo \"${RELEASE}\" \u003e ~/.actualbudget\n      msg_ok \"Updated Actual Budget to ${RELEASE}\"\n\n      msg_info \"Starting Service\"\n      systemctl start actualbudget\n      msg_ok \"Started Service\"\n      msg_ok \"Updated successfully!\"\n    fi\n  else\n    msg_warn \"Old Installation Found, you need to migrate your data and recreate to a new container\"\n    msg_warn \"Please follow the instructions on the Actual Budget website to migrate your data\"\n    msg_warn \"https://actualbudget.org/docs/backup-restore/backup\"\n    exit\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"actualbudget\" -- \"$@\"\n",
+  "total_lines": 141,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://actualbudget.org/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Actual Budget\"\nvar_tags=\"${var_tags:-finance}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    make \\\n    g++\n  msg_ok \"Installed Dependencies\"\n\n  NODE_VERSION=\"22\" setup_nodejs\n  create_self_signed_cert\n\n  msg_info \"Installing Actual Budget\"\n  cd /opt || exit\n  RELEASE=$(get_latest_github_release \"actualbudget/actual\")\n  mkdir -p /opt/actualbudget-data/{server-files,upload,migrate,user-files,migrations,config}\n  chown -R root:root /opt/actualbudget-data\n  chmod -R 755 /opt/actualbudget-data\n\n  cat \u003c\u003c EOF \u003e /opt/actualbudget-data/config.json\n{\n  \"port\": 5006,\n  \"hostname\": \"::\",\n  \"serverFiles\": \"/opt/actualbudget-data/server-files\",\n  \"userFiles\": \"/opt/actualbudget-data/user-files\",\n  \"trustedProxies\": [\n    \"10.0.0.0/8\",\n    \"172.16.0.0/12\",\n    \"192.168.0.0/16\",\n    \"127.0.0.0/8\",\n    \"::1/128\",\n    \"fc00::/7\"\n  ],\n  \"https\": {\n    \"key\": \"/etc/ssl/actualbudget/actualbudget.key\",\n    \"cert\": \"/etc/ssl/actualbudget/actualbudget.crt\"\n  }\n}\nEOF\n  mkdir -p /opt/actualbudget\n  cd /opt/actualbudget || exit\n  $STD npm install --location=global @actual-app/sync-server\n  echo \"${RELEASE}\" \u003e ~/.actualbudget\n  msg_ok \"Installed Actual Budget\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/actualbudget.service\n[Unit]\nDescription=Actual Budget Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nGroup=root\nWorkingDirectory=/opt/actualbudget\nEnvironment=ACTUAL_UPLOAD_FILE_SIZE_LIMIT_MB=20\nEnvironment=ACTUAL_UPLOAD_SYNC_ENCRYPTED_FILE_SYNC_SIZE_LIMIT_MB=50\nEnvironment=ACTUAL_UPLOAD_FILE_SYNC_SIZE_LIMIT_MB=20\nExecStart=/usr/bin/actual-server --config /opt/actualbudget-data/config.json\nRestart=always\nRestartSec=10\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now actualbudget\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}https://${IP}:5006${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f ~/.actualbudget \u0026\u0026 ! -f /opt/actualbudget_version.txt ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  NODE_VERSION=\"22\" setup_nodejs\n  RELEASE=$(get_latest_github_release \"actualbudget/actual\")\n  if [[ -f /opt/actualbudget-data/config.json ]]; then\n    if check_for_gh_release \"actualbudget\" \"actualbudget/actual\"; then\n      msg_info \"Stopping Service\"\n      systemctl stop actualbudget\n      msg_ok \"Stopped Service\"\n\n      msg_info \"Updating Actual Budget to ${RELEASE}\"\n      $STD npm update -g @actual-app/sync-server\n      echo \"${RELEASE}\" \u003e ~/.actualbudget\n      msg_ok \"Updated Actual Budget to ${RELEASE}\"\n\n      msg_info \"Starting Service\"\n      systemctl start actualbudget\n      msg_ok \"Started Service\"\n      msg_ok \"Updated successfully!\"\n    else\n      local release_status=$?\n      [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n    fi\n  else\n    msg_warn \"Old Installation Found, you need to migrate your data and recreate to a new container\"\n    msg_warn \"Please follow the instructions on the Actual Budget website to migrate your data\"\n    msg_warn \"https://actualbudget.org/docs/backup-restore/backup\"\n    exit\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"actualbudget\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -128,6 +128,9 @@
     "      systemctl start actualbudget",
     "      msg_ok \"Started Service\"",
     "      msg_ok \"Updated successfully!\"",
+    "    else",
+    "      local release_status=$?",
+    "      [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "    fi",
     "  else",
     "    msg_warn \"Old Installation Found, you need to migrate your data and recreate to a new container\"",
@@ -172,7 +175,7 @@
     {
       "name": "update_script",
       "start_line": 97,
-      "end_line": 132,
+      "end_line": 135,
       "name_span": {
         "start_line": 97,
         "start_col": 10,
@@ -422,7 +425,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -1781,171 +1784,276 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 124,
       "start_col": 5,
       "end_line": 124,
+      "end_col": 9
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 125,
+      "start_col": 7,
+      "end_line": 125,
+      "end_col": 12
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 125,
+      "start_col": 13,
+      "end_line": 125,
+      "end_col": 30
+    },
+    {
+      "kind": "var-name",
+      "start_line": 125,
+      "start_col": 13,
+      "end_line": 125,
+      "end_col": 27
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 125,
+      "start_col": 28,
+      "end_line": 125,
+      "end_col": 30
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 126,
+      "start_col": 7,
+      "end_line": 126,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 126,
+      "start_col": 10,
+      "end_line": 126,
+      "end_col": 27
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 126,
+      "start_col": 11,
+      "end_line": 126,
+      "end_col": 26
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 126,
+      "start_col": 28,
+      "end_line": 126,
+      "end_col": 30
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 126,
+      "start_col": 33,
+      "end_line": 126,
+      "end_col": 35
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 126,
+      "start_col": 36,
+      "end_line": 126,
+      "end_col": 38
+    },
+    {
+      "kind": "command",
+      "start_line": 126,
+      "start_col": 39,
+      "end_line": 126,
+      "end_col": 45
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 126,
+      "start_col": 46,
+      "end_line": 126,
+      "end_col": 63
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 126,
+      "start_col": 47,
+      "end_line": 126,
+      "end_col": 62
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 127,
+      "start_col": 5,
+      "end_line": 127,
       "end_col": 7
     },
     {
       "kind": "keyword",
       "op": "else",
-      "start_line": 125,
+      "start_line": 128,
       "start_col": 3,
-      "end_line": 125,
+      "end_line": 128,
       "end_col": 7
-    },
-    {
-      "kind": "command",
-      "start_line": 126,
-      "start_col": 5,
-      "end_line": 126,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 126,
-      "start_col": 14,
-      "end_line": 126,
-      "end_col": 101
-    },
-    {
-      "kind": "command",
-      "start_line": 127,
-      "start_col": 5,
-      "end_line": 127,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 127,
-      "start_col": 14,
-      "end_line": 127,
-      "end_col": 96
-    },
-    {
-      "kind": "command",
-      "start_line": 128,
-      "start_col": 5,
-      "end_line": 128,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 128,
-      "start_col": 14,
-      "end_line": 128,
-      "end_col": 67
     },
     {
       "kind": "command",
       "start_line": 129,
       "start_col": 5,
       "end_line": 129,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 129,
+      "start_col": 14,
+      "end_line": 129,
+      "end_col": 101
+    },
+    {
+      "kind": "command",
+      "start_line": 130,
+      "start_col": 5,
+      "end_line": 130,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 130,
+      "start_col": 14,
+      "end_line": 130,
+      "end_col": 96
+    },
+    {
+      "kind": "command",
+      "start_line": 131,
+      "start_col": 5,
+      "end_line": 131,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 131,
+      "start_col": 14,
+      "end_line": 131,
+      "end_col": 67
+    },
+    {
+      "kind": "command",
+      "start_line": 132,
+      "start_col": 5,
+      "end_line": 132,
       "end_col": 9
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 130,
+      "start_line": 133,
       "start_col": 3,
-      "end_line": 130,
+      "end_line": 133,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 131,
+      "start_line": 134,
       "start_col": 3,
-      "end_line": 131,
+      "end_line": 134,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 132,
+      "start_line": 135,
       "start_col": 1,
-      "end_line": 132,
+      "end_line": 135,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 1,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 135,
+      "start_line": 138,
       "start_col": 1,
-      "end_line": 135,
+      "end_line": 138,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 136,
+      "start_line": 139,
       "start_col": 1,
-      "end_line": 136,
+      "end_line": 139,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 137,
+      "start_line": 140,
       "start_col": 1,
-      "end_line": 137,
+      "end_line": 140,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 137,
+      "start_line": 140,
       "start_col": 8,
-      "end_line": 137,
+      "end_line": 140,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 137,
+      "start_line": 140,
       "start_col": 10,
-      "end_line": 137,
+      "end_line": 140,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 137,
+      "start_line": 140,
       "start_col": 21,
-      "end_line": 137,
+      "end_line": 140,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 137,
+      "start_line": 140,
       "start_col": 22,
-      "end_line": 137,
+      "end_line": 140,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 137,
+      "start_line": 140,
       "start_col": 66,
-      "end_line": 137,
+      "end_line": 140,
       "end_col": 80
     },
     {
       "kind": "string-dq",
-      "start_line": 137,
+      "start_line": 140,
       "start_col": 84,
-      "end_line": 137,
+      "end_line": 140,
       "end_col": 88
     },
     {
       "kind": "param-exp",
-      "start_line": 137,
+      "start_line": 140,
       "start_col": 85,
-      "end_line": 137,
+      "end_line": 140,
       "end_col": 87
     }
   ],
-  "bootstrap_line": 137,
+  "bootstrap_line": 140,
   "hooks": {
     "header_info": false,
     "install_script": true,

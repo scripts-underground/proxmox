@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "slskd",
   "type": "lxc",
-  "total_lines": 214,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: vhsdream\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/slskd/slskd/, https://github.com/mrusse/soularr\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"slskd\"\nvar_tags=\"${var_tags:-arr;p2p}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y libicu-dev\n  msg_ok \"Installed Dependencies\"\n\n  ARCH=$(get_system_arch)\n  [[ \"$ARCH\" == \"amd64\" ]] \u0026\u0026 ARCH=\"x64\"\n  fetch_and_deploy_gh_release \"Slskd\" \"slskd/slskd\" \"prebuild\" \"latest\" \"/opt/slskd\" \"slskd-*-linux-${ARCH}.zip\"\n\n  msg_info \"Configuring Slskd\"\n  JWT_KEY=$(openssl rand -base64 44)\n  SLSKD_API_KEY=$(openssl rand -base64 44)\n  cp /opt/slskd/config/slskd.example.yml /opt/slskd/config/slskd.yml\n  sed -i \\\n    -e '/web:/,/cidr/s/^# //' \\\n    -e '/https:/,/port: 5031/s/false/true/' \\\n    -e '/port: 5030/,/socket/s/,.*$//' \\\n    -e '/content_path:/,/authentication/s/false/true/' \\\n    -e \"\\|api_keys|,\\|cidr|s|\u003csome.*$|$SLSKD_API_KEY|; \\\n      s|role: readonly|role: readwrite|; \\\n      s|0.0.0.0/0,::/0|\u0026 # Replace this with your subnet|\" \\\n    -e \"\\|jwt:|,\\|ttl|s|key: ~|key: $JWT_KEY|\" \\\n    -e '/soulseek/,/write_queue/s/^# //' \\\n    -e 's/^.*picture/#\u0026/' /opt/slskd/config/slskd.yml\n  msg_ok \"Configured Slskd\"\n\n  read -rp \"${TAB3}Do you want to install Soularr? y/N \" soularr\n  if [[ ${soularr,,} =~ ^(y|yes)$ ]]; then\n    PYTHON_VERSION=\"3.11\" setup_uv\n    fetch_and_deploy_gh_release \"Soularr\" \"mrusse/soularr\" \"tarball\" \"latest\" \"/opt/soularr\"\n    cd /opt/soularr || exit\n    $STD uv venv venv\n    $STD source venv/bin/activate\n    $STD uv pip install -r requirements.txt\n    sed -i \\\n      -e \"\\|[Slskd]|,\\|host_url|s|yourslskdapikeygoeshere|$SLSKD_API_KEY|\" \\\n      -e \"/host_url/s/slskd/localhost/\" \\\n      /opt/soularr/config.ini\n    cat \u003c\u003c EOF \u003e /opt/soularr/run.sh\n#!/usr/bin/env bash\n\nif ps aux | grep \"[s]oularr.py\" \u003e/dev/null; then\n  echo \"Soularr is already running. Exiting...\" \u003e\u00262\n  exit 1\nfi\n\n# Remove stale lock file from previous ungraceful exit\nrm -f \"/opt/soularr/.soularr.lock\"\n\nsource /opt/soularr/venv/bin/activate\nuv run python3 -u /opt/soularr/soularr.py --config-dir /opt/soularr 2\u003e\u00261\nEOF\n    chmod +x /opt/soularr/run.sh\n    deactivate\n    msg_ok \"Installed Soularr\"\n  fi\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/slskd.service\n[Unit]\nDescription=Slskd Service\nAfter=network.target\nWants=network.target\n\n[Service]\nWorkingDirectory=/opt/slskd\nExecStart=/opt/slskd/slskd --config /opt/slskd/config/slskd.yml\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  if [[ -d /opt/soularr ]]; then\n    cat \u003c\u003c EOF \u003e /etc/systemd/system/soularr.timer\n[Unit]\nDescription=Soularr service timer\nRefuseManualStart=no\nRefuseManualStop=no\n\n[Timer]\nPersistent=true\n# run every 10 minutes\nOnCalendar=*-*-* *:0/10:00\nUnit=soularr.service\n\n[Install]\nWantedBy=timers.target\nEOF\n\n    cat \u003c\u003c EOF \u003e /etc/systemd/system/soularr.service\n[Unit]\nDescription=Soularr service\nAfter=network.target slskd.service\n\n[Service]\nType=simple\nWorkingDirectory=/opt/soularr\nExecStart=/bin/bash -c /opt/soularr/run.sh\n\n[Install]\nWantedBy=multi-user.target\nEOF\n    msg_warn \"Add your Lidarr API key to Soularr in '/opt/soularr/config.ini', then run 'systemctl enable --now soularr.timer'\"\n  fi\n  systemctl enable -q --now slskd\n  msg_ok \"Created Services\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:5030${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/slskd ]]; then\n    msg_error \"No Slskd Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"Slskd\" \"slskd/slskd\"; then\n    msg_info \"Stopping Service(s)\"\n    systemctl stop slskd\n    [[ -f /etc/systemd/system/soularr.service ]] \u0026\u0026 systemctl stop soularr.timer soularr.service\n    msg_ok \"Stopped Service(s)\"\n\n    msg_info \"Backing up config\"\n    cp /opt/slskd/config/slskd.yml /opt/slskd.yml.bak\n    msg_ok \"Backed up config\"\n\n    ARCH=$(get_system_arch)\n    [[ \"$ARCH\" == \"amd64\" ]] \u0026\u0026 ARCH=\"x64\"\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"Slskd\" \"slskd/slskd\" \"prebuild\" \"latest\" \"/opt/slskd\" \"slskd-*-linux-${ARCH}.zip\"\n\n    msg_info \"Restoring config\"\n    mv /opt/slskd.yml.bak /opt/slskd/config/slskd.yml\n\n    # Migrate 0.25.0 breaking config key renames\n    sed -i 's/^global:/transfers:/' /opt/slskd/config/slskd.yml\n    sed -i 's/^integration:/integrations:/' /opt/slskd/config/slskd.yml\n    msg_ok \"Restored config\"\n\n    msg_info \"Starting Service(s)\"\n    systemctl start slskd\n    [[ -f /etc/systemd/system/soularr.service ]] \u0026\u0026 systemctl start soularr.timer\n    msg_ok \"Started Service(s)\"\n    msg_ok \"Updated Slskd successfully!\"\n  fi\n  [[ -d /opt/soularr ]] \u0026\u0026 if check_for_gh_release \"Soularr\" \"mrusse/soularr\"; then\n    if systemctl is-active soularr.timer \u003e /dev/null; then\n      msg_info \"Stopping Timer and Service\"\n      systemctl stop soularr.timer soularr.service\n      msg_ok \"Stopped Timer and Service\"\n    fi\n\n    msg_info \"Backing up Soularr config\"\n    cp /opt/soularr/config.ini /opt/soularr_config.ini.bak\n    cp /opt/soularr/run.sh /opt/soularr_run.sh.bak\n    msg_ok \"Backed up Soularr config\"\n\n    PYTHON_VERSION=\"3.11\" setup_uv\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"Soularr\" \"mrusse/soularr\" \"tarball\" \"latest\" \"/opt/soularr\"\n    msg_info \"Updating Soularr\"\n    cd /opt/soularr || exit\n    $STD uv venv -c venv\n    $STD source venv/bin/activate\n    $STD uv pip install -r requirements.txt\n    deactivate\n    msg_ok \"Updated Soularr\"\n\n    msg_info \"Restoring Soularr config\"\n    mv /opt/soularr_config.ini.bak /opt/soularr/config.ini\n    mv /opt/soularr_run.sh.bak /opt/soularr/run.sh\n    msg_ok \"Restored Soularr config\"\n\n    msg_info \"Starting Soularr Timer\"\n    systemctl restart soularr.timer\n    msg_ok \"Started Soularr Timer\"\n    msg_ok \"Updated Soularr successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"slskd\" -- \"$@\"\n",
+  "total_lines": 222,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: vhsdream\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/slskd/slskd/, https://github.com/mrusse/soularr\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"slskd\"\nvar_tags=\"${var_tags:-arr;p2p}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y libicu-dev\n  msg_ok \"Installed Dependencies\"\n\n  ARCH=$(get_system_arch)\n  [[ \"$ARCH\" == \"amd64\" ]] \u0026\u0026 ARCH=\"x64\"\n  fetch_and_deploy_gh_release \"Slskd\" \"slskd/slskd\" \"prebuild\" \"latest\" \"/opt/slskd\" \"slskd-*-linux-${ARCH}.zip\"\n\n  msg_info \"Configuring Slskd\"\n  JWT_KEY=$(openssl rand -base64 44)\n  SLSKD_API_KEY=$(openssl rand -base64 44)\n  cp /opt/slskd/config/slskd.example.yml /opt/slskd/config/slskd.yml\n  sed -i \\\n    -e '/web:/,/cidr/s/^# //' \\\n    -e '/https:/,/port: 5031/s/false/true/' \\\n    -e '/port: 5030/,/socket/s/,.*$//' \\\n    -e '/content_path:/,/authentication/s/false/true/' \\\n    -e \"\\|api_keys|,\\|cidr|s|\u003csome.*$|$SLSKD_API_KEY|; \\\n      s|role: readonly|role: readwrite|; \\\n      s|0.0.0.0/0,::/0|\u0026 # Replace this with your subnet|\" \\\n    -e \"\\|jwt:|,\\|ttl|s|key: ~|key: $JWT_KEY|\" \\\n    -e '/soulseek/,/write_queue/s/^# //' \\\n    -e 's/^.*picture/#\u0026/' /opt/slskd/config/slskd.yml\n  msg_ok \"Configured Slskd\"\n\n  read -rp \"${TAB3}Do you want to install Soularr? y/N \" soularr\n  if [[ ${soularr,,} =~ ^(y|yes)$ ]]; then\n    PYTHON_VERSION=\"3.11\" setup_uv\n    fetch_and_deploy_gh_release \"Soularr\" \"mrusse/soularr\" \"tarball\" \"latest\" \"/opt/soularr\"\n    cd /opt/soularr || exit\n    $STD uv venv venv\n    $STD source venv/bin/activate\n    $STD uv pip install -r requirements.txt\n    sed -i \\\n      -e \"\\|[Slskd]|,\\|host_url|s|yourslskdapikeygoeshere|$SLSKD_API_KEY|\" \\\n      -e \"/host_url/s/slskd/localhost/\" \\\n      /opt/soularr/config.ini\n    cat \u003c\u003c EOF \u003e /opt/soularr/run.sh\n#!/usr/bin/env bash\n\nif ps aux | grep \"[s]oularr.py\" \u003e/dev/null; then\n  echo \"Soularr is already running. Exiting...\" \u003e\u00262\n  exit 1\nfi\n\n# Remove stale lock file from previous ungraceful exit\nrm -f \"/opt/soularr/.soularr.lock\"\n\nsource /opt/soularr/venv/bin/activate\nuv run python3 -u /opt/soularr/soularr.py --config-dir /opt/soularr 2\u003e\u00261\nEOF\n    chmod +x /opt/soularr/run.sh\n    deactivate\n    msg_ok \"Installed Soularr\"\n  fi\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/slskd.service\n[Unit]\nDescription=Slskd Service\nAfter=network.target\nWants=network.target\n\n[Service]\nWorkingDirectory=/opt/slskd\nExecStart=/opt/slskd/slskd --config /opt/slskd/config/slskd.yml\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  if [[ -d /opt/soularr ]]; then\n    cat \u003c\u003c EOF \u003e /etc/systemd/system/soularr.timer\n[Unit]\nDescription=Soularr service timer\nRefuseManualStart=no\nRefuseManualStop=no\n\n[Timer]\nPersistent=true\n# run every 10 minutes\nOnCalendar=*-*-* *:0/10:00\nUnit=soularr.service\n\n[Install]\nWantedBy=timers.target\nEOF\n\n    cat \u003c\u003c EOF \u003e /etc/systemd/system/soularr.service\n[Unit]\nDescription=Soularr service\nAfter=network.target slskd.service\n\n[Service]\nType=simple\nWorkingDirectory=/opt/soularr\nExecStart=/bin/bash -c /opt/soularr/run.sh\n\n[Install]\nWantedBy=multi-user.target\nEOF\n    msg_warn \"Add your Lidarr API key to Soularr in '/opt/soularr/config.ini', then run 'systemctl enable --now soularr.timer'\"\n  fi\n  systemctl enable -q --now slskd\n  msg_ok \"Created Services\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:5030${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/slskd ]]; then\n    msg_error \"No Slskd Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"Slskd\" \"slskd/slskd\"; then\n    msg_info \"Stopping Service(s)\"\n    systemctl stop slskd\n    [[ -f /etc/systemd/system/soularr.service ]] \u0026\u0026 systemctl stop soularr.timer soularr.service\n    msg_ok \"Stopped Service(s)\"\n\n    msg_info \"Backing up config\"\n    cp /opt/slskd/config/slskd.yml /opt/slskd.yml.bak\n    msg_ok \"Backed up config\"\n\n    ARCH=$(get_system_arch)\n    [[ \"$ARCH\" == \"amd64\" ]] \u0026\u0026 ARCH=\"x64\"\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"Slskd\" \"slskd/slskd\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/slskd\" \"slskd-*-linux-${ARCH}.zip\"\n\n    msg_info \"Restoring config\"\n    mv /opt/slskd.yml.bak /opt/slskd/config/slskd.yml\n\n    # Migrate 0.25.0 breaking config key renames\n    sed -i 's/^global:/transfers:/' /opt/slskd/config/slskd.yml\n    sed -i 's/^integration:/integrations:/' /opt/slskd/config/slskd.yml\n    msg_ok \"Restored config\"\n\n    msg_info \"Starting Service(s)\"\n    systemctl start slskd\n    [[ -f /etc/systemd/system/soularr.service ]] \u0026\u0026 systemctl start soularr.timer\n    msg_ok \"Started Service(s)\"\n    msg_ok \"Updated Slskd successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  if [[ -d /opt/soularr ]]; then\n    if check_for_gh_release \"Soularr\" \"mrusse/soularr\"; then\n      if systemctl is-active soularr.timer \u003e /dev/null; then\n        msg_info \"Stopping Timer and Service\"\n        systemctl stop soularr.timer soularr.service\n        msg_ok \"Stopped Timer and Service\"\n      fi\n\n      msg_info \"Backing up Soularr config\"\n      cp /opt/soularr/config.ini /opt/soularr_config.ini.bak\n      cp /opt/soularr/run.sh /opt/soularr_run.sh.bak\n      msg_ok \"Backed up Soularr config\"\n\n      PYTHON_VERSION=\"3.11\" setup_uv\n      CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"Soularr\" \"mrusse/soularr\" \"tarball\" \"$CHECK_UPDATE_RELEASE\" \"/opt/soularr\"\n      msg_info \"Updating Soularr\"\n      cd /opt/soularr || exit\n      $STD uv venv -c venv\n      $STD source venv/bin/activate\n      $STD uv pip install -r requirements.txt\n      deactivate\n      msg_ok \"Updated Soularr\"\n\n      msg_info \"Restoring Soularr config\"\n      mv /opt/soularr_config.ini.bak /opt/soularr/config.ini\n      mv /opt/soularr_run.sh.bak /opt/soularr/run.sh\n      msg_ok \"Restored Soularr config\"\n\n      msg_info \"Starting Soularr Timer\"\n      systemctl restart soularr.timer\n      msg_ok \"Started Soularr Timer\"\n      msg_ok \"Updated Soularr successfully!\"\n    else\n      local release_status=$?\n      [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n    fi\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"slskd\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -163,7 +163,7 @@
     "",
     "    ARCH=$(get_system_arch)",
     "    [[ \"$ARCH\" == \"amd64\" ]] \u0026\u0026 ARCH=\"x64\"",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"Slskd\" \"slskd/slskd\" \"prebuild\" \"latest\" \"/opt/slskd\" \"slskd-*-linux-${ARCH}.zip\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"Slskd\" \"slskd/slskd\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/slskd\" \"slskd-*-linux-${ARCH}.zip\"",
     "",
     "    msg_info \"Restoring config\"",
     "    mv /opt/slskd.yml.bak /opt/slskd/config/slskd.yml",
@@ -178,38 +178,46 @@
     "    [[ -f /etc/systemd/system/soularr.service ]] \u0026\u0026 systemctl start soularr.timer",
     "    msg_ok \"Started Service(s)\"",
     "    msg_ok \"Updated Slskd successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
-    "  [[ -d /opt/soularr ]] \u0026\u0026 if check_for_gh_release \"Soularr\" \"mrusse/soularr\"; then",
-    "    if systemctl is-active soularr.timer \u003e /dev/null; then",
-    "      msg_info \"Stopping Timer and Service\"",
-    "      systemctl stop soularr.timer soularr.service",
-    "      msg_ok \"Stopped Timer and Service\"",
+    "  if [[ -d /opt/soularr ]]; then",
+    "    if check_for_gh_release \"Soularr\" \"mrusse/soularr\"; then",
+    "      if systemctl is-active soularr.timer \u003e /dev/null; then",
+    "        msg_info \"Stopping Timer and Service\"",
+    "        systemctl stop soularr.timer soularr.service",
+    "        msg_ok \"Stopped Timer and Service\"",
+    "      fi",
+    "",
+    "      msg_info \"Backing up Soularr config\"",
+    "      cp /opt/soularr/config.ini /opt/soularr_config.ini.bak",
+    "      cp /opt/soularr/run.sh /opt/soularr_run.sh.bak",
+    "      msg_ok \"Backed up Soularr config\"",
+    "",
+    "      PYTHON_VERSION=\"3.11\" setup_uv",
+    "      CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"Soularr\" \"mrusse/soularr\" \"tarball\" \"$CHECK_UPDATE_RELEASE\" \"/opt/soularr\"",
+    "      msg_info \"Updating Soularr\"",
+    "      cd /opt/soularr || exit",
+    "      $STD uv venv -c venv",
+    "      $STD source venv/bin/activate",
+    "      $STD uv pip install -r requirements.txt",
+    "      deactivate",
+    "      msg_ok \"Updated Soularr\"",
+    "",
+    "      msg_info \"Restoring Soularr config\"",
+    "      mv /opt/soularr_config.ini.bak /opt/soularr/config.ini",
+    "      mv /opt/soularr_run.sh.bak /opt/soularr/run.sh",
+    "      msg_ok \"Restored Soularr config\"",
+    "",
+    "      msg_info \"Starting Soularr Timer\"",
+    "      systemctl restart soularr.timer",
+    "      msg_ok \"Started Soularr Timer\"",
+    "      msg_ok \"Updated Soularr successfully!\"",
+    "    else",
+    "      local release_status=$?",
+    "      [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "    fi",
-    "",
-    "    msg_info \"Backing up Soularr config\"",
-    "    cp /opt/soularr/config.ini /opt/soularr_config.ini.bak",
-    "    cp /opt/soularr/run.sh /opt/soularr_run.sh.bak",
-    "    msg_ok \"Backed up Soularr config\"",
-    "",
-    "    PYTHON_VERSION=\"3.11\" setup_uv",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"Soularr\" \"mrusse/soularr\" \"tarball\" \"latest\" \"/opt/soularr\"",
-    "    msg_info \"Updating Soularr\"",
-    "    cd /opt/soularr || exit",
-    "    $STD uv venv -c venv",
-    "    $STD source venv/bin/activate",
-    "    $STD uv pip install -r requirements.txt",
-    "    deactivate",
-    "    msg_ok \"Updated Soularr\"",
-    "",
-    "    msg_info \"Restoring Soularr config\"",
-    "    mv /opt/soularr_config.ini.bak /opt/soularr/config.ini",
-    "    mv /opt/soularr_run.sh.bak /opt/soularr/run.sh",
-    "    msg_ok \"Restored Soularr config\"",
-    "",
-    "    msg_info \"Starting Soularr Timer\"",
-    "    systemctl restart soularr.timer",
-    "    msg_ok \"Started Soularr Timer\"",
-    "    msg_ok \"Updated Soularr successfully!\"",
     "  fi",
     "  exit",
     "}",
@@ -248,7 +256,7 @@
     {
       "name": "update_script",
       "start_line": 137,
-      "end_line": 208,
+      "end_line": 216,
       "name_span": {
         "start_line": 137,
         "start_col": 10,
@@ -2377,28 +2385,35 @@
       "start_line": 159,
       "start_col": 82,
       "end_line": 159,
-      "end_col": 90
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 159,
-      "start_col": 91,
-      "end_line": 159,
-      "end_col": 103
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 159,
-      "start_col": 104,
-      "end_line": 159,
-      "end_col": 131
+      "end_col": 105
     },
     {
       "kind": "param-exp",
       "start_line": 159,
+      "start_col": 83,
+      "end_line": 159,
+      "end_col": 104
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 159,
+      "start_col": 106,
+      "end_line": 159,
+      "end_col": 118
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 159,
       "start_col": 119,
       "end_line": 159,
-      "end_col": 126
+      "end_col": 146
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 159,
+      "start_col": 134,
+      "end_line": 159,
+      "end_col": 141
     },
     {
       "kind": "command",
@@ -2560,591 +2575,832 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 174,
       "start_col": 3,
       "end_line": 174,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 175,
+      "start_col": 5,
+      "end_line": 175,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 175,
+      "start_col": 11,
+      "end_line": 175,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 175,
+      "start_col": 11,
+      "end_line": 175,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 175,
+      "start_col": 26,
+      "end_line": 175,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 176,
+      "start_col": 5,
+      "end_line": 176,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 176,
+      "start_col": 8,
+      "end_line": 176,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 176,
+      "start_col": 9,
+      "end_line": 176,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 176,
+      "start_col": 26,
+      "end_line": 176,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 176,
+      "start_col": 31,
+      "end_line": 176,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 176,
+      "start_col": 34,
+      "end_line": 176,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 176,
+      "start_col": 37,
+      "end_line": 176,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 176,
+      "start_col": 44,
+      "end_line": 176,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 176,
+      "start_col": 45,
+      "end_line": 176,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 177,
+      "start_col": 3,
+      "end_line": 177,
+      "end_col": 5
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 178,
+      "start_col": 3,
+      "end_line": 178,
       "end_col": 5
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 175,
-      "start_col": 3,
-      "end_line": 175,
-      "end_col": 5
+      "start_line": 178,
+      "start_col": 6,
+      "end_line": 178,
+      "end_col": 8
     },
     {
       "kind": "test-operator",
       "op": "-d",
-      "start_line": 175,
-      "start_col": 6,
-      "end_line": 175,
-      "end_col": 8
+      "start_line": 178,
+      "start_col": 9,
+      "end_line": 178,
+      "end_col": 11
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 175,
-      "start_col": 22,
-      "end_line": 175,
-      "end_col": 24
-    },
-    {
-      "kind": "operator",
-      "op": "\u0026\u0026",
-      "start_line": 175,
+      "start_line": 178,
       "start_col": 25,
-      "end_line": 175,
+      "end_line": 178,
       "end_col": 27
-    },
-    {
-      "kind": "keyword",
-      "op": "if",
-      "start_line": 175,
-      "start_col": 28,
-      "end_line": 175,
-      "end_col": 30
-    },
-    {
-      "kind": "command",
-      "start_line": 175,
-      "start_col": 31,
-      "end_line": 175,
-      "end_col": 51
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 175,
-      "start_col": 52,
-      "end_line": 175,
-      "end_col": 61
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 175,
-      "start_col": 62,
-      "end_line": 175,
-      "end_col": 78
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 175,
-      "start_col": 78,
-      "end_line": 175,
-      "end_col": 79
+      "start_line": 178,
+      "start_col": 27,
+      "end_line": 178,
+      "end_col": 28
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 175,
-      "start_col": 80,
-      "end_line": 175,
-      "end_col": 84
+      "start_line": 178,
+      "start_col": 29,
+      "end_line": 178,
+      "end_col": 33
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 176,
+      "start_line": 179,
       "start_col": 5,
-      "end_line": 176,
+      "end_line": 179,
       "end_col": 7
     },
     {
       "kind": "command",
-      "start_line": 176,
+      "start_line": 179,
       "start_col": 8,
-      "end_line": 176,
-      "end_col": 17
+      "end_line": 179,
+      "end_col": 28
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 179,
+      "start_col": 29,
+      "end_line": 179,
+      "end_col": 38
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 179,
+      "start_col": 39,
+      "end_line": 179,
+      "end_col": 55
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 179,
+      "start_col": 55,
+      "end_line": 179,
+      "end_col": 56
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 179,
+      "start_col": 57,
+      "end_line": 179,
+      "end_col": 61
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 180,
+      "start_col": 7,
+      "end_line": 180,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 180,
+      "start_col": 10,
+      "end_line": 180,
+      "end_col": 19
     },
     {
       "kind": "operator",
       "op": "\u003e",
-      "start_line": 176,
-      "start_col": 42,
-      "end_line": 176,
-      "end_col": 43
+      "start_line": 180,
+      "start_col": 44,
+      "end_line": 180,
+      "end_col": 45
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 176,
-      "start_col": 53,
-      "end_line": 176,
-      "end_col": 54
+      "start_line": 180,
+      "start_col": 55,
+      "end_line": 180,
+      "end_col": 56
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 176,
-      "start_col": 55,
-      "end_line": 176,
-      "end_col": 59
-    },
-    {
-      "kind": "command",
-      "start_line": 177,
-      "start_col": 7,
-      "end_line": 177,
-      "end_col": 15
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 177,
-      "start_col": 16,
-      "end_line": 177,
-      "end_col": 44
-    },
-    {
-      "kind": "command",
-      "start_line": 178,
-      "start_col": 7,
-      "end_line": 178,
-      "end_col": 16
-    },
-    {
-      "kind": "command",
-      "start_line": 179,
-      "start_col": 7,
-      "end_line": 179,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 179,
-      "start_col": 14,
-      "end_line": 179,
-      "end_col": 41
-    },
-    {
-      "kind": "keyword",
-      "op": "fi",
       "start_line": 180,
-      "start_col": 5,
+      "start_col": 57,
       "end_line": 180,
-      "end_col": 7
+      "end_col": 61
+    },
+    {
+      "kind": "command",
+      "start_line": 181,
+      "start_col": 9,
+      "end_line": 181,
+      "end_col": 17
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 181,
+      "start_col": 18,
+      "end_line": 181,
+      "end_col": 46
     },
     {
       "kind": "command",
       "start_line": 182,
-      "start_col": 5,
+      "start_col": 9,
       "end_line": 182,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 182,
-      "start_col": 14,
-      "end_line": 182,
-      "end_col": 41
-    },
-    {
-      "kind": "command",
-      "start_line": 183,
-      "start_col": 5,
-      "end_line": 183,
-      "end_col": 7
-    },
-    {
-      "kind": "command",
-      "start_line": 184,
-      "start_col": 5,
-      "end_line": 184,
-      "end_col": 7
-    },
-    {
-      "kind": "command",
-      "start_line": 185,
-      "start_col": 5,
-      "end_line": 185,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 185,
-      "start_col": 12,
-      "end_line": 185,
-      "end_col": 38
-    },
-    {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 187,
-      "start_col": 5,
-      "end_line": 187,
-      "end_col": 26
-    },
-    {
-      "kind": "var-name",
-      "start_line": 187,
-      "start_col": 5,
-      "end_line": 187,
-      "end_col": 19
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 187,
-      "start_col": 20,
-      "end_line": 187,
-      "end_col": 26
-    },
-    {
-      "kind": "command",
-      "start_line": 187,
-      "start_col": 27,
-      "end_line": 187,
-      "end_col": 35
-    },
-    {
-      "kind": "var-assign",
-      "op": "=",
-      "start_line": 188,
-      "start_col": 5,
-      "end_line": 188,
-      "end_col": 20
-    },
-    {
-      "kind": "var-name",
-      "start_line": 188,
-      "start_col": 5,
-      "end_line": 188,
       "end_col": 18
     },
     {
       "kind": "command",
-      "start_line": 188,
-      "start_col": 21,
-      "end_line": 188,
-      "end_col": 48
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 188,
-      "start_col": 49,
-      "end_line": 188,
-      "end_col": 58
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 188,
-      "start_col": 59,
-      "end_line": 188,
-      "end_col": 75
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 188,
-      "start_col": 76,
-      "end_line": 188,
-      "end_col": 85
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 188,
-      "start_col": 86,
-      "end_line": 188,
-      "end_col": 94
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 188,
-      "start_col": 95,
-      "end_line": 188,
-      "end_col": 109
-    },
-    {
-      "kind": "command",
-      "start_line": 189,
-      "start_col": 5,
-      "end_line": 189,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 189,
-      "start_col": 14,
-      "end_line": 189,
-      "end_col": 32
-    },
-    {
-      "kind": "command",
-      "start_line": 190,
-      "start_col": 5,
-      "end_line": 190,
-      "end_col": 7
-    },
-    {
-      "kind": "operator",
-      "op": "||",
-      "start_line": 190,
-      "start_col": 21,
-      "end_line": 190,
-      "end_col": 23
-    },
-    {
-      "kind": "command",
-      "start_line": 190,
-      "start_col": 24,
-      "end_line": 190,
-      "end_col": 28
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 191,
-      "start_col": 5,
-      "end_line": 191,
-      "end_col": 9
-    },
-    {
-      "kind": "command",
-      "start_line": 191,
-      "start_col": 10,
-      "end_line": 191,
-      "end_col": 12
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 192,
-      "start_col": 5,
-      "end_line": 192,
-      "end_col": 9
-    },
-    {
-      "kind": "command",
-      "start_line": 192,
-      "start_col": 10,
-      "end_line": 192,
-      "end_col": 16
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 193,
-      "start_col": 5,
-      "end_line": 193,
-      "end_col": 9
-    },
-    {
-      "kind": "command",
-      "start_line": 193,
-      "start_col": 10,
-      "end_line": 193,
-      "end_col": 12
-    },
-    {
-      "kind": "command",
-      "start_line": 194,
-      "start_col": 5,
-      "end_line": 194,
+      "start_line": 183,
+      "start_col": 9,
+      "end_line": 183,
       "end_col": 15
     },
     {
-      "kind": "command",
-      "start_line": 195,
-      "start_col": 5,
-      "end_line": 195,
-      "end_col": 11
-    },
-    {
       "kind": "string-dq",
-      "start_line": 195,
-      "start_col": 12,
-      "end_line": 195,
-      "end_col": 29
-    },
-    {
-      "kind": "command",
-      "start_line": 197,
-      "start_col": 5,
-      "end_line": 197,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 197,
-      "start_col": 14,
-      "end_line": 197,
-      "end_col": 40
-    },
-    {
-      "kind": "command",
-      "start_line": 198,
-      "start_col": 5,
-      "end_line": 198,
-      "end_col": 7
-    },
-    {
-      "kind": "command",
-      "start_line": 199,
-      "start_col": 5,
-      "end_line": 199,
-      "end_col": 7
-    },
-    {
-      "kind": "command",
-      "start_line": 200,
-      "start_col": 5,
-      "end_line": 200,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 200,
-      "start_col": 12,
-      "end_line": 200,
-      "end_col": 37
-    },
-    {
-      "kind": "command",
-      "start_line": 202,
-      "start_col": 5,
-      "end_line": 202,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 202,
-      "start_col": 14,
-      "end_line": 202,
-      "end_col": 38
-    },
-    {
-      "kind": "command",
-      "start_line": 203,
-      "start_col": 5,
-      "end_line": 203,
-      "end_col": 14
-    },
-    {
-      "kind": "command",
-      "start_line": 204,
-      "start_col": 5,
-      "end_line": 204,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 204,
-      "start_col": 12,
-      "end_line": 204,
-      "end_col": 35
-    },
-    {
-      "kind": "command",
-      "start_line": 205,
-      "start_col": 5,
-      "end_line": 205,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 205,
-      "start_col": 12,
-      "end_line": 205,
+      "start_line": 183,
+      "start_col": 16,
+      "end_line": 183,
       "end_col": 43
     },
     {
       "kind": "keyword",
       "op": "fi",
+      "start_line": 184,
+      "start_col": 7,
+      "end_line": 184,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 186,
+      "start_col": 7,
+      "end_line": 186,
+      "end_col": 15
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 186,
+      "start_col": 16,
+      "end_line": 186,
+      "end_col": 43
+    },
+    {
+      "kind": "command",
+      "start_line": 187,
+      "start_col": 7,
+      "end_line": 187,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 188,
+      "start_col": 7,
+      "end_line": 188,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 189,
+      "start_col": 7,
+      "end_line": 189,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 189,
+      "start_col": 14,
+      "end_line": 189,
+      "end_col": 40
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 191,
+      "start_col": 7,
+      "end_line": 191,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 191,
+      "start_col": 7,
+      "end_line": 191,
+      "end_col": 21
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 191,
+      "start_col": 22,
+      "end_line": 191,
+      "end_col": 28
+    },
+    {
+      "kind": "command",
+      "start_line": 191,
+      "start_col": 29,
+      "end_line": 191,
+      "end_col": 37
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 192,
+      "start_col": 7,
+      "end_line": 192,
+      "end_col": 22
+    },
+    {
+      "kind": "var-name",
+      "start_line": 192,
+      "start_col": 7,
+      "end_line": 192,
+      "end_col": 20
+    },
+    {
+      "kind": "command",
+      "start_line": 192,
+      "start_col": 23,
+      "end_line": 192,
+      "end_col": 50
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 192,
+      "start_col": 51,
+      "end_line": 192,
+      "end_col": 60
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 192,
+      "start_col": 61,
+      "end_line": 192,
+      "end_col": 77
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 192,
+      "start_col": 78,
+      "end_line": 192,
+      "end_col": 87
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 192,
+      "start_col": 88,
+      "end_line": 192,
+      "end_col": 111
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 192,
+      "start_col": 89,
+      "end_line": 192,
+      "end_col": 110
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 192,
+      "start_col": 112,
+      "end_line": 192,
+      "end_col": 126
+    },
+    {
+      "kind": "command",
+      "start_line": 193,
+      "start_col": 7,
+      "end_line": 193,
+      "end_col": 15
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 193,
+      "start_col": 16,
+      "end_line": 193,
+      "end_col": 34
+    },
+    {
+      "kind": "command",
+      "start_line": 194,
+      "start_col": 7,
+      "end_line": 194,
+      "end_col": 9
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 194,
+      "start_col": 23,
+      "end_line": 194,
+      "end_col": 25
+    },
+    {
+      "kind": "command",
+      "start_line": 194,
+      "start_col": 26,
+      "end_line": 194,
+      "end_col": 30
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 195,
+      "start_col": 7,
+      "end_line": 195,
+      "end_col": 11
+    },
+    {
+      "kind": "command",
+      "start_line": 195,
+      "start_col": 12,
+      "end_line": 195,
+      "end_col": 14
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 196,
+      "start_col": 7,
+      "end_line": 196,
+      "end_col": 11
+    },
+    {
+      "kind": "command",
+      "start_line": 196,
+      "start_col": 12,
+      "end_line": 196,
+      "end_col": 18
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 197,
+      "start_col": 7,
+      "end_line": 197,
+      "end_col": 11
+    },
+    {
+      "kind": "command",
+      "start_line": 197,
+      "start_col": 12,
+      "end_line": 197,
+      "end_col": 14
+    },
+    {
+      "kind": "command",
+      "start_line": 198,
+      "start_col": 7,
+      "end_line": 198,
+      "end_col": 17
+    },
+    {
+      "kind": "command",
+      "start_line": 199,
+      "start_col": 7,
+      "end_line": 199,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 199,
+      "start_col": 14,
+      "end_line": 199,
+      "end_col": 31
+    },
+    {
+      "kind": "command",
+      "start_line": 201,
+      "start_col": 7,
+      "end_line": 201,
+      "end_col": 15
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 201,
+      "start_col": 16,
+      "end_line": 201,
+      "end_col": 42
+    },
+    {
+      "kind": "command",
+      "start_line": 202,
+      "start_col": 7,
+      "end_line": 202,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 203,
+      "start_col": 7,
+      "end_line": 203,
+      "end_col": 9
+    },
+    {
+      "kind": "command",
+      "start_line": 204,
+      "start_col": 7,
+      "end_line": 204,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 204,
+      "start_col": 14,
+      "end_line": 204,
+      "end_col": 39
+    },
+    {
+      "kind": "command",
       "start_line": 206,
-      "start_col": 3,
+      "start_col": 7,
       "end_line": 206,
-      "end_col": 5
+      "end_col": 15
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 206,
+      "start_col": 16,
+      "end_line": 206,
+      "end_col": 40
     },
     {
       "kind": "command",
       "start_line": 207,
-      "start_col": 3,
+      "start_col": 7,
       "end_line": 207,
+      "end_col": 16
+    },
+    {
+      "kind": "command",
+      "start_line": 208,
+      "start_col": 7,
+      "end_line": 208,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 208,
+      "start_col": 14,
+      "end_line": 208,
+      "end_col": 37
+    },
+    {
+      "kind": "command",
+      "start_line": 209,
+      "start_col": 7,
+      "end_line": 209,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 209,
+      "start_col": 14,
+      "end_line": 209,
+      "end_col": 45
+    },
+    {
+      "kind": "keyword",
+      "op": "else",
+      "start_line": 210,
+      "start_col": 5,
+      "end_line": 210,
+      "end_col": 9
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 211,
+      "start_col": 7,
+      "end_line": 211,
+      "end_col": 12
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 211,
+      "start_col": 13,
+      "end_line": 211,
+      "end_col": 30
+    },
+    {
+      "kind": "var-name",
+      "start_line": 211,
+      "start_col": 13,
+      "end_line": 211,
+      "end_col": 27
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 211,
+      "start_col": 28,
+      "end_line": 211,
+      "end_col": 30
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 212,
+      "start_col": 7,
+      "end_line": 212,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 212,
+      "start_col": 10,
+      "end_line": 212,
+      "end_col": 27
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 212,
+      "start_col": 11,
+      "end_line": 212,
+      "end_col": 26
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 212,
+      "start_col": 28,
+      "end_line": 212,
+      "end_col": 30
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 212,
+      "start_col": 33,
+      "end_line": 212,
+      "end_col": 35
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 212,
+      "start_col": 36,
+      "end_line": 212,
+      "end_col": 38
+    },
+    {
+      "kind": "command",
+      "start_line": 212,
+      "start_col": 39,
+      "end_line": 212,
+      "end_col": 45
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 212,
+      "start_col": 46,
+      "end_line": 212,
+      "end_col": 63
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 212,
+      "start_col": 47,
+      "end_line": 212,
+      "end_col": 62
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 213,
+      "start_col": 5,
+      "end_line": 213,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 214,
+      "start_col": 3,
+      "end_line": 214,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 215,
+      "start_col": 3,
+      "end_line": 215,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 208,
+      "start_line": 216,
       "start_col": 1,
-      "end_line": 208,
+      "end_line": 216,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 210,
+      "start_line": 218,
       "start_col": 1,
-      "end_line": 210,
+      "end_line": 218,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 211,
+      "start_line": 219,
       "start_col": 1,
-      "end_line": 211,
+      "end_line": 219,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 212,
+      "start_line": 220,
       "start_col": 1,
-      "end_line": 212,
+      "end_line": 220,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 213,
+      "start_line": 221,
       "start_col": 1,
-      "end_line": 213,
+      "end_line": 221,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 213,
+      "start_line": 221,
       "start_col": 8,
-      "end_line": 213,
+      "end_line": 221,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 213,
+      "start_line": 221,
       "start_col": 10,
-      "end_line": 213,
+      "end_line": 221,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 213,
+      "start_line": 221,
       "start_col": 21,
-      "end_line": 213,
+      "end_line": 221,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 213,
+      "start_line": 221,
       "start_col": 22,
-      "end_line": 213,
+      "end_line": 221,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 213,
+      "start_line": 221,
       "start_col": 66,
-      "end_line": 213,
+      "end_line": 221,
       "end_col": 73
     },
     {
       "kind": "string-dq",
-      "start_line": 213,
+      "start_line": 221,
       "start_col": 77,
-      "end_line": 213,
+      "end_line": 221,
       "end_col": 81
     },
     {
       "kind": "param-exp",
-      "start_line": 213,
+      "start_line": 221,
       "start_col": 78,
-      "end_line": 213,
+      "end_line": 221,
       "end_col": 80
     }
   ],
-  "bootstrap_line": 213,
+  "bootstrap_line": 221,
   "hooks": {
     "header_info": false,
     "install_script": true,
