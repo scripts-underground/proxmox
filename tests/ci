@@ -67,6 +67,8 @@ def fixtures():
 
 def hooks():
     """One cold install or update per app. Some need recorded upstream files."""
+    # The hooks mount their own state here; a guest with an installed app already has it.
+    Path('/var/lib/scripts-underground/update-pending').mkdir(parents=True, exist_ok=True)
     tests, skipped = {}, []
     for path in sorted((ROOT / 'tests/runtime-hooks').glob('*.sh')):
         if 'MAINTENANCE_REFERENCES' in path.read_text():
