@@ -1468,18 +1468,18 @@ _alpine_repository_policy() (
       token = word()
       if (token == "") { fail("missing record"); next }
       if (token == "set") {
-        default = 0
+        only_unset = 0
         while (rest ~ /^-/) {
           option = word()
           if (option != "-default") { fail("invalid set option"); break }
-          default = 1
+          only_unset = 1
         }
         if (bad[FILENAME]) next
         eq = index(rest, "="); key = substr(rest, 1, eq - 1)
         if (!eq || key !~ /^[a-zA-Z][a-zA-Z0-9_]*$/ || key ~ /^APK_/) { fail("invalid assignment"); next }
         value = expand(substr(rest, eq + 1))
         if (bad[FILENAME]) next
-        if (!default || !(key in vars)) vars[key] = value
+        if (!only_unset || !(key in vars)) vars[key] = value
       } else {
         type = ""
         if (token == "v2" || token == "v3" || token == "ndx") { type = token; token = word() }

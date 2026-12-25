@@ -83,8 +83,10 @@ function update_script() {
     CLEAN_INSTALL=1 fetch_and_deploy_gh_release "homepage" "gethomepage/homepage" "tarball" \
       "$_homepage_selected" /opt/homepage '' '' "$_homepage_stage/release.json" || _homepage_status=$?
     if [[ "$_homepage_status" == 0 ]]; then
-      _homepage_published=$(jq -er --arg selected "$_homepage_selected" '
-        select(type == "object")
+      # Read as text: jq versions disagree on the exit status for a broken document.
+      _homepage_published=$(jq -Rser --arg selected "$_homepage_selected" '
+        fromjson?
+        | select(type == "object")
         | select(.tag_name | type == "string")
         | select(.tag_name == $selected)
         | select(.published_at | type == "string" and length > 0)
