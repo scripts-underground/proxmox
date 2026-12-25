@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "owncloud-vm",
   "type": "vm",
-  "total_lines": 265,
-  "source": "#!/usr/bin/env bash\n# shellcheck disable=SC2034\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 tteck\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"ownCloud\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-12}\"\nVM_URL=\"${VM_URL:-https://mirror.turnkeylinux.org/turnkeylinux/images/iso/turnkey-owncloud-19.1.1-trixie-amd64.iso}\"\nVM_OSTYPE=\"${VM_OSTYPE:-l26}\"\n# TurnKey ISOs boot legacy BIOS only\nVM_BIOS=\"${VM_BIOS:-seabios}\"\nVM_CLOUD_INIT=\"${VM_CLOUD_INIT:-no}\"\nVM_MEDIA=\"${VM_MEDIA:-installer}\"\n\nfunction header_info {\n  terminal_clear\n  cat \u003c\u003c \"EOF\"\n ______              __ __                           _______             __  _   ____  ___\n/_  __/_ _________  / //_/__ __ __  ___ _    _____  / ___/ /__  __ _____/ / | | / /  |/  /\n / / / // / __/ _ \\/ ,\u003c / -_) // / / _ \\ |/|/ / _ \\/ /__/ / _ \\/ // / _  /  | |/ / /|_/ /\n/_/  \\_,_/_/ /_//_/_/|_|\\__/\\_, / / .__/__,__/\\___/\\___/_/\\___/\\_,_/\\_,_/   |___/_/  /_/\n                           /___/  /_/\nEOF\n}\n\n# Default and advanced settings both start from these values.\nfunction vm_starting_settings() {\n  VM_MACHINE=\"pc\"\n  VM_DISK_SIZE=\"${var_disk:-12}G\"\n  VM_DISK_CACHE=\"none\"\n  VM_HN=\"owncloud\"\n  VM_CPU=\"kvm64\"\n  VM_CORE_COUNT=\"${var_cpu:-2}\"\n  VM_RAM_SIZE=\"${var_ram:-2048}\"\n  VM_BRG=\"vmbr0\"\n  VM_MAC=\"\"\n  VM_VLAN=\"\"\n  VM_MTU=\"\"\n  VM_START=\"no\"\n}\n\nfunction vm_default_settings() {\n  VM_VMID=$(get_valid_nextid) || return $?\n  echo -e \"${CONTAINERID}${BOLD}${DGN}Virtual Machine ID: ${BGN}${VM_VMID}${CL}\"\n  echo -e \"${CONTAINERTYPE}${BOLD}${DGN}Machine Type: ${BGN}i440fx${CL}\"\n  echo -e \"${DISKSIZE}${BOLD}${DGN}Disk Size: ${BGN}${VM_DISK_SIZE}${CL}\"\n  echo -e \"${DISKSIZE}${BOLD}${DGN}Disk Cache: ${BGN}None${CL}\"\n  echo -e \"${HOSTNAME}${BOLD}${DGN}Hostname: ${BGN}${VM_HN}${CL}\"\n  echo -e \"${OS}${BOLD}${DGN}CPU Model: ${BGN}KVM64${CL}\"\n  echo -e \"${CPUCORE}${BOLD}${DGN}CPU Cores: ${BGN}${VM_CORE_COUNT}${CL}\"\n  echo -e \"${RAMSIZE}${BOLD}${DGN}RAM Size: ${BGN}${VM_RAM_SIZE}${CL}\"\n  echo -e \"${BRIDGE}${BOLD}${DGN}Bridge: ${BGN}${VM_BRG}${CL}\"\n  echo -e \"${MACADDRESS}${BOLD}${DGN}VM_MAC Address: ${BGN}Auto-generated${CL}\"\n  echo -e \"${VLANTAG}${BOLD}${DGN}VM_VLAN: ${BGN}Default${CL}\"\n  echo -e \"${DEFAULT}${BOLD}${DGN}Interface VM_MTU Size: ${BGN}Default${CL}\"\n  echo -e \"${GATEWAY}${BOLD}${DGN}Start VM when completed: ${BGN}no${CL}\"\n  echo -e \"${CREATING}${BOLD}${DGN}Creating an ownCloud VM using the above default settings${CL}\"\n}\n\nfunction vm_advanced_settings() {\n  local id_status\n  [ -n \"${VM_VMID:-}\" ] || VM_VMID=$(get_valid_nextid) || return $?\n  while true; do\n    if VM_VMID=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set Virtual Machine ID\" 8 58 \"$VM_VMID\" --title \"VIRTUAL VM_MACHINE ID\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n      if [ -z \"$VM_VMID\" ]; then\n        VM_VMID=$(get_valid_nextid) || return $?\n      fi\n      id_status=0\n      vm_id_available \"$VM_VMID\" || id_status=$?\n      if [ \"$id_status\" -eq 1 ]; then\n        echo -e \"${CROSS}${RD} ID $VM_VMID is already in use${CL}\"\n        sleep 2\n        continue\n      elif [ \"$id_status\" -ne 0 ]; then\n        return \"$id_status\"\n      fi\n      echo -e \"${CONTAINERID}${BOLD}${DGN}Virtual Machine ID: ${BGN}$VM_VMID${CL}\"\n      break\n    else\n      exit_script\n    fi\n  done\n\n  if MACH=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"VM_MACHINE TYPE\" --radiolist --cancel-button Exit-Script \"Choose Type\" 10 58 2 \\\n    \"i440fx\" \"Machine i440fx\" ON \\\n    \"q35\" \"Machine q35\" OFF \\\n    3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ \"$MACH\" = q35 ]; then\n      VM_MACHINE=\"q35\"\n    else\n      VM_MACHINE=\"pc\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_DISK_SIZE=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set Disk Size in GiB (e.g., 12, 20)\" 8 58 \"$VM_DISK_SIZE\" --title \"DISK SIZE\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    VM_DISK_SIZE=$(echo \"$VM_DISK_SIZE\" | tr -d ' ')\n    if [[ \"$VM_DISK_SIZE\" =~ ^[0-9]+$ ]]; then\n      VM_DISK_SIZE=\"${VM_DISK_SIZE}G\"\n    elif [[ \"$VM_DISK_SIZE\" =~ ^[0-9]+G$ ]]; then\n      :\n    else\n      echo -e \"${DISKSIZE}${BOLD}${RD}Invalid Disk Size. Please use a number (e.g., 12 or 12G).${CL}\"\n      exit_script\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_DISK_CACHE=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"DISK CACHE\" --radiolist \"Choose\" --cancel-button Exit-Script 10 58 2 \\\n    \"0\" \"None (Default)\" ON \\\n    \"1\" \"Write Through\" OFF \\\n    3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ \"$VM_DISK_CACHE\" = \"1\" ]; then\n      VM_DISK_CACHE=\"writethrough\"\n    else\n      VM_DISK_CACHE=\"none\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_NAME=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set Hostname\" 8 58 owncloud --title \"HOSTNAME\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$VM_NAME\" ]; then\n      VM_HN=\"owncloud\"\n    else\n      VM_HN=$(echo \"${VM_NAME,,}\" | tr -d ' ')\n    fi\n  else\n    exit_script\n  fi\n\n  if CPU_TYPE1=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"CPU MODEL\" --radiolist \"Choose\" --cancel-button Exit-Script 10 58 2 \\\n    \"0\" \"KVM64 (Default)\" ON \\\n    \"1\" \"Host\" OFF \\\n    3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ \"$CPU_TYPE1\" = \"1\" ]; then\n      VM_CPU=\"host\"\n    else\n      VM_CPU=\"kvm64\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_CORE_COUNT=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Allocate CPU Cores\" 8 58 \"$var_cpu\" --title \"CORE COUNT\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$VM_CORE_COUNT\" ]; then\n      VM_CORE_COUNT=\"$var_cpu\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_RAM_SIZE=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Allocate RAM in MiB\" 8 58 \"$var_ram\" --title \"RAM\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$VM_RAM_SIZE\" ]; then\n      VM_RAM_SIZE=\"$var_ram\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_BRG=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set a Bridge\" 8 58 vmbr0 --title \"BRIDGE\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$VM_BRG\" ]; then\n      VM_BRG=\"vmbr0\"\n    fi\n  else\n    exit_script\n  fi\n\n  if MAC1=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set a VM_MAC Address\" 8 58 --title \"VM_MAC ADDRESS\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$MAC1\" ]; then\n      VM_MAC=\"\"\n    else\n      VM_MAC=\"$MAC1\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VLAN1=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set a Vlan(leave blank for default)\" 8 58 --title \"VM_VLAN\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$VLAN1\" ]; then\n      VM_VLAN=\"\"\n    else\n      VM_VLAN=\"$VLAN1\"\n    fi\n  else\n    exit_script\n  fi\n\n  if MTU1=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set Interface VM_MTU Size (leave blank for default)\" 8 58 --title \"VM_MTU SIZE\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$MTU1\" ]; then\n      VM_MTU=\"\"\n    else\n      VM_MTU=\"$MTU1\"\n    fi\n  else\n    exit_script\n  fi\n\n  if (whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"START VIRTUAL VM_MACHINE\" --defaultno --yesno \"Start VM when completed?\" 10 58); then\n    VM_START=\"yes\"\n  else\n    VM_START=\"no\"\n  fi\n\n  if (whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"ADVANCED SETTINGS COMPLETE\" --yesno \"Ready to create an ownCloud VM?\" --no-button Do-Over 10 58); then\n    echo -e \"${CREATING}${BOLD}${DGN}Creating an ownCloud VM using the above advanced settings${CL}\"\n  else\n    header_info\n    echo -e \"${ADVANCED}${BOLD}${RD}Using Advanced Settings${CL}\"\n    vm_advanced_settings\n  fi\n}\n\nfunction vm_start_script() {\n  if (whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"SETTINGS\" --yesno \"Use Default Settings?\" --no-button Advanced 10 58); then\n    header_info\n    echo -e \"${DEFAULT}${BOLD}${BL}Using Default Settings${CL}\"\n    vm_default_settings\n  else\n    header_info\n    echo -e \"${ADVANCED}${BOLD}${RD}Using Advanced Settings${CL}\"\n    vm_advanced_settings\n  fi\n}\n\nfunction pre_build_script() {\n  header_info\n  echo -e \"\\n Loading...\"\n\n  if whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"ownCloud VM\" --yesno \"This will create a New ownCloud VM. Proceed?\" 10 58; then\n    :\n  else\n    header_info \u0026\u0026 exit_script\n  fi\n\n  vm_starting_settings\n  vm_start_script || return $?\n\n  VM_CLOUD_INIT=\"${VM_CLOUD_INIT:-no}\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Created a TurnKey ownCloud VM ${CL}${BL}(${VM_HN})\"\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${INFO}${YW}ownCloud still has to be installed. Finish in the VM's Console:${CL}\"\n  echo -e \"${TAB}1. Start the VM if it is not running and choose to install to the hard disk\"\n  echo -e \"${TAB}2. Install to the first, empty disk (${VM_DISK_SIZE}). The second disk is the installer\"\n  echo -e \"${TAB}3. Reboot, then set the passwords the first boot asks for\"\n  echo -e \"${TAB}4. Remove the installer disk: qm disk unlink ${VM_VMID} --idlist scsi1 --force\"\n  echo -e \"${INFO}${YW}The console then shows the address of the web interface${CL}\"\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/vm\")\n",
+  "total_lines": 266,
+  "source": "#!/usr/bin/env bash\n# shellcheck disable=SC2034\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 tteck\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"ownCloud\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-12}\"\nVM_URL=\"${VM_URL:-https://mirror.turnkeylinux.org/turnkeylinux/images/iso/turnkey-owncloud-19.1.1-trixie-amd64.iso}\"\nVM_OSTYPE=\"${VM_OSTYPE:-l26}\"\n# TurnKey ISOs boot legacy BIOS only\nVM_BIOS=\"${VM_BIOS:-seabios}\"\nVM_CLOUD_INIT=\"${VM_CLOUD_INIT:-no}\"\nVM_MEDIA=\"${VM_MEDIA:-installer}\"\n\nfunction header_info {\n  terminal_clear\n  cat \u003c\u003c \"EOF\"\n ______              __ __                           _______             __  _   ____  ___\n/_  __/_ _________  / //_/__ __ __  ___ _    _____  / ___/ /__  __ _____/ / | | / /  |/  /\n / / / // / __/ _ \\/ ,\u003c / -_) // / / _ \\ |/|/ / _ \\/ /__/ / _ \\/ // / _  /  | |/ / /|_/ /\n/_/  \\_,_/_/ /_//_/_/|_|\\__/\\_, / / .__/__,__/\\___/\\___/_/\\___/\\_,_/\\_,_/   |___/_/  /_/\n                           /___/  /_/\nEOF\n}\n\n# Default and advanced settings both start from these values.\nfunction vm_starting_settings() {\n  VM_MACHINE=\"pc\"\n  VM_DISK_SIZE=\"${var_disk:-12}G\"\n  VM_DISK_CACHE=\"none\"\n  VM_HN=\"owncloud\"\n  VM_CPU=\"kvm64\"\n  VM_CORE_COUNT=\"${var_cpu:-2}\"\n  VM_RAM_SIZE=\"${var_ram:-2048}\"\n  VM_BRG=\"vmbr0\"\n  VM_MAC=\"\"\n  VM_VLAN=\"\"\n  VM_MTU=\"\"\n  VM_START=\"no\"\n}\n\nfunction vm_default_settings() {\n  VM_VMID=$(get_valid_nextid) || return $?\n  echo -e \"${CONTAINERID}${BOLD}${DGN}Virtual Machine ID: ${BGN}${VM_VMID}${CL}\"\n  echo -e \"${CONTAINERTYPE}${BOLD}${DGN}Machine Type: ${BGN}i440fx${CL}\"\n  echo -e \"${DISKSIZE}${BOLD}${DGN}Disk Size: ${BGN}${VM_DISK_SIZE}${CL}\"\n  echo -e \"${DISKSIZE}${BOLD}${DGN}Disk Cache: ${BGN}None${CL}\"\n  echo -e \"${HOSTNAME}${BOLD}${DGN}Hostname: ${BGN}${VM_HN}${CL}\"\n  echo -e \"${OS}${BOLD}${DGN}CPU Model: ${BGN}KVM64${CL}\"\n  echo -e \"${CPUCORE}${BOLD}${DGN}CPU Cores: ${BGN}${VM_CORE_COUNT}${CL}\"\n  echo -e \"${RAMSIZE}${BOLD}${DGN}RAM Size: ${BGN}${VM_RAM_SIZE}${CL}\"\n  echo -e \"${BRIDGE}${BOLD}${DGN}Bridge: ${BGN}${VM_BRG}${CL}\"\n  echo -e \"${MACADDRESS}${BOLD}${DGN}VM_MAC Address: ${BGN}Auto-generated${CL}\"\n  echo -e \"${VLANTAG}${BOLD}${DGN}VM_VLAN: ${BGN}Default${CL}\"\n  echo -e \"${DEFAULT}${BOLD}${DGN}Interface VM_MTU Size: ${BGN}Default${CL}\"\n  echo -e \"${GATEWAY}${BOLD}${DGN}Start VM when completed: ${BGN}no${CL}\"\n  echo -e \"${CREATING}${BOLD}${DGN}Creating an ownCloud VM using the above default settings${CL}\"\n}\n\nfunction vm_advanced_settings() {\n  local id_status\n  [ -n \"${VM_VMID:-}\" ] || VM_VMID=$(get_valid_nextid) || return $?\n  while true; do\n    if VM_VMID=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set Virtual Machine ID\" 8 58 \"$VM_VMID\" --title \"VIRTUAL VM_MACHINE ID\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n      if [ -z \"$VM_VMID\" ]; then\n        VM_VMID=$(get_valid_nextid) || return $?\n      fi\n      id_status=0\n      vm_id_available \"$VM_VMID\" || id_status=$?\n      if [ \"$id_status\" -eq 1 ]; then\n        echo -e \"${CROSS}${RD} ID $VM_VMID is already in use${CL}\"\n        sleep 2\n        continue\n      elif [ \"$id_status\" -ne 0 ]; then\n        return \"$id_status\"\n      fi\n      echo -e \"${CONTAINERID}${BOLD}${DGN}Virtual Machine ID: ${BGN}$VM_VMID${CL}\"\n      break\n    else\n      exit_script\n    fi\n  done\n\n  if MACH=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"VM_MACHINE TYPE\" --radiolist --cancel-button Exit-Script \"Choose Type\" 10 58 2 \\\n    \"i440fx\" \"Machine i440fx\" ON \\\n    \"q35\" \"Machine q35\" OFF \\\n    3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ \"$MACH\" = q35 ]; then\n      VM_MACHINE=\"q35\"\n    else\n      VM_MACHINE=\"pc\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_DISK_SIZE=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set Disk Size in GiB (e.g., 12, 20)\" 8 58 \"$VM_DISK_SIZE\" --title \"DISK SIZE\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    VM_DISK_SIZE=$(echo \"$VM_DISK_SIZE\" | tr -d ' ')\n    if [[ \"$VM_DISK_SIZE\" =~ ^[0-9]+$ ]]; then\n      VM_DISK_SIZE=\"${VM_DISK_SIZE}G\"\n    elif [[ \"$VM_DISK_SIZE\" =~ ^[0-9]+G$ ]]; then\n      :\n    else\n      echo -e \"${DISKSIZE}${BOLD}${RD}Invalid Disk Size. Please use a number (e.g., 12 or 12G).${CL}\"\n      exit_script\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_DISK_CACHE=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"DISK CACHE\" --radiolist \"Choose\" --cancel-button Exit-Script 10 58 2 \\\n    \"0\" \"None (Default)\" ON \\\n    \"1\" \"Write Through\" OFF \\\n    3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ \"$VM_DISK_CACHE\" = \"1\" ]; then\n      VM_DISK_CACHE=\"writethrough\"\n    else\n      VM_DISK_CACHE=\"none\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_NAME=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set Hostname\" 8 58 owncloud --title \"HOSTNAME\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$VM_NAME\" ]; then\n      VM_HN=\"owncloud\"\n    else\n      VM_HN=$(echo \"${VM_NAME,,}\" | tr -d ' ')\n    fi\n  else\n    exit_script\n  fi\n\n  if CPU_TYPE1=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"CPU MODEL\" --radiolist \"Choose\" --cancel-button Exit-Script 10 58 2 \\\n    \"0\" \"KVM64 (Default)\" ON \\\n    \"1\" \"Host\" OFF \\\n    3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ \"$CPU_TYPE1\" = \"1\" ]; then\n      VM_CPU=\"host\"\n    else\n      VM_CPU=\"kvm64\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_CORE_COUNT=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Allocate CPU Cores\" 8 58 \"$var_cpu\" --title \"CORE COUNT\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$VM_CORE_COUNT\" ]; then\n      VM_CORE_COUNT=\"$var_cpu\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_RAM_SIZE=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Allocate RAM in MiB\" 8 58 \"$var_ram\" --title \"RAM\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$VM_RAM_SIZE\" ]; then\n      VM_RAM_SIZE=\"$var_ram\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VM_BRG=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set a Bridge\" 8 58 vmbr0 --title \"BRIDGE\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$VM_BRG\" ]; then\n      VM_BRG=\"vmbr0\"\n    fi\n  else\n    exit_script\n  fi\n\n  if MAC1=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set a VM_MAC Address\" 8 58 --title \"VM_MAC ADDRESS\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$MAC1\" ]; then\n      VM_MAC=\"\"\n    else\n      VM_MAC=\"$MAC1\"\n    fi\n  else\n    exit_script\n  fi\n\n  if VLAN1=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set a Vlan(leave blank for default)\" 8 58 --title \"VM_VLAN\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$VLAN1\" ]; then\n      VM_VLAN=\"\"\n    else\n      VM_VLAN=\"$VLAN1\"\n    fi\n  else\n    exit_script\n  fi\n\n  if MTU1=$(whiptail --backtitle \"Proxmox VE Helper Scripts\" --inputbox \"Set Interface VM_MTU Size (leave blank for default)\" 8 58 --title \"VM_MTU SIZE\" --cancel-button Exit-Script 3\u003e\u00261 1\u003e\u00262 2\u003e\u00263); then\n    if [ -z \"$MTU1\" ]; then\n      VM_MTU=\"\"\n    else\n      VM_MTU=\"$MTU1\"\n    fi\n  else\n    exit_script\n  fi\n\n  if (whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"START VIRTUAL VM_MACHINE\" --defaultno --yesno \"Start VM when completed?\" 10 58); then\n    VM_START=\"yes\"\n  else\n    VM_START=\"no\"\n  fi\n\n  if (whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"ADVANCED SETTINGS COMPLETE\" --yesno \"Ready to create an ownCloud VM?\" --no-button Do-Over 10 58); then\n    echo -e \"${CREATING}${BOLD}${DGN}Creating an ownCloud VM using the above advanced settings${CL}\"\n  else\n    header_info\n    echo -e \"${ADVANCED}${BOLD}${RD}Using Advanced Settings${CL}\"\n    vm_advanced_settings\n  fi\n}\n\nfunction vm_start_script() {\n  if (whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"SETTINGS\" --yesno \"Use Default Settings?\" --no-button Advanced 10 58); then\n    header_info\n    echo -e \"${DEFAULT}${BOLD}${BL}Using Default Settings${CL}\"\n    vm_default_settings\n  else\n    header_info\n    echo -e \"${ADVANCED}${BOLD}${RD}Using Advanced Settings${CL}\"\n    vm_advanced_settings\n  fi\n}\n\nfunction pre_build_script() {\n  header_info\n  echo -e \"\\n Loading...\"\n\n  if whiptail --backtitle \"Proxmox VE Helper Scripts\" --title \"ownCloud VM\" --yesno \"This will create a New ownCloud VM. Proceed?\" 10 58; then\n    :\n  else\n    header_info \u0026\u0026 exit_script\n  fi\n\n  vm_starting_settings\n  vm_start_script || return $?\n\n  VM_CLOUD_INIT=\"${VM_CLOUD_INIT:-no}\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Created a TurnKey ownCloud VM ${CL}${BL}(${VM_HN})\"\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${INFO}${YW}ownCloud still has to be installed. Finish in the VM's Console:${CL}\"\n  echo -e \"${TAB}1. Start the VM if it is not running and choose to install to the hard disk\"\n  echo -e \"${TAB}2. Install to the first, empty disk (${VM_DISK_SIZE}). The second disk is the installer\"\n  echo -e \"${TAB}3. Let it reboot. The installer starts again until you remove its disk on the Proxmox VE host:\"\n  echo -e \"${TAB}   qm stop ${VM_VMID} \u0026\u0026 qm disk unlink ${VM_VMID} --idlist scsi1 --force \u0026\u0026 qm start ${VM_VMID}\"\n  echo -e \"${TAB}4. Set the passwords the first boot asks for\"\n  echo -e \"${INFO}${YW}The console then shows the address of the web interface${CL}\"\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/vm\")\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "# shellcheck disable=SC2034",
@@ -261,8 +261,9 @@
     "  echo -e \"${INFO}${YW}ownCloud still has to be installed. Finish in the VM's Console:${CL}\"",
     "  echo -e \"${TAB}1. Start the VM if it is not running and choose to install to the hard disk\"",
     "  echo -e \"${TAB}2. Install to the first, empty disk (${VM_DISK_SIZE}). The second disk is the installer\"",
-    "  echo -e \"${TAB}3. Reboot, then set the passwords the first boot asks for\"",
-    "  echo -e \"${TAB}4. Remove the installer disk: qm disk unlink ${VM_VMID} --idlist scsi1 --force\"",
+    "  echo -e \"${TAB}3. Let it reboot. The installer starts again until you remove its disk on the Proxmox VE host:\"",
+    "  echo -e \"${TAB}   qm stop ${VM_VMID} \u0026\u0026 qm disk unlink ${VM_VMID} --idlist scsi1 --force \u0026\u0026 qm start ${VM_VMID}\"",
+    "  echo -e \"${TAB}4. Set the passwords the first boot asks for\"",
     "  echo -e \"${INFO}${YW}The console then shows the address of the web interface${CL}\"",
     "}",
     "",
@@ -347,7 +348,7 @@
     {
       "name": "post_install_script",
       "start_line": 251,
-      "end_line": 260,
+      "end_line": 261,
       "name_span": {
         "start_line": 251,
         "start_col": 10,
@@ -6504,7 +6505,7 @@
       "start_line": 257,
       "start_col": 11,
       "end_line": 257,
-      "end_col": 76
+      "end_col": 113
     },
     {
       "kind": "param-exp",
@@ -6525,7 +6526,7 @@
       "start_line": 258,
       "start_col": 11,
       "end_line": 258,
-      "end_col": 97
+      "end_col": 115
     },
     {
       "kind": "param-exp",
@@ -6537,9 +6538,23 @@
     {
       "kind": "param-exp",
       "start_line": 258,
-      "start_col": 63,
+      "start_col": 29,
       "end_line": 258,
-      "end_col": 73
+      "end_col": 39
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 258,
+      "start_col": 58,
+      "end_line": 258,
+      "end_col": 68
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 258,
+      "start_col": 104,
+      "end_line": 258,
+      "end_col": 114
     },
     {
       "kind": "command",
@@ -6553,88 +6568,109 @@
       "start_line": 259,
       "start_col": 11,
       "end_line": 259,
-      "end_col": 85
+      "end_col": 63
     },
     {
       "kind": "param-exp",
       "start_line": 259,
       "start_col": 12,
       "end_line": 259,
+      "end_col": 18
+    },
+    {
+      "kind": "command",
+      "start_line": 260,
+      "start_col": 3,
+      "end_line": 260,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 260,
+      "start_col": 11,
+      "end_line": 260,
+      "end_col": 85
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 260,
+      "start_col": 12,
+      "end_line": 260,
       "end_col": 19
     },
     {
       "kind": "param-exp",
-      "start_line": 259,
+      "start_line": 260,
       "start_col": 19,
-      "end_line": 259,
+      "end_line": 260,
       "end_col": 24
     },
     {
       "kind": "param-exp",
-      "start_line": 259,
+      "start_line": 260,
       "start_col": 79,
-      "end_line": 259,
+      "end_line": 260,
       "end_col": 84
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 260,
+      "start_line": 261,
       "start_col": 1,
-      "end_line": 260,
+      "end_line": 261,
       "end_col": 2
-    },
-    {
-      "kind": "comment",
-      "start_line": 262,
-      "start_col": 1,
-      "end_line": 262,
-      "end_col": 22
     },
     {
       "kind": "comment",
       "start_line": 263,
       "start_col": 1,
       "end_line": 263,
+      "end_col": 22
+    },
+    {
+      "kind": "comment",
+      "start_line": 264,
+      "start_col": 1,
+      "end_line": 264,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 264,
+      "start_line": 265,
       "start_col": 1,
-      "end_line": 264,
+      "end_line": 265,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 264,
+      "start_line": 265,
       "start_col": 8,
-      "end_line": 264,
+      "end_line": 265,
       "end_col": 52
     },
     {
       "kind": "command",
-      "start_line": 264,
+      "start_line": 265,
       "start_col": 10,
-      "end_line": 264,
+      "end_line": 265,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 264,
+      "start_line": 265,
       "start_col": 21,
-      "end_line": 264,
+      "end_line": 265,
       "end_col": 51
     },
     {
       "kind": "param-exp",
-      "start_line": 264,
+      "start_line": 265,
       "start_col": 22,
-      "end_line": 264,
+      "end_line": 265,
       "end_col": 32
     }
   ],
-  "bootstrap_line": 264,
+  "bootstrap_line": 265,
   "hooks": {
     "header_info": true,
     "install_script": false,
