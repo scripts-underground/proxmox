@@ -27,6 +27,18 @@ pingvin_old_unit() {
 }
 
 runtime_hooks_model() { kept_state_build_model; }
+eval "$(declare -f runtime_hooks_expected | sed '1s/runtime_hooks_expected/pingvin_release_expected/')"
+runtime_hooks_expected() {
+  pingvin_release_expected
+  [[ "$variant" != changed-old-service ]] || expected=65
+}
+# The operator merges the unit before updating again.
+runtime_hooks_retry_needed() {
+  [[ "$role" == update && "$expected" != 0 ]] || return 1
+  [[ "$variant" != changed-old-service ]] ||
+    sed -i -e 's|^WorkingDirectory=.*|WorkingDirectory=/opt/pingvin-share/frontend|' -e 's|^ExecStart=.*|ExecStart=/usr/bin/npm run start|' \
+      "$c/etc/systemd/system/pingvin-share.service"
+}
 kept_state_build() {
   [[ "$*" == 'npm run build' ]] || return 0
   case "$PWD" in
@@ -57,7 +69,7 @@ pingvin_updated_assert() {
   local env="$c$kept_root/.env" units="$c/etc/systemd/system" root=$kept_root
   check "$(cat "$c/builds")" "$(printf '%s\n' "$root/backend|npm ci --include=dev" "$root/backend|npx prisma generate" "$root/backend|npm run build" "$root/frontend|npm ci --include=dev" "$root/frontend|npm run build")" "$app/$mode/$variant builds both packages in order"
   check "$(test -e "$c$root/backend/src/stale.ts" && printf present || printf removed)" removed "$app/$mode/$variant stale release source removed"
-  if [[ "$variant" == *old-service ]]; then
+  if [[ "$variant" == old-service ]]; then
     check "$(grep -c '^DATABASE_URL=file:/opt/pingvin-share/data/pingvin-share.db?connection_limit=1$' "$env")" 1 "$app/$mode/$variant broken stock settings replaced"
     check "$(grep '^ExecStart=' "$units/pingvin-share-backend.service")" 'ExecStart=/usr/bin/npm run prod' "$app/$mode/$variant backend service created"
     check "$(grep -c 'reverse_proxy' "$c/etc/caddy/Caddyfile")" 2 "$app/$mode/$variant proxy routes the interface and API"
@@ -71,11 +83,16 @@ pingvin_updated_assert() {
   else
     check "$(cmp -s "$c/unit-before" "$units/pingvin-share.service" && printf same || printf changed)" same "$app/$mode/$variant operator's unit untouched"
   fi
-  check "$(grep -q 'has your own changes' "$c/output" && printf yes || printf no)" "$([[ "$variant" == changed-old-service ]] && printf yes || printf no)" "$app/$mode/$variant reports only a changed old unit"
 }
 eval "$(declare -f runtime_hooks_assert | sed '1s/runtime_hooks_assert/pingvin_kept_assert/')"
 runtime_hooks_assert() {
   pingvin_kept_assert
+  if [[ "$variant" == changed-old-service ]]; then
+    check "$(cmp -s "$c/unit-before" "$c/etc/systemd/system/pingvin-share.service" && printf same || printf changed)" same "$app/$mode/$variant operator's unit untouched"
+    check "$(grep -c '^WorkingDirectory=/opt/pingvin-share/frontend$' "$c/output")" 1 "$app/$mode/$variant prints the unit to merge into"
+    check "$(test -e "$c/etc/systemd/system/pingvin-share-backend.service" && printf present || printf absent)" absent "$app/$mode/$variant starts no second backend"
+  fi
+  check "$(grep -q 'has your own changes' "$c/output" && printf yes || printf no)" "$([[ "$variant" == changed-old-service ]] && printf yes || printf no)" "$app/$mode/$variant reports only a changed old unit"
   [[ "$expected" != 0 || "$variant" == no-update ]] || pingvin_updated_assert
 }
 runtime_hooks_main "$@"
