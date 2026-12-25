@@ -75,7 +75,7 @@ function update_script() {
     msg_ok "Backup Created"
 
     NODE_VERSION="22" NODE_MODULE="yarn" setup_nodejs
-    fetch_and_deploy_gh_release "overseerr" "sct/overseerr" "tarball"
+    fetch_and_deploy_gh_release "overseerr" "sct/overseerr" "tarball" "$CHECK_UPDATE_RELEASE"
     rm -rf /opt/overseerr/config
 
     msg_info "Configuring ${APP} (Patience)"
@@ -89,6 +89,9 @@ function update_script() {
     systemctl start overseerr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

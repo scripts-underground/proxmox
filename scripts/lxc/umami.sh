@@ -74,7 +74,7 @@ function update_script() {
     msg_ok "Stopped Service"
 
     mv /opt/umami/.env /opt/.env.bak
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "umami" "umami-software/umami" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "umami" "umami-software/umami" "tarball" "$CHECK_UPDATE_RELEASE"
     mv /opt/.env.bak /opt/umami/.env
 
     msg_info "Updating Umami"
@@ -87,6 +87,9 @@ function update_script() {
     systemctl start umami
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -67,12 +67,15 @@ function update_script() {
     systemctl stop go2rtc
     msg_ok "Stopped Service"
 
-    USE_ORIGINAL_FILENAME="true" fetch_and_deploy_gh_release "go2rtc" "AlexxIT/go2rtc" "singlefile" "latest" "/opt/go2rtc" "go2rtc_linux_$(get_system_arch)"
+    USE_ORIGINAL_FILENAME="true" fetch_and_deploy_gh_release "go2rtc" "AlexxIT/go2rtc" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/go2rtc" "go2rtc_linux_$(get_system_arch)"
 
     msg_info "Starting Service"
     systemctl start go2rtc
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

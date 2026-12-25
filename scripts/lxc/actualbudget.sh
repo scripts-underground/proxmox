@@ -121,6 +121,9 @@ function update_script() {
       systemctl start actualbudget
       msg_ok "Started Service"
       msg_ok "Updated successfully!"
+    else
+      local release_status=$?
+      [[ "$release_status" == 1 ]] || return "$release_status"
     fi
   else
     msg_warn "Old Installation Found, you need to migrate your data and recreate to a new container"

@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "configarr",
   "type": "lxc",
-  "total_lines": 86,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: finkerle\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/raydak-labs/configarr\n\n# shellcheck disable=SC2034\nAPP=\"Configarr\"\nvar_tags=\"${var_tags:-arr}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y git\n  msg_ok \"Installed Dependencies\"\n  fetch_and_deploy_gh_release \"configarr\" \"raydak-labs/configarr\" \"prebuild\" \"latest\" \"/opt/configarr\" \"configarr-linux-$(get_system_arch).tar.xz\"\n  cat \u003c\u003c 'EOF' \u003e /opt/configarr/.env\nROOT_PATH=/opt/configarr\nCUSTOM_REPO_ROOT=/opt/configarr/custom\nCONFIG_LOCATION=/opt/configarr/config.yml\nSECRETS_LOCATION=/opt/configarr/secrets.yml\nEOF\n  msg_info \"Creating Service\"\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/configarr-task.service\n[Unit]\nDescription=Configarr\n[Service]\nType=simple\nWorkingDirectory=/opt/configarr\nExecStart=/opt/configarr/configarr\nEOF\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/configarr-task.timer\n[Unit]\nDescription=Configarr Timer\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=5min\n[Install]\nWantedBy=timers.target\nEOF\n  systemctl enable -q --now configarr-task.timer\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:8989${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/configarr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"configarr\" \"raydak-labs/configarr\"; then\n    msg_info \"Stopping Timer\"\n    systemctl stop configarr-task.timer\n    msg_ok \"Stopped Timer\"\n    create_backup /opt/configarr/config.yml /opt/configarr/secrets.yml /opt/configarr/.env\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"configarr\" \"raydak-labs/configarr\" \"prebuild\" \"latest\" \"/opt/configarr\" \"configarr-linux-$(get_system_arch).tar.xz\"\n    restore_backup\n    msg_info \"Starting Timer\"\n    systemctl start configarr-task.timer\n    msg_ok \"Started Timer\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"configarr\" -- \"$@\"\n",
+  "total_lines": 89,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: finkerle\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/raydak-labs/configarr\n\n# shellcheck disable=SC2034\nAPP=\"Configarr\"\nvar_tags=\"${var_tags:-arr}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y git\n  msg_ok \"Installed Dependencies\"\n  fetch_and_deploy_gh_release \"configarr\" \"raydak-labs/configarr\" \"prebuild\" \"latest\" \"/opt/configarr\" \"configarr-linux-$(get_system_arch).tar.xz\"\n  cat \u003c\u003c 'EOF' \u003e /opt/configarr/.env\nROOT_PATH=/opt/configarr\nCUSTOM_REPO_ROOT=/opt/configarr/custom\nCONFIG_LOCATION=/opt/configarr/config.yml\nSECRETS_LOCATION=/opt/configarr/secrets.yml\nEOF\n  msg_info \"Creating Service\"\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/configarr-task.service\n[Unit]\nDescription=Configarr\n[Service]\nType=simple\nWorkingDirectory=/opt/configarr\nExecStart=/opt/configarr/configarr\nEOF\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/configarr-task.timer\n[Unit]\nDescription=Configarr Timer\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=5min\n[Install]\nWantedBy=timers.target\nEOF\n  systemctl enable -q --now configarr-task.timer\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:8989${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/configarr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"configarr\" \"raydak-labs/configarr\"; then\n    msg_info \"Stopping Timer\"\n    systemctl stop configarr-task.timer\n    msg_ok \"Stopped Timer\"\n    create_backup /opt/configarr/config.yml /opt/configarr/secrets.yml /opt/configarr/.env\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"configarr\" \"raydak-labs/configarr\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/configarr\" \"configarr-linux-$(get_system_arch).tar.xz\"\n    restore_backup\n    msg_info \"Starting Timer\"\n    systemctl start configarr-task.timer\n    msg_ok \"Started Timer\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"configarr\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -78,12 +78,15 @@
     "    systemctl stop configarr-task.timer",
     "    msg_ok \"Stopped Timer\"",
     "    create_backup /opt/configarr/config.yml /opt/configarr/secrets.yml /opt/configarr/.env",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"configarr\" \"raydak-labs/configarr\" \"prebuild\" \"latest\" \"/opt/configarr\" \"configarr-linux-$(get_system_arch).tar.xz\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"configarr\" \"raydak-labs/configarr\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/configarr\" \"configarr-linux-$(get_system_arch).tar.xz\"",
     "    restore_backup",
     "    msg_info \"Starting Timer\"",
     "    systemctl start configarr-task.timer",
     "    msg_ok \"Started Timer\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -120,7 +123,7 @@
     {
       "name": "update_script",
       "start_line": 61,
-      "end_line": 82,
+      "end_line": 85,
       "name_span": {
         "start_line": 61,
         "start_col": 10,
@@ -395,7 +398,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -1431,35 +1434,42 @@
       "start_line": 74,
       "start_col": 96,
       "end_line": 74,
-      "end_col": 104
+      "end_col": 119
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 74,
+      "start_col": 97,
+      "end_line": 74,
+      "end_col": 118
     },
     {
       "kind": "string-dq",
       "start_line": 74,
-      "start_col": 105,
+      "start_col": 120,
       "end_line": 74,
-      "end_col": 121
+      "end_col": 136
     },
     {
       "kind": "string-dq",
       "start_line": 74,
-      "start_col": 122,
+      "start_col": 137,
       "end_line": 74,
-      "end_col": 165
+      "end_col": 180
     },
     {
       "kind": "cmd-subst",
       "start_line": 74,
-      "start_col": 139,
+      "start_col": 154,
       "end_line": 74,
-      "end_col": 157
+      "end_col": 172
     },
     {
       "kind": "command",
       "start_line": 74,
-      "start_col": 141,
+      "start_col": 156,
       "end_line": 74,
-      "end_col": 156
+      "end_col": 171
     },
     {
       "kind": "command",
@@ -1519,92 +1529,197 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 80,
       "start_col": 3,
       "end_line": 80,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 81,
+      "start_col": 5,
+      "end_line": 81,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 81,
+      "start_col": 11,
+      "end_line": 81,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 81,
+      "start_col": 11,
+      "end_line": 81,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 81,
+      "start_col": 26,
+      "end_line": 81,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 82,
+      "start_col": 5,
+      "end_line": 82,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 82,
+      "start_col": 8,
+      "end_line": 82,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 82,
+      "start_col": 9,
+      "end_line": 82,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 82,
+      "start_col": 26,
+      "end_line": 82,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 82,
+      "start_col": 31,
+      "end_line": 82,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 82,
+      "start_col": 34,
+      "end_line": 82,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 82,
+      "start_col": 37,
+      "end_line": 82,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 82,
+      "start_col": 44,
+      "end_line": 82,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 82,
+      "start_col": 45,
+      "end_line": 82,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 83,
+      "start_col": 3,
+      "end_line": 83,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 81,
+      "start_line": 84,
       "start_col": 3,
-      "end_line": 81,
+      "end_line": 84,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 82,
+      "start_line": 85,
       "start_col": 1,
-      "end_line": 82,
+      "end_line": 85,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 84,
+      "start_line": 87,
       "start_col": 1,
-      "end_line": 84,
+      "end_line": 87,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 1,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 8,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 10,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 21,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 22,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 66,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 77
     },
     {
       "kind": "string-dq",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 81,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 85
     },
     {
       "kind": "param-exp",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 82,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 84
     }
   ],
-  "bootstrap_line": 85,
+  "bootstrap_line": 88,
   "hooks": {
     "header_info": false,
     "install_script": true,

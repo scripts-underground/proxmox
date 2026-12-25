@@ -94,13 +94,16 @@ function update_script() {
     systemctl stop cliproxyapi
     msg_ok "Stopped CLIProxyAPI"
 
-    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP="config.yaml plugins data ${CLEAN_INSTALL_KEEP:-}" fetch_and_deploy_gh_release "cliproxyapi" "router-for-me/CLIProxyAPI" "prebuild" "latest" "/opt/cliproxyapi" "CLIProxyAPI_*_linux_amd64.tar.gz"
+    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP="config.yaml plugins data ${CLEAN_INSTALL_KEEP:-}" fetch_and_deploy_gh_release "cliproxyapi" "router-for-me/CLIProxyAPI" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/cliproxyapi" "CLIProxyAPI_*_linux_amd64.tar.gz"
 
     msg_info "Starting CLIProxyAPI"
     systemctl start cliproxyapi
     msg_ok "Started CLIProxyAPI"
 
     msg_ok "Updated Successfully"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

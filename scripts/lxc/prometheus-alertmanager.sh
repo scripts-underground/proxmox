@@ -76,12 +76,15 @@ function update_script() {
 
     ARCH=$(uname -m)
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
-    fetch_and_deploy_gh_release "alertmanager" "prometheus/alertmanager" "prebuild" "latest" "/usr/local/bin/" "alertmanager*linux-${ARCH}.tar.gz"
+    fetch_and_deploy_gh_release "alertmanager" "prometheus/alertmanager" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/bin/" "alertmanager*linux-${ARCH}.tar.gz"
 
     msg_info "Starting Service"
     systemctl start prometheus-alertmanager
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -133,7 +133,7 @@ function update_script() {
     msg_ok "Stopped Services"
 
     local -a CLEAN_INSTALL_KEEP_PATHS=("${CLEAN_INSTALL_KEEP_PATHS[@]}" .env packages/twenty-server/.local-storage)
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "twenty" "twentyhq/twenty" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "twenty" "twentyhq/twenty" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Building Application"
     cd /opt/twenty || exit
@@ -157,6 +157,9 @@ function update_script() {
     systemctl start twenty-server twenty-worker
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

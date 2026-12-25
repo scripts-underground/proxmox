@@ -62,13 +62,16 @@ function update_script() {
     systemctl stop ipfs
     msg_ok "Stopped Service"
     rm -rf /usr/local/kubo
-    fetch_and_deploy_gh_release "kubo" "ipfs/kubo" "prebuild" "latest" "/usr/local/kubo" "kubo*linux-$(get_system_arch).tar.gz"
+    fetch_and_deploy_gh_release "kubo" "ipfs/kubo" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/kubo" "kubo*linux-$(get_system_arch).tar.gz"
     cd /usr/local/kubo || exit
     $STD bash install.sh
     msg_info "Starting Service"
     systemctl start ipfs
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

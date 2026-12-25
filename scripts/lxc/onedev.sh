@@ -107,7 +107,7 @@ function update_script() {
     msg_ok "Updated successfully!"
   else
     local checker_rc=$?
-    [[ "$checker_rc" == 1 ]] || exit "$checker_rc"
+    [[ "$checker_rc" == 1 ]] || return "$checker_rc"
   fi
   exit
 }

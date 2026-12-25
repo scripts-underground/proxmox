@@ -27,7 +27,7 @@ function install_script() {
   setup_docker
 
   msg_info "Installing CasaOS (Patience)"
-  $STD bash <(curl -fsSL https://get.casaos.io/)
+  $STD run_downloaded_script https://get.casaos.io/ bash
   msg_ok "Installed CasaOS"
 }
 

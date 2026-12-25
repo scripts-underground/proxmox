@@ -3,7 +3,7 @@
   "slug": "netdata",
   "type": "lxc",
   "total_lines": 63,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/netdata/netdata\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Netdata\"\nvar_tags=\"${var_tags:-monitoring}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Netdata\"\n  curl -fsSL https://get.netdata.cloud/kickstart.sh | bash -s -- --non-interactive --disable-telemetry\n  msg_ok \"Installed Netdata\"\n\n  msg_info \"Configuring Port 80\"\n  mkdir -p /etc/netdata\n  cat \u003c\u003c EOF \u003e /etc/netdata/netdata.conf\n[web]\n    bind to = 0.0.0.0\n    default port = 80\nEOF\n  systemctl restart netdata\n  msg_ok \"Configured Port 80\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n}\n\nfunction update_script() {\n  render_header\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /usr/sbin/netdata ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  msg_info \"Updating ${APP}\"\n  curl -fsSL https://get.netdata.cloud/kickstart.sh | bash -s -- --non-interactive --disable-telemetry --reinstall\n  msg_ok \"Updated successfully!\"\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"netdata\" -- \"$@\"\n",
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/netdata/netdata\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Netdata\"\nvar_tags=\"${var_tags:-monitoring}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Netdata\"\n  run_downloaded_script https://get.netdata.cloud/kickstart.sh bash --non-interactive --disable-telemetry\n  msg_ok \"Installed Netdata\"\n\n  msg_info \"Configuring Port 80\"\n  mkdir -p /etc/netdata\n  cat \u003c\u003c EOF \u003e /etc/netdata/netdata.conf\n[web]\n    bind to = 0.0.0.0\n    default port = 80\nEOF\n  systemctl restart netdata\n  msg_ok \"Configured Port 80\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n}\n\nfunction update_script() {\n  render_header\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /usr/sbin/netdata ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  msg_info \"Updating ${APP}\"\n  run_downloaded_script https://get.netdata.cloud/kickstart.sh bash --non-interactive --disable-telemetry --reinstall\n  msg_ok \"Updated successfully!\"\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"netdata\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -27,7 +27,7 @@
     "",
     "function install_script() {",
     "  msg_info \"Installing Netdata\"",
-    "  curl -fsSL https://get.netdata.cloud/kickstart.sh | bash -s -- --non-interactive --disable-telemetry",
+    "  run_downloaded_script https://get.netdata.cloud/kickstart.sh bash --non-interactive --disable-telemetry",
     "  msg_ok \"Installed Netdata\"",
     "",
     "  msg_info \"Configuring Port 80\"",
@@ -59,7 +59,7 @@
     "  fi",
     "",
     "  msg_info \"Updating ${APP}\"",
-    "  curl -fsSL https://get.netdata.cloud/kickstart.sh | bash -s -- --non-interactive --disable-telemetry --reinstall",
+    "  run_downloaded_script https://get.netdata.cloud/kickstart.sh bash --non-interactive --disable-telemetry --reinstall",
     "  msg_ok \"Updated successfully!\"",
     "  exit",
     "}",
@@ -277,39 +277,9 @@
       "strip_tabs": false
     }
   ],
-  "download_spans": [
-    {
-      "start_line": 23,
-      "start_col": 3,
-      "end_line": 23,
-      "end_col": 52,
-      "kind": "download"
-    },
-    {
-      "start_line": 55,
-      "start_col": 3,
-      "end_line": 55,
-      "end_col": 52,
-      "kind": "download"
-    }
-  ],
+  "download_spans": [],
   "piped_download_spans": [],
-  "external_spans": [
-    {
-      "start_line": 23,
-      "start_col": 3,
-      "end_line": 23,
-      "end_col": 103,
-      "kind": "pipe_to_shell"
-    },
-    {
-      "start_line": 55,
-      "start_col": 3,
-      "end_line": 55,
-      "end_col": 115,
-      "kind": "pipe_to_shell"
-    }
-  ],
+  "external_spans": [],
   "tokens": [
     {
       "kind": "comment",
@@ -685,22 +655,7 @@
       "start_line": 23,
       "start_col": 3,
       "end_line": 23,
-      "end_col": 7
-    },
-    {
-      "kind": "operator",
-      "op": "|",
-      "start_line": 23,
-      "start_col": 53,
-      "end_line": 23,
-      "end_col": 54
-    },
-    {
-      "kind": "command",
-      "start_line": 23,
-      "start_col": 55,
-      "end_line": 23,
-      "end_col": 59
+      "end_col": 24
     },
     {
       "kind": "command",
@@ -1131,22 +1086,7 @@
       "start_line": 55,
       "start_col": 3,
       "end_line": 55,
-      "end_col": 7
-    },
-    {
-      "kind": "operator",
-      "op": "|",
-      "start_line": 55,
-      "start_col": 53,
-      "end_line": 55,
-      "end_col": 54
-    },
-    {
-      "kind": "command",
-      "start_line": 55,
-      "start_col": 55,
-      "end_line": 55,
-      "end_col": 59
+      "end_col": 24
     },
     {
       "kind": "command",
@@ -1276,9 +1216,9 @@
     "sudo": false,
     "eval": false
   },
-  "has_download": true,
+  "has_download": false,
   "has_piped_download": false,
-  "has_external": true,
+  "has_external": false,
   "has_eval": false,
   "has_global": false,
   "has_bootstrap": true,

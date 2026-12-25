@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "musicseerr",
   "type": "lxc",
-  "total_lines": 131,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: michelroegl-brunner\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://musicseerr.com/ | Github: https://github.com/HabiRabbu/Musicseerr\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"MusicSeerr\"\nvar_tags=\"${var_tags:-arr;media}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  PYTHON_VERSION=\"3.13\" setup_uv\n  fetch_and_deploy_gh_release \"musicseerr\" \"HabiRabbu/Musicseerr\" \"tarball\"\n  NODE_VERSION=\"25\" NODE_MODULE=\"pnpm@10.33.0\" setup_nodejs\n\n  msg_info \"Building Frontend\"\n  cd /opt/musicseerr/frontend || exit\n  export NODE_OPTIONS=\"--max-old-space-size=3072\"\n  $STD pnpm install --frozen-lockfile\n  $STD pnpm run build\n  msg_ok \"Built Frontend\"\n\n  msg_info \"Setting up Application\"\n  mkdir -p /opt/musicseerr/backend/config /opt/musicseerr/backend/cache\n  $STD uv venv /opt/musicseerr/venv\n  $STD uv pip install -r /opt/musicseerr/backend/requirements.txt --python=/opt/musicseerr/venv/bin/python\n  rm -rf /opt/musicseerr/backend/static\n  cp -r /opt/musicseerr/frontend/build /opt/musicseerr/backend/static\n  msg_ok \"Set up Application\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/musicseerr.service\n[Unit]\nDescription=MusicSeerr Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/musicseerr/backend\nEnvironment=ROOT_APP_DIR=/opt/musicseerr/backend\nEnvironment=PORT=8688\nExecStart=/opt/musicseerr/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8688 --loop uvloop --http httptools --workers 1\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now musicseerr\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8688${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/musicseerr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"musicseerr\" \"HabiRabbu/Musicseerr\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop musicseerr\n    msg_ok \"Stopped Service\"\n\n    msg_info \"Backing up Data\"\n    cp -a /opt/musicseerr/backend/config /opt/musicseerr_config_backup\n    cp -a /opt/musicseerr/backend/cache /opt/musicseerr_cache_backup\n    msg_ok \"Backed up Data\"\n\n    PYTHON_VERSION=\"3.13\" setup_uv\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"musicseerr\" \"HabiRabbu/Musicseerr\" \"tarball\"\n    NODE_VERSION=\"25\" NODE_MODULE=\"pnpm@10.33.0\" setup_nodejs\n\n    msg_info \"Building Frontend\"\n    cd /opt/musicseerr/frontend || exit\n    export NODE_OPTIONS=\"--max-old-space-size=3072\"\n    rm -rf node_modules build\n    $STD pnpm install --frozen-lockfile\n    $STD pnpm run build\n    msg_ok \"Built Frontend\"\n\n    msg_info \"Updating Application\"\n    mkdir -p /opt/musicseerr/backend/config /opt/musicseerr/backend/cache\n    $STD uv venv --clear /opt/musicseerr/venv\n    $STD uv pip install -r /opt/musicseerr/backend/requirements.txt --python=/opt/musicseerr/venv/bin/python\n    rm -rf /opt/musicseerr/backend/static\n    cp -r /opt/musicseerr/frontend/build /opt/musicseerr/backend/static\n    msg_ok \"Updated Application\"\n\n    msg_info \"Restoring Data\"\n    rm -rf /opt/musicseerr/backend/config /opt/musicseerr/backend/cache\n    cp -a /opt/musicseerr_config_backup/. /opt/musicseerr/backend/config/\n    cp -a /opt/musicseerr_cache_backup/. /opt/musicseerr/backend/cache/\n    rm -rf /opt/musicseerr_config_backup /opt/musicseerr_cache_backup\n    msg_ok \"Restored Data\"\n\n    msg_info \"Starting Service\"\n    systemctl start musicseerr\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"musicseerr\" -- \"$@\"\n",
+  "total_lines": 134,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: michelroegl-brunner\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://musicseerr.com/ | Github: https://github.com/HabiRabbu/Musicseerr\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"MusicSeerr\"\nvar_tags=\"${var_tags:-arr;media}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  PYTHON_VERSION=\"3.13\" setup_uv\n  fetch_and_deploy_gh_release \"musicseerr\" \"HabiRabbu/Musicseerr\" \"tarball\"\n  NODE_VERSION=\"25\" NODE_MODULE=\"pnpm@10.33.0\" setup_nodejs\n\n  msg_info \"Building Frontend\"\n  cd /opt/musicseerr/frontend || exit\n  export NODE_OPTIONS=\"--max-old-space-size=3072\"\n  $STD pnpm install --frozen-lockfile\n  $STD pnpm run build\n  msg_ok \"Built Frontend\"\n\n  msg_info \"Setting up Application\"\n  mkdir -p /opt/musicseerr/backend/config /opt/musicseerr/backend/cache\n  $STD uv venv /opt/musicseerr/venv\n  $STD uv pip install -r /opt/musicseerr/backend/requirements.txt --python=/opt/musicseerr/venv/bin/python\n  rm -rf /opt/musicseerr/backend/static\n  cp -r /opt/musicseerr/frontend/build /opt/musicseerr/backend/static\n  msg_ok \"Set up Application\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/musicseerr.service\n[Unit]\nDescription=MusicSeerr Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/musicseerr/backend\nEnvironment=ROOT_APP_DIR=/opt/musicseerr/backend\nEnvironment=PORT=8688\nExecStart=/opt/musicseerr/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8688 --loop uvloop --http httptools --workers 1\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now musicseerr\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8688${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/musicseerr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"musicseerr\" \"HabiRabbu/Musicseerr\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop musicseerr\n    msg_ok \"Stopped Service\"\n\n    msg_info \"Backing up Data\"\n    cp -a /opt/musicseerr/backend/config /opt/musicseerr_config_backup\n    cp -a /opt/musicseerr/backend/cache /opt/musicseerr_cache_backup\n    msg_ok \"Backed up Data\"\n\n    PYTHON_VERSION=\"3.13\" setup_uv\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"musicseerr\" \"HabiRabbu/Musicseerr\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n    NODE_VERSION=\"25\" NODE_MODULE=\"pnpm@10.33.0\" setup_nodejs\n\n    msg_info \"Building Frontend\"\n    cd /opt/musicseerr/frontend || exit\n    export NODE_OPTIONS=\"--max-old-space-size=3072\"\n    rm -rf node_modules build\n    $STD pnpm install --frozen-lockfile\n    $STD pnpm run build\n    msg_ok \"Built Frontend\"\n\n    msg_info \"Updating Application\"\n    mkdir -p /opt/musicseerr/backend/config /opt/musicseerr/backend/cache\n    $STD uv venv --clear /opt/musicseerr/venv\n    $STD uv pip install -r /opt/musicseerr/backend/requirements.txt --python=/opt/musicseerr/venv/bin/python\n    rm -rf /opt/musicseerr/backend/static\n    cp -r /opt/musicseerr/frontend/build /opt/musicseerr/backend/static\n    msg_ok \"Updated Application\"\n\n    msg_info \"Restoring Data\"\n    rm -rf /opt/musicseerr/backend/config /opt/musicseerr/backend/cache\n    cp -a /opt/musicseerr_config_backup/. /opt/musicseerr/backend/config/\n    cp -a /opt/musicseerr_cache_backup/. /opt/musicseerr/backend/cache/\n    rm -rf /opt/musicseerr_config_backup /opt/musicseerr_cache_backup\n    msg_ok \"Restored Data\"\n\n    msg_info \"Starting Service\"\n    systemctl start musicseerr\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"musicseerr\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -97,7 +97,7 @@
     "    msg_ok \"Backed up Data\"",
     "",
     "    PYTHON_VERSION=\"3.13\" setup_uv",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"musicseerr\" \"HabiRabbu/Musicseerr\" \"tarball\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"musicseerr\" \"HabiRabbu/Musicseerr\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "    NODE_VERSION=\"25\" NODE_MODULE=\"pnpm@10.33.0\" setup_nodejs",
     "",
     "    msg_info \"Building Frontend\"",
@@ -127,6 +127,9 @@
     "    systemctl start musicseerr",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -165,7 +168,7 @@
     {
       "name": "update_script",
       "start_line": 72,
-      "end_line": 125,
+      "end_line": 128,
       "name_span": {
         "start_line": 72,
         "start_col": 10,
@@ -390,7 +393,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -1581,6 +1584,20 @@
       "end_col": 94
     },
     {
+      "kind": "string-dq",
+      "start_line": 93,
+      "start_col": 95,
+      "end_line": 93,
+      "end_col": 118
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 93,
+      "start_col": 96,
+      "end_line": 93,
+      "end_col": 117
+    },
+    {
       "kind": "var-assign",
       "op": "=",
       "start_line": 94,
@@ -1930,106 +1947,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 123,
       "start_col": 3,
       "end_line": 123,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 124,
+      "start_col": 5,
+      "end_line": 124,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 124,
+      "start_col": 11,
+      "end_line": 124,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 124,
+      "start_col": 11,
+      "end_line": 124,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 124,
+      "start_col": 26,
+      "end_line": 124,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 125,
+      "start_col": 5,
+      "end_line": 125,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 125,
+      "start_col": 8,
+      "end_line": 125,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 125,
+      "start_col": 9,
+      "end_line": 125,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 125,
+      "start_col": 26,
+      "end_line": 125,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 125,
+      "start_col": 31,
+      "end_line": 125,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 125,
+      "start_col": 34,
+      "end_line": 125,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 125,
+      "start_col": 37,
+      "end_line": 125,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 125,
+      "start_col": 44,
+      "end_line": 125,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 125,
+      "start_col": 45,
+      "end_line": 125,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 126,
+      "start_col": 3,
+      "end_line": 126,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 124,
+      "start_line": 127,
       "start_col": 3,
-      "end_line": 124,
+      "end_line": 127,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 125,
+      "start_line": 128,
       "start_col": 1,
-      "end_line": 125,
+      "end_line": 128,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 127,
+      "start_line": 130,
       "start_col": 1,
-      "end_line": 127,
+      "end_line": 130,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 128,
+      "start_line": 131,
       "start_col": 1,
-      "end_line": 128,
+      "end_line": 131,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 129,
+      "start_line": 132,
       "start_col": 1,
-      "end_line": 129,
+      "end_line": 132,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 130,
+      "start_line": 133,
       "start_col": 1,
-      "end_line": 130,
+      "end_line": 133,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 130,
+      "start_line": 133,
       "start_col": 8,
-      "end_line": 130,
+      "end_line": 133,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 130,
+      "start_line": 133,
       "start_col": 10,
-      "end_line": 130,
+      "end_line": 133,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 130,
+      "start_line": 133,
       "start_col": 21,
-      "end_line": 130,
+      "end_line": 133,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 130,
+      "start_line": 133,
       "start_col": 22,
-      "end_line": 130,
+      "end_line": 133,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 130,
+      "start_line": 133,
       "start_col": 66,
-      "end_line": 130,
+      "end_line": 133,
       "end_col": 78
     },
     {
       "kind": "string-dq",
-      "start_line": 130,
+      "start_line": 133,
       "start_col": 82,
-      "end_line": 130,
+      "end_line": 133,
       "end_col": 86
     },
     {
       "kind": "param-exp",
-      "start_line": 130,
+      "start_line": 133,
       "start_col": 83,
-      "end_line": 130,
+      "end_line": 133,
       "end_col": 85
     }
   ],
-  "bootstrap_line": 130,
+  "bootstrap_line": 133,
   "hooks": {
     "header_info": false,
     "install_script": true,

@@ -165,7 +165,7 @@ function update_script() {
     cp /opt/librechat/.env /opt/librechat.env.bak
     msg_ok "Backed up Configuration"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_tag "librechat" "danny-avila/LibreChat"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_tag "librechat" "danny-avila/LibreChat" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Installing Dependencies"
     cd /opt/librechat || exit
@@ -187,6 +187,9 @@ function update_script() {
     systemctl start rag-api librechat
     msg_ok "Started Services"
     msg_ok "Updated LibreChat Successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if check_for_gh_release "rag-api" "danny-avila/rag_api"; then
@@ -198,7 +201,7 @@ function update_script() {
     cp /opt/rag-api/.env /opt/rag-api.env.bak
     msg_ok "Backed up RAG API Configuration"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "rag-api" "danny-avila/rag_api" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "rag-api" "danny-avila/rag_api" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating RAG API Dependencies"
     cd /opt/rag-api || exit
@@ -214,6 +217,9 @@ function update_script() {
     systemctl start rag-api
     msg_ok "Started RAG API"
     msg_ok "Updated RAG API Successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

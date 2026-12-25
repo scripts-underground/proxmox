@@ -105,7 +105,7 @@ function update_script() {
 
     create_backup /opt/docmost/.env \
       /opt/docmost/data
-    fetch_and_deploy_gh_release "docmost" "docmost/docmost" "tarball"
+    fetch_and_deploy_gh_release "docmost" "docmost/docmost" "tarball" "$CHECK_UPDATE_RELEASE"
     restore_backup
 
     # Fix: Docmost EE (audit logs etc.) lives in a git submodule that is NOT
@@ -126,6 +126,9 @@ function update_script() {
     systemctl start docmost
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

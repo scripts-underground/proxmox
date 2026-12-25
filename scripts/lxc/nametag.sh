@@ -118,7 +118,7 @@ function update_script() {
     cp -r /opt/nametag/data /opt/nametag_data_bak
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nametag" "mattogodoy/nametag" "tarball" "latest" "/opt/nametag"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nametag" "mattogodoy/nametag" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/nametag"
 
     cp /opt/nametag.env.bak /opt/nametag/.env
 
@@ -150,6 +150,9 @@ function update_script() {
     systemctl start nametag
     msg_ok "Started Service"
     msg_ok "Updated Successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

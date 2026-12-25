@@ -119,7 +119,7 @@ function update_script() {
     cp /root/.ironclaw/.env /root/ironclaw.env.bak
     msg_ok "Backed up Configuration"
 
-    fetch_and_deploy_gh_release "ironclaw-bin" "nearai/ironclaw" "prebuild" "latest" "/usr/local/bin" \
+    fetch_and_deploy_gh_release "ironclaw-bin" "nearai/ironclaw" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" \
       "ironclaw-$(get_system_arch)-unknown-linux-gnu.tar.gz"
     chmod +x /usr/local/bin/ironclaw
 
@@ -132,6 +132,9 @@ function update_script() {
     systemctl start ironclaw
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

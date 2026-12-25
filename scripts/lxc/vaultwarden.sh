@@ -123,9 +123,6 @@ function update_script() {
     exit
   fi
 
-  VAULT=$(get_latest_github_release "dani-garcia/vaultwarden")
-  WVRELEASE=$(get_latest_github_release "dani-garcia/bw_web_builds")
-
   UPD=$(msg_menu "Vaultwarden Update Options" \
     "1" "Update VaultWarden + Web-Vault" \
     "2" "Set Admin Token")
@@ -137,11 +134,13 @@ function update_script() {
       printf '%s\n' "$INSTALLED_VERSION" > "$HOME/.vaultwarden"
     fi
     if check_for_gh_release "vaultwarden" "dani-garcia/vaultwarden"; then
+      local vaultwarden_release="$CHECK_UPDATE_RELEASE"
+      VAULT=$(_gh_version_from_tag "$vaultwarden_release")
       msg_info "Stopping Service"
       systemctl stop vaultwarden
       msg_ok "Stopped Service"
 
-      fetch_and_deploy_gh_release "vaultwarden" "dani-garcia/vaultwarden" "tarball" "latest" "/tmp/vaultwarden-src"
+      fetch_and_deploy_gh_release "vaultwarden" "dani-garcia/vaultwarden" "tarball" "$vaultwarden_release" "/tmp/vaultwarden-src"
 
       msg_info "Updating VaultWarden to $VAULT (Patience)"
       cd /tmp/vaultwarden-src || exit
@@ -160,10 +159,14 @@ function update_script() {
       systemctl start vaultwarden
       msg_ok "Started Service"
     else
+      local release_status=$?
+      [[ "$release_status" == 1 ]] || return "$release_status"
       msg_ok "VaultWarden is already up-to-date"
     fi
 
     if check_for_gh_release "vaultwarden_webvault" "dani-garcia/bw_web_builds"; then
+      local webvault_release="$CHECK_UPDATE_RELEASE"
+      WVRELEASE=$(_gh_version_from_tag "$webvault_release")
       msg_info "Stopping Service"
       systemctl stop vaultwarden
       msg_ok "Stopped Service"
@@ -172,7 +175,7 @@ function update_script() {
       rm -rf /opt/vaultwarden/web-vault
       mkdir -p /opt/vaultwarden/web-vault
 
-      fetch_and_deploy_gh_release "vaultwarden_webvault" "dani-garcia/bw_web_builds" "prebuild" "latest" "/opt/vaultwarden/web-vault" "bw_web_*.tar.gz"
+      fetch_and_deploy_gh_release "vaultwarden_webvault" "dani-garcia/bw_web_builds" "prebuild" "$webvault_release" "/opt/vaultwarden/web-vault" "bw_web_*.tar.gz"
 
       chown -R root:root /opt/vaultwarden/web-vault/
       msg_ok "Updated Web-Vault to ${WVRELEASE}"
@@ -181,6 +184,8 @@ function update_script() {
       systemctl start vaultwarden
       msg_ok "Started Service"
     else
+      local release_status=$?
+      [[ "$release_status" == 1 ]] || return "$release_status"
       msg_ok "Web-Vault is already up-to-date"
     fi
 

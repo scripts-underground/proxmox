@@ -102,7 +102,7 @@ function update_script() {
       /opt/bambuddy/archive
     msg_ok "Backed up Configuration and Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "bambuddy" "maziggy/bambuddy" "tarball" "latest" "/opt/bambuddy"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "bambuddy" "maziggy/bambuddy" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/bambuddy"
 
     msg_info "Updating Python Dependencies"
     cd /opt/bambuddy || exit
@@ -122,6 +122,9 @@ function update_script() {
     systemctl start bambuddy
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

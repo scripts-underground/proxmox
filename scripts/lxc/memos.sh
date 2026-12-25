@@ -64,7 +64,7 @@ function update_script() {
     systemctl stop memos
     msg_ok "Service stopped"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "memos" "usememos/memos" "prebuild" "latest" "/opt/memos" "memos_*_linux_$(get_system_arch).tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "memos" "usememos/memos" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/memos" "memos_*_linux_$(get_system_arch).tar.gz"
 
     chmod +x /opt/memos/memos
 
@@ -72,6 +72,9 @@ function update_script() {
     systemctl start memos
     msg_ok "Service started"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

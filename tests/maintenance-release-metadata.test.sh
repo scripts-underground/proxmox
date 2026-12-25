@@ -151,8 +151,10 @@ check "$(test -e "$work/auth/served-origin" && printf reached || printf absent)"
 for pin_case in valid missing; do
   c="$work/jellyfin-$pin_case"
   mkdir -p "$c/home" "$c/tmp" "$c/installed"
+  # Ubuntu containers skip the Intel packages, so the guest's own release must not decide.
+  printf 'ID=debian\n' > "$c/os-release"
   sed -n '/^function update_script() {/,/^}/p' "$ROOT/scripts/lxc/jellyfin.sh" |
-    sed "s|/usr/lib/jellyfin|$c/installed|g" > "$c/update.sh"
+    sed -e "s|/usr/lib/jellyfin|$c/installed|g" -e "s|/etc/os-release|$c/os-release|g" > "$c/update.sh"
   if [[ "$pin_case" == valid ]]; then
     printf '{"body":"https://github.com/intel/intel-graphics-compiler/releases/tag/igc-2"}\n' > "$c/metadata.json"
   else printf '{"body":"no compiler pin"}\n' > "$c/metadata.json"; fi

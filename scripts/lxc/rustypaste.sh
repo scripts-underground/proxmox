@@ -69,7 +69,7 @@ function update_script() {
 
     create_backup /opt/rustypaste/upload /opt/rustypaste/config.toml
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "rustypaste" "orhun/rustypaste" "prebuild" "latest" "/opt/rustypaste" "*x86_64-unknown-linux-gnu.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "rustypaste" "orhun/rustypaste" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/rustypaste" "*x86_64-unknown-linux-gnu.tar.gz"
 
     restore_backup
 
@@ -77,10 +77,16 @@ function update_script() {
     systemctl start rustypaste
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if check_for_gh_release "rustypaste-cli" "orhun/rustypaste-cli"; then
-    fetch_and_deploy_gh_release "rustypaste-cli" "orhun/rustypaste-cli" "prebuild" "latest" "/usr/local/bin" "*x86_64-unknown-linux-gnu.tar.gz"
+    fetch_and_deploy_gh_release "rustypaste-cli" "orhun/rustypaste-cli" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "*x86_64-unknown-linux-gnu.tar.gz"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

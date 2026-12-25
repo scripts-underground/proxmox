@@ -9,6 +9,14 @@ variants=(checker no-update selected)
 hook_paths=()
 runtime_hooks_variant() {
   [[ "$variant" != checker ]] || fault=checker
+  [[ "$variant" != backup ]] || fault=backup-store
+}
+# Opt in with variants+=(backup): the backup refuses, so nothing may be stopped.
+addon_release_backup_model() {
+  mkdir() {
+    [[ "$APP_FAULT" != backup-store || "${!#}" != "$var_addon_backup_dir" ]] || return 73
+    command mkdir "$@"
+  }
 }
 addon_release_model() {
   node() { printf 'v24.0.0\n'; }
@@ -79,7 +87,10 @@ GO
   chmod 0755 "$c/local/bin/go"
   addon_release_setup
 }
-runtime_hooks_expected() { [[ "$fault" != checker ]] || expected=17; }
+runtime_hooks_expected() {
+  [[ "$fault" != checker ]] || expected=17
+  [[ "$fault" != backup-store ]] || expected=73
+}
 runtime_hooks_assert() {
   if [[ "$variant" == selected ]]; then
     addon_release_consumer_assert
@@ -88,8 +99,8 @@ runtime_hooks_assert() {
     check "$(grep -c 'v9.0.0' "$c/downloads" || true)" 0 "$app never deploys moved latest"
   else
     check "$(stat -c %s "$c/downloads")" 0 "$app/$variant no deployment"
-    if [[ "$variant" == checker ]]; then
-      check "$(stat -c %s "$c/services")" 0 "$app checker error has no service effects"
+    if [[ "$variant" == checker || "$variant" == backup ]]; then
+      check "$(stat -c %s "$c/services")" 0 "$app/$variant error leaves the service running"
     fi
   fi
 }

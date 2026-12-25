@@ -441,13 +441,26 @@ required package work permits a release adapter to publish its marker.
 
 ## `misc/vm.func` — VM creation helpers
 
-Not wired into any bootstrap; VM architecture is TBD per `architecture.md §3.4`:
+Loaded by `misc/bootstrap/vm`, which runs `_vm_bootstrap()`. See `architecture.md` sections 3.4 and 4.4
+for the order of the steps and section 5.4 for the settings. Every function returns nonzero on failure.
 
-- **`vm_init_colors()`** — Sets ANSI color globals for VM-side output.
-- **`vm_validate()`** — Asserts Proxmox host, root, amd64. Exits 1 on failure.
-- **`vm_select_storage()`** — Whiptail storage picker for VM images. Sets `STORAGE`.
-- **`vm_download_image()`** — Downloads VM disk image from `VM_URL`. Sets `VM_FILE`.
-- **`vm_create()`** — Creates VM via `qm create`, imports disk, attaches storage.
-- **`vm_start()`** — Sets cloud-init credentials, boots VM.
-- **`vm_wait_for_ssh()`** — Polls SSH until connection succeeds or timeout.
-- **`vm_inject_install()`** — SSHes into VM and runs `install_script` via `declare -f` pipe.
+For wrappers (`scripts/vm/*.sh`), available when `pre_build_script` runs:
+
+- **`get_valid_nextid()`** - Prints a free VM ID, starting from `$1` or the cluster's suggestion. Prints nothing on failure.
+- **`vm_id_available()`** - Returns 0 if ID `$1` is free, 1 if a guest on any node or a leftover LVM volume uses it, 65 if it is malformed, 69 if the query failed.
+- **`GEN_MAC`** - Generated MAC address, used for net0 when `VM_MAC` is empty.
+- **`VM_PASSWORD`** - Root password of a cloud-init VM, readable in `post_install_script`.
+
+Lifecycle:
+
+- **`_vm_bootstrap()`** - Runs all steps in order and stops at the first failure. Reports a VM or image that remains; never deletes a VM.
+- **`vm_validate()`** - Requires a Proxmox VE host, root and amd64.
+- **`vm_init_colors()`** - Sets the ANSI color globals for VM scripts.
+- **`vm_generate_mac()`** - Sets `GEN_MAC`.
+- **`vm_setup()`** - Runs `pre_build_script`, then `vm_check_settings`.
+- **`vm_check_settings()`** - Fills in defaults, refuses invalid settings and missing bridges.
+- **`vm_select_storage()`** - Sets `VM_STORAGE` to an active storage for VM disks. Asks only if there is more than one and none was preselected.
+- **`vm_download_image()`** - Downloads `VM_URL`, decompresses xz and bzip2 by content, sets `VM_FILE`.
+- **`vm_create()`** - Creates the VM with disks, network, firmware and cloud-init in one `qm create`, then grows scsi0.
+- **`vm_start()`** - Starts the VM unless `VM_START=no`.
+- **`vm_complete()`** - Checks the VM's status with PVE, shows a generated password, runs `post_install_script`.

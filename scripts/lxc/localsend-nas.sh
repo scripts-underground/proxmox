@@ -75,10 +75,13 @@ function update_script() {
     systemctl stop localsend-nas
     local SYS_ARCH
     SYS_ARCH=$(get_system_arch)
-    fetch_and_deploy_gh_release "localsend-nas" "$var_lxc_git_repo" "prebuild" "latest" "/opt/localsend-nas" "localsend-nas_*_linux_${SYS_ARCH}.tar.gz"
+    fetch_and_deploy_gh_release "localsend-nas" "$var_lxc_git_repo" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/localsend-nas" "localsend-nas_*_linux_${SYS_ARCH}.tar.gz"
     chmod +x /opt/localsend-nas/localsend-nas
     systemctl start localsend-nas
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

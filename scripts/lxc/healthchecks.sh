@@ -178,7 +178,7 @@ function update_script() {
     cp -a /opt/healthchecks "$BACKUP"
     msg_ok "Backup created at $BACKUP"
 
-    fetch_and_deploy_gh_release "healthchecks" "$var_lxc_git_repo" "tarball"
+    fetch_and_deploy_gh_release "healthchecks" "$var_lxc_git_repo" "tarball" "$CHECK_UPDATE_RELEASE"
 
     cd /opt/healthchecks || exit
     if [[ -d venv ]]; then
@@ -207,6 +207,9 @@ function update_script() {
     systemctl reload caddy
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

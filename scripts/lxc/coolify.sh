@@ -30,7 +30,7 @@ function install_script() {
   msg_info "→  https://cdn.coollabs.io/coolify/install.sh"
 
   msg_info "Installing ${APP} (Patience)"
-  $STD bash <(curl -fsSL https://cdn.coollabs.io/coolify/install.sh)
+  $STD run_downloaded_script https://cdn.coollabs.io/coolify/install.sh bash
   msg_ok "Installed ${APP}"
 }
 
@@ -52,7 +52,7 @@ function update_script() {
   fi
 
   msg_info "Updating ${APP}"
-  $STD bash <(curl -fsSL https://cdn.coollabs.io/coolify/install.sh)
+  $STD run_downloaded_script https://cdn.coollabs.io/coolify/install.sh bash
   msg_ok "Updated ${APP}"
   exit
 }

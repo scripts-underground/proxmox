@@ -76,7 +76,7 @@ function update_script() {
     msg_ok "Service stopped"
 
     cp -R /data/config.yaml ~/config.yaml
-    fetch_and_deploy_gh_release "watchyourlan" "aceberg/WatchYourLAN" "binary"
+    fetch_and_deploy_gh_release "watchyourlan" "aceberg/WatchYourLAN" "binary" "$CHECK_UPDATE_RELEASE"
     cp -R ~/config.yaml /data/config.yaml
     sed -i 's|/etc/watchyourlan/config.yaml|/data/config.yaml|' /lib/systemd/system/watchyourlan.service
     rm ~/config.yaml
@@ -85,6 +85,9 @@ function update_script() {
     systemctl enable -q --now watchyourlan
     msg_ok "Service started"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

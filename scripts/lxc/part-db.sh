@@ -92,7 +92,7 @@ function update_script() {
     msg_ok "Stopped Service"
 
     mv /opt/partdb/ /opt/partdb-backup
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "partdb" "Part-DB/Part-DB-server" "prebuild" "latest" "/opt/partdb" "partdb_with_assets.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "partdb" "Part-DB/Part-DB-server" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/partdb" "partdb_with_assets.zip"
 
     msg_info "Updating Part-DB"
     cd /opt/partdb/ || exit
@@ -111,6 +111,9 @@ function update_script() {
     systemctl start apache2
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

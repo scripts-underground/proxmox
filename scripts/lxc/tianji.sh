@@ -109,7 +109,7 @@ function update_script() {
     mv /opt/tianji /opt/tianji_bak
     msg_ok "Backed up data"
 
-    fetch_and_deploy_gh_release "tianji" "msgbyte/tianji" "tarball"
+    fetch_and_deploy_gh_release "tianji" "msgbyte/tianji" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Tianji"
     cd /opt/tianji || exit
@@ -137,6 +137,9 @@ function update_script() {
     systemctl start tianji
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

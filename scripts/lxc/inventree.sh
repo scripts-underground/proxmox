@@ -22,9 +22,12 @@ function install_script() {
   msg_ok "Installed Dependencies"
 
   msg_info "Adding InvenTree Repository"
-  curl -fsSL https://dl.packager.io/srv/inventree/InvenTree/key | gpg --dearmor -o /etc/apt/trusted.gpg.d/inventree.gpg
-  echo "deb [signed-by=/etc/apt/trusted.gpg.d/inventree.gpg] https://dl.packager.io/srv/deb/inventree/InvenTree/stable/ubuntu $(lsb_release -cs) main" > /etc/apt/sources.list.d/inventree.list
-  $STD apt update
+  setup_deb822_repo \
+    "inventree" \
+    "https://dl.packager.io/srv/inventree/InvenTree/key" \
+    "https://dl.packager.io/srv/deb/inventree/InvenTree/stable/ubuntu" \
+    "$(get_os_info version_id)" \
+    "main"
   msg_ok "Added InvenTree Repository"
 
   msg_info "Installing InvenTree"
@@ -48,6 +51,14 @@ function update_script() {
     msg_error "No ${APP} Installation Found!"
     exit
   fi
+
+  # The vendor lists releases by number; containers set up with a name find nothing.
+  setup_deb822_repo \
+    "inventree" \
+    "https://dl.packager.io/srv/inventree/InvenTree/key" \
+    "https://dl.packager.io/srv/deb/inventree/InvenTree/stable/ubuntu" \
+    "$(get_os_info version_id)" \
+    "main" || return $?
 
   msg_info "Updating ${APP}"
   $STD apt update

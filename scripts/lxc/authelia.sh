@@ -100,8 +100,11 @@ function update_script() {
   if check_for_gh_release "authelia" "authelia/authelia"; then
     $STD apt update
     $STD apt -y upgrade
-    fetch_and_deploy_gh_release "authelia" "authelia/authelia" "binary"
+    fetch_and_deploy_gh_release "authelia" "authelia/authelia" "binary" "$CHECK_UPDATE_RELEASE"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

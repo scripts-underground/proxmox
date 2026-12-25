@@ -15,7 +15,7 @@ var_os="${var_os:-debian}"
 var_version="${var_version:-13}"
 var_unprivileged="${var_unprivileged:-1}"
 
-FEATURE_RICH_VERSION="2025-04-22T22-12-26Z"
+var_lxc_feature_rich_version="${var_lxc_feature_rich_version:-2025-04-22T22-12-26Z}"
 
 function install_script() {
   msg_info "Installing Dependencies"
@@ -23,8 +23,8 @@ function install_script() {
   msg_ok "Installed Dependencies"
 
   msg_info "Setting up MinIO"
-  RELEASE="$FEATURE_RICH_VERSION"
-  DOWNLOAD_URL="https://dl.min.io/server/minio/release/linux-amd64/archive/minio.RELEASE.${FEATURE_RICH_VERSION}"
+  RELEASE="$var_lxc_feature_rich_version"
+  DOWNLOAD_URL="https://dl.min.io/server/minio/release/linux-amd64/archive/minio.RELEASE.${var_lxc_feature_rich_version}"
   curl -fsSL "$DOWNLOAD_URL" -o /usr/local/bin/minio
   chmod +x /usr/local/bin/minio
   useradd -r minio-user -s /sbin/nologin
@@ -92,9 +92,9 @@ function update_script() {
   CURRENT_VERSION=""
   [[ -f /opt/${APP,,}_version.txt ]] && CURRENT_VERSION=$(cat /opt/${APP,,}_version.txt)
 
-  if [[ "${CURRENT_VERSION}" == "${FEATURE_RICH_VERSION}" && "${RELEASE}" != "${FEATURE_RICH_VERSION}" ]]; then
+  if [[ "${CURRENT_VERSION}" == "${var_lxc_feature_rich_version}" && "${RELEASE}" != "${var_lxc_feature_rich_version}" ]]; then
     echo
-    echo "You are currently running the last feature-rich community version: ${FEATURE_RICH_VERSION}"
+    echo "You are currently running the last feature-rich community version: ${var_lxc_feature_rich_version}"
     echo "WARNING: Updating to the latest version will REMOVE most management features from the Console UI."
     echo "Do you still want to upgrade to the latest version? [y/N]: "
     read -n 1 -r

@@ -117,7 +117,7 @@ EOF`, nil},
 	}
 }
 
-func TestAddonReleaseCheckPolicy(t *testing.T) {
+func TestReleaseCheckPolicy(t *testing.T) {
 	good := `if check_for_gh_release app owner/repo; then :; else
 local release_status=$?
 [[ "$release_status" == 1 ]] || return "$release_status"
@@ -127,32 +127,61 @@ fi`
 		bad        bool
 	}{
 		{"tri-state", good, false},
+		{"predeclared-status", "local release_status\n" + strings.Replace(good, "local release_status=$?", "release_status=$?", 1), false},
+		{"declaration-resets-status", strings.Replace(good, "local release_status=$?", "local release_status\nrelease_status=$?", 1), true},
+		{"predeclared-literal", strings.Replace(good, "local release_status=$?", "release_status=1", 1), true},
+		{"predeclared-other-variable", strings.Replace(good, "local release_status=$?", "other=$?", 1), true},
+		{"predeclared-command-prefix", strings.Replace(good, "local release_status=$?", "release_status=$? true", 1), true},
+		{"no-update-output", strings.Replace(good, "\nfi", "\nmsg_ok 'No update'; cleanup; return 0\nfi", 1), false},
 		{"no-else", `if check_for_gh_release app owner/repo; then :; fi; exit`, true},
 		{"boolean", `check_for_gh_release app owner/repo || true`, true},
 		{"lost-status", strings.Replace(good, "local release_status=$?", "true; local release_status=$?", 1), true},
 		{"inverted", strings.Replace(good, "== 1", "!= 1", 1), true},
 		{"returns-success", strings.Replace(good, `return "$release_status"`, "return 0", 1), true},
 		{"negated", `if ! check_for_gh_release app owner/repo; then return 0; fi`, true},
+		{"compound-and", strings.Replace(good, "if check_for_gh_release", "if ready && check_for_gh_release", 1), true},
+		{"compound-or", strings.Replace(good, "; then", " || ready; then", 1), true},
+		{"later-condition", strings.Replace(good, "; then", "; ready; then", 1), true},
+		{"checker-redirection", strings.Replace(good, "; then", " 2>log; then", 1), true},
+		{"capture-redirection", strings.Replace(good, "local release_status=$?", "local release_status=$? 2>log", 1), true},
+		{"guard-background", strings.Replace(good, `return "$release_status"`, "return \"$release_status\" &", 1), true},
 		{"substitution", "echo \"$(" + good + "\n)\"", true},
+		{"process-substitution", "cat <(" + good + "\n)", true},
 		{"subshell", "(" + good + "; ) || true", true},
 		{"background", good + " &\nwait; exit 0", true},
 		{"pipeline", "{ " + good + "; } | cat", true},
+		{"stderr-pipeline", "{ " + good + "; } |& cat", true},
 		{"coproc", "coproc { " + good + "; }; wait; return 0", true},
 		{"named-coproc", "coproc checker { " + good + "; }; wait; return 0", true},
 		{"nested-helper", "helper() { " + good + "; }; helper || true", true},
 		{"comment", `# check_for_gh_release app owner/repo`, false},
 		{"quoted-text", `echo 'check_for_gh_release app owner/repo'`, false},
+		{"heredoc-text", "cat <<'RECIPE'\n" + good + "\nRECIPE", false},
 		{"dynamic-command-outside-static-view", `"$checker" app owner/repo`, false},
 		{"indirect-helper-outside-static-view", `app_release_check app owner/repo`, false},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			var violations []string
-			analyzeScript("REPO_BASE=offline\nupdate_script() {\n:\n"+c.body+"\n}\n", TypeAddon, "fixture", &violations)
-			if (len(violations) > 0) != c.bad {
-				t.Fatalf("violations=%v; want invalid=%v", violations, c.bad)
+	for _, collection := range []ScriptType{TypeLXC, TypeAddon} {
+		for _, checker := range releasePolicyCheckers {
+			for _, c := range cases {
+				t.Run(string(collection)+"/"+checker+"/"+c.name, func(t *testing.T) {
+					body := strings.ReplaceAll(c.body, "check_for_gh_release", checker)
+					var violations []string
+					src := "REPO_BASE=offline\nupdate_script() {\n:\n" + body + "\n}\n"
+					if collection == TypeLXC {
+						src += `source <(curl -fsSL "$REPO_BASE/misc/bootstrap/lxc") --script-id "fixture" -- "$@"` + "\n"
+					}
+					analyzeScript(src, collection, "fixture", &violations)
+					if (len(violations) > 0) != c.bad {
+						t.Fatalf("violations=%v; want invalid=%v", violations, c.bad)
+					}
+					for _, violation := range violations {
+						if !strings.Contains(violation, "scripts/"+string(collection)+"/fixture.sh:") || !strings.Contains(violation, "release check:") {
+							t.Fatalf("wrong diagnostic owner: %s", violation)
+						}
+					}
+				})
 			}
-		})
+		}
 	}
 }
 

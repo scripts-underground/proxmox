@@ -126,6 +126,39 @@ done
 dpkg() { return 1; }
 uname() { printf 'x86_64\n'; }
 check "$(get_system_arch both)" amd64 'both retains uname fallback'
+architecture_producer_case() {
+  local name=$1 source=$2 dpkg_status=$3 dpkg_output=$4 uname_status=$5 uname_output=$6
+  local expected_status=$7 expected_output=$8 expected_calls=$9 status=0
+  dpkg() {
+    printf 'dpkg\n' >> "$work/architecture-calls"
+    printf '%s\n' "$dpkg_output"
+    return "$dpkg_status"
+  }
+  uname() {
+    printf 'uname\n' >> "$work/architecture-calls"
+    printf '%s\n' "$uname_output"
+    return "$uname_status"
+  }
+  : > "$work/architecture-calls"
+  # Conditional callers suppress errexit throughout the actual helper body.
+  get_system_arch "$source" x64 aarch64 > "$work/architecture-output" || status=$?
+  check "$status" "$expected_status" "$name exact producer status in conditional context"
+  check "$(cat "$work/architecture-output")" "$expected_output" "$name helper output"
+  if [[ "$expected_status" != 0 ]]; then
+    check "$(stat -c %s "$work/architecture-output")" 0 "$name emits no partial value or newline"
+  fi
+  check "$(cat "$work/architecture-calls")" "$expected_calls" "$name producer call order"
+}
+architecture_producer_case default-dpkg-failure '' 41 partial-dpkg 0 x86_64 41 '' dpkg
+architecture_producer_case direct-dpkg-failure dpkg 41 partial-dpkg 0 x86_64 41 '' dpkg
+architecture_producer_case direct-uname-failure uname 0 amd64 42 partial-uname 42 '' uname
+architecture_producer_case partial-dpkg-amd64-fallback both 41 partial-dpkg 0 x86_64 0 x64 $'dpkg\nuname'
+architecture_producer_case partial-dpkg-arm64-fallback both 41 partial-dpkg 0 aarch64 0 aarch64 $'dpkg\nuname'
+architecture_producer_case both-producers-fail both 41 partial-dpkg 43 partial-uname 43 '' $'dpkg\nuname'
+architecture_producer_case unknown-mode-fallback other 41 partial-dpkg 0 x86_64 0 x64 $'dpkg\nuname'
+architecture_producer_case unknown-mode-failure other 41 partial-dpkg 43 partial-uname 43 '' $'dpkg\nuname'
+architecture_producer_case dpkg-success-no-fallback both 0 amd64 43 partial-uname 0 x64 dpkg
+architecture_producer_case unknown-mode-dpkg-success other 0 arm64 43 partial-uname 0 aarch64 dpkg
 bash "$ROOT/tests/lib/radarr-release.fixture.sh"
 printf '%s failure(s); actual checker/deployer/architecture outcomes; responses modeled\n' "$failed"
 [[ "$failed" == 0 ]]

@@ -1248,15 +1248,15 @@ get_system_arch() {
 
   case "$arch_type" in
     dpkg)
-      arch=$(dpkg --print-architecture 2> /dev/null)
+      arch=$(dpkg --print-architecture 2> /dev/null) || return $?
       ;;
     uname)
-      arch=$(uname -m)
+      arch=$(uname -m) || return $?
       [[ "$arch" == "x86_64" ]] && arch="amd64"
       [[ "$arch" == "aarch64" ]] && arch="arm64"
       ;;
     both | *)
-      arch=$(dpkg --print-architecture 2> /dev/null || uname -m)
+      arch=$(dpkg --print-architecture 2> /dev/null) || arch=$(uname -m) || return $?
       [[ "$arch" == "x86_64" ]] && arch="amd64"
       [[ "$arch" == "aarch64" ]] && arch="arm64"
       ;;
@@ -1277,13 +1277,16 @@ get_system_arch() {
 # authoritative, including tmpfs. Otherwise admit an existing writable disk root;
 # never silently let mktemp choose a RAM-backed default.
 _tools_stage_dir() {
+  # Roots after the label replace the usual ones for callers that must avoid some.
   local label="${1:-tools-stage}" root kind
+  local -a roots=("${@:2}")
   [[ "$label" =~ ^[a-zA-Z0-9_-]+$ ]] || return 65
   if [[ -n "${TMPDIR:-}" ]]; then
     mktemp -d -- "$TMPDIR/$label.XXXXXXXX"
     return $?
   fi
-  for root in /var/tmp /opt; do
+  [[ ${#roots[@]} -gt 0 ]] || roots=(/var/tmp /opt)
+  for root in "${roots[@]}"; do
     [[ -d "$root" && -w "$root" && -x "$root" ]] || continue
     kind=$(findmnt -rn -T "$root" -o FSTYPE) || continue
     case "$kind" in '' | tmpfs | ramfs) continue ;; esac
@@ -1331,6 +1334,229 @@ create_temp_dir() {
 # Override the store location with BACKUP_DIR if the default does not fit.
 # Store name falls back to APP_SLUG (addon bundles bake APP_SLUG, not NSAPP).
 # ------------------------------------------------------------------------------
+_backup_validate_path() {
+  # Newline manifests cannot represent newline/NUL paths. Bash cannot hold NUL;
+  # the manifest reader rejects it before command substitution can discard it.
+  case "$1" in
+    /*) ;;
+    *)
+      msg_error "Invalid backup path: '$1' (expected absolute path)"
+      return 252
+      ;;
+  esac
+  case "$1/" in
+    // | *//* | */./* | */../* | *$'\n'*)
+      msg_error "Invalid backup path: '$1' (root or unsupported component)"
+      return 252
+      ;;
+  esac
+}
+
+_backup_check_parents() {
+  # Include every lexical ancestor of base, not only the part inside the store.
+  # The leaf itself can be a saved symlink object; never resolve it.
+  local _backup_full="${1%/}/$2" _backup_rest _backup_component _backup_parent=''
+  _backup_validate_path "$_backup_full" || return $?
+  _backup_rest=${_backup_full#/}
+  while [[ "$_backup_rest" == */* ]]; do
+    _backup_component=${_backup_rest%%/*}
+    _backup_rest=${_backup_rest#*/}
+    _backup_parent+="/$_backup_component"
+    if [[ -L "$_backup_parent" || (-e "$_backup_parent" && ! -d "$_backup_parent") ]]; then
+      msg_error "Backup path has an incompatible ancestor: $_backup_parent"
+      return 252
+    fi
+  done
+}
+
+_backup_check_directory() {
+  _backup_check_parents / "${1#/}/.backup-child" || return $?
+}
+
+_backup_read_mountinfo() {
+  cat -- /proc/self/mountinfo
+}
+
+_backup_parse_mountinfo() {
+  local _backup_text="$1" _backup_line _backup_mount _backup_escape _backup_i _backup_separator
+  local -a _backup_fields=()
+  local -n _backup_inventory_out="$2"
+  _backup_inventory_out=()
+  [[ -n "$_backup_text" ]] || {
+    msg_error "Empty backup mount inventory"
+    return 252
+  }
+  while IFS= read -r _backup_line; do
+    IFS=' ' read -r -a _backup_fields <<< "$_backup_line"
+    _backup_separator=0
+    for ((_backup_i = 6; _backup_i < ${#_backup_fields[@]}; _backup_i++)); do
+      if [[ "${_backup_fields[$_backup_i]}" == - ]]; then
+        _backup_separator=$_backup_i
+        break
+      fi
+    done
+    if [[ ${#_backup_fields[@]} -lt 10 || $_backup_separator -lt 6 ||
+      ${#_backup_fields[@]} -ne $((_backup_separator + 4)) ||
+      ! ${_backup_fields[0]} =~ ^[0-9]+$ || ! ${_backup_fields[1]} =~ ^[0-9]+$ ||
+      ! ${_backup_fields[2]} =~ ^[0-9]+:[0-9]+$ || ${_backup_fields[3]} != /* ||
+      ${_backup_fields[4]} != /* ]]; then
+      msg_error "Malformed backup mount inventory: $_backup_line"
+      return 252
+    fi
+    _backup_mount=${_backup_fields[4]}
+    case "$_backup_mount/" in
+      //) ;;
+      *//* | */./* | */../*)
+        msg_error "Malformed backup mount inventory path: $_backup_mount"
+        return 252
+        ;;
+    esac
+    _backup_escape=${_backup_mount//\\040/}
+    _backup_escape=${_backup_escape//\\011/}
+    _backup_escape=${_backup_escape//\\012/}
+    _backup_escape=${_backup_escape//\\134/}
+    if [[ "$_backup_escape" == *\\* ]]; then
+      msg_error "Malformed backup mount inventory path: $_backup_mount"
+      return 252
+    fi
+    _backup_mount=${_backup_mount//\\040/ }
+    _backup_mount=${_backup_mount//\\011/$'\t'}
+    _backup_mount=${_backup_mount//\\012/$'\n'}
+    _backup_mount=${_backup_mount//\\134/$'\\'}
+    # Keep IDs and the complete records: replacement/stacked mounts at the same
+    # pathname must invalidate a previously observed restore boundary as well.
+    _backup_inventory_out["$_backup_mount"]+="$_backup_line"$'\n'
+  done <<< "$_backup_text"
+}
+
+_backup_mount_inventory() {
+  local _backup_text _backup_status
+  _backup_text=$(_backup_read_mountinfo) || {
+    _backup_status=$?
+    msg_error "Could not read backup mount inventory (/proc/self/mountinfo)"
+    return "$_backup_status"
+  }
+  _backup_parse_mountinfo "$_backup_text" "$1"
+}
+
+_backup_guard_tree() {
+  local _backup_path _backup_mount
+  local -A _backup_guard_mounts=()
+  for _backup_path in "$@"; do
+    _backup_validate_path "$_backup_path" || return $?
+    _backup_check_parents / "${_backup_path#/}" || return $?
+  done
+  _backup_mount_inventory _backup_guard_mounts || return $?
+  for _backup_path in "$@"; do
+    for _backup_mount in "${!_backup_guard_mounts[@]}"; do
+      if [[ "$_backup_mount" == "$_backup_path" || "$_backup_mount" == "$_backup_path/"* ]]; then
+        msg_error "Backup tree intersects mount '$_backup_mount'; retained at $_backup_path"
+        return 252
+      fi
+    done
+  done
+}
+
+_backup_admit_store() {
+  _backup_validate_path "$1" || return $?
+  _backup_check_directory "$1" || return $?
+  _backup_guard_tree "$1" || return $?
+  if [[ -L "$1/.manifest" || (-e "$1/.manifest" && ! -f "$1/.manifest") ]]; then
+    msg_error "Invalid backup manifest object: $1/.manifest"
+    return 252
+  fi
+}
+
+_backup_read_manifest() {
+  # shellcheck disable=SC2034 # read's status detects NUL; its payload is not consumed.
+  local _backup_nul_probe
+  if IFS= read -r -d '' _backup_nul_probe < "$1"; then
+    msg_error "Invalid NUL in backup manifest: $1"
+    return 252
+  fi
+  cat -- "$1"
+}
+
+_backup_separate_store() {
+  if [[ "$1" == "$2" || "$1" == "$2/"* || "$2" == "$1/"* ]]; then
+    msg_error "Backup coverage '$2' overlaps its store '$1'"
+    return 252
+  fi
+}
+
+_backup_mutation_arguments() {
+  # Optional internal prefix; ordinary backup callers keep their operand shape.
+  local -n _backup_argument_plan="$1" _backup_argument_operands="$2"
+  local _backup_argument_declaration
+  shift 2
+  _backup_argument_plan=''
+  _backup_argument_operands=()
+  if [[ "${1:-}" == --mount-plan ]]; then
+    if [[ $# -lt 4 || "${3:-}" != -- || ! "${2:-}" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
+      msg_error "Invalid backup mutation mount-plan arguments"
+      return 252
+    fi
+    _backup_argument_declaration=$(declare -p "$2" 2> /dev/null) || {
+      msg_error "Missing backup mutation mount map: $2"
+      return 252
+    }
+    if [[ ! "$_backup_argument_declaration" =~ ^declare\ -[^[:space:]]*A[^[:space:]]*\  ]]; then
+      msg_error "Backup mutation mount map is not associative: $2"
+      return 252
+    fi
+    _backup_argument_plan=$2
+    shift 3
+  fi
+  _backup_argument_operands=("$@")
+}
+
+_backup_guard_mutation() {
+  # The mutation owner checks enclosing identity as well as descendant mounts.
+  # This is its last observation, not a lock against a subsequent mount writer.
+  local _backup_mutation_plan="$1" _backup_mutation_operand
+  shift
+  _backup_guard_tree "$@" || return $?
+  if [[ -n "$_backup_mutation_plan" ]]; then
+    for _backup_mutation_operand in "$@"; do
+      _backup_check_mount_plan "$_backup_mutation_operand" "$_backup_mutation_plan" || return $?
+    done
+  fi
+}
+
+_backup_remove_tree() {
+  local _backup_operation_plan
+  local -a _backup_operation_args=()
+  _backup_mutation_arguments _backup_operation_plan _backup_operation_args "$@" || return $?
+  set -- "${_backup_operation_args[@]}"
+  [[ $# -gt 0 ]] || return 252
+  _backup_guard_mutation "$_backup_operation_plan" "$@" || return $?
+  rm -rf -- "$@"
+}
+
+_backup_copy() {
+  local _backup_operation_plan
+  local -a _backup_operation_args=()
+  _backup_mutation_arguments _backup_operation_plan _backup_operation_args "$@" || return $?
+  set -- "${_backup_operation_args[@]}"
+  [[ $# -ge 2 && $# -le 3 ]] || return 252
+  _backup_guard_mutation "$_backup_operation_plan" "$1" "$2" || return $?
+  if [[ -L "$2" || ("${3:--a}" == -a && -e "$2") ]]; then
+    msg_error "Backup copy destination is no longer an absent object: $2"
+    return 252
+  fi
+  cp "${3:--a}" -- "$1" "$2"
+}
+
+_backup_move() {
+  local _backup_operation_plan
+  local -a _backup_operation_args=()
+  _backup_mutation_arguments _backup_operation_plan _backup_operation_args "$@" || return $?
+  set -- "${_backup_operation_args[@]}"
+  [[ $# -eq 2 ]] || return 252
+  _backup_guard_mutation "$_backup_operation_plan" "$1" "$2" || return $?
+  mv -T -- "$1" "$2"
+}
+
 _backup_select_coverage() {
   # Coalesce old and new newline manifests in memory, without changing format.
   local _backup_rows="$1" _backup_entry _backup_root _backup_i _backup_covered
@@ -1338,6 +1564,7 @@ _backup_select_coverage() {
   _backup_selected=()
   while IFS= read -r _backup_entry; do
     [[ -n "$_backup_entry" ]] || continue
+    _backup_validate_path "$_backup_entry" || return $?
     _backup_covered=0
     for _backup_root in "${_backup_selected[@]}"; do
       if [[ "$_backup_entry" == "$_backup_root" || "$_backup_entry" == "$_backup_root/"* ]]; then
@@ -1353,26 +1580,18 @@ _backup_select_coverage() {
   done <<< "$_backup_rows"
 }
 
-_backup_check_parents() {
-  # Check lexical components, never resolve a saved link into external data.
-  local base="$1" relative="$2" component
-  [[ ! -L "$base" && (! -e "$base" || -d "$base") ]] || return 252
-  while [[ "$relative" == */* ]]; do
-    component=${relative%%/*}
-    relative=${relative#*/}
-    base+="/$component"
-    [[ ! -L "$base" && (! -e "$base" || -d "$base") ]] || return 252
-  done
-}
-
 _backup_record_path() {
   local manifest="$1" backup_rows="$2" path="$3" candidate mode backup_status
+  _backup_admit_store "${manifest%/.manifest}" || return $?
+  _backup_guard_tree "$path" || return $?
   candidate=$(mktemp "${manifest%/.manifest}.manifest.XXXXXX") || return $?
   mode=$(stat -c '%a' -- "$manifest") || return $?
   # A failed/short append must not leave a partial row in the active manifest.
   if printf '%s\n' "$backup_rows" > "$candidate" &&
     printf '%s\n' "$path" >> "$candidate" &&
-    chmod "$mode" "$candidate" && mv -T -- "$candidate" "$manifest"; then
+    chmod "$mode" "$candidate" &&
+    _backup_admit_store "${manifest%/.manifest}" &&
+    _backup_guard_tree "$path" && _backup_move "$candidate" "$manifest"; then
     return 0
   else
     backup_status=$?
@@ -1384,10 +1603,14 @@ _backup_record_path() {
 _backup_compose_directory() {
   local store="$1" path="$2" prepared="$3" saved relative target parent
   shift 3
+  _backup_admit_store "$store" || return $?
+  _backup_guard_tree "${prepared%/*}" "$path" || return $?
   [[ -d "$path" && ! -L "$path" ]] || return 252
-  cp -a -- "$path" "$prepared" || return $?
+  _backup_copy "$path" "$prepared" || return $?
   for saved in "$@"; do
     [[ "$saved" == "$path/"* ]] || continue
+    _backup_admit_store "$store" || return $?
+    _backup_guard_tree "$prepared" || return $?
     _backup_check_parents "$store/files" "${saved#/}" || return $?
     relative=${saved#"$path/"}
     saved="$store/files$saved"
@@ -1398,29 +1621,31 @@ _backup_compose_directory() {
     mkdir -p "$parent" || return $?
     if [[ -d "$saved" && ! -L "$saved" ]]; then
       [[ ! -L "$target" && (! -e "$target" || -d "$target") ]] || return 252
-      rm -rf -- "$target" || return $?
+      _backup_remove_tree "$target" || return $?
     elif [[ -L "$saved" ]]; then
       [[ ! -d "$target" || -L "$target" ]] || return 252
-      rm -f -- "$target" || return $?
+      _backup_remove_tree "$target" || return $?
     else
       [[ ! -d "$target" || -L "$target" ]] || return 252
       if [[ -L "$target" ]]; then
-        rm -f -- "$target" || return $?
+        _backup_remove_tree "$target" || return $?
       fi
       # In-place native file copying preserves a prepared hardlink group when
       # its certified member supplies the original bytes and mode.
       if [[ -f "$saved" && -f "$target" ]]; then
-        cp -p -- "$saved" "$target" || return $?
+        _backup_copy "$saved" "$target" -p || return $?
         continue
       fi
     fi
-    cp -a -- "$saved" "$target" || return $?
+    _backup_copy "$saved" "$target" || return $?
   done
 }
 
 _backup_extend_directory() {
   local store="$1" path="$2" dest="$3" preparation incomplete backup_status
   shift 3
+  _backup_admit_store "$store" || return $?
+  _backup_guard_tree "$path" || return $?
   preparation=$(mktemp -d "${store}.prepare.XXXXXX") || return $?
   if _backup_compose_directory "$store" "$path" "$preparation/object" "$@"; then
     :
@@ -1430,13 +1655,15 @@ _backup_extend_directory() {
     return "$backup_status"
   fi
   incomplete=$(mktemp -d "${store}.incomplete.XXXXXX") || return $?
-  mv -T -- "$dest" "$incomplete/object" || return $?
-  if mv -T -- "$preparation/object" "$dest"; then
+  _backup_guard_tree "$preparation" "$incomplete" "$store" "$path" || return $?
+  _backup_move "$dest" "$incomplete/object" || return $?
+  if _backup_guard_tree "$preparation" "$store" "$path" && _backup_move "$preparation/object" "$dest"; then
+    _backup_guard_tree "$preparation" || return $?
     rmdir -- "$preparation" || return $?
     msg_warn "Previous backup backing retained at $incomplete/object"
   else
     backup_status=$?
-    if ! mv -T -- "$incomplete/object" "$dest"; then
+    if ! _backup_move "$incomplete/object" "$dest"; then
       msg_error "Backup publication failed; original coverage retained at $incomplete/object"
     fi
     msg_warn "Backup preparation retained at $preparation"
@@ -1448,6 +1675,7 @@ create_backup() {
   local store manifest path dest parent backup_rows backup_status incomplete certified covered extending
   local -a coverage=()
   store="${BACKUP_DIR:-/opt/${NSAPP:-${APP_SLUG:-app}}.backup}"
+  store=${store%/}
   manifest="${store}/.manifest"
 
   [[ $# -eq 0 ]] && {
@@ -1455,12 +1683,19 @@ create_backup() {
     return 0
   }
 
+  _backup_admit_store "$store" || exit $?
+  for path in "$@"; do
+    path=${path%/}
+    _backup_validate_path "$path" || exit $?
+    _backup_check_parents / "${path#/}" || exit $?
+    _backup_separate_store "$store" "$path" || exit $?
+  done
   mkdir -p "$store" && touch "$manifest" || {
     backup_status=$?
     msg_error "Backup failed: could not create store at ${store} - aborting update"
     exit "$backup_status"
   }
-  backup_rows=$(cat -- "$manifest") || {
+  backup_rows=$(_backup_read_manifest "$manifest") || {
     backup_status=$?
     msg_error "Backup manifest read failed - recovery copies retained"
     exit "$backup_status"
@@ -1499,6 +1734,8 @@ create_backup() {
       msg_warn "Skipping backup of '${path}' (is a mount point)"
       continue
     fi
+    _backup_admit_store "$store" || exit $?
+    _backup_guard_tree "$path" || exit $?
     dest="${store}/files${path}"
     _backup_check_parents "$store/files" "${path#/}" || exit $?
     parent=$(dirname -- "$dest") || exit $?
@@ -1509,10 +1746,11 @@ create_backup() {
         # No manifest record certifies this partial copy. Keep its exact topology
         # outside the active store before copying to a fresh destination.
         incomplete=$(mktemp -d "${store}.incomplete.XXXXXX") || exit $?
-        mv -T -- "$dest" "$incomplete/object" || exit $?
+        _backup_guard_tree "$store" "$incomplete" || exit $?
+        _backup_move "$dest" "$incomplete/object" || exit $?
         msg_warn "Uncertified backup retained at $incomplete/object"
       fi
-      mkdir -p "$parent" && cp -a -- "$path" "$dest" || {
+      mkdir -p "$parent" && _backup_copy "$path" "$dest" || {
         backup_status=$?
         msg_error "Backup of '${path}' failed - aborting update"
         exit "$backup_status"
@@ -1528,16 +1766,29 @@ create_backup() {
 _backup_has_unmanifested_objects() (
   # Inspection must not leak shell options into the caller. Walk only the store;
   # globstar does not follow directory symlinks into unrelated user data.
+  # Emit the boolean separately from status: a native read failure of 1 must not
+  # masquerade as the old boolean "no unknown objects" result.
   local store="$1" backup_rows="$2" object relative path certified
+  _backup_admit_store "$store" || return $?
   unset GLOBIGNORE || return 252
   set +f
   shopt -u failglob
   shopt -s dotglob nullglob globstar
   for object in "$store"/*; do
-    [[ "$object" == "$store/.manifest" || "$object" == "$store/files" ]] || return 0
+    [[ "$object" == "$store/.manifest" || "$object" == "$store/files" ]] || {
+      printf '1\n'
+      return $?
+    }
   done
-  [[ ! -e "$store/files" && ! -L "$store/files" ]] && return 1
-  [[ -d "$store/files" && ! -L "$store/files" ]] || return 0
+  [[ ! -e "$store/files" && ! -L "$store/files" ]] && {
+    printf '0\n'
+    return $?
+  }
+  [[ -d "$store/files" && ! -L "$store/files" ]] || {
+    printf '1\n'
+    return $?
+  }
+  _backup_guard_tree "$store" || return $?
   for object in "$store"/files/**; do
     [[ "$object" == "$store/files/" ]] && continue
     relative=${object#"$store/files"}
@@ -1550,17 +1801,247 @@ _backup_has_unmanifested_objects() (
         break
       fi
     done <<< "$backup_rows"
-    [[ "$certified" == 1 ]] || return 0
+    [[ "$certified" == 1 ]] || {
+      printf '1\n'
+      return $?
+    }
   done
-  return 1
+  printf '0\n'
 )
 
+_backup_mount_paths() {
+  local _backup_root="$1" _backup_mount _backup_other _backup_parent _backup_covered
+  local -n _backup_mount_input="$2" _backup_protected_out="$3" _backup_spines_out="$4"
+  _backup_protected_out=()
+  _backup_spines_out=()
+  for _backup_mount in "${!_backup_mount_input[@]}"; do
+    [[ "$_backup_mount" == "$_backup_root" || "$_backup_mount" == "$_backup_root/"* ]] || continue
+    _backup_validate_path "$_backup_mount" || return $?
+    _backup_covered=0
+    for _backup_other in "${!_backup_protected_out[@]}"; do
+      if [[ "$_backup_mount" == "$_backup_other/"* ]]; then
+        _backup_covered=1
+        break
+      fi
+      [[ "$_backup_other" != "$_backup_mount/"* ]] || unset '_backup_protected_out[$_backup_other]'
+    done
+    [[ $_backup_covered == 0 ]] || continue
+    _backup_protected_out["$_backup_mount"]=1
+  done
+  for _backup_mount in "${!_backup_protected_out[@]}"; do
+    _backup_parent=$_backup_mount
+    while [[ "$_backup_parent" != "$_backup_root" ]]; do
+      _backup_parent=${_backup_parent%/*}
+      _backup_spines_out["$_backup_parent"]=1
+    done
+  done
+}
+
+_backup_check_mount_plan() {
+  local _backup_root="$1" _backup_mount
+  local -n _backup_expected_mounts="$2"
+  local -A _backup_current_mounts=()
+  _backup_check_parents / "${_backup_root#/}" || return $?
+  _backup_mount_inventory _backup_current_mounts || return $?
+  # Include enclosing mounts for change detection, but not as exclusions. A new
+  # mount above the coverage also changes the filesystem being restored.
+  for _backup_mount in "${!_backup_current_mounts[@]}" "${!_backup_expected_mounts[@]}"; do
+    if [[ "$_backup_mount" == / || "$_backup_mount" == "$_backup_root" ||
+      "$_backup_mount" == "$_backup_root/"* || "$_backup_root" == "$_backup_mount/"* ]]; then
+      if [[ "${_backup_current_mounts["$_backup_mount"]-}" != "${_backup_expected_mounts["$_backup_mount"]-}" ]]; then
+        msg_error "Backup restore mount boundary changed: $_backup_mount (coverage $_backup_root)"
+        return 252
+      fi
+    fi
+  done
+}
+
+_backup_check_spines() {
+  local _backup_source="$1" _backup_root="$2" _backup_spine _backup_saved
+  local -n _backup_spine_input="$3"
+  for _backup_spine in "${!_backup_spine_input[@]}"; do
+    _backup_check_directory "$_backup_spine" || return $?
+    [[ -d "$_backup_spine" ]] || {
+      msg_error "Missing live mount ancestor: $_backup_spine"
+      return 252
+    }
+    _backup_saved="$_backup_source${_backup_spine#"$_backup_root"}"
+    _backup_check_parents / "${_backup_saved#/}" || return $?
+    if [[ -L "$_backup_saved" || (-e "$_backup_saved" && ! -d "$_backup_saved") ]]; then
+      msg_error "Certified backup conflicts with required live mount ancestor: $_backup_spine"
+      return 252
+    fi
+  done
+}
+
+_backup_prune_projection() {
+  local _backup_source="$1" _backup_root="$2" _backup_projection="$3" _backup_mount _backup_spine _backup_saved
+  local -n _backup_excluded="$4" _backup_prune_spines="$5"
+  for _backup_mount in "${!_backup_excluded[@]}"; do
+    _backup_remove_tree "$_backup_projection${_backup_mount#"$_backup_root"}" || return $?
+  done
+  # Pruning changed directory timestamps. Restore those from the certified tree
+  # before archive publication; modes, ownership and xattrs were copied intact.
+  for _backup_spine in "${!_backup_prune_spines[@]}"; do
+    _backup_saved="$_backup_source${_backup_spine#"$_backup_root"}"
+    [[ -d "$_backup_saved" ]] || continue
+    _backup_guard_mutation "${6:-}" "$_backup_saved" "$_backup_projection" || return $?
+    touch -r "$_backup_saved" -- "$_backup_projection${_backup_spine#"$_backup_root"}" || return $?
+  done
+}
+
+_backup_remove_siblings() (
+  # Only enumerate one level of each retained spine. No mounted leaf is opened.
+  local _backup_root="$1" _backup_directory="$2" _backup_child
+  local -n _backup_kept="$3" _backup_branches="$4"
+  _backup_check_mount_plan "$_backup_root" "$5" || return $?
+  _backup_check_directory "$_backup_directory" || return $?
+  unset GLOBIGNORE || return 252
+  set +f
+  shopt -u failglob
+  shopt -s dotglob nullglob
+  for _backup_child in "$_backup_directory"/*; do
+    [[ ! ${_backup_kept["$_backup_child"]+present} ]] || continue
+    if [[ ${_backup_branches["$_backup_child"]+present} ]]; then
+      _backup_remove_siblings "$_backup_root" "$_backup_child" "$3" "$4" "$5" || return $?
+    else
+      _backup_check_mount_plan "$_backup_root" "$5" || return $?
+      _backup_remove_tree --mount-plan "$5" -- "$_backup_child" || return $?
+    fi
+  done
+)
+
+_backup_check_projection_destinations() (
+  local _backup_projection="$1" _backup_destination="$2" _backup_entry _backup_target
+  local -n _backup_copy_spines="$3"
+  _backup_guard_tree "$_backup_projection" || return $?
+  _backup_check_directory "$_backup_destination" || return $?
+  unset GLOBIGNORE || return 252
+  set +f
+  shopt -u failglob
+  shopt -s dotglob nullglob
+  for _backup_entry in "$_backup_projection"/*; do
+    _backup_target="$_backup_destination/${_backup_entry##*/}"
+    if [[ -e "$_backup_target" || -L "$_backup_target" ]]; then
+      if [[ ! ${_backup_copy_spines["$_backup_target"]+present} ||
+        -L "$_backup_target" || ! -d "$_backup_target" || -L "$_backup_entry" || ! -d "$_backup_entry" ]]; then
+        msg_error "Backup restore destination changed before publication: $_backup_target"
+        return 252
+      fi
+      _backup_check_projection_destinations "$_backup_entry" "$_backup_target" "$3" || return $?
+    fi
+  done
+)
+
+_backup_publish_projection() {
+  _backup_check_projection_destinations "$1" "$2" "$3" || return $?
+  _backup_guard_tree "$1" || return $?
+  _backup_check_mount_plan "$1" "$4" || return $?
+  _backup_check_mount_plan "$2" "$4" || return $?
+  # A single archive copy preserves hardlinks across siblings and retained
+  # spines, including root metadata. No excluded mount exists in this source.
+  cp -a -- "$1/." "$2/"
+}
+
+_backup_restore_projected() {
+  local _backup_source="$1" _backup_root="$2" _backup_stage="$3" _backup_spine _backup_relative
+  local -n _backup_restore_spines="$5"
+  local -A _backup_timestamp_refs=()
+  _backup_guard_tree "$_backup_stage" || return $?
+  _backup_copy --mount-plan "$6" -- "$_backup_source" "$_backup_stage/object" || return $?
+  _backup_prune_projection "$_backup_source" "$_backup_root" "$_backup_stage/object" "$4" "$5" "$6" || return $?
+  _backup_check_mount_plan "$_backup_root" "$6" || return $?
+  _backup_check_spines "$_backup_source" "$_backup_root" "$5" || return $?
+  # Only timestamps of old-only spines can change during sibling removal. Save
+  # them in independent reference files without copying/traversing live data.
+  for _backup_spine in "${!_backup_restore_spines[@]}"; do
+    _backup_relative=${_backup_spine#"$_backup_root"}
+    [[ ! -d "$_backup_source$_backup_relative" ]] || continue
+    _backup_guard_tree "$_backup_stage" || return $?
+    _backup_check_mount_plan "$_backup_root" "$6" || return $?
+    _backup_check_directory "$_backup_spine" || return $?
+    _backup_timestamp_refs["$_backup_spine"]="$_backup_stage/metadata.${#_backup_timestamp_refs[@]}"
+    _backup_check_mount_plan "$_backup_spine" "$6" || return $?
+    touch -r "$_backup_spine" -- "${_backup_timestamp_refs["$_backup_spine"]}" || return $?
+  done
+  _backup_remove_siblings "$_backup_root" "$_backup_root" "$4" "$5" "$6" || return $?
+  _backup_publish_projection "$_backup_stage/object" "$_backup_root" "$5" "$6" || return $?
+  for _backup_spine in "${!_backup_timestamp_refs[@]}"; do
+    _backup_check_mount_plan "$_backup_root" "$6" || return $?
+    _backup_check_directory "$_backup_spine" || return $?
+    _backup_guard_tree "$_backup_stage" || return $?
+    _backup_check_mount_plan "$_backup_spine" "$6" || return $?
+    touch -r "${_backup_timestamp_refs["$_backup_spine"]}" -- "$_backup_spine" || return $?
+  done
+}
+
+_backup_backing_path() {
+  # Where a path really is: its filesystem and the path inside that, which a bind
+  # mount does not change.
+  local _backup_found _backup_device _backup_root _backup_target
+  _backup_found=$(findmnt -rn -T "$1" -o MAJ:MIN,FSROOT,TARGET) || return $?
+  read -r _backup_device _backup_root _backup_target <<< "$_backup_found"
+  printf -v _backup_root %b "$_backup_root"
+  printf -v _backup_target %b "$_backup_target"
+  printf '%s:%s%s' "$_backup_device" "${_backup_root%/}" "${1#"${_backup_target%/}"}"
+}
+
+_backup_backed_inside() {
+  local _backup_inner _backup_outer
+  _backup_inner=$(_backup_backing_path "$1") && _backup_outer=$(_backup_backing_path "$2") || return 1
+  [[ "$_backup_inner" == "$_backup_outer" || "$_backup_inner" == "$_backup_outer/"* ]]
+}
+
+_backup_safe_stage_roots() {
+  # Keep the staging roots outside the restored tree ($2) and the store ($3).
+  # An explicit TMPDIR stays the only candidate, as in _tools_stage_dir.
+  local _backup_candidate
+  local -a _backup_candidates=("${TMPDIR:-/var/tmp}")
+  local -n _backup_safe_roots_out="$1"
+  _backup_safe_roots_out=()
+  [[ -n "${TMPDIR:-}" ]] || _backup_candidates+=(/opt)
+  for _backup_candidate in "${_backup_candidates[@]}"; do
+    _backup_candidate=${_backup_candidate%/}
+    _backup_check_directory "$_backup_candidate" || continue
+    if [[ "$_backup_candidate" != "$2" && "$_backup_candidate" != "$2/"* &&
+      "$_backup_candidate" != "$3" && "$_backup_candidate" != "$3/"* ]] &&
+      ! _backup_backed_inside "$_backup_candidate" "$2" && ! _backup_backed_inside "$_backup_candidate" "$3"; then
+      _backup_safe_roots_out+=("$_backup_candidate")
+    fi
+  done
+  [[ ${#_backup_safe_roots_out[@]} -gt 0 ]] || {
+    msg_error "No backup staging root outside restore coverage/store: ${_backup_candidates[*]}"
+    return 252
+  }
+}
+
+_backup_restore_partial() {
+  local _backup_stage _backup_result=0 _backup_cleanup=0
+  local -a _backup_stage_roots=()
+  _backup_safe_stage_roots _backup_stage_roots "$2" "$6" || return $?
+  _backup_stage=$(_tools_stage_dir backup-restore "${_backup_stage_roots[@]}") || return $?
+  if _backup_separate_store "$2" "$_backup_stage" && _backup_separate_store "$6" "$_backup_stage"; then
+    _backup_restore_projected "$1" "$2" "$_backup_stage" "$3" "$4" "$5" || _backup_result=$?
+  else
+    _backup_result=$?
+  fi
+  _backup_remove_tree "$_backup_stage" || _backup_cleanup=$?
+  if [[ $_backup_cleanup != 0 ]]; then
+    msg_warn "Backup restore stage retained at $_backup_stage"
+    [[ $_backup_result != 0 ]] || _backup_result=$_backup_cleanup
+  fi
+  return "$_backup_result"
+}
+
 restore_backup() {
-  local store manifest path src parent backup_rows inspection_status uncertified incomplete
+  local store manifest path src parent backup_rows uncertified incomplete partial=0 excluded
   local -a coverage=()
+  local -A mounts=() protected=() spines=()
   store="${BACKUP_DIR:-/opt/${NSAPP:-${APP_SLUG:-app}}.backup}"
+  store=${store%/}
   manifest="${store}/.manifest"
 
+  _backup_admit_store "$store" || return $?
   if [[ ! -f "$manifest" ]]; then
     msg_warn "No backup found to restore"
     return 0
@@ -1569,34 +2050,56 @@ restore_backup() {
   msg_info "Restoring data"
   # Complete the read before any destructive restore or store retirement. A
   # failed read must never masquerade as an empty/completed manifest loop.
-  backup_rows=$(cat -- "$manifest") || return $?
+  backup_rows=$(_backup_read_manifest "$manifest") || return $?
   _backup_select_coverage "$backup_rows" coverage || return $?
+  _backup_mount_inventory mounts || return $?
   for path in "${coverage[@]}"; do
+    _backup_separate_store "$store" "$path" || return $?
     _backup_check_parents "$store/files" "${path#/}" || return $?
-    [[ -e "$store/files$path" || -L "$store/files$path" ]] || return 252
+    _backup_check_parents / "${path#/}" || return $?
+    [[ -e "$store/files$path" || -L "$store/files$path" ]] || {
+      msg_error "Certified backup object is missing: $store/files$path"
+      return 252
+    }
+    _backup_mount_paths "$path" mounts protected spines || return $?
+    _backup_check_spines "$store/files$path" "$path" spines || return $?
   done
-  if _backup_has_unmanifested_objects "$store" "$backup_rows"; then
-    uncertified=1
-  else
-    inspection_status=$?
-    [[ "$inspection_status" == 1 ]] || return "$inspection_status"
-    uncertified=0
-  fi
+  uncertified=$(_backup_has_unmanifested_objects "$store" "$backup_rows") || return $?
+  [[ "$uncertified" == 0 || "$uncertified" == 1 ]] || return 252
   for path in "${coverage[@]}"; do
     [[ -z "$path" ]] && continue
     src="${store}/files${path}"
+    _backup_admit_store "$store" || return $?
+    _backup_check_mount_plan "$path" mounts || return $?
+    _backup_mount_paths "$path" mounts protected spines || return $?
+    if [[ ${#protected[@]} -gt 0 ]]; then
+      for excluded in "${!protected[@]}"; do msg_warn "Backup restore excludes live mount: $excluded"; done
+      if [[ ! ${protected["$path"]+present} ]]; then
+        _backup_restore_partial "$src" "$path" protected spines mounts "$store" || return $?
+      fi
+      partial=1
+      continue
+    fi
     [[ -e "$src" || -L "$src" ]] || return 252
     parent=$(dirname -- "$path") || return $?
+    _backup_check_mount_plan "$path" mounts || return $?
     mkdir -p "$parent" || return $?
-    rm -rf -- "$path" || return $?
-    cp -a -- "$src" "$path" || return $?
+    _backup_remove_tree --mount-plan mounts -- "$path" || return $?
+    _backup_copy --mount-plan mounts -- "$src" "$path" || return $?
   done
+  if [[ $partial == 1 ]]; then
+    msg_warn "Backup restore incomplete; certified store and manifest retained at $store"
+    return 252
+  fi
+  _backup_admit_store "$store" || return $?
   if [[ "$uncertified" == 1 ]]; then
+    _backup_check_mount_plan "$store" mounts || return $?
     incomplete=$(mktemp -d "${store}.incomplete.XXXXXX") || return $?
-    mv -T -- "$store" "$incomplete/object" || return $?
+    _backup_guard_tree "$incomplete" || return $?
+    _backup_move --mount-plan mounts -- "$store" "$incomplete/object" || return $?
     msg_warn "Uncertified backup retained at $incomplete/object"
   else
-    rm -rf -- "$store" || return $?
+    _backup_remove_tree --mount-plan mounts -- "$store" || return $?
   fi
   msg_ok "Restored data"
 }
@@ -2458,16 +2961,13 @@ setup_deb822_repo() {
     return 65
   fi
 
-  # Cleanup
-  cleanup_old_repo_files "$name"
-  cleanup_orphaned_sources
-
   mkdir -p /etc/apt/keyrings || {
     msg_error "Failed to create /etc/apt/keyrings"
     return 252
   }
 
-  # Import GPG key (auto-detect binary vs ASCII-armored format)
+  # Import GPG key (auto-detect binary vs ASCII-armored format). A working source
+  # from before stays in place until the new key is ready.
   local tmp_gpg
   tmp_gpg=$(mktemp) || return 252
   curl -fsSL "$gpg_url" -o "$tmp_gpg" || {
@@ -2479,19 +2979,19 @@ setup_deb822_repo() {
 
   if grep -q "BEGIN PGP" "$tmp_gpg" 2> /dev/null; then
     # ASCII-armored — dearmor to binary
-    gpg --dearmor --yes -o "/etc/apt/keyrings/${name}.gpg" < "$tmp_gpg" || {
-      msg_error "Failed to install GPG key for ${name}"
-      rm -f "$tmp_gpg"
+    gpg --dearmor --yes -o "$tmp_gpg.bin" < "$tmp_gpg" && mv -f "$tmp_gpg.bin" "$tmp_gpg" || {
+      msg_error "Failed to read GPG key for ${name}"
+      rm -f "$tmp_gpg" "$tmp_gpg.bin"
       return 251
     }
-  else
-    # Already binary — copy directly
-    cp -f "$tmp_gpg" "/etc/apt/keyrings/${name}.gpg" || {
-      msg_error "Failed to install GPG key for ${name}"
-      rm -f "$tmp_gpg"
-      return 252
-    }
   fi
+  cleanup_old_repo_files "$name"
+  cleanup_orphaned_sources
+  cp -f "$tmp_gpg" "/etc/apt/keyrings/${name}.gpg" || {
+    msg_error "Failed to install GPG key for ${name}"
+    rm -f "$tmp_gpg"
+    return 252
+  }
   rm -f "$tmp_gpg"
   chmod 644 "/etc/apt/keyrings/${name}.gpg"
 
@@ -2730,8 +3230,8 @@ _app_release_version() {
       identity="${identity,,}"
       identity="${identity// /}"
       if [[ -n "$identity" && "$selected_app" == "$identity" ]]; then
-        printf '%s\n' "$var_appversion"
-        return 0
+        requested="$var_appversion"
+        break
       fi
     done
   fi
@@ -2898,6 +3398,14 @@ fetch_and_deploy_gh_tag() {
   return 0
 }
 
+# Status1 belongs only to a public checker's completed no-update comparison.
+# Call only for a captured producer failure; generic transport keeps its status.
+_release_check_failure() {
+  local status="$1"
+  [[ "$status" != 1 ]] || status=22
+  return "$status"
+}
+
 # ------------------------------------------------------------------------------
 # Checks for new GitHub tag (for repos without releases).
 #
@@ -2916,21 +3424,37 @@ fetch_and_deploy_gh_tag() {
 #   - Same interface as check_for_gh_release
 # ------------------------------------------------------------------------------
 check_for_gh_tag() {
+  CHECK_UPDATE_RELEASE=""
   local app="$1"
   local repo="$2"
   local prefix="${3:-}"
-  local app_lc=""
-  app_lc="$(echo "${app,,}" | tr -d ' ')"
+  local app_lc="${app,,}"
+  app_lc="${app_lc// /}"
   local current_file="$HOME/.${app_lc}"
 
   msg_info "Checking for update: ${app}"
 
-  local latest=""
-  latest=$(_app_release_version "$app" latest) || return $?
-  if [[ "$latest" == latest ]]; then latest=$(get_latest_gh_tag "$repo" "$prefix") || return $?; fi
+  local latest="" rc=0
+  latest=$(_app_release_version "$app" latest) || {
+    rc=$?
+    msg_error "Unable to read requested tag for $app (status=$rc)" >&2
+    _release_check_failure "$rc" || return $?
+  }
+  if [[ "$latest" == latest ]]; then
+    latest=$(get_latest_gh_tag "$repo" "$prefix") || {
+      rc=$?
+      msg_error "Unable to check GitHub tags for $app (status=$rc)" >&2
+      _release_check_failure "$rc" || return $?
+    }
+  fi
 
   local current=""
-  [[ -f "$current_file" ]] && current="$(< "$current_file")"
+  if [[ -f "$current_file" ]]; then
+    current=$(cat -- "$current_file") || {
+      msg_error "Unable to read $app version marker $current_file" >&2
+      return 252
+    }
+  fi
 
   if [[ -z "$current" || "$current" != "$latest" || "${UPDATE_FORCE:-}" == "1" ]]; then
     CHECK_UPDATE_RELEASE="$latest"
@@ -3124,12 +3648,16 @@ check_for_gh_release() {
   CHECK_UPDATE_RELEASE=""
   local app="$1"
   local source="$2"
-  local pinned_version_in
-  pinned_version_in=$(_app_release_version "$app" "${3:-latest}") || return $?
+  local pinned_version_in rc=0
+  pinned_version_in=$(_app_release_version "$app" "${3:-latest}") || {
+    rc=$?
+    msg_error "Unable to read requested release for $app (status=$rc)" >&2
+    _release_check_failure "$rc" || return $?
+  }
   local pin_reason="${4:-}" # optional reason shown to user
   local tag_prefix="${5:-}" # optional stable latest line
-  local app_lc=""
-  app_lc="$(echo "${app,,}" | tr -d ' ')"
+  local app_lc="${app,,}"
+  app_lc="${app_lc// /}"
   local current_file="$HOME/.${app_lc}"
   if [[ "$pinned_version_in" == latest ]]; then
     pinned_version_in=""
@@ -3137,7 +3665,7 @@ check_for_gh_release() {
 
   msg_info "Checking for update: ${app}"
 
-  local meta_file selected rc=0
+  local meta_file selected
   meta_file=$(mktemp "${TMPDIR:-/tmp}/gh-check.XXXXXX") || {
     msg_error "Unable to allocate release-check metadata for $app" >&2
     return 252
@@ -3149,14 +3677,14 @@ check_for_gh_release() {
     # This public owner started the spinner. Finish it even when a dependency,
     # allocation or selection failure did not emit a lower-level diagnostic.
     msg_error "Unable to check GitHub releases for $app (status=$rc)" >&2
-    return "$rc"
+    _release_check_failure "$rc" || return $?
   fi
   local -a raw_tags=("$selected")
 
   local clean_tags=() clean_tag
   for t in "${raw_tags[@]}"; do
     clean_tag=$(_gh_version_from_tag "$t") || {
-      msg_error "Unable to read selected release tag for $app"
+      msg_error "Unable to read selected release tag for $app" >&2
       return 250
     }
     clean_tags+=("$clean_tag")
@@ -3168,23 +3696,29 @@ check_for_gh_release() {
   # current installed (stored without v)
   local current=""
   if [[ -f "$current_file" ]]; then
-    current="$(< "$current_file")"
+    current=$(cat -- "$current_file") || {
+      msg_error "Unable to read $app version marker $current_file" >&2
+      return 252
+    }
   else
     # Migration: adopt only this app's legacy version marker (never another app's)
     if [[ -f "/opt/${app_lc}_version.txt" ]]; then
-      current="$(< "/opt/${app_lc}_version.txt")"
+      current=$(cat -- "/opt/${app_lc}_version.txt") || {
+        msg_error "Unable to read $app legacy version marker" >&2
+        return 252
+      }
       current=$(_gh_version_from_tag "$current") || {
-        msg_error "Unable to read legacy version for $app"
+        msg_error "Unable to read legacy version for $app" >&2
         return 250
       }
       printf '%s\n' "$current" > "$current_file" || {
-        msg_error "Unable to migrate $app version marker to $current_file"
+        msg_error "Unable to migrate $app version marker to $current_file" >&2
         return 252
       }
     fi
   fi
   current=$(_gh_version_from_tag "$current") || {
-    msg_error "Unable to read installed version for $app"
+    msg_error "Unable to read installed version for $app" >&2
     return 250
   }
 
@@ -3192,7 +3726,7 @@ check_for_gh_release() {
   if [[ -n "$pinned_version_in" ]]; then
     local pin_clean
     pin_clean=$(_gh_version_from_tag "$pinned_version_in") || {
-      msg_error "Unable to read requested version for $app"
+      msg_error "Unable to read requested version for $app" >&2
       return 250
     }
     local match_raw=""
@@ -3204,7 +3738,7 @@ check_for_gh_release() {
     done
 
     if [[ -z "$match_raw" ]]; then
-      msg_error "Pinned version ${pinned_version_in} not found upstream"
+      msg_error "Pinned version ${pinned_version_in} not found upstream" >&2
       return 250
     fi
 
@@ -3253,15 +3787,19 @@ check_for_gh_release() {
 #   - Does not support pre-releases
 # ------------------------------------------------------------------------------
 check_for_codeberg_release() {
+  CHECK_UPDATE_RELEASE=""
   local app="$1"
   local source="$2"
-  local pinned_version_in
-  pinned_version_in=$(_app_release_version "$app" "${3:-latest}") || return $?
+  local pinned_version_in rc=0
+  pinned_version_in=$(_app_release_version "$app" "${3:-latest}") || {
+    rc=$?
+    msg_error "Unable to read requested release for $app (status=$rc)" >&2
+    _release_check_failure "$rc" || return $?
+  }
   local pin_reason="${4:-}" # optional reason shown to user
   local app_lc="${app,,}"
   app_lc="${app_lc// /}"
   local current_file="$HOME/.${app_lc}"
-  CHECK_UPDATE_RELEASE=""
   if [[ "$pinned_version_in" == latest ]]; then
     pinned_version_in=""
   fi
@@ -3270,30 +3808,48 @@ check_for_codeberg_release() {
 
   # DNS check
   if ! getent hosts codeberg.org > /dev/null 2>&1; then
-    msg_error "Network error: cannot resolve codeberg.org"
+    msg_error "Network error: cannot resolve codeberg.org" >&2
     return 6
   fi
 
-  ensure_dependencies jq || return $?
+  ensure_dependencies jq >&2 || {
+    rc=$?
+    msg_error "Unable to prepare Codeberg release check for $app (status=$rc)" >&2
+    _release_check_failure "$rc" || return $?
+  }
   local json latest_raw latest_clean
-  if json=$(_codeberg_release_json "$source" "${pinned_version_in:-latest}"); then
-    latest_raw=$(jq -r '.tag_name' <<< "$json")
-  else
-    return $?
-  fi
+  json=$(_codeberg_release_json "$source" "${pinned_version_in:-latest}") || {
+    rc=$?
+    msg_error "Unable to check Codeberg releases for $app (status=$rc)" >&2
+    _release_check_failure "$rc" || return $?
+  }
+  latest_raw=$(jq -er '.tag_name | select(type=="string" and length>0)' <<< "$json") || {
+    rc=$?
+    msg_error "Unable to read selected Codeberg tag for $app (status=$rc)" >&2
+    _release_check_failure "$rc" || return $?
+  }
   latest_clean="$latest_raw"
   [[ "$latest_raw" =~ ^v[0-9] ]] && latest_clean="${latest_raw:1}"
 
   # current installed (stored without v)
   local current=""
   if [[ -f "$current_file" ]]; then
-    current="$(< "$current_file")"
+    current=$(cat -- "$current_file") || {
+      msg_error "Unable to read $app version marker $current_file" >&2
+      return 252
+    }
   else
     # Migration: adopt only this app's legacy version marker (never another app's)
     if [[ -f "/opt/${app_lc}_version.txt" ]]; then
-      current="$(< "/opt/${app_lc}_version.txt")"
+      current=$(cat -- "/opt/${app_lc}_version.txt") || {
+        msg_error "Unable to read $app legacy version marker" >&2
+        return 252
+      }
       [[ "$current" =~ ^v[0-9] ]] && current="${current:1}"
-      echo "$current" > "$current_file"
+      printf '%s\n' "$current" > "$current_file" || {
+        msg_error "Unable to migrate $app version marker to $current_file" >&2
+        return 252
+      }
     fi
   fi
   [[ "$current" =~ ^v[0-9] ]] && current="${current:1}"
@@ -3460,6 +4016,54 @@ curl_download() {
 }
 
 # ------------------------------------------------------------------------------
+# Complete one external installer transfer before invoking its interpreter.
+# Usage: run_downloaded_script URL INTERPRETER [SCRIPT_ARG...]
+# INTERPRETER may be a local adapter function; it receives the filename first.
+# The caller wraps this whole operation in $STD when quiet logging is wanted.
+# ------------------------------------------------------------------------------
+run_downloaded_script() {
+  if [[ $# -lt 2 || -z "${1:-}" || -z "${2:-}" ]]; then
+    builtin printf 'Usage: run_downloaded_script URL INTERPRETER [SCRIPT_ARG...]\n' >&2
+    return 65
+  fi
+  local _installer_url="$1" _installer_interpreter="$2"
+  local _installer_stage _installer_file _installer_status=0 _installer_cleanup_status=0
+  shift 2
+
+  _installer_stage=$(_tools_stage_dir external-installer) || return $?
+  _installer_file="$_installer_stage/installer.sh"
+  if curl -fsSL -o "$_installer_file" "$_installer_url"; then
+    if [[ -L "$_installer_file" || ! -f "$_installer_file" || ! -s "$_installer_file" ]]; then
+      builtin printf 'External installer download is not a nonempty regular file: %s\n' "$_installer_file" >&2
+      _installer_status=65
+    elif "$_installer_interpreter" "$_installer_file" "$@"; then
+      :
+    else
+      _installer_status=$?
+    fi
+  else
+    _installer_status=$?
+  fi
+
+  # Remove only our download and then its empty directory. An installer may
+  # have left other content here; never recursively remove that content.
+  if rm -f -- "$_installer_file"; then
+    if rmdir -- "$_installer_stage"; then
+      :
+    else
+      _installer_cleanup_status=$?
+    fi
+  else
+    _installer_cleanup_status=$?
+  fi
+  if [[ "$_installer_cleanup_status" != 0 ]]; then
+    builtin printf 'External installer cleanup failed; retained stage: %s\n' "$_installer_stage" >&2
+  fi
+  [[ "$_installer_status" == 0 ]] || return "$_installer_status"
+  return "$_installer_cleanup_status"
+}
+
+# ------------------------------------------------------------------------------
 # Downloads and deploys latest Codeberg release (source, binary, tarball, asset).
 #
 # Description:
@@ -3565,6 +4169,13 @@ _diagnose_deb_failure() {
   fi
 }
 
+# cd keeps a leading "//", so pwd -P can spell the root "//". Reduce the named
+# variable to one slash before it is compared with / or with mount paths.
+_deploy_single_root_slash() {
+  local -n _deploy_resolved_path="$1"
+  [[ "$_deploy_resolved_path" != //* ]] || _deploy_resolved_path=${_deploy_resolved_path#/}
+}
+
 # Replace the contents of a deployment target with an extracted, non-empty tree.
 #   $1 - extracted source directory
 #   $2 - target directory
@@ -3573,6 +4184,8 @@ _diagnose_deb_failure() {
 # Existing CLEAN_INSTALL_KEEP paths and mount points never leave the live tree.
 # A private source projection excludes their defaults; only replaceable siblings
 # enter the same-filesystem aside. Root metadata is never copied from extraction.
+# CLEAN_INSTALL_KEEP_UNKNOWN=1 also keeps top-level entries the release does not
+# ship, so folders users added next to the app are never cleaned away.
 # Invalid keep paths return65 before effects; deployment failures return252.
 _deploy_replace_contents() {
   local source="$1" target="$2" clean="$3" aside='' stage entry path part rest mount parent replace_error=0
@@ -3591,7 +4204,9 @@ _deploy_replace_contents() {
   done
   [[ -n "$target" && "$target" != / ]] || return 252
   source=$(cd -- "$source" && pwd -P) || return 252
-  [[ "$target/" != "$source/"* && ! "$source" -ef "$target" ]] || return 252
+  _deploy_single_root_slash source
+  # Every target is inside /, which the prefix comparison cannot express.
+  [[ "$source" != / && "$target/" != "$source/"* && ! "$source" -ef "$target" ]] || return 252
   # Establish protection without following a declared path through a live link.
   for entry in "${keep[@]}"; do
     path='' rest="$entry"
@@ -3647,6 +4262,7 @@ _deploy_replace_contents() {
     _deploy_remove_owned_trees "$stage"
     return 252
   }
+  _deploy_single_root_slash target
   if [[ "$target" == / || "$source/" == "$target/"* ]]; then
     _deploy_remove_owned_trees "$stage"
     return 252
@@ -3671,6 +4287,9 @@ _deploy_replace_contents() {
   fi
   while IFS= read -r -d '' entry; do
     if [[ -d "$entry" && ! -L "$entry" ]] && mountpoint -q "$entry" 2> /dev/null; then protected["${entry##*/}"]=1; fi
+    if [[ "$clean" == 1 && "${CLEAN_INSTALL_KEEP_UNKNOWN:-0}" == 1 && ! -e "$stage/payload/${entry##*/}" && ! -L "$stage/payload/${entry##*/}" ]]; then
+      protected["${entry##*/}"]=1
+    fi
   done < "$stage/target"
   for entry in "${!protected[@]}"; do
     parent="$entry"
@@ -3799,24 +4418,78 @@ _deploy_project_entries() {
   cp -a -- "$@" "$destination/"
 }
 
+# Project an rm operand into the physical mount namespace without changing the
+# operand itself. A terminal symlink without a slash remains a removable leaf.
+_deploy_removal_mount_path() {
+  local _deploy_removal_operand="$1" _deploy_removal_directory _deploy_removal_leaf=''
+  local _deploy_removal_physical
+  local -n _deploy_removal_out="$2"
+  _deploy_removal_out=''
+  [[ -n "$_deploy_removal_operand" ]] || return 252
+  if [[ "$_deploy_removal_operand" == */ || (-d "$_deploy_removal_operand" && ! -L "$_deploy_removal_operand") ]]; then
+    _deploy_removal_directory="$_deploy_removal_operand"
+  else
+    _deploy_removal_leaf=${_deploy_removal_operand##*/}
+    if [[ "$_deploy_removal_operand" == */* ]]; then
+      _deploy_removal_directory=${_deploy_removal_operand%/*}
+      [[ -n "$_deploy_removal_directory" ]] || _deploy_removal_directory=/
+    else
+      _deploy_removal_directory=.
+    fi
+  fi
+  # Anchor relative walks to cwd, never CDPATH. cd -P walks symlink/.. physically.
+  case "$_deploy_removal_directory" in
+    /*) ;;
+    *) _deploy_removal_directory="./$_deploy_removal_directory" ;;
+  esac
+  # The sentinel prevents command substitution from stripping pathname newlines.
+  _deploy_removal_physical=$(
+    builtin cd -P -- "$_deploy_removal_directory" > /dev/null &&
+      builtin pwd -P && printf '.'
+  ) || {
+    msg_error "Cannot resolve owned deployment removal path; retained at $_deploy_removal_operand"
+    return 252
+  }
+  _deploy_removal_physical=${_deploy_removal_physical%.}
+  _deploy_removal_physical=${_deploy_removal_physical%$'\n'}
+  _deploy_single_root_slash _deploy_removal_physical
+  if [[ -n "$_deploy_removal_leaf" ]]; then
+    _deploy_removal_physical="${_deploy_removal_physical%/}/$_deploy_removal_leaf"
+  fi
+  [[ "$_deploy_removal_physical" != / ]] || return 252
+  _deploy_removal_out="$_deploy_removal_physical"
+}
+
 # Check current mount containment, not only the earlier publication manifest.
 # Even a same-device bind mount must retain its containing owned tree intact.
 _deploy_remove_owned_trees() {
-  local root mount
-  [[ -r /proc/self/mountinfo ]] || return 252
-  while read -r _ _ _ _ mount _; do
-    mount=${mount//\\040/ }
-    mount=${mount//\\011/$'\t'}
-    mount=${mount//\\012/$'\n'}
-    mount=${mount//\\134/$'\\'}
-    for root in "$@"; do
-      [[ -n "$root" && "$root" != / ]] || return 252
-      if [[ "$mount" == "$root" || "$mount" == "$root/"* ]]; then
-        msg_error "Owned deployment tree contains mounted data; retained at $root"
+  local root mount path current index
+  local -a paths=() operands=("$@")
+  local -A mounts=()
+  (($#)) || return 0
+  for root in "$@"; do
+    _deploy_removal_mount_path "$root" path || return 252
+    paths+=("$path")
+  done
+  _backup_mount_inventory mounts || return 252
+  for index in "${!paths[@]}"; do
+    path=${paths[$index]}
+    for mount in "${!mounts[@]}"; do
+      if [[ "$mount" == "$path" || "$mount" == "$path/"* ]]; then
+        msg_error "Owned deployment tree contains mounted data; retained at ${operands[$index]}"
         return 252
       fi
     done
-  done < /proc/self/mountinfo
+  done
+  # Recheck every mapping before any removal. This is a checked observation,
+  # not atomic exclusion of external mount/rename changes after this boundary.
+  for index in "${!operands[@]}"; do
+    _deploy_removal_mount_path "${operands[$index]}" current || return 252
+    [[ "$current" == "${paths[$index]}" ]] || {
+      msg_error "Owned deployment removal path changed; retained at ${operands[$index]}"
+      return 252
+    }
+  done
   rm -rf -- "$@"
 }
 
@@ -3994,6 +4667,114 @@ _deploy_single_file() {
   return "$rc"
 }
 
+# Binary release selection consumes completed provider data, never a partial
+# process-substitution stream. An empty array is absence; malformed assets fail.
+_release_deb_urls() {
+  local provider="$1" json="$2"
+  case "$provider" in
+    github | codeberg)
+      jq -ces 'if length==1 then .[0] else error("expected one release object") end |
+        if type=="object" and (.assets | type=="array") and
+        all(.assets[]; type=="object" and (.browser_download_url | type=="string"))
+        then [.assets[].browser_download_url] else error("invalid release assets") end' <<< "$json"
+      ;;
+    gitlab)
+      jq -ces 'if length==1 then .[0] else error("expected one release object") end |
+        if type=="object" and (.assets | type=="object") and (.assets.links | type=="array") and
+        all(.assets.links[]; type=="object" and ((.direct_asset_url // .url) | type=="string"))
+        then [.assets.links[] | .direct_asset_url // .url] else error("invalid release links") end' <<< "$json"
+      ;;
+    *) return 65 ;;
+  esac
+}
+
+_release_deb_native_arch() {
+  local arch
+  # A sentinel preserves trailing newlines for single-token validation, while
+  # the checked producer retains missing-tool and native command failures.
+  arch=$(dpkg --print-architecture && printf '.') || return $?
+  arch="${arch%.}"
+  arch="${arch%$'\n'}"
+  [[ "$arch" =~ ^[a-z0-9][a-z0-9-]*$ && "$arch" != all && "$arch" != noarch ]] || {
+    printf 'Invalid native Debian architecture\n' >&2
+    return 65
+  }
+  printf '%s\n' "$arch"
+}
+
+# Output one normalized filename family, or empty for an unlabelled name.
+# Conflicting labels are inapplicable (1), including native plus independent.
+_release_deb_filename_arch() {
+  local remaining="$1" native="$2" family token found='' expression
+  # Native is a validated Debian token. Match it whole before classifying its
+  # parts (e.g. unknown native kfreebsd-amd64 is not a foreign amd64 label).
+  expression="(^|[._+-])($native|amd64|x86_64|arm64|aarch64|i386|i686|armhf|armv7l|armv7|armel|armv6l|armv6|ppc64el|ppc64le|s390x|riscv64|all|noarch)([._+-]|$)"
+  while [[ "$remaining" =~ $expression ]]; do
+    token="${BASH_REMATCH[2]}"
+    remaining="${BASH_REMATCH[3]}${remaining#*"${BASH_REMATCH[0]}"}"
+    case "$token" in
+      "$native") family="$native" ;;
+      amd64 | x86_64) family=amd64 ;;
+      arm64 | aarch64) family=arm64 ;;
+      i386 | i686) family=i386 ;;
+      armhf | armv7 | armv7l) family=armhf ;;
+      armel | armv6 | armv6l) family=armel ;;
+      ppc64el | ppc64le) family=ppc64el ;;
+      all | noarch) family=all ;;
+      *) family="$token" ;;
+    esac
+    [[ -z "$found" || "$found" == "$family" ]] || return 1
+    found="$family"
+  done
+  printf '%s\n' "$found"
+}
+
+_release_deb_select() {
+  local arch="$1" pattern="$2" urls="$3" lines url path name family selected='' count=0
+  [[ "$arch" =~ ^[a-z0-9][a-z0-9-]*$ && "$arch" != all && "$arch" != noarch ]] || return 65
+  # Validate the entire input before emitting line records. Distinct signed URLs
+  # stay distinct; repeated identical URLs do not manufacture ambiguity.
+  lines=$(jq -rs 'if length==1 then .[0] else error("expected one URL array") end |
+    if type=="array" and all(.[]; type=="string" and
+    (length>0) and (explode | all(.>=32 and (. <127 or .>159))))
+    then unique[] else error("expected release URL array without control bytes") end' <<< "$urls") || return 65
+  [[ -n "$lines" ]] || return 250
+  while IFS= read -r url; do
+    path="${url%%[?#]*}"
+    name="${path##*/}"
+    _deploy_asset_name "$name" || return 65
+    [[ "$name" == *.deb ]] || continue
+    # shellcheck disable=SC2254  # caller-supplied whole-basename Bash glob
+    case "$name" in ${pattern:-*}) ;; *) continue ;; esac
+    if family=$(_release_deb_filename_arch "$name" "$arch"); then
+      [[ -z "$family" || "$family" == all || "$family" == "$arch" ]] || continue
+    else
+      continue
+    fi
+    selected="$url"
+    count=$((count + 1))
+  done <<< "$lines"
+  if ((count > 1)); then
+    printf 'Ambiguous Debian release assets: %s candidates for architecture %s and pattern <%s>\n' "$count" "$arch" "$pattern" >&2
+    return 65
+  fi
+  ((count == 1)) || return 250
+  printf '%s\n' "$selected"
+}
+
+_release_deb_architecture_check() {
+  local package="$1" native package_arch
+  native=$(_release_deb_native_arch) || return $?
+  package_arch=$(dpkg-deb -f "$package" Architecture && printf '.') || return $?
+  package_arch="${package_arch%.}"
+  package_arch="${package_arch%$'\n'}"
+  [[ "$package_arch" =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 65
+  [[ "$package_arch" == "$native" || "$package_arch" == all ]] || {
+    printf 'Debian package architecture %s is not native %s or all\n' "$package_arch" "$native" >&2
+    return 65
+  }
+}
+
 # Package service handling belongs around the entire apt/fallback operation, not
 # the apt attempt: a required restart failure must never retry package installation.
 # URL installs deliberately retain their ordinary package-owned init behavior.
@@ -4064,6 +4845,11 @@ _deploy_release_deb() {
   local -a units=() was_active=() apt_options=() dpkg_options=()
   local pending='' action extra
   local -A pending_actions=()
+  case "$adapter" in
+    github | codeberg | gitlab) _release_deb_architecture_check "$package" || return $? ;;
+    url) ;;
+    *) return 65 ;;
+  esac
   case "$adapter" in
     github | gitlab)
       [[ "${DPKG_FORCE_CONFOLD:-}" != 1 ]] || apt_options=(-o Dpkg::Options::=--force-confold)
@@ -4347,52 +5133,16 @@ fetch_and_deploy_codeberg_release() {
 
   ### Binary Mode ###
   elif [[ "$mode" == "binary" ]]; then
-    local arch
-    arch=$(dpkg --print-architecture 2> /dev/null || uname -m)
-    [[ "$arch" == "x86_64" ]] && arch="amd64"
-    [[ "$arch" == "aarch64" ]] && arch="arm64"
-
-    local assets url_match=""
-    # Codeberg assets are in .assets[].browser_download_url
-    assets=$(echo "$json" | jq -r '.assets[].browser_download_url')
-
-    # If explicit filename pattern is provided, match that first
-    if [[ -n "$asset_pattern" ]]; then
-      for u in $assets; do
-        # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-        case "${u##*/}" in
-          $asset_pattern)
-            url_match="$u"
-            break
-            ;;
-        esac
-      done
+    local arch assets url_match selection_rc=0
+    arch=$(_release_deb_native_arch) && assets=$(_release_deb_urls codeberg "$json") &&
+      url_match=$(_release_deb_select "$arch" "$asset_pattern" "$assets") || selection_rc=$?
+    if [[ $selection_rc != 0 ]]; then
+      rm -rf -- "$tmpdir"
+      return "$selection_rc"
     fi
 
-    # Fall back to architecture heuristic
-    if [[ -z "$url_match" ]]; then
-      for u in $assets; do
-        if [[ "$u" =~ ($arch|amd64|x86_64|aarch64|arm64).*\.deb$ ]]; then
-          url_match="$u"
-          break
-        fi
-      done
-    fi
-
-    # Fallback: any .deb file
-    if [[ -z "$url_match" ]]; then
-      for u in $assets; do
-        [[ "$u" =~ \.deb$ ]] && url_match="$u" && break
-      done
-    fi
-
-    if [[ -z "$url_match" ]]; then
-      msg_error "No suitable .deb asset found for $app"
-      rm -rf "$tmpdir"
-      return 252
-    fi
-
-    filename="${url_match##*/}"
+    filename="${url_match%%[?#]*}"
+    filename="${filename##*/}"
     curl_download "$tmpdir/$filename" "$url_match" || {
       msg_error "Download failed: $url_match"
       rm -rf "$tmpdir"
@@ -4602,17 +5352,20 @@ fetch_and_deploy_codeberg_release() {
 #   $3 - asset_pattern (glob pattern for asset filename)
 #   $4 - tag to skip (the already-checked release)
 #   $5 - optional stable tag-prefix limit
+#   $6 - optional already-checked native Debian architecture (binary only)
 #
 # Output:
 #   Prints the release JSON of the first older release that has a matching asset.
-#   Returns 0 on success, 1 if no matching release found or user declined.
+#   Returns 0 on success, 250 if no match/user declined; binary ambiguity or
+#   malformed input and checked producer failures return their failure status.
 # ------------------------------------------------------------------------------
 _gh_scan_older_releases() {
   local repo="$1"
   local mode="$2"
   local asset_pattern="$3"
   local skip_tag="$4"
-  local tag_prefix="${5:-}" raw rc=0 releases_list count i code
+  local tag_prefix="${5:-}" raw rc=0 releases_list count i code arch="${6:-}"
+  if [[ "$mode" == binary && -z "$arch" ]]; then arch=$(_release_deb_native_arch) || return $?; fi
   raw=$(mktemp "${TMPDIR:-/tmp}/gh-older.XXXXXX") || return 252
   # Retain the original bounded asset horizon. Range/prefix enumeration is a
   # different consumer and must not make this compatibility scan unbounded.
@@ -4639,27 +5392,14 @@ _gh_scan_older_releases() {
     local has_match=false
 
     if [[ "$mode" == "binary" ]]; then
-      local arch
-      arch=$(dpkg --print-architecture 2> /dev/null || uname -m)
-      [[ "$arch" == "x86_64" ]] && arch="amd64"
-      [[ "$arch" == "aarch64" ]] && arch="arm64"
-
-      # Check with explicit pattern first, then arch heuristic, then any .deb
-      if [[ -n "$asset_pattern" ]]; then
-        has_match=$(echo "$releases_list" | jq -r --arg pat "$asset_pattern" ".[$i].assets[].name" | while read -r name; do
-          # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-          case "$name" in $asset_pattern)
-            echo true
-            break
-            ;;
-          esac
-        done)
-      fi
-      if [[ "$has_match" != "true" ]]; then
-        has_match=$(echo "$releases_list" | jq -r ".[$i].assets[].browser_download_url" | grep -qE "($arch|amd64|x86_64|aarch64|arm64).*\.deb$" && echo true)
-      fi
-      if [[ "$has_match" != "true" ]]; then
-        has_match=$(echo "$releases_list" | jq -r ".[$i].assets[].browser_download_url" | grep -qE '\.deb$' && echo true)
+      local release_json assets
+      release_json=$(jq -ce --argjson i "$i" '.[$i]' <<< "$releases_list") || return $?
+      assets=$(_release_deb_urls github "$release_json") || return $?
+      if _release_deb_select "$arch" "$asset_pattern" "$assets" > /dev/null; then
+        has_match=true
+      else
+        rc=$?
+        [[ $rc == 250 ]] || return "$rc"
       fi
 
     elif [[ "$mode" == "prebuild" || "$mode" == "singlefile" ]]; then
@@ -4682,7 +5422,7 @@ _gh_scan_older_releases() {
       fi
 
       if [[ "${use_fallback,,}" == "y" || "${use_fallback,,}" == "yes" ]]; then
-        echo "$releases_list" | jq ".[$i]"
+        jq ".[$i]" <<< "$releases_list" || return $?
         return 0
       else
         return 250
@@ -4882,95 +5622,40 @@ fetch_and_deploy_gh_release() {
 
     ### Binary Mode ###
   elif [[ "$mode" == "binary" ]]; then
-    local arch
-    arch=$(dpkg --print-architecture 2> /dev/null || uname -m)
-    [[ "$arch" == "x86_64" ]] && arch="amd64"
-    [[ "$arch" == "aarch64" ]] && arch="arm64"
+    local arch assets url_match='' selection_rc=0
+    arch=$(_release_deb_native_arch) && assets=$(_release_deb_urls github "$json") || {
+      selection_rc=$?
+      rm -rf -- "$tmpdir"
+      return "$selection_rc"
+    }
+    url_match=$(_release_deb_select "$arch" "$asset_pattern" "$assets") || selection_rc=$?
 
-    local assets url_match=""
-    assets=$(echo "$json" | jq -r '.assets[].browser_download_url')
-
-    # If explicit filename pattern is provided (param $6), match that first
-    if [[ -n "$asset_pattern" ]]; then
-      for u in $assets; do
-        # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-        case "${u##*/}" in
-          $asset_pattern)
-            url_match="$u"
-            break
-            ;;
-        esac
-      done
-    fi
-
-    # If no match via explicit pattern, fall back to architecture heuristic
-    if [[ -z "$url_match" ]]; then
-      for u in $assets; do
-        if [[ "$u" =~ ($arch|amd64|x86_64|aarch64|arm64).*\.deb$ ]]; then
-          url_match="$u"
-          break
-        fi
-      done
-    fi
-
-    # Fallback: any .deb file
-    if [[ -z "$url_match" ]]; then
-      for u in $assets; do
-        [[ "$u" =~ \.deb$ ]] && url_match="$u" && break
-      done
-    fi
-
-    # Fallback: scan older releases for a matching .deb asset
-    if [[ -z "$url_match" && "$requested_version" == latest ]]; then
+    # Only genuine absence on a latest request may search older metadata.
+    if [[ $selection_rc == 250 && "$requested_version" == latest ]]; then
       local fallback_json
-      if fallback_json=$(_gh_scan_older_releases "$repo" "binary" "$asset_pattern" "$tag_name" "$tag_prefix"); then
+      if fallback_json=$(_gh_scan_older_releases "$repo" binary "$asset_pattern" "$tag_name" "$tag_prefix" "$arch"); then
         json="$fallback_json"
-        tag_name=$(echo "$json" | jq -r '.tag_name // .name // empty')
-        version=$(_gh_version_from_tag "$tag_name") || {
+        tag_name=$(jq -er '.tag_name // .name // empty' <<< "$json") &&
+          version=$(_gh_version_from_tag "$tag_name") && assets=$(_release_deb_urls github "$json") || {
+          selection_rc=$?
           rm -rf -- "$tmpdir"
-          return 250
+          return "$selection_rc"
         }
         msg_info "Fetching GitHub release: $app ($version)"
-        assets=$(echo "$json" | jq -r '.assets[].browser_download_url')
-        if [[ -n "$asset_pattern" ]]; then
-          for u in $assets; do
-            # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-            case "${u##*/}" in $asset_pattern)
-              url_match="$u"
-              break
-              ;;
-            esac
-          done
-        fi
-        if [[ -z "$url_match" ]]; then
-          for u in $assets; do
-            if [[ "$u" =~ ($arch|amd64|x86_64|aarch64|arm64).*\.deb$ ]]; then
-              url_match="$u"
-              break
-            fi
-          done
-        fi
-        if [[ -z "$url_match" ]]; then
-          for u in $assets; do
-            [[ "$u" =~ \.deb$ ]] && url_match="$u" && break
-          done
-        fi
+        selection_rc=0
+        url_match=$(_release_deb_select "$arch" "$asset_pattern" "$assets") || selection_rc=$?
       else
-        rc=$?
-        if [[ $rc -ne 250 ]]; then
-          rm -rf -- "$tmpdir"
-          return "$rc"
-        fi
+        selection_rc=$?
       fi
     fi
 
-    if [[ -z "$url_match" ]]; then
-      msg_error "No suitable .deb asset found for $app"
-      rm -rf "$tmpdir"
-      return 252
+    if [[ $selection_rc != 0 ]]; then
+      rm -rf -- "$tmpdir"
+      return "$selection_rc"
     fi
 
-    filename="${url_match##*/}"
+    filename="${url_match%%[?#]*}"
+    filename="${filename##*/}"
     curl_download "$tmpdir/$filename" "$url_match" || {
       msg_error "Download failed: $url_match"
       rm -rf "$tmpdir"
@@ -10371,56 +11056,140 @@ EOF
 }
 
 # ------------------------------------------------------------------------------
+# One completed GitLab release response. HTTP status belongs to the caller;
+# partial transfers and invalid JSON never publish response bytes. Do not follow
+# redirects with GitLab's custom private-token header to another origin.
+_gitlab_release_request() {
+  local _gl_req_url="$1" _gl_req_out="$2" _gl_req_body _gl_req_http='' _gl_req_rc=0
+  local -n _gl_req_status="$3"
+  local -a _gl_req_header=()
+  _gl_req_status=''
+  : > "$_gl_req_out" || return 252
+  _gl_req_body=$(mktemp "${TMPDIR:-/tmp}/gl-response.XXXXXX") || return 252
+  if [[ "$_gl_req_url" == https://gitlab.com/api/v4/* && -n "${GITLAB_TOKEN:-}" ]]; then
+    _gl_req_header=(-H "PRIVATE-TOKEN: $GITLAB_TOKEN")
+  fi
+  _gl_req_http=$(curl --connect-timeout 10 --max-time 60 --retry 2 --retry-delay 2 -sS \
+    -w '%{http_code}' -o "$_gl_req_body" "${_gl_req_header[@]}" "$_gl_req_url" 2> /dev/null) || _gl_req_rc=$?
+  _gl_req_status="$_gl_req_http"
+  if [[ $_gl_req_rc -eq 0 && "$_gl_req_http" != 200 ]]; then _gl_req_rc=22; fi
+  if [[ $_gl_req_rc -eq 0 ]]; then
+    jq -e -s 'def release:
+      type=="object" and (.tag_name | type=="string" and length>0) and
+      (if has("assets") then .assets | type=="object" and
+        (if has("links") then .links | type=="array" and
+          all(.[]; type=="object" and ((.direct_asset_url // .url) | type=="string"))
+         else true end)
+       else true end);
+      length==1 and (.[0] | if type=="array" then all(.[]; release) else release end)' \
+      "$_gl_req_body" > /dev/null 2>&1 || _gl_req_rc=22
+  fi
+  if [[ $_gl_req_rc -eq 0 ]]; then cp -- "$_gl_req_body" "$_gl_req_out" || _gl_req_rc=252; fi
+  rm -f -- "$_gl_req_body" || true
+  if [[ $_gl_req_rc -ne 0 ]]; then
+    : > "$_gl_req_out" || true
+    # Status1 belongs only to the public checker's no-update result.
+    [[ $_gl_req_rc -ne 1 ]] || _gl_req_rc=22
+    msg_error "GitLab release request failed (HTTP=${_gl_req_http:-none} status=$_gl_req_rc)" >&2
+  fi
+  return "$_gl_req_rc"
+}
+
+# One selection owner for lookup, check and deploy. A prefix constrains latest
+# only. Pins retain their raw identity, with numeric-v spelling compatibility.
+# Latest keeps GitLab's released_at order and stops at the first matching page.
+_gl_release_json() {
+  local repo="$1" requested="${2:-latest}" prefix="${3:-}" out="$4"
+  local encoded base stage code='' rc=0 tag wanted actual alternate='' selected
+  local page=1 count signature
+  local -A seen=()
+  : > "$out" || return 252
+  ensure_dependencies jq >&2 || return 100
+  getent hosts gitlab.com > /dev/null 2>&1 || {
+    msg_error "Cannot resolve gitlab.com. Check the container's DNS and network connectivity." >&2
+    return 6
+  }
+  encoded=$(jq -rn --arg repo "$repo" '$repo | @uri') || {
+    rc=$?
+    [[ $rc -ne 1 ]] || rc=22
+    return "$rc"
+  }
+  base="https://gitlab.com/api/v4/projects/$encoded/releases"
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/gl-select.XXXXXX") || return 252
+  if [[ "$requested" != latest ]]; then
+    encoded=$(jq -rn --arg tag "$requested" '$tag | @uri') || rc=$?
+    if [[ $rc -eq 0 ]]; then _gitlab_release_request "$base/$encoded" "$stage/response" code || rc=$?; fi
+    if [[ "$requested" =~ ^[0-9] ]]; then alternate="v$requested"; elif [[ "$requested" =~ ^v[0-9] ]]; then alternate="${requested:1}"; fi
+    if [[ $rc -eq 22 && "$code" == 404 && -n "$alternate" ]]; then
+      rc=0
+      encoded=$(jq -rn --arg tag "$alternate" '$tag | @uri') || rc=$?
+      if [[ $rc -eq 0 ]]; then _gitlab_release_request "$base/$encoded" "$stage/response" code || rc=$?; fi
+    fi
+    if [[ $rc -eq 0 ]]; then
+      tag=$(jq -er 'if type=="object" then .tag_name else error("expected release object") end' "$stage/response") || rc=22
+    fi
+    if [[ $rc -eq 0 ]]; then
+      wanted=$(_gh_version_from_tag "$requested") && actual=$(_gh_version_from_tag "$tag") || rc=$?
+      if [[ $rc -eq 0 && "$wanted" != "$actual" ]]; then
+        msg_error "Requested GitLab release $requested, but $repo returned $tag" >&2
+        rc=250
+      fi
+    fi
+    if [[ $rc -eq 0 ]]; then cp -- "$stage/response" "$stage/selected" || rc=252; fi
+  else
+    while [[ $rc -eq 0 ]]; do
+      _gitlab_release_request "$base?per_page=100&page=$page&order_by=released_at&sort=desc" "$stage/response" code || rc=$?
+      [[ $rc -eq 0 ]] || break
+      count=$(jq -er 'if type=="array" then length else error("expected release list") end' "$stage/response") || {
+        rc=22
+        break
+      }
+      signature=$(sha256sum "$stage/response") || {
+        rc=252
+        break
+      }
+      signature=${signature%% *}
+      if [[ -n "${seen[$signature]:-}" ]]; then
+        msg_error "GitLab returned a repeated release page for $repo" >&2
+        rc=22
+        break
+      fi
+      seen[$signature]=1
+      selected=$(jq -c --arg prefix "$prefix" '[.[] | select(.tag_name | startswith($prefix))][0]' "$stage/response") || {
+        rc=22
+        break
+      }
+      if [[ "$selected" != null ]]; then
+        printf '%s\n' "$selected" > "$stage/selected" || rc=252
+        break
+      fi
+      if [[ "$count" -lt 100 ]]; then
+        rc=250
+        break
+      fi
+      page=$((page + 1))
+    done
+  fi
+  if [[ $rc -eq 0 ]]; then cp -- "$stage/selected" "$out" || rc=252; fi
+  if [[ $rc -ne 0 ]]; then : > "$out" || true; fi
+  rm -rf -- "$stage" || true
+  [[ $rc -ne 1 ]] || rc=22
+  return "$rc"
+}
+
+# ------------------------------------------------------------------------------
 # Get latest GitLab release version.
 # Usage: get_latest_gitlab_release "owner/repo" [strip_v]
 # ------------------------------------------------------------------------------
 get_latest_gitlab_release() {
-  local repo="$1"
-  local strip_v="${2:-true}"
-  ensure_dependencies jq >&2 || return 100
-
-  local repo_encoded
-  repo_encoded=$(printf '%s' "$repo" | sed 's|/|%2F|g')
-
-  local header=()
-  [[ -n "${GITLAB_TOKEN:-}" ]] && header=(-H "PRIVATE-TOKEN: $GITLAB_TOKEN")
-
-  local temp_file
-  temp_file=$(mktemp)
-
-  local http_code
-  http_code=$(curl --connect-timeout 10 --max-time 30 -sSL \
-    -w "%{http_code}" -o "$temp_file" \
-    "${header[@]}" \
-    "https://gitlab.com/api/v4/projects/$repo_encoded/releases?per_page=1&order_by=released_at&sort=desc" 2> /dev/null) || {
-    local rc=$?
-    rm -f -- "$temp_file"
-    return "$rc"
-  }
-
-  if [[ "$http_code" != "200" ]]; then
-    rm -f "$temp_file"
-    msg_warn "GitLab API call failed for ${repo} (HTTP ${http_code})"
-    return 22
-  fi
-
-  local version
-  version=$(jq -er 'if type=="array" then .[0].tag_name // empty else error("invalid release list") end | select(type=="string" and length>0)' "$temp_file") || {
-    rm -f -- "$temp_file"
-    return 250
-  }
-  rm -f "$temp_file"
-
-  if [[ -z "$version" ]]; then
-    msg_error "Could not determine latest version for ${repo}"
-    return 250
-  fi
-
-  if [[ "$strip_v" == "true" ]]; then
-    [[ "$version" =~ ^v[0-9] ]] && version="${version:1}"
-  fi
-
-  echo "$version"
+  local repo="$1" strip_v="${2:-true}" meta version rc=0
+  meta=$(mktemp "${TMPDIR:-/tmp}/gl-latest.XXXXXX") || return 252
+  _gl_release_json "$repo" latest '' "$meta" || rc=$?
+  if [[ $rc -eq 0 ]]; then version=$(jq -er '.tag_name' "$meta") || rc=22; fi
+  rm -f -- "$meta" || true
+  [[ $rc -eq 0 ]] || return "$rc"
+  if [[ "$strip_v" == true ]]; then version=$(_gh_version_from_tag "$version") || return $?; fi
+  printf '%s\n' "$version"
 }
 
 # ------------------------------------------------------------------------------
@@ -10447,165 +11216,124 @@ check_for_gl_release() {
   CHECK_UPDATE_RELEASE=""
   local app="$1"
   local source="$2"
-  local pinned_version_in
-  pinned_version_in=$(_app_release_version "$app" "${3:-latest}") || return $?
+  local requested_version rc=0
+  requested_version=$(_app_release_version "$app" "${3:-latest}") || {
+    rc=$?
+    msg_error "Unable to read requested release for $app (status=$rc)" >&2
+    _release_check_failure "$rc" || return $?
+  }
   local pin_reason="${4:-}" # optional reason shown to user
+  local tag_prefix="${5:-}"
   local app_lc="${app,,}"
   local current_file="$HOME/.${app_lc}"
-  if [[ "$pinned_version_in" == latest ]]; then
-    pinned_version_in=""
-  fi
 
   msg_info "Checking for update: ${app}"
 
-  # DNS check
-  if ! getent hosts gitlab.com > /dev/null 2>&1; then
-    msg_error "Network error: cannot resolve gitlab.com"
-    return 6
+  local meta_file latest_raw latest_clean
+  meta_file=$(mktemp "${TMPDIR:-/tmp}/gl-check.XXXXXX") || {
+    msg_error "Unable to allocate release-check metadata for $app" >&2
+    return 252
+  }
+  _gl_release_json "$source" "$requested_version" "$tag_prefix" "$meta_file" || rc=$?
+  if [[ $rc -eq 0 ]]; then latest_raw=$(jq -er '.tag_name' "$meta_file") || rc=22; fi
+  rm -f -- "$meta_file" || true
+  if [[ $rc -ne 0 ]]; then
+    msg_error "Unable to check GitLab releases for $app (status=$rc)" >&2
+    _release_check_failure "$rc" || return $?
   fi
-
-  ensure_dependencies jq
-
-  local meta_file
-  meta_file="$(mktemp)"
-
-  local repo_encoded
-  repo_encoded=$(printf '%s' "$source" | sed 's|/|%2F|g')
-
-  local header=()
-  [[ -n "${GITLAB_TOKEN:-}" ]] && header=(-H "PRIVATE-TOKEN: $GITLAB_TOKEN")
-
-  local releases_json="" http_code=""
-
-  # For pinned versions, try to fetch the specific release tag first
-  if [[ -n "$pinned_version_in" ]]; then
-    local pinned_encoded="${pinned_version_in//\//%2F}"
-    http_code=$(curl -sSL --max-time 20 -w "%{http_code}" -o "$meta_file" \
-      "${header[@]}" \
-      "https://gitlab.com/api/v4/projects/$repo_encoded/releases/$pinned_encoded" 2> /dev/null) || true
-    if [[ "$http_code" == "200" ]] && [[ -s "$meta_file" ]]; then
-      releases_json="[$(< "$meta_file")]"
-    fi
-    rm -f "$meta_file"
-  fi
-
-  # Fetch full releases list if needed
-  if [[ -z "$releases_json" ]]; then
-    http_code=$(curl -sSL --max-time 20 -w "%{http_code}" -o "$meta_file" \
-      "${header[@]}" \
-      "https://gitlab.com/api/v4/projects/$repo_encoded/releases?per_page=100&order_by=released_at&sort=desc" 2> /dev/null) || true
-
-    if [[ "$http_code" == "200" ]] && [[ -s "$meta_file" ]]; then
-      releases_json=$(< "$meta_file")
-    elif [[ "$http_code" == "401" ]]; then
-      msg_error "GitLab API authentication failed (HTTP 401)."
-      if [[ -n "${GITLAB_TOKEN:-}" ]]; then
-        msg_error "Your GITLAB_TOKEN appears to be invalid or expired."
-      else
-        msg_error "The repository may require authentication. Try: export GITLAB_TOKEN=\"glpat-your_token\""
-      fi
-      rm -f "$meta_file"
-      return 22
-    elif [[ "$http_code" == "404" ]]; then
-      msg_error "GitLab project not found (HTTP 404). Ensure '${source}' is correct and publicly accessible."
-      rm -f "$meta_file"
-      return 22
-    elif [[ "$http_code" == "429" ]]; then
-      msg_error "GitLab API rate limit exceeded (HTTP 429)."
-      msg_error "To increase the limit, export a GitLab token: export GITLAB_TOKEN=\"glpat-your_token_here\""
-      rm -f "$meta_file"
-      return 22
-    elif [[ "$http_code" == "000" || -z "$http_code" ]]; then
-      msg_error "GitLab API connection failed (no response)."
-      msg_error "Check your network/DNS: curl -sSL https://gitlab.com/api/v4/version"
-      rm -f "$meta_file"
-      return 7
-    else
-      msg_error "Unable to fetch releases for ${app} (HTTP ${http_code})"
-      rm -f "$meta_file"
-      return 22
-    fi
-    rm -f "$meta_file"
-  fi
-
-  mapfile -t raw_tags < <(jq -r '.[] | .tag_name' <<< "$releases_json")
-  if ((${#raw_tags[@]} == 0)); then
-    msg_error "No releases found for ${app} on GitLab"
-    return 250
-  fi
-
-  local clean_tags=()
-  for t in "${raw_tags[@]}"; do
-    # Only strip leading 'v' when followed by a digit (e.g. v1.2.3)
-    if [[ "$t" =~ ^v[0-9] ]]; then
-      clean_tags+=("${t:1}")
-    else
-      clean_tags+=("$t")
-    fi
-  done
-
-  local latest_raw="${raw_tags[0]}"
-  local latest_clean="${clean_tags[0]}"
+  latest_clean=$(_gh_version_from_tag "$latest_raw") || {
+    rc=$?
+    msg_error "Unable to read selected release tag for $app (status=$rc)" >&2
+    _release_check_failure "$rc" || return $?
+  }
 
   # current installed (stored without v)
   local current=""
   if [[ -f "$current_file" ]]; then
-    current="$(< "$current_file")"
+    current=$(cat -- "$current_file") || {
+      msg_error "Unable to read $app version marker $current_file" >&2
+      return 252
+    }
   else
     # Migration: adopt only this app's legacy version marker (never another app's)
     if [[ -f "/opt/${app_lc}_version.txt" ]]; then
-      current="$(< "/opt/${app_lc}_version.txt")"
-      echo "${current#v}" > "$current_file"
+      current=$(cat -- "/opt/${app_lc}_version.txt") || {
+        msg_error "Unable to read $app legacy version marker" >&2
+        return 252
+      }
+      current=$(_gh_version_from_tag "$current") || {
+        rc=$?
+        msg_error "Unable to read legacy version for $app (status=$rc)" >&2
+        _release_check_failure "$rc" || return $?
+      }
+      printf '%s\n' "$current" > "$current_file" || {
+        msg_error "Unable to migrate $app version marker to $current_file" >&2
+        return 252
+      }
     fi
   fi
-  if [[ "$current" =~ ^v[0-9] ]]; then
-    current="${current:1}"
+  current=$(_gh_version_from_tag "$current") || {
+    rc=$?
+    msg_error "Unable to read installed version for $app (status=$rc)" >&2
+    _release_check_failure "$rc" || return $?
+  }
+
+  if [[ -z "$current" || "$current" != "$latest_clean" || "${UPDATE_FORCE:-}" == 1 ]]; then
+    CHECK_UPDATE_RELEASE="$latest_raw"
+    msg_ok "Update available: ${app} ${current:-not installed} -> ${latest_clean}"
+    return 0
   fi
-
-  # Pinned version handling
-  if [[ -n "$pinned_version_in" ]]; then
-    local pin_clean
-    if [[ "$pinned_version_in" =~ ^v[0-9] ]]; then
-      pin_clean="${pinned_version_in:1}"
-    else
-      pin_clean="$pinned_version_in"
-    fi
-    local match_raw=""
-    for i in "${!clean_tags[@]}"; do
-      if [[ "${clean_tags[$i]}" == "$pin_clean" ]]; then
-        match_raw="${raw_tags[$i]}"
-        break
-      fi
-    done
-
-    if [[ -z "$match_raw" ]]; then
-      msg_error "Pinned version ${pinned_version_in} not found upstream"
-      return 250
-    fi
-
-    if [[ "$current" != "$pin_clean" || "${UPDATE_FORCE:-}" == "1" ]]; then
-      CHECK_UPDATE_RELEASE="$match_raw"
-      msg_ok "Update available: ${app} ${current:-not installed} → ${pin_clean}"
-      return 0
-    fi
-
+  if [[ "$requested_version" != latest ]]; then
     if [[ -n "$pin_reason" ]]; then
       msg_ok "No update available: ${app} (${current}) - update held back: ${pin_reason}"
     else
       msg_ok "No update available: ${app} (${current}) - update temporarily held back due to issues with newer releases"
     fi
-    return 1
+  else
+    msg_ok "No update available: ${app} (${latest_clean})"
   fi
-
-  # No pinning → use latest
-  if [[ -z "$current" || "$current" != "$latest_clean" || "${UPDATE_FORCE:-}" == "1" ]]; then
-    CHECK_UPDATE_RELEASE="$latest_raw"
-    msg_ok "Update available: ${app} ${current:-not installed} → ${latest_clean}"
-    return 0
-  fi
-
-  msg_ok "No update available: ${app} (${latest_clean})"
   return 1
+}
+
+# Complete and validate link production before line iteration. Missing optional
+# links are an empty inventory; whitespace in a URL never becomes another asset.
+_gl_asset_urls() {
+  local json="$1" rc=0 urls
+  urls=$(jq -rs 'if length==1 then .[0] else error("expected one release") end |
+    if type=="object" and (.tag_name | type=="string" and length>0) and
+      (if has("assets") then .assets | type=="object" and
+        (if has("links") then .links | type=="array" else true end) else true end)
+    then (.assets.links // []) else error("invalid release links") end |
+    if all(.[]; type=="object" and ((.direct_asset_url // .url) |
+      type=="string" and length>0 and (explode | all(.>=32 and (. <127 or .>159)))))
+    then .[] | .direct_asset_url // .url else error("invalid release URL") end' <<< "$json") || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    case "$rc" in 1 | 4 | 5) rc=22 ;; esac
+    return "$rc"
+  fi
+  if [[ -n "$urls" ]]; then printf '%s\n' "$urls" || return 252; fi
+  return 0
+}
+
+# Prebuild/singlefile keep their first whole-basename glob match, with completed
+# producers and literal URL records. Binary selection stays with D2's selector.
+_gl_asset_select() {
+  local json="$1" pattern="$2" urls url path name
+  [[ -n "$pattern" ]] || return 65
+  urls=$(_gl_asset_urls "$json") || return $?
+  [[ -n "$urls" ]] || return 250
+  while IFS= read -r url; do
+    path="${url%%[?#]*}"
+    name="${path##*/}"
+    _deploy_asset_name "$name" || return 65
+    # shellcheck disable=SC2254  # caller-supplied whole-basename Bash glob
+    case "$name" in $pattern)
+      printf '%s\n' "$url" || return 252
+      return 0
+      ;;
+    esac
+  done <<< "$urls"
+  return 250
 }
 
 # ------------------------------------------------------------------------------
@@ -10620,6 +11348,8 @@ check_for_gl_release() {
 # Usage (internal):
 #   _gl_scan_older_releases "owner/repo" "owner%2Frepo" "https://gitlab.com" \
 #     "binary|prebuild|singlefile" "$asset_pattern" "$skip_tag"
+#   Optional seventh argument reuses the deployer's checked native architecture;
+#   optional eighth argument constrains candidates to a literal raw-tag prefix.
 #
 # Returns:
 #   - stdout: JSON of the matching release (single object) on success
@@ -10632,69 +11362,49 @@ _gl_scan_older_releases() {
   local mode="$4"
   local asset_pattern="$5"
   local skip_tag="$6"
-
-  local header=()
-  [[ -n "${GITLAB_TOKEN:-}" ]] && header=(-H "PRIVATE-TOKEN: $GITLAB_TOKEN")
-
-  local releases_list
-  releases_list=$(curl --connect-timeout 10 --max-time 30 -fsSL \
-    "${header[@]}" \
-    "${base_url}/api/v4/projects/${repo_encoded}/releases?per_page=15&order_by=released_at&sort=desc" 2> /dev/null) || {
-    msg_warn "Failed to fetch older releases for ${repo}"
-    return 22
-  }
-
-  local count
-  count=$(echo "$releases_list" | jq 'length' 2> /dev/null || echo 0)
-  [[ "$count" -eq 0 ]] && return 250
+  local arch="${7:-}" tag_prefix="${8:-}" rc=0 i raw code releases_list count
+  if [[ "$mode" == binary && -z "$arch" ]]; then arch=$(_release_deb_native_arch) || return $?; fi
+  raw=$(mktemp "${TMPDIR:-/tmp}/gl-older.XXXXXX") || return 252
+  _gitlab_release_request "${base_url}/api/v4/projects/${repo_encoded}/releases?per_page=15&order_by=released_at&sort=desc" "$raw" code || rc=$?
+  if [[ $rc -eq 0 ]]; then
+    count=$(jq -er 'if type=="array" and length<=15 then length else error("expected bounded releases") end' "$raw") || rc=22
+    releases_list=$(< "$raw")
+  fi
+  rm -f -- "$raw" || true
+  if [[ $rc -ne 0 ]]; then
+    msg_warn "Failed to fetch older GitLab releases for $repo (status=$rc)" >&2
+    return "$rc"
+  fi
 
   for ((i = 0; i < count; i++)); do
-    local rel_tag
-    rel_tag=$(echo "$releases_list" | jq -r ".[$i].tag_name")
+    local rel_tag release_json assets
+    release_json=$(jq -ce --argjson i "$i" '.[$i]' <<< "$releases_list") || return 22
+    rel_tag=$(jq -er '.tag_name' <<< "$release_json") || return 22
 
     # Skip the tag we already checked
     [[ "$rel_tag" == "$skip_tag" ]] && continue
-
-    # Asset URLs for this release (direct_asset_url preferred, fallback to url)
-    local asset_urls
-    asset_urls=$(echo "$releases_list" | jq -r ".[$i].assets.links // [] | .[] | .direct_asset_url // .url")
-    [[ -z "$asset_urls" ]] && continue
+    [[ "$rel_tag" == "$tag_prefix"* ]] || continue
 
     local has_match=false
 
     if [[ "$mode" == "binary" ]]; then
-      local arch
-      arch=$(dpkg --print-architecture 2> /dev/null || uname -m)
-      [[ "$arch" == "x86_64" ]] && arch="amd64"
-      [[ "$arch" == "aarch64" ]] && arch="arm64"
-
-      # Check with explicit pattern first, then arch heuristic, then any .deb
-      if [[ -n "$asset_pattern" ]]; then
-        while read -r u; do
-          # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-          case "${u##*/}" in $asset_pattern)
-            has_match=true
-            break
-            ;;
-          esac
-        done <<< "$asset_urls"
-      fi
-      if [[ "$has_match" != "true" ]]; then
-        echo "$asset_urls" | grep -qE "($arch|amd64|x86_64|aarch64|arm64).*\.deb$" && has_match=true
-      fi
-      if [[ "$has_match" != "true" ]]; then
-        echo "$asset_urls" | grep -qE '\.deb$' && has_match=true
+      assets=$(_release_deb_urls gitlab "$release_json") || return $?
+      if _release_deb_select "$arch" "$asset_pattern" "$assets" > /dev/null; then
+        has_match=true
+      else
+        rc=$?
+        [[ $rc == 250 ]] || return "$rc"
       fi
 
     elif [[ "$mode" == "prebuild" || "$mode" == "singlefile" ]]; then
-      while read -r u; do
-        # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-        case "${u##*/}" in $asset_pattern)
-          has_match=true
-          break
-          ;;
-        esac
-      done <<< "$asset_urls"
+      if _gl_asset_select "$release_json" "$asset_pattern" > /dev/null; then
+        has_match=true
+      else
+        rc=$?
+        [[ $rc == 250 ]] || return "$rc"
+      fi
+    else
+      return 65
     fi
 
     if [[ "$has_match" == "true" ]]; then
@@ -10706,7 +11416,7 @@ _gl_scan_older_releases() {
       fi
 
       if [[ "${use_fallback,,}" == "y" || "${use_fallback,,}" == "yes" ]]; then
-        echo "$releases_list" | jq ".[$i]"
+        printf '%s\n' "$release_json" || return 252
         return 0
       else
         return 250
@@ -10725,28 +11435,34 @@ fetch_and_deploy_gl_release() {
   version=$(_app_release_version "${app:-${repo##*/}}" "${4:-latest}") || return $?
   local target="${5:-/opt/$app}"
   local asset_pattern="${6:-}"
+  local tag_prefix="${7:-}"
+  local requested_version="$version"
 
   if [[ -z "$app" ]]; then
     app="${repo##*/}"
     if [[ -z "$app" ]]; then
       msg_error "fetch_and_deploy_gl_release requires app name or valid repo"
-      return 1
+      return 65
     fi
   fi
 
   local app_lc=$(echo "${app,,}" | tr -d ' ')
   local version_file="$HOME/.${app_lc}"
 
-  local api_timeout="--connect-timeout 10 --max-time 60"
   local download_timeout="--connect-timeout 15 --max-time 900"
 
   local current_version=""
   [[ -f "$version_file" ]] && current_version=$(< "$version_file")
+  current_version=$(_gh_version_from_tag "$current_version") || return $?
 
-  ensure_dependencies jq || return 100
+  ensure_dependencies jq >&2 || return 100
 
   local repo_encoded
-  repo_encoded=$(jq -rn --arg repo "$repo" '$repo | @uri') || return 250
+  repo_encoded=$(jq -rn --arg repo "$repo" '$repo | @uri') || {
+    local encode_rc=$?
+    [[ $encode_rc -ne 1 ]] || encode_rc=22
+    return "$encode_rc"
+  }
   local header=()
   [[ -n "${GITLAB_TOKEN:-}" ]] && header=(-H "PRIVATE-TOKEN: $GITLAB_TOKEN")
 
@@ -10782,206 +11498,152 @@ fetch_and_deploy_gl_release() {
     return 0
   fi
 
-  local api_base="https://gitlab.com/api/v4/projects/$repo_encoded/releases"
-  local api_url
-  if [[ "$version" != "latest" ]]; then
-    api_url="$api_base/$version"
-  else
-    api_url="$api_base?per_page=1&order_by=released_at&sort=desc"
+  local tmpdir json tag_name rc=0
+  tmpdir=$(_tools_stage_dir gl-release) || return 252
+  _gl_release_json "$repo" "$requested_version" "$tag_prefix" "$tmpdir/selected.json" || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    rm -rf -- "$tmpdir"
+    return "$rc"
   fi
-
-  local max_retries=3 retry_delay=2 attempt=1 success=false http_code
-
-  while ((attempt <= max_retries)); do
-    http_code=$(curl $api_timeout -sSL -w "%{http_code}" -o /tmp/gl_rel.json "${header[@]}" "$api_url" 2> /dev/null) || true
-    if [[ "$http_code" == "200" ]]; then
-      success=true
-      break
-    elif [[ "$http_code" == "429" ]]; then
-      if ((attempt < max_retries)); then
-        msg_warn "GitLab API rate limit hit, retrying in ${retry_delay}s... (attempt $attempt/$max_retries)"
-        sleep "$retry_delay"
-        retry_delay=$((retry_delay * 2))
-      fi
-    else
-      sleep "$retry_delay"
-    fi
-    ((attempt++))
-  done
-
-  if ! $success; then
-    if [[ "$http_code" == "401" ]]; then
-      msg_error "GitLab API authentication failed (HTTP 401)."
-      if [[ -n "${GITLAB_TOKEN:-}" ]]; then
-        msg_error "Your GITLAB_TOKEN appears to be invalid or expired."
-      else
-        msg_error "The repository may require authentication. Try: export GITLAB_TOKEN=\"glpat-your_token\""
-      fi
-    elif [[ "$http_code" == "404" ]]; then
-      msg_error "GitLab project or release not found (HTTP 404)."
-      msg_error "Ensure '$repo' is correct and the project is accessible."
-    elif [[ "$http_code" == "429" ]]; then
-      msg_error "GitLab API rate limit exceeded (HTTP 429)."
-      msg_error "To increase the limit, export a GitLab token before running the script:"
-      msg_error "  export GITLAB_TOKEN=\"glpat-your_token_here\""
-    elif [[ "$http_code" == "000" || -z "$http_code" ]]; then
-      msg_error "GitLab API connection failed (no response)."
-      msg_error "Check your network/DNS: curl -sSL https://gitlab.com/api/v4/version"
-    else
-      msg_error "Failed to fetch release metadata (HTTP $http_code)"
-    fi
-    return 1
-  fi
-
-  local json tag_name
-  json=$(< /tmp/gl_rel.json)
-
-  if [[ "$version" == "latest" ]]; then
-    json=$(echo "$json" | jq '.[0] // empty')
-    if [[ -z "$json" || "$json" == "null" ]]; then
-      msg_error "No releases found for $repo on GitLab"
-      return 1
-    fi
-  fi
-
-  tag_name=$(echo "$json" | jq -r '.tag_name // empty')
-  if [[ -z "$tag_name" ]]; then
-    msg_error "Could not determine tag name from release metadata"
-    return 1
-  fi
-  [[ "$tag_name" =~ ^v[0-9] ]] && version="${tag_name:1}" || version="$tag_name"
+  json=$(< "$tmpdir/selected.json")
+  tag_name=$(jq -er '.tag_name' <<< "$json") && version=$(_gh_version_from_tag "$tag_name") || {
+    rc=$?
+    rm -rf -- "$tmpdir"
+    [[ $rc -ne 1 ]] || rc=22
+    return "$rc"
+  }
   local version_safe="${version//\//-}"
 
   if [[ "$current_version" == "$version" && "${FORCE_DEPLOY:-0}" != "1" ]]; then
     $STD msg_ok "$app is already up-to-date (v$version)"
+    rm -rf -- "$tmpdir"
     return 0
   fi
 
-  local tmpdir
-  tmpdir=$(_tools_stage_dir gl-release) || return 1
   local filename=""
 
   msg_info "Fetching GitLab release: $app ($version)"
 
-  _gl_asset_urls() {
-    local release_json="$1"
-    echo "$release_json" | jq -r '
-      (.assets.links // [])[] | .direct_asset_url // .url
-    '
-  }
+  local pattern asset_url='' selection_rc=0
+  if [[ "$mode" == prebuild || "$mode" == singlefile ]]; then
+    pattern="${asset_pattern%\"}"
+    pattern="${pattern#\"}"
+    [[ -n "$pattern" ]] || {
+      msg_error "Mode '$mode' requires 6th parameter (asset filename pattern)"
+      rm -rf -- "$tmpdir"
+      return 65
+    }
+    asset_url=$(_gl_asset_select "$json" "$pattern") || selection_rc=$?
+    if [[ $selection_rc == 250 && "$requested_version" == latest ]]; then
+      local fallback_json
+      if fallback_json=$(_gl_scan_older_releases "$repo" "$repo_encoded" https://gitlab.com "$mode" "$pattern" "$tag_name" '' "$tag_prefix"); then
+        json="$fallback_json"
+        tag_name=$(jq -er '.tag_name' <<< "$json") && version=$(_gh_version_from_tag "$tag_name") || {
+          rc=$?
+          rm -rf -- "$tmpdir"
+          [[ $rc -ne 1 ]] || rc=22
+          return "$rc"
+        }
+        msg_info "Fetching GitLab release: $app ($version)"
+        selection_rc=0
+        asset_url=$(_gl_asset_select "$json" "$pattern") || selection_rc=$?
+      else
+        selection_rc=$?
+      fi
+    fi
+    if [[ $selection_rc != 0 ]]; then
+      rm -rf -- "$tmpdir"
+      return "$selection_rc"
+    fi
+    filename="${asset_url%%[?#]*}"
+    filename="${filename##*/}"
+  fi
 
   ### Tarball Mode ###
   if [[ "$mode" == "tarball" || "$mode" == "source" ]]; then
-    local direct_tarball_url="https://gitlab.com/$repo/-/archive/$tag_name/${app_lc}-${version_safe}.tar.gz"
+    local archive_tag archive_name
     filename="${app_lc}-${version_safe}.tar.gz"
+    archive_tag=$(jq -rn --arg tag "$tag_name" '$tag | @uri') &&
+      archive_name=$(jq -rn --arg name "$filename" '$name | @uri') || {
+      rc=$?
+      rm -rf -- "$tmpdir"
+      [[ $rc -ne 1 ]] || rc=22
+      return "$rc"
+    }
+    local direct_tarball_url="https://gitlab.com/$repo/-/archive/$archive_tag/$archive_name"
 
     curl $download_timeout -fsSL "${header[@]}" -o "$tmpdir/$filename" "$direct_tarball_url" || {
       msg_error "Download failed: $direct_tarball_url"
       rm -rf "$tmpdir"
-      return 1
+      return 250
     }
 
     tar --no-same-owner -xzf "$tmpdir/$filename" -C "$tmpdir" || {
       msg_error "Failed to extract tarball"
       rm -rf "$tmpdir"
-      return 1
+      return 251
     }
     local unpack_dir
     unpack_dir=$(find "$tmpdir" -mindepth 1 -maxdepth 1 -type d | head -n1)
     if [[ -z "$unpack_dir" || -z "$(find "$unpack_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
       msg_error "Extracted tarball is empty: $app ($tag_name)"
       rm -rf "$tmpdir"
-      return 1
+      return 251
     fi
 
     _deploy_replace_contents "$unpack_dir" "$target" "${CLEAN_INSTALL:-0}" || {
+      rc=$?
       msg_error "Failed to copy contents to $target"
       rm -rf "$tmpdir"
-      return 1
+      return "$rc"
     }
 
   ### Binary Mode ###
   elif [[ "$mode" == "binary" ]]; then
-    local arch
-    arch=$(dpkg --print-architecture 2> /dev/null || uname -m)
-    [[ "$arch" == "x86_64" ]] && arch="amd64"
-    [[ "$arch" == "aarch64" ]] && arch="arm64"
+    local arch assets url_match='' selection_rc=0
+    arch=$(_release_deb_native_arch) && assets=$(_release_deb_urls gitlab "$json") || {
+      selection_rc=$?
+      rm -rf -- "$tmpdir"
+      return "$selection_rc"
+    }
+    url_match=$(_release_deb_select "$arch" "$asset_pattern" "$assets") || selection_rc=$?
 
-    local assets url_match=""
-    assets=$(_gl_asset_urls "$json")
-
-    if [[ -n "$asset_pattern" ]]; then
-      for u in $assets; do
-        # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-        case "${u##*/}" in
-          $asset_pattern)
-            url_match="$u"
-            break
-            ;;
-        esac
-      done
-    fi
-
-    if [[ -z "$url_match" ]]; then
-      for u in $assets; do
-        if [[ "$u" =~ ($arch|amd64|x86_64|aarch64|arm64).*\.deb$ ]]; then
-          url_match="$u"
-          break
-        fi
-      done
-    fi
-
-    if [[ -z "$url_match" ]]; then
-      for u in $assets; do
-        [[ "$u" =~ \.deb$ ]] && url_match="$u" && break
-      done
-    fi
-
-    if [[ -z "$url_match" ]]; then
+    if [[ $selection_rc == 250 && "$requested_version" == latest ]]; then
       local fallback_json
-      if fallback_json=$(_gl_scan_older_releases "$repo" "$repo_encoded" "https://gitlab.com" "binary" "$asset_pattern" "$tag_name"); then
+      if fallback_json=$(_gl_scan_older_releases "$repo" "$repo_encoded" "https://gitlab.com" binary "$asset_pattern" "$tag_name" "$arch" "$tag_prefix"); then
         json="$fallback_json"
-        tag_name=$(echo "$json" | jq -r '.tag_name // empty')
-        [[ "$tag_name" =~ ^v[0-9] ]] && version="${tag_name:1}" || version="$tag_name"
+        tag_name=$(jq -er '.tag_name // empty' <<< "$json") &&
+          version=$(_gh_version_from_tag "$tag_name") && assets=$(_release_deb_urls gitlab "$json") || {
+          selection_rc=$?
+          rm -rf -- "$tmpdir"
+          return "$selection_rc"
+        }
         msg_info "Fetching GitLab release: $app ($version)"
-        assets=$(_gl_asset_urls "$json")
-        if [[ -n "$asset_pattern" ]]; then
-          for u in $assets; do
-            # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-            case "${u##*/}" in $asset_pattern)
-              url_match="$u"
-              break
-              ;;
-            esac
-          done
-        fi
-        if [[ -z "$url_match" ]]; then
-          for u in $assets; do
-            [[ "$u" =~ ($arch|amd64|x86_64|aarch64|arm64).*\.deb$ ]] && url_match="$u" && break
-          done
-        fi
-        if [[ -z "$url_match" ]]; then
-          for u in $assets; do
-            [[ "$u" =~ \.deb$ ]] && url_match="$u" && break
-          done
-        fi
+        selection_rc=0
+        url_match=$(_release_deb_select "$arch" "$asset_pattern" "$assets") || selection_rc=$?
+      else
+        selection_rc=$?
       fi
     fi
 
-    if [[ -z "$url_match" ]]; then
-      msg_error "No suitable .deb asset found for $app"
-      rm -rf "$tmpdir"
-      return 1
+    if [[ $selection_rc != 0 ]]; then
+      rm -rf -- "$tmpdir"
+      return "$selection_rc"
     fi
 
-    filename="${url_match##*/}"
+    filename="${url_match%%[?#]*}"
+    filename="${filename##*/}"
     curl $download_timeout -fsSL "${header[@]}" -o "$tmpdir/$filename" "$url_match" || {
       msg_error "Download failed: $url_match"
       rm -rf "$tmpdir"
-      return 1
+      return 250
     }
 
-    chmod 644 "$tmpdir/$filename"
+    chmod 644 "$tmpdir/$filename" || {
+      rc=$?
+      rm -rf -- "$tmpdir"
+      return "$rc"
+    }
     _deploy_release_deb "$tmpdir/$filename" gitlab || {
       local package_rc=$?
       rm -rf "$tmpdir"
@@ -10990,56 +11652,10 @@ fetch_and_deploy_gl_release() {
 
   ### Prebuild Mode ###
   elif [[ "$mode" == "prebuild" ]]; then
-    local pattern="${6%\"}"
-    pattern="${pattern#\"}"
-    [[ -z "$pattern" ]] && {
-      msg_error "Mode 'prebuild' requires 6th parameter (asset filename pattern)"
-      rm -rf "$tmpdir"
-      return 1
-    }
-
-    local asset_url=""
-    for u in $(_gl_asset_urls "$json"); do
-      filename_candidate="${u##*/}"
-      # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-      case "$filename_candidate" in
-        $pattern)
-          asset_url="$u"
-          break
-          ;;
-      esac
-    done
-
-    if [[ -z "$asset_url" ]]; then
-      local fallback_json
-      if fallback_json=$(_gl_scan_older_releases "$repo" "$repo_encoded" "https://gitlab.com" "prebuild" "$pattern" "$tag_name"); then
-        json="$fallback_json"
-        tag_name=$(echo "$json" | jq -r '.tag_name // empty')
-        [[ "$tag_name" =~ ^v[0-9] ]] && version="${tag_name:1}" || version="$tag_name"
-        msg_info "Fetching GitLab release: $app ($version)"
-        for u in $(_gl_asset_urls "$json"); do
-          filename_candidate="${u##*/}"
-          # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-          case "$filename_candidate" in $pattern)
-            asset_url="$u"
-            break
-            ;;
-          esac
-        done
-      fi
-    fi
-
-    [[ -z "$asset_url" ]] && {
-      msg_error "No asset matching '$pattern' found"
-      rm -rf "$tmpdir"
-      return 1
-    }
-
-    filename="${asset_url##*/}"
     curl $download_timeout -fsSL "${header[@]}" -o "$tmpdir/$filename" "$asset_url" || {
       msg_error "Download failed: $asset_url"
       rm -rf "$tmpdir"
-      return 1
+      return 250
     }
 
     local unpack_tmp
@@ -11048,22 +11664,25 @@ fetch_and_deploy_gl_release() {
       return 252
     }
     if [[ "$filename" == *.zip ]]; then
-      ensure_dependencies unzip
+      ensure_dependencies unzip >&2 || {
+        rm -rf -- "$tmpdir" "$unpack_tmp"
+        return 100
+      }
       unzip -q "$tmpdir/$filename" -d "$unpack_tmp" || {
         msg_error "Failed to extract ZIP archive"
         rm -rf "$tmpdir" "$unpack_tmp"
-        return 1
+        return 251
       }
     elif [[ "$filename" == *.tar.* || "$filename" == *.tgz || "$filename" == *.txz ]]; then
       tar --no-same-owner -xf "$tmpdir/$filename" -C "$unpack_tmp" || {
         msg_error "Failed to extract TAR archive"
         rm -rf "$tmpdir" "$unpack_tmp"
-        return 1
+        return 251
       }
     else
       msg_error "Unsupported archive format: $filename"
       rm -rf "$tmpdir" "$unpack_tmp"
-      return 1
+      return 251
     fi
 
     local top_entries inner_dir
@@ -11075,63 +11694,18 @@ fetch_and_deploy_gl_release() {
     if [[ -z "$(find "$inner_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
       msg_error "Unpacked archive is empty"
       rm -rf "$tmpdir" "$unpack_tmp"
-      return 1
+      return 251
     fi
     _deploy_replace_contents "$inner_dir" "$target" "${CLEAN_INSTALL:-0}" || {
+      rc=$?
       msg_error "Failed to copy contents to $target"
       rm -rf "$tmpdir" "$unpack_tmp"
-      return 1
+      return "$rc"
     }
     rm -rf "$unpack_tmp"
 
   ### Singlefile Mode ###
   elif [[ "$mode" == "singlefile" ]]; then
-    local pattern="${6%\"}"
-    pattern="${pattern#\"}"
-    [[ -z "$pattern" ]] && {
-      msg_error "Mode 'singlefile' requires 6th parameter (asset filename pattern)"
-      rm -rf "$tmpdir"
-      return 1
-    }
-
-    local asset_url=""
-    for u in $(_gl_asset_urls "$json"); do
-      filename_candidate="${u##*/}"
-      # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-      case "$filename_candidate" in
-        $pattern)
-          asset_url="$u"
-          break
-          ;;
-      esac
-    done
-
-    if [[ -z "$asset_url" ]]; then
-      local fallback_json
-      if fallback_json=$(_gl_scan_older_releases "$repo" "$repo_encoded" "https://gitlab.com" "singlefile" "$pattern" "$tag_name"); then
-        json="$fallback_json"
-        tag_name=$(echo "$json" | jq -r '.tag_name // empty')
-        [[ "$tag_name" =~ ^v[0-9] ]] && version="${tag_name:1}" || version="$tag_name"
-        msg_info "Fetching GitLab release: $app ($version)"
-        for u in $(_gl_asset_urls "$json"); do
-          filename_candidate="${u##*/}"
-          # shellcheck disable=SC2254  # pattern is a caller-supplied glob (e.g. "app_*_amd64.deb"); must stay unquoted
-          case "$filename_candidate" in $pattern)
-            asset_url="$u"
-            break
-            ;;
-          esac
-        done
-      fi
-    fi
-
-    [[ -z "$asset_url" ]] && {
-      msg_error "No asset matching '$pattern' found"
-      rm -rf "$tmpdir"
-      return 1
-    }
-
-    filename="${asset_url##*/}"
     local use_filename="${USE_ORIGINAL_FILENAME:-false}"
     local target_file="$app"
     [[ "$use_filename" == "true" ]] && target_file="$filename"
@@ -11139,7 +11713,7 @@ fetch_and_deploy_gl_release() {
     curl $download_timeout -fsSL "${header[@]}" -o "$tmpdir/$filename" "$asset_url" || {
       msg_error "Download failed: $asset_url"
       rm -rf "$tmpdir"
-      return 1
+      return 250
     }
 
     _deploy_single_file "$tmpdir/$filename" "$filename" "$target" "$target_file" || {
@@ -11151,10 +11725,13 @@ fetch_and_deploy_gl_release() {
   else
     msg_error "Unknown mode: $mode"
     rm -rf "$tmpdir"
-    return 1
+    return 65
   fi
 
-  echo "$version" > "$version_file"
+  printf '%s\n' "$version" > "$version_file" || {
+    rm -rf -- "$tmpdir"
+    return 252
+  }
   msg_ok "Deployed: $app ($version)"
   rm -rf "$tmpdir"
 }
