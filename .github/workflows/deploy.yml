@@ -102,8 +102,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
 
   tests:
+    name: tests (${{ matrix.groups }})
     # Newer images replace the GNU tools that Debian and Proxmox VE ship.
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        groups: [standalone fixtures, hooks]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -122,13 +128,28 @@ jobs:
         with:
           enable-cache: false
       - name: Test the AST and policy tools
+        if: matrix.groups != 'hooks'
         run: go test -C tools/ast ./...
       - name: Test the framework, update hooks and helpers
         # Fixtures use mounts and check ownership of every parent directory, so they
         # need root and scratch space on disk that only root can write.
         run: |
           sudo mkdir -p /var/lib/scripts-underground-tests
-          sudo env PATH="$PATH" TMPDIR=/var/lib/scripts-underground-tests tests/ci
+          # Installed updaters set their own PATH, which has to lead to uv.
+          sudo install "$(command -v uv)" /usr/local/bin/uv
+          sudo env PATH="$PATH" TMPDIR=/var/lib/scripts-underground-tests tests/ci ${{ matrix.groups }}
+      - name: Keep the small files of failed fixtures
+        if: failure()
+        run: |
+          cd /var/lib/scripts-underground-tests
+          sudo find . -type f -size -256k -print0 |
+            sudo tar --null -T - -czf "$RUNNER_TEMP/fixtures.tar.gz" --ignore-failed-read
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fixtures-${{ matrix.groups }}
+          path: ${{ runner.temp }}/fixtures.tar.gz
+          if-no-files-found: ignore
 
   mcp:
     permissions:

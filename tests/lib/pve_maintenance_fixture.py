@@ -171,6 +171,9 @@ def fixture(work, name, utility, *, state='running', answer='', faults=None, ext
         (root / directory).mkdir(parents=True, exist_ok=True)
     for alias in ('bin', 'sbin', 'lib', 'lib64'):
         (root / alias).symlink_to('usr/' + alias)
+    # Debian selects its awk through this directory.
+    (root / 'etc/alternatives').mkdir()
+    (root / 'etc/alternatives/awk').symlink_to(os.path.realpath('/usr/bin/awk'))
     (root / 'dev/null').touch()
     (root / 'dev/fd').symlink_to('/proc/self/fd')
     for alias, number in [('stdin', '0'), ('stdout', '1'), ('stderr', '2')]:
