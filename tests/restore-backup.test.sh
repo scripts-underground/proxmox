@@ -966,6 +966,14 @@ msg_warn() { printf 'WARN %s\n' "$*" >&2; }; msg_error() { printf 'ERROR %s\n' "
         self.assertEqual(run('TMPDIR=/opt; restore_backup'), 252)
         self.assertIn(b'No backup staging root outside', self.output)
         self.assertEqual(config.read_bytes(), b'changed by the update')
+        # /var/tmp can be a folder inside the restored tree under another name.
+        (root / 'opt/scratch').mkdir()
+        self.bind(root / 'opt/scratch', root / 'var/tmp')
+        self.assertEqual(run('restore_backup'), 252)
+        self.assertIn(b'No backup staging root outside', self.output)
+        self.assertEqual(config.read_bytes(), b'changed by the update')
+        self.unmount(root / 'var/tmp')
+        (root / 'opt/scratch').rmdir()
         # A live mount keeps the restore partial, but its siblings come back.
         self.assertEqual(run('restore_backup'), 252)
         self.assertIn(b'Backup restore incomplete', self.output)

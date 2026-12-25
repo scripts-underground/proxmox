@@ -107,15 +107,21 @@ WantedBy=multi-user.target
 EOF
 }
 
-# A unit with the operator's own changes is never replaced, only reported.
+# An operator's own unit from before the split would start a second backend. It is
+# never replaced; it only has to name the frontend.
+pingvin_has_backend_unit() {
+  local unit=/etc/systemd/system/pingvin-share.service text
+  ! pingvin_has_old_unit || return 1
+  text=$(cat "$unit" "$unit.d"/*.conf 2> /dev/null) || true
+  [[ "$text" != */opt/pingvin-share/frontend* ]] || return 1
+  grep -qE '^(WorkingDirectory=/opt/pingvin-share(/backend)?/?$|ExecStart=.*/opt/pingvin-share/backend/)' <<< "$text"
+}
+
 pingvin_write_services() {
   local unit=/etc/systemd/system/pingvin-share
   pingvin_unit backend > "$unit-backend.service" || return $?
   if [[ ! -e "$unit.service" ]] || pingvin_has_old_unit; then
     pingvin_unit frontend > "$unit.service" || return $?
-  else
-    msg_warn "pingvin-share.service has your own changes, but it must now run only the web interface. Merge your changes into the unit below, then run: systemctl daemon-reload && systemctl restart pingvin-share"
-    pingvin_unit frontend
   fi
   # Same routing as upstream's image, on the advertised port.
   cat << EOF > /etc/caddy/Caddyfile || return $?
@@ -128,7 +134,7 @@ EOF
 }
 
 # Only the hooks and var_lxc_* context enter the cold bundles.
-var_lxc_pingvin_share_recipe=$(declare -f pingvin_dependencies pingvin_write_env pingvin_build pingvin_unit pingvin_has_old_unit pingvin_write_services)
+var_lxc_pingvin_share_recipe=$(declare -f pingvin_dependencies pingvin_write_env pingvin_build pingvin_unit pingvin_has_old_unit pingvin_has_backend_unit pingvin_write_services)
 
 function install_script() {
   # shellcheck disable=SC1091
@@ -169,6 +175,11 @@ function update_script() {
   if check_for_gh_release "pingvin-share" "$var_lxc_git_repo"; then
     # shellcheck disable=SC1091
     source /dev/stdin <<< "$var_lxc_pingvin_share_recipe" || return $?
+    if pingvin_has_backend_unit; then
+      msg_error "pingvin-share.service has your own changes, but it must now run only the web interface. Nothing was updated. Merge your changes into this unit, save it as /etc/systemd/system/pingvin-share.service, run systemctl daemon-reload, then update again:"
+      pingvin_unit frontend
+      return 65
+    fi
     pingvin_dependencies || return $?
 
     msg_info "Updating ${APP}"

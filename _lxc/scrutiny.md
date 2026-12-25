@@ -29,4 +29,5 @@ never changed, so it must point `web.influxdb` at an InfluxDB server you run.
 
 Updates do not set up InfluxDB or write a configuration if you changed
 `scrutiny.service` or added a drop-in for it. In that case, install InfluxDB 2.8.0
-or newer and configure it in `/opt/scrutiny/config/scrutiny.yaml` yourself.
+or newer and configure it yourself in the file your service names after `--config`,
+by default `/opt/scrutiny/config/scrutiny.yaml`.

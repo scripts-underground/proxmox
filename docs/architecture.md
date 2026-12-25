@@ -1224,9 +1224,10 @@ succeeded by then, the download is deleted and no VM exists. Afterwards the VM i
 kept, and the run names its ID and the image directory if that still exists.
 
 With `VM_MEDIA=disk` the image becomes scsi0. With `VM_MEDIA=installer` scsi0 is
-an empty disk and the ISO is scsi1; the boot order is `scsi0;scsi1`. The empty
-disk is not bootable, so the first boot starts the installer and later boots use
-the installed system.
+an empty disk and the installer image is scsi1; the boot order is `scsi1;scsi0`,
+because SeaBIOS tries only the first hard disk. The installer therefore starts at
+every boot until its disk is removed, with the command the scripts print. The
+cloud-init drive is scsi2, on the controller every guest needs for its system disk.
 
 ## 5. Variable propagation
 
