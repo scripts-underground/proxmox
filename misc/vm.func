@@ -160,6 +160,7 @@ vm_check_settings() {
   _vm_choice VM_BIOS ovmf seabios || return $?
   _vm_choice VM_CLOUD_INIT no yes || return $?
   _vm_choice VM_START yes no || return $?
+  _vm_choice VM_ONBOOT yes no || return $?
   _vm_choice VM_MEDIA disk installer || return $?
   _vm_number VM_VLAN || return $?
   _vm_number VM_MTU || return $?
@@ -321,14 +322,15 @@ _vm_image_bytes() {
 # - Sets _vm_created_id once the VM exists
 # ------------------------------------------------------------------------------
 vm_create() {
-  local gib="${VM_DISK_SIZE%G}" cache='' net0 bytes=0 status=0
+  local gib="${VM_DISK_SIZE%G}" cache='' onboot=1 net0 bytes=0 status=0
   local -a args
   _vm_created_id=''
   if [[ "$VM_DISK_CACHE" == writethrough ]]; then cache=',cache=writethrough'; fi
+  if [[ "$VM_ONBOOT" == no ]]; then onboot=0; fi
   net0="virtio,bridge=$VM_BRG,macaddr=${VM_MAC:-$GEN_MAC}${VM_VLAN:+,tag=$VM_VLAN}${VM_MTU:+,mtu=$VM_MTU}"
   args=(--agent 1 --tablet 0 --localtime 1 --machine "$VM_MACHINE" --cpu "$VM_CPU" --bios "$VM_BIOS"
     --cores "$VM_CORE_COUNT" --memory "$VM_RAM_SIZE" --name "$VM_HN" --net0 "$net0"
-    --onboot 1 --ostype "$VM_OSTYPE" --scsihw virtio-scsi-pci --serial0 socket)
+    --onboot "$onboot" --ostype "$VM_OSTYPE" --scsihw virtio-scsi-pci --serial0 socket)
   if [[ -n "${VM_WAN_BRG:-}" ]]; then args+=(--net1 "virtio,bridge=$VM_WAN_BRG"); fi
   if [[ "$VM_BIOS" == ovmf ]]; then args+=(--efidisk0 "$VM_STORAGE:1,efitype=4m,pre-enrolled-keys=0"); fi
 

@@ -1390,6 +1390,7 @@ new trap owner or multi-artifact transaction engine is involved.
 | `VM_CLOUD_INIT` | `yes` or `no` | `no` |
 | `VM_PASSWORD` | Root password for cloud-init | generated and shown |
 | `VM_START` | `yes` or `no` | `yes` |
+| `VM_ONBOOT` | `yes` or `no`: start together with the host | `yes` |
 | `VM_STORAGE` | Storage for the disks | asked if there is a choice |
 
 ## 6. Extension points

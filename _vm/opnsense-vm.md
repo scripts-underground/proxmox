@@ -22,6 +22,7 @@ Creates an OPNsense firewall/router virtual machine on Proxmox VE with dual NIC 
 - The image is the official installer. Start the VM, open its Console, log in as `installer` / `opnsense` and install to the first, empty disk; the second disk is the installer
 - After the reboot, log in as `root` / `opnsense`, or with the password you set in the installer. The web interface is `https://192.168.1.1` on LAN; WAN uses DHCP until you change it
 - Then remove the installer disk: `qm disk unlink <vmid> --idlist scsi1 --force`
+- The VM does not start with the host until you turn that on: `qm set <vmid> --onboot 1`
 
 ## Links
 
