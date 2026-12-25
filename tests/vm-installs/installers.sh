@@ -281,8 +281,8 @@ check_vm() {
     expect 'the boot signature of scsi0' 55aa "$(boot_signature "$(volume scsi0)")"
   fi
   if [[ "$cloud_init" == yes ]]; then
-    drives="ide2 $drives"
-    expect 'the cloud-init drive' "$storage" "$(volume ide2 | sed -nE "s/^([^:]+):.*vm-$VMID-cloudinit.*/\1/p")"
+    drives="$drives scsi2"
+    expect 'the cloud-init drive' "$storage" "$(volume scsi2 | sed -nE "s/^([^:]+):.*vm-$VMID-cloudinit.*/\1/p")"
     expect 'ciuser' root "$(setting ciuser)"
     expect 'ipconfig0' ip=dhcp "$(setting ipconfig0)"
   fi

@@ -291,7 +291,7 @@ lacks "$effects" cipassword '"no" sets no password'
 for start in yes no; do
   create VM_CLOUD_INIT=yes VM_START="$start"
   check "${#VM_PASSWORD}" 24 "a password is generated with VM_START=$start"
-  contains "$effects" "<--ide2> <local-lvm:cloudinit> <--ciuser> <root> <--cipassword> <$VM_PASSWORD> <--ipconfig0> <ip=dhcp>" \
+  contains "$effects" "<--scsi2> <local-lvm:cloudinit> <--ciuser> <root> <--cipassword> <$VM_PASSWORD> <--ipconfig0> <ip=dhcp>" \
     "cloud-init is configured with VM_START=$start"
 done
 create VM_CLOUD_INIT=yes 'VM_PASSWORD=my own'

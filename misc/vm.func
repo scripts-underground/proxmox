@@ -358,7 +358,9 @@ vm_create() {
       }
       _vm_password_generated=yes
     fi
-    args+=(--ide2 "$VM_STORAGE:cloudinit" --ciuser root --cipassword "$VM_PASSWORD" --ipconfig0 ip=dhcp)
+    # An IDE drive is invisible to Linux guests with OVMF on the i440fx machine. The
+    # guest always has the driver for this controller: its system disk is on it too.
+    args+=(--scsi2 "$VM_STORAGE:cloudinit" --ciuser root --cipassword "$VM_PASSWORD" --ipconfig0 ip=dhcp)
   fi
 
   msg_info "Creating VM $VM_VMID"
