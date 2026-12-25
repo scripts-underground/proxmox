@@ -137,6 +137,8 @@ install_kernel() {
   printf '%s\n' 'DPkg::Lock::Timeout "300";' 'Acquire::Retries "3";' > /etc/apt/apt.conf.d/90test
   apt-get update -q
   apt-get full-upgrade -y -q -o Dpkg::Options::=--force-confold
+  # The kernel brings grub-pc, which asks for its disk and fails without an answer.
+  echo 'grub-pc grub-pc/install_devices multiselect /dev/vda' | debconf-set-selections
   apt-get install -y -q proxmox-default-kernel
 }
 
