@@ -82,10 +82,16 @@ check_container_storage() { :; }
 check_container_resources() { :; }
 apt() { printf '%s\n' "$*" >> "$CASE_ROOT/packages"; }
 systemctl() { printf '%s\n' "$*" >> "$CASE_ROOT/services"; }
-check_for_gh_release() { [[ "$*" == "$RELEASE_KEY $APP/$APP" ]]; }
+check_for_gh_release() {
+  CHECK_UPDATE_RELEASE=''
+  [[ "$*" == "$RELEASE_KEY $APP/$APP" ]] || return 1
+  CHECK_UPDATE_RELEASE="v$RELEASE_VERSION"
+}
 run_update_script() { update_script; }
 fetch_and_deploy_gh_release() {
-  [[ "$1:$2:$3:$4:$5" == "$RELEASE_KEY:$APP/$APP:prebuild:latest:/opt/$APP" ]] || return 64
+  local requested=latest
+  [[ "$ROLE" == install ]] || requested="v$RELEASE_VERSION"
+  [[ "$1:$2:$3:$4:$5" == "$RELEASE_KEY:$APP/$APP:prebuild:$requested:/opt/$APP" ]] || return 64
   printf '%s\n' "$6" >> "$CASE_ROOT/pattern"
   printf '%s\n' "${CLEAN_INSTALL:-unset}" >> "$CASE_ROOT/clean"
   # Match the requested pattern against published-name fixtures, not a second

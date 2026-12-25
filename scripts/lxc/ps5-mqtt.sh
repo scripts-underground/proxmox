@@ -108,7 +108,7 @@ function update_script() {
     systemctl stop ps5-mqtt
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "ps5-mqtt" "FunkeyFlo/ps5-mqtt" "tarball"
+    fetch_and_deploy_gh_release "ps5-mqtt" "FunkeyFlo/ps5-mqtt" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Configuring ${APP}"
     cd /opt/ps5-mqtt/ps5-mqtt/ || exit
@@ -120,6 +120,9 @@ function update_script() {
     systemctl start ps5-mqtt
     msg_ok "Started Service"
     msg_ok "Updated Successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

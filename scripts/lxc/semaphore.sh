@@ -113,7 +113,7 @@ function update_script() {
     systemctl stop semaphore
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "semaphore" "semaphoreui/semaphore" "binary" "latest" "/opt/semaphore" "semaphore_*_linux_$(get_system_arch).deb"
+    fetch_and_deploy_gh_release "semaphore" "semaphoreui/semaphore" "binary" "$CHECK_UPDATE_RELEASE" "/opt/semaphore" "semaphore_*_linux_$(get_system_arch).deb"
 
     if [[ -f /opt/semaphore/semaphore_db.bolt ]]; then
       $STD semaphore migrate --from-boltdb /opt/semaphore/semaphore_db.bolt --config /opt/semaphore/config.json
@@ -124,6 +124,9 @@ function update_script() {
     systemctl start semaphore
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

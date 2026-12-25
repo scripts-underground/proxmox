@@ -72,7 +72,7 @@ function update_script() {
     systemctl stop nodecast-tv
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "nodecast-tv" "technomancer702/nodecast-tv" "tarball"
+    fetch_and_deploy_gh_release "nodecast-tv" "technomancer702/nodecast-tv" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Modules"
     cd /opt/nodecast-tv || exit
@@ -83,6 +83,9 @@ function update_script() {
     systemctl start nodecast-tv
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

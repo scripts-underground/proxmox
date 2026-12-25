@@ -199,17 +199,17 @@ for name, code in [('stub', 'render_header'), ('fallback', 'unset -f header_info
 # Real VM menu branches, with only the dialog and productive settings callbacks
 # modeled. No VM lifecycle body runs.
 vm = (SOURCE / 'scripts/vm/proxmox-ve-vm.sh').read_text()
-menu = re.search(r'(?ms)^function start_script\(\) \{\n.*?^\}', vm).group()
+menu = re.search(r'(?ms)^function vm_start_script\(\) \{\n.*?^\}', vm).group()
 for branch, answer in [('default', 0), ('advanced', 1)]:
     code = prefix + f'''
 source {quote(SOURCE / 'misc/vm.func')}
 load_functions
 vm_init_colors
 whiptail() {{ return {answer}; }}
-default_settings() {{ printf settings-default; }}
-advanced_settings() {{ printf settings-advanced; }}
+vm_default_settings() {{ printf settings-default; }}
+vm_advanced_settings() {{ printf settings-advanced; }}
 {menu}
-start_script
+vm_start_script
 '''
     rc, out, err = run('vm-menu-' + branch, code)
     check('VM actual ' + branch + ' menu status', (0, b''), (rc, err))

@@ -154,6 +154,7 @@ function update_script() {
   fi
 
   if check_for_gh_release "tandoor" "TandoorRecipes/recipes"; then
+    local tandoor_release="$CHECK_UPDATE_RELEASE"
     msg_info "Stopping Service"
     systemctl stop tandoor
     msg_ok "Stopped Service"
@@ -164,7 +165,7 @@ function update_script() {
 
     NODE_VERSION="22" NODE_MODULE="yarn" setup_nodejs
     PYTHON_VERSION="3.13" setup_uv
-    fetch_and_deploy_gh_release "tandoor" "TandoorRecipes/recipes" "tarball" "latest" "/opt/tandoor"
+    fetch_and_deploy_gh_release "tandoor" "TandoorRecipes/recipes" "tarball" "$tandoor_release" "/opt/tandoor"
 
     msg_info "Updating Tandoor"
     cp -r /opt/tandoor.bak/{config,api,mediafiles,staticfiles} /opt/tandoor/
@@ -175,7 +176,7 @@ function update_script() {
     cd /opt/tandoor/vue3 || exit
     $STD yarn install
     $STD yarn build
-    TANDOOR_VERSION=$(get_latest_github_release "TandoorRecipes/recipes")
+    TANDOOR_VERSION=$(_gh_version_from_tag "$tandoor_release")
     cat << EOF > /opt/tandoor/cookbook/version_info.py
 TANDOOR_VERSION = "$TANDOOR_VERSION"
 TANDOOR_REF = "bare-metal"
@@ -192,6 +193,9 @@ EOF
     systemctl reload nginx
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

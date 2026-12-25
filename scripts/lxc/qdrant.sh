@@ -112,9 +112,9 @@ function update_script() {
     esac
 
     if [[ "${QDRANT_ARCH}" == "arm64" ]]; then
-      fetch_and_deploy_gh_release "qdrant" "qdrant/qdrant" "prebuild" "latest" "/usr/bin" "qdrant-aarch64-unknown-linux-musl.tar.gz"
+      fetch_and_deploy_gh_release "qdrant" "qdrant/qdrant" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/bin" "qdrant-aarch64-unknown-linux-musl.tar.gz"
     else
-      fetch_and_deploy_gh_release "qdrant" "qdrant/qdrant" "binary" "latest" "/usr/bin/qdrant"
+      fetch_and_deploy_gh_release "qdrant" "qdrant/qdrant" "binary" "$CHECK_UPDATE_RELEASE" "/usr/bin/qdrant"
     fi
     chown -R root:root /var/lib/qdrant
     chmod -R 755 /var/lib/qdrant
@@ -123,6 +123,9 @@ function update_script() {
     systemctl start qdrant
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

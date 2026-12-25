@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Actual update hooks, release deployer and update owner. Filesystem/pending/data
-# outcomes are native; only external downloads/build/runtime/service commands model.
+# outcomes are native; the due checker and external download/build/runtime/service
+# commands are models. Provider selection/error behavior is covered separately.
 set -euo pipefail
 systemd-detect-virt --vm --quiet || exit 1
 : "${TMPDIR:?disk-backed TMPDIR required}"
@@ -23,7 +24,7 @@ if [[ "${1:-}" == --child ]]; then
   # Preservation unit inputs; do not replace the shared admission owner.
   export LXC_REQUIRED_CPU=0 LXC_REQUIRED_RAM=0
   cleanup_lxc() { :; }
-  check_for_gh_release() { return 0; }
+  check_for_gh_release() { export CHECK_UPDATE_RELEASE=v2.0.0; }
   setup_ruby() { :; }
   ensure_dependencies() { :; }
   getent() { return 0; }

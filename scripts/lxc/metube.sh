@@ -34,7 +34,7 @@ function install_script() {
 
   msg_info "Installing Deno"
   export DENO_INSTALL="/usr/local"
-  curl -fsSL https://deno.land/install.sh | $STD sh -s -- -y
+  $STD run_downloaded_script https://deno.land/install.sh sh -y
   if [[ ":$PATH:" != *":/usr/local/bin:"* ]]; then
     echo -e "\nexport PATH=\"/usr/local/bin:\$PATH\"" >> ~/.bashrc
     # shellcheck disable=SC1090
@@ -128,7 +128,7 @@ function update_script() {
     source ~/.bashrc
     if ! command -v deno &> /dev/null; then
       export DENO_INSTALL="/usr/local"
-      curl -fsSL https://deno.land/install.sh | $STD sh -s -- -y
+      $STD run_downloaded_script https://deno.land/install.sh sh -y
     else
       $STD deno upgrade
     fi
@@ -148,7 +148,7 @@ function update_script() {
     mv /opt/metube /opt/metube_bak
     msg_ok "Backup created"
 
-    fetch_and_deploy_gh_release "metube" "alexta69/metube" "tarball" "latest"
+    fetch_and_deploy_gh_release "metube" "alexta69/metube" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Building Frontend"
     cd /opt/metube/ui || exit
@@ -199,6 +199,9 @@ EOF
     systemctl start metube
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -13,4 +13,16 @@ disk: 4
 maintainer: alexindigo
 ---
 
-Scrutiny is a hard drive health dashboard and S.M.A.R.T. monitor. Web UI shows drive failures, temperature history, and attributes. Collector runs on a daily timer.
+Scrutiny is a hard drive health dashboard and S.M.A.R.T. monitor. The web UI
+shows drive failures, temperature history and attributes.
+
+Install the separate [PVE Scrutiny Collector]({{ '/pve/scrutiny-collector/' | relative_url }})
+on the PVE machine that owns the disks, supplying this dashboard's HTTP(S)
+endpoint. That component provides the daily collection timer. Creating the
+dashboard LXC does not install host software or grant it physical disk access.
+
+Updates replace the web executable and frontend together and keep everything in
+`/opt/scrutiny/config`. An install from an older version of this script that has
+no configuration, or still the exact file that version wrote, also gets a local
+InfluxDB, a new configuration and the current service. Any other configuration is
+never changed, so it must point `web.influxdb` at an InfluxDB server you run.

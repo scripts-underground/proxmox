@@ -3,8 +3,8 @@
 > Audience: maintainers of `misc/build.func`, the bootstrap shims, and the
 > LXC framework.
 >
-> Scope: LXC scripts. Addon, PVE, and VM types are stubbed here and will be
-> detailed in a future pass.
+> Scope: LXC scripts in detail, addon and VM scripts in brief. The PVE type is
+> stubbed here and will be detailed in a future pass.
 
 ## 1. Overview
 
@@ -36,9 +36,10 @@ stages and invoke the appropriate user hooks as part of their work.
   Procedural scripts that use the framework as a utility library.
   No hook contract.
 
-- **VM** — creates a Proxmox VM, injects install logic via SSH.
-  Different boostrap, different orchestration.
-  No hook contract in the LXC sense.
+- **VM** - creates a Proxmox VM from a disk image or an installer ISO.
+  Own bootstrap (`misc/bootstrap/vm`) and framework module (`misc/vm.func`).
+  Nothing is installed from outside: the product comes with its image or
+  installer.
 
 ## 3. Bootstrap shims
 
@@ -349,12 +350,15 @@ thresholds require explicit consent for known older versions; unknown data fails
 CUDA capability does not establish an installed toolkit. The selected device minor
 is independent of menu position, and sparse numbered nodes are eligible.
 
-All three manual GPU providers use `tools/pve/gpu-config.func`, one vendor-neutral
+USB serial and all three manual GPU providers use `tools/pve/gpu-config.func`, one
 configuration owner. Its checked `gpu_config_contents` emitter owns the writer
 and character-metadata closure. Providers retain their public APIs; NVIDIA's
 `nvidia_write_lxc_config` is a compatibility adapter, not another writer. The
 caller separately checked-loads the common owner before selected GPU effects;
-missing/partial support fails that GPU while USB remains independent.
+missing/partial support fails that feature without changes. `usb_write_lxc_config`
+adds only the ttyUSB (188) and ttyACM (166) character majors and their optional
+mounts. It never allows all devices or clears capability drops, and its nodes may be
+absent until an adapter is plugged in.
 The shared owner publishes active `lxc` pairs through native PVE config
 lock/load/check/write APIs. Strict parsing, loss audits and native serializer
 roundtrips must preserve unrelated active fields, foreign pair order, pending and
@@ -493,6 +497,18 @@ command failures. Custom headers and menus use this same boundary after core is
 loaded. PVE scripts load their existing bootstrap before their first header;
 the cron manager declares its custom banner first and renders it after bootstrap.
 
+Core also owns the single `msg_menu` implementation beside its display helpers.
+Creator code loads core, and both frozen LXC/addon inventories already inline it;
+guest update hooks therefore receive the same menu without bundling build.func.
+The first supplied tag is the default, including nonnumeric tags. `PHS_SILENT=1`
+returns it without terminal input. Interactive display/read uses `/dev/tty` while
+selected stdout remains available to command substitution; empty, invalid and
+timed-out input retain the existing default behavior and diagnostics.
+`maintenance-update-menu/fixture` checks discovered source callers and actual
+cold bundles with controlling-PTY input, status and pending/retry observations.
+Existing installed bundles receive these bytes through their existing explicit
+refresh owner; moving the shared definition does not refresh them automatically.
+
 ### 3.2 Addon — `misc/bootstrap/addon_lxc`
 
 The addon shim runs INSIDE an existing LXC container. Every line is a source,
@@ -547,7 +563,16 @@ already has the addon (menu dispatches via `exec` into the on-disk bundles).
 
 ### 3.4 VM — `misc/bootstrap/vm`
 
-**TBD** — see migration plan.
+The shim downloads `core.func`, `error_handler.func`, `tools.func` and `vm.func`
+completely and checks their syntax before it sources any of them, so a failed
+download cannot stop a run halfway through creating a VM. It does not load
+`build.func`, which belongs to LXC. Then it calls `_vm_bootstrap`.
+
+| Hook | Runs |
+|------|------|
+| `header_info` | Early, through `render_header` |
+| `pre_build_script` | Menus: sets the `VM_*` settings. A nonzero status ends the run |
+| `post_install_script` | Last, after PVE confirmed the VM's status |
 
 ## 4. Install path
 
@@ -1179,7 +1204,29 @@ atomic publication is retained, not promoted to a multi-command transaction.
 
 ### 4.4 VM install path
 
-**TBD** — see migration plan.
+Everything runs on the Proxmox host. `_vm_bootstrap` runs these steps in order:
+
+| # | Step | Effect |
+|---|------|--------|
+| 1 | `vm_validate` | Requires a PVE host, root and amd64 |
+| 2 | colors, `render_header`, `catch_errors` | Output and signal handling |
+| 3 | `vm_generate_mac` | Sets `GEN_MAC` |
+| 4 | `vm_setup` | Runs `pre_build_script`, then checks the settings and bridges |
+| 5 | `vm_select_storage` | Sets `VM_STORAGE` |
+| 6 | `vm_download_image` | Downloads and decompresses into a private directory |
+| 7 | `vm_create` | One `qm create` with all options, then `qm resize` if the disk has to grow |
+| 8 | `_vm_remove_image` | Deletes the download |
+| 9 | `vm_start` | Starts the VM unless `VM_START=no` |
+| 10 | `vm_complete` | Compares `qm status` with `VM_START`, runs `post_install_script` |
+
+The first step that fails ends the run with its status. If `qm create` had not
+succeeded by then, the download is deleted and no VM exists. Afterwards the VM is
+kept, and the run names its ID and the image directory if that still exists.
+
+With `VM_MEDIA=disk` the image becomes scsi0. With `VM_MEDIA=installer` scsi0 is
+an empty disk and the ISO is scsi1; the boot order is `scsi0;scsi1`. The empty
+disk is not bootable, so the first boot starts the installer and later boots use
+the installed system.
 
 ## 5. Variable propagation
 
@@ -1321,7 +1368,29 @@ new trap owner or multi-artifact transaction engine is involved.
 
 ### 5.4 VM
 
-**TBD**
+`pre_build_script` sets these variables. They are plain values, never pieces of
+`qm` options. `vm_check_settings` fills in the defaults and refuses other values.
+
+| Variable | Values | Default |
+|----------|--------|---------|
+| `VM_VMID` | VM ID | required |
+| `VM_URL` | Image URL, may be xz or bzip2 compressed | required |
+| `VM_MEDIA` | `disk` (installed system) or `installer` (ISO) | `disk` |
+| `VM_MACHINE` | `pc` (i440fx) or `q35` | `pc` |
+| `VM_CPU` | `kvm64` or `host` | `kvm64` |
+| `VM_BIOS` | `ovmf` or `seabios` | `ovmf` |
+| `VM_OSTYPE` | PVE OS type | `l26` |
+| `VM_CORE_COUNT`, `VM_RAM_SIZE` | Cores, MiB | `2`, `2048` |
+| `VM_DISK_SIZE` | `<n>G` | `10G` |
+| `VM_DISK_CACHE` | `none` or `writethrough` | `none` |
+| `VM_HN` | VM name | `vm` |
+| `VM_BRG` | Bridge of net0 | `vmbr0` |
+| `VM_MAC`, `VM_VLAN`, `VM_MTU` | net0 options, or empty | generated MAC |
+| `VM_WAN_BRG` | Bridge of a second network card, net1 | none |
+| `VM_CLOUD_INIT` | `yes` or `no` | `no` |
+| `VM_PASSWORD` | Root password for cloud-init | generated and shown |
+| `VM_START` | `yes` or `no` | `yes` |
+| `VM_STORAGE` | Storage for the disks | asked if there is a choice |
 
 ## 6. Extension points
 
@@ -1383,7 +1452,11 @@ membership, ordering, fetching and inlining belong only to `bundle.func`'s
 
 ### 6.4 VM
 
-**TBD**
+**Adding a setting.** Give it a default and a check in `vm_check_settings`, use it
+in `vm_create`, and add it to section 5.4.
+
+**Adding a step.** Add a function to `misc/vm.func` and call it from
+`_vm_lifecycle`. It must return nonzero on failure, because errexit is off there.
 
 ## 7. Shared runtime and release maintenance
 
@@ -1406,6 +1479,37 @@ fallback. Metadata-sized response files and same-filesystem atomic publication
 stages keep their separate existing owners. Ruby passes its owned stage to
 ruby-build's build/cache and temporary roots and reports retained failed-build
 evidence rather than deleting it. No shared-stage sweeping is introduced.
+
+`run_downloaded_script URL INTERPRETER [SCRIPT_ARG...]` owns one completed external
+installer transfer in a private `_tools_stage_dir` directory. It checks native
+`curl -fsSL -o` status without retry or status remapping, then requires a nonempty,
+nonsymlink regular file before calling the interpreter with filename and literal
+arguments. The interpreter may be a hook-local adapter function. Stdin, cwd and
+inherited environment remain caller-owned; `$STD` wraps the whole operation when
+quiet logging is wanted, never the source producer. Invalid downloaded content
+returns65. Cleanup removes only the owned file and its empty directory; unexpected
+installer content is retained and reported. Transfer/interpreter failure wins over
+cleanup failure, and cleanup-only failure is nonzero. The helper adds no global
+trap and does not replace the install-failure or update-pending owners.
+
+The installer AST policy rejects visible curl/wget streams into literal bash/sh
+and downloader command substitutions in their actual `-c` operands inside
+maintained LXC/addon hooks.
+It resolves common literal options and the unquoted `$STD` wrapper; `$0`/positional
+data, ordinary literal commands and checked files are not downloaded source.
+Nested quoted shell text, emitted heredocs and arbitrary dataflow remain outside
+this bounded policy. Original-hook and emitted-command consumers cover those
+boundaries separately.
+
+Homebrew's hook-local adapter opens the completed private file in the enclosing
+hook and feeds its stdin to the selected `su -` login user with `NONINTERACTIVE=1`.
+The user needs no traversal access to the stage. Jellyseerr's opt-in migration
+emits a standalone Bash updater through a checked sibling stage, mode0755 and
+atomic rename. It carries the exact current transport/staging function definitions
+and a local stderr error printer, without a network framework load or inherited
+function requirement. Publication failure preserves the previous command; migration
+downloads and runs only on the next invocation. Native login and fresh-process
+consumer gates remain distinct from AST acceptance.
 
 `setup_nodejs` retains its npm pin and unversioned pnpm major default, but explicit
 module versions are never rewritten to that default. Corepack hash suffixes stay
@@ -1508,6 +1612,49 @@ order; it never paginates into ancient history. Request diagnostics stay on stde
 and provide safe authentication/rate-limit hints. The public checker ends its
 owned spinner on failure, including failures before an HTTP request.
 
+GitLab latest-version lookup, release checking and deployment use
+`_gl_release_json`, with completed HTTP/JSON validation in
+`_gitlab_release_request`. Private metadata
+files belong to each invocation and failed selections clear their caller output.
+The named HTTP output remains distinct from curl status: even HTTP200 cannot
+certify a failed partial transfer. Metadata private-token authentication is limited
+to the GitLab API origin and is not forwarded through redirects. Invalid release
+objects/lists and HTTP errors return22; curl failures retain their status, except
+status1 is reserved for the public checker's no-update result and maps to22.
+No matching release returns250. JSON validation checks nonempty string tags and
+typed asset-link containers/consumed URLs before any selection.
+
+`check_for_gl_release(app, repo, pin, reason, prefix)` consumes its optional fifth
+literal raw-tag prefix. Latest walks checked100-release pages in GitLab's
+`released_at desc` order until the first matching tag or genuine exhaustion;
+repeated page content fails. It does not version-sort or invent prerelease
+filtering. Pins ignore the latest prefix, require their returned identity, and
+permit only a numeric-v spelling alternate after404, never a latest-release
+fallback. Raw selected tags stay distinct from normalized numeric-v marker values.
+The checker clears stale `CHECK_UPDATE_RELEASE`, checks own legacy-marker writes
+and retains force and pin-reason behavior. The latest-version adapter retains its
+existing `(repo, strip_v)` signature and numeric-v normalization default.
+
+`fetch_and_deploy_gl_release(app, repo, mode, version, target, asset, prefix)`
+retains the original effective request separately from its selected raw tag and
+normalized marker. Archive URLs encode that raw tag, including slash/word tags;
+source/archive replacement and single-file publication keep their existing checked
+owners. A final marker-write failure returns252, never deployment success. Tag mode
+still requires an explicit effective pin and uses the repository archive API,
+without a release-object fallback.
+
+Only genuine asset absence250 on an original latest request may enter GitLab's
+bounded15-release older scan. Every candidate must match the same literal prefix
+and differ from the selected raw tag. Its one completed response is checked by
+the shared request owner; malformed metadata, transport and selection errors
+propagate rather than becoming absence. Binary candidates use the shared Debian
+selector and checked architecture unchanged. Prebuild/singlefile share the
+ordinary-scope `_gl_asset_urls` and `_gl_asset_select`: complete typed URL records,
+no control bytes or word splitting, and the same whole-basename glob before and
+after fallback. Their existing first matching asset and terminal/nonterminal
+fallback consent behavior remain. Explicit and main-app ambient pins never scan
+or prompt for another release's asset.
+
 `check_for_gh_release(app, repo, pin, reason, prefix)` adds only the optional fifth
 argument. `fetch_and_deploy_gh_release(app, repo, mode, version, target, asset,
 prefix, selected_json_file)` adds optional seventh/eighth arguments. Its eighth
@@ -1517,18 +1664,40 @@ older-asset fallback. Internal response files/stages are private and removed by
 their owners. No global temporary metadata file or exported last-response state
 is used.
 
-Addon release-check callers preserve the checker's three outcomes:0 selects a raw
+LXC and addon release-check callers preserve the checker's three outcomes:0 selects a raw
 `CHECK_UPDATE_RELEASE` for deployment,1 alone is a successful no-update result,
 and all other statuses return unchanged before app effects. The update runner
 cannot retain pending for a checker error swallowed by a successful hook.
-`tools/ast` checks literal checker calls in addon update hooks against the
-established positive `if` with an immediate local status capture in `else`,
-followed by `[[ "$status" == 1 ]] || return "$status"`. Unrecognized shapes are
+`tools/ast` checks literal `check_for_gh_release`, `check_for_codeberg_release`,
+`check_for_gl_release` and `check_for_gh_tag` calls in maintained LXC/addon update
+hooks against the
+established positive `if` with an immediate status capture (`status=$?`, with or without `local`) in `else`,
+followed by `[[ "$status" == 1 ]] || return "$status"`. No-update messages or
+cleanup may follow those two guards. Independent component checks keep their own
+selection: corresponding deployments consume that check's raw tag, captured
+locally when a later checker could replace it. The tag-only helper retains raw
+comparison and latest-only literal prefix semantics; it is not a release selector.
+Public checkers clear stale selection before producers and reserve1 for completed
+no-update equality. Internal producer1 maps to22; other established error statuses
+are preserved, including252 for failed marker reads/publication.
+Unrecognized shapes are
 reported as statically unproven, not runtime failures. This bounded contribution
-check rejects child-shell, background, pipeline and nested-function contexts;
-it does not resolve dynamic command names, eval or indirect helper calls,
-and does not prove deployed bytes or service activation. The discovered per-addon
-cold-hook cases retain those release-selection and pending-outcome proofs.
+check rejects child-shell, background, pipeline and nested-function contexts.
+Its named root recognizer additionally admits an undecorated function-subshell or
+one sole undecorated subshell in an undecorated function block. No recursive
+wrapper unwrapping or script-name exemption is used. This is a syntactic terminal
+carrier, not a proof of arbitrary EXIT traps, shell options or invocation contexts.
+Kosmozoo's actual recovery trap/runner belongs to its cold fixture; a masking-trap
+counterexample in release-check-errors records that static limit.
+Checker prefixes admit only distinct scalar UPDATE_FORCE/var_appversion assignments
+made of ordinary literal/quoted data and simple named parameter expansions.
+Append, arrays, indices, evaluated substitutions and parameter operators remain
+statically unproven. Invidious/Immich keep these inputs scoped to the checker.
+The policy does not resolve dynamic command names, eval or indirect helper calls,
+and does not prove deployed bytes or service activation. Tube Archivist's emitted
+recipe is not an outer-hook literal CallExpr; maintenance-tubearchivist/native-unit
+and its actual recipe consumer cover it. Cold-hook cases retain release-selection,
+input-scope, pending-outcome and retry proofs; AST acceptance cannot replace them.
 Copyparty's stock source uses that managed contract. A saved custom URL instead
 remains operator-managed, with checked staged executable publication and no
 GitHub version check or marker claim for the custom source. It invalidates any
@@ -1576,6 +1745,31 @@ The optional Arc/modern paths retain their existing missing-pin skip behavior.
 existing normalized uname/both modes. Explicit second/third arguments map release
 asset aliases, e.g. `get_system_arch both x64 aarch64`; no global architecture
 rename or application default change is implied.
+
+GitHub, Codeberg and GitLab binary `.deb` selection, including GitHub/GitLab's
+bounded older-release scans, share `_release_deb_select`. Checked provider asset
+containers yield a completed JSON URL array; malformed data or failed producers
+are errors, not an empty inventory. URLs with control bytes refuse before line
+iteration. Identical URLs are deduplicated, but distinct URLs remain distinct.
+Selection uses the URL path basename without query/fragment, requires `.deb`, and
+treats a supplied whole-basename Bash glob as a constraint that never relaxes.
+Separator-bounded architecture labels normalize the supported Debian families
+and release aliases; foreign or conflicting labels are inapplicable. Native,
+architecture-independent and unlabelled candidates have equal standing. Exactly
+one succeeds; absence returns250, ambiguity/invalid input returns65 (or the checked
+producer's failure). No ordering chooses among multiple applicable packages.
+Checked native `dpkg --print-architecture` supplies selection once per deploy/scan;
+there is no uname or amd64 fallback for failed/unknown native architecture. Only
+absence250 on a latest request can scan older releases with the same pattern and
+architecture; ambiguity and errors terminate, and pins never scan. Selected older
+metadata crosses the identical selector again. Codeberg has no older-release scan.
+
+Before service inventory, pending records or package effects, `_deploy_release_deb`
+uses `_release_deb_architecture_check` for those three release adapters. Native
+`dpkg-deb -f PACKAGE Architecture` must be exactly the checked native Debian
+architecture or `all`, regardless of a plausible or unlabelled filename. Invalid
+or foreign package metadata refuses65; producer failures propagate. URL package
+installation retains its existing behavior and does not gain this release check.
 
 GitHub, Codeberg and GitLab binary `.deb` deployment share the internal APT
 installation boundary. `FORCE_DEPLOY=1` requests `--reinstall`, so an installed
@@ -1635,6 +1829,8 @@ normalized relative paths; absolute/root/dot/dot-dot/empty components, trailing
 slashes and wildcard paths fail65 before effects. Legacy string control separators
 also fail65; array elements are never word-split. Missing paths can receive source
 defaults. Symlink ancestors protect the link itself.
+`CLEAN_INSTALL_KEEP_UNKNOWN=1` additionally keeps every top-level entry the release
+does not ship, so a clean replacement only removes files inside folders it owns.
 
 A private source-only projection uses archive hardlinks when supported, independent
 directories and checked full-copy fallback after removing owned partial links.
@@ -1652,8 +1848,19 @@ publication removes attempted planned leaves and only empty planned directories,
 retains unrelated concurrent entries, and restores prior entries around them.
 Restore batches require absent destination names, never overwrite/nest around a
 conflicting writer, and verify no-clobber moves actually moved each old entry.
-Fresh decoded mountinfo containment guards every owned recursive tree removal;
-a new nested mount retains/reports the stage/aside instead of traversing it.
+`_deploy_remove_owned_trees` guards the complete removal batch with the checked
+`_backup_mount_inventory` reader/parser. `_deploy_removal_mount_path` resolves
+physical comparison paths through native directory walks, including alias
+ancestors and dot/dot-dot, while preserving every original `rm -rf --` operand
+and its order. A terminal symlink without a trailing slash remains a leaf;
+directory operands with a trailing slash are resolved as directories. Pathname
+whitespace, backslashes and trailing newlines remain literal. Empty/root paths,
+unresolved parents and unavailable/malformed inventories refuse252. An exact or
+nested mount in any operand retains the whole batch, including stages/asides.
+Every physical mapping is rechecked before removal; a changed mapping refuses.
+These are checked observations, not atomic protection against an external
+mount/rename after the final observation. Backup's stricter lexical-parent
+admission remains separate and unchanged.
 There is no new-sibling sweep. An incomplete restore is an error
 with its recovery location retained. Source inputs and target-root mode/owner
 are unchanged. This extends the checked helper, not a transaction/journal engine.
@@ -1666,6 +1873,96 @@ ByteStash `/opt/data` lies outside the replacement root and is untouched; update
 does not restore unrelated/stale backup data over it. Fresh ByteStash2CPU/2048MiB
 defaults match pinned upstream and catalogue metadata; existing resource/settings
 overrides and installed service units are not rewritten.
+
+HomeBox, Hoodik, Gotify and Gogs updates use `_gh_deploy_archive_binary` with the
+checker's raw selected release and their exact
+`homebox`/`hoodik`/`gotify-linux-ARCH`/`gogs` executable member. Gotify reuses one
+checked architecture for its ZIP asset, member and destination; its UI is embedded
+in the executable. Gogs uses one checked architecture for its tar.gz asset; its
+default config, public assets and templates are embedded. Custom configuration,
+custom assets and operator-supplied disk public/templates stay untouched. The provider
+owns staging/extraction; this existing publisher owns the executable and marker,
+retaining the previous pair on handled publication failure. Every other path stays
+in place, including unknown/custom state, hidden config/data, links and conflicting
+archive defaults. Hoodik's external `/opt/hoodik_data` is also untouched. No app
+configuration parser or keep-path inventory is needed for this executable-only
+update. Fresh install/config creation and service inputs remain unchanged. Cold
+fixtures exercise archive publication and controlled file readers, not the native
+applications' configuration/startup contracts; those still need guest qualification.
+Gotify's v2 YAML and v3 environment configuration remain byte-identical; this does
+not establish cross-major compatibility or perform a configuration migration.
+
+Kavita and Cleanuparr releases have many files, so their updates copy the release
+over the install without `CLEAN_INSTALL` and keep `config` whole. Nothing the
+release does not ship is removed: libraries or custom data paths inside the install
+survive, and files dropped by a newer release stay behind unused. Their cold cases
+share `tests/lib/runtime-hooks/kept-state.sh`.
+
+HedgeDoc, Pingvin Share and Storyteller share their dependency, build and unit steps
+between the install and update hooks through a `var_lxc_<app>_recipe` value, because
+bundles carry only the hooks and `var_lxc_*` context. HedgeDoc uses upstream's release
+archive with the prebuilt frontend and is extracted over the install, as upstream
+documents. Pingvin Share builds its backend and frontend packages and serves both
+through Caddy on port 80. Storyteller follows upstream's Dockerfile for the
+`applications/web` layout. Updates repair only the exact broken settings and units
+written by earlier versions of these scripts; anything an operator changed is kept.
+
+Kanboard updates its Git checkout with `git merge --ff-only --no-overwrite-ignore`
+on the revision it just fetched and compared. Git refuses the update when it would
+replace an untracked or ignored file, or when local commits diverge.
+
+Scrutiny's fresh hook resolves the main application request before fetching its
+web executable into a private disk stage. The provider's completed metadata
+selects the exact raw tag for the frontend archive; that archive's normalized
+contents live under `web/`. Only a complete executable/index pair plus the relative
+consumer link reaches `/opt/scrutiny` through the shared merge publisher. Live
+configuration/data never enter the projection or a copy-out/copy-back operation;
+inherited literal keeps and mount/link protections remain with the shared owner.
+The private provider's nonempty main marker publishes afterward through a checked
+same-directory file and rename. A later marker failure remains an install failure,
+not runtime rollback. Guarded cleanup removes only this hook's owned disk stage,
+reports a retained path and preserves the original failure over cleanup failure.
+
+Fresh Scrutiny provisions InfluxDB2 through the existing Debian repository helper,
+requires installed version2.8.0 or newer and writes native YAML with the SQLite and
+frontend paths, port80 and local InfluxDB inputs. Independent checked OpenSSL
+entropy supplies a private password/token in a same-directory mode0600 publication.
+An existing regular YAML is preserved byte-for-byte with its mode on fresh retry;
+a nonregular target refuses. Scrutiny itself owns native InfluxDB onboarding, not
+the installer. Checked daemon reload, InfluxDB enable/start and Scrutiny enable/start
+follow runtime/config publication. Cold fixtures use actual release/extraction/
+publication owners and a controlled configuration/frontend reader; service status
+does not prove native onboarding, HTTP, collector data or rendered dashboard state.
+Updates stage the matched executable/frontend pair before stopping the service and
+restart a previously running service after a failure only on its verified old files.
+An install with our own unit, no drop-in and either no configuration or the exact old
+stock one gets the fresh InfluxDB/configuration setup; exact old stock units are
+replaced. Every other configuration, including external database/token settings, is
+kept. These update paths have not yet run natively.
+
+The separately invoked `scripts/pve/scrutiny-collector.sh` owns its standalone
+PVE lifecycle, without extending the PVE bootstrap into an installer framework.
+It admits root/PVE before effects, completes all three framework transfers before
+sourcing them, and acquires `app_maintenance_begin scrutiny-collector` before
+managed state. Its exact owner token and completion marker distinguish an
+interrupted installation from unrelated occupied executable/unit paths. It owns
+only the collector executable, service, timer and private state, not the dashboard
+or all of `/opt/scrutiny`. Release selection and singlefile publication stay in
+tools.func, with the same component identity and private marker HOME on install
+and update. Updates preserve unit bytes and activation state.
+
+Native collector.yaml (then collector.yml) is the configuration owner; initial
+endpoint/host inputs are JSON-escaped into valid YAML only when neither exists.
+The service uses native default config discovery and a standard system PATH,
+not an extra config layer or EnvironmentFile. A checked first oneshot and daily
+02:00 persistent timer activation precede the installed marker. Per-device
+upstream failures can still return process success, so this result certifies
+process/timer setup only. Device registration and fresh metrics in the actual
+dashboard API/UI remain separate native gates. The fixture runs the production
+lifecycle and shared release publisher with controlled command/config consumers;
+it does not certify native Viper parsing, physical SMART access or HTTP delivery.
+Uninstall checks timer/service stop and active-state queries before removing only
+owned files, retaining config, surrounding dashboard data and shared packages.
 
 ### Bounded application source/startup compatibility
 
@@ -1734,6 +2031,36 @@ reported. Existing explicit regex intent stays byte-identical. The restart repai
 reads base units and drop-ins, adds only missing defaults and preserves independent
 user `Restart`/`RestartSec` directives, including same-version repair.
 
+Podman Home Assistant's default update groups the initially running workloads by
+their native `PODMAN_SYSTEMD_UNIT` owner. Pod members resolve through the current
+infra container; infra objects are ownership inputs, never image-update targets.
+Complete selection admission precedes group effects. Failed or malformed initial
+inspection, unresolved non-pod ownership, a pod without a completed owner
+observation, or contradictory pod-owner observations prevent all image/service
+work and preserve existing intent bytes. A pod-owner lookup failure can block
+only its exact owner when a consistent completed observation of that same pod
+establishes the owner; every member and retained row for that owner is blocked.
+Different pod IDs alone never prove independent owners. These pod associations
+are invocation-local and do not enter continuation data.
+The hook pulls every selected reference for an owner before restarting it once,
+then joins distinct previously active member services with blocking `start`.
+Stable workload names, exact image/reference/ownership readback and active units
+establish completion; a successful restart retaining old objects is a failure.
+Independent owners continue and the first failed status remains the batch result.
+
+Under the existing framework maintenance lock, that hook owns schema1 continuation
+data at `/var/lib/scripts-underground/podman-homeassistant-update.json`. Its private,
+root-owned JSON stores only selected names, references and owner/member units.
+Checked same-directory publication precedes pulls; successful group readback
+retires only that group's intent. A failed recreation can remove every selected
+container: the next ordinary frozen update still resumes those recorded units,
+including inactive members, without selecting initially stopped unrelated work.
+Unsafe, malformed or conflicting records fail instead of being replaced. Intent
+retirement failure also retains the framework pending outcome. The public updater
+still accepts only no arguments or `--clean`; the hook's optional first-argument
+selection remains internal. Existing frozen commands need their normal refresh
+before receiving this hook, with no new automatic refresh or service policy.
+
 The runtime-hook suite discovers sorted regular `tests/runtime-hooks/*.sh` members,
 each in a separate process. App models, setup and assertions live in that app's
 file, including standalone fixtures. `tests/lib/runtime-hooks/harness.sh` owns only
@@ -1760,6 +2087,22 @@ for a complete AliasVault Rust/.NET/React installation. Wheel import evidence
 likewise does not prove neural inference or full Kima operation.
 
 ### Privacy, backups and pinned CPU build callers
+
+`create_backup` certifies exact, newline-manifest coverage. Exact source mount
+operands are skipped; parents containing nested mounts refuse before whole-parent
+copy/certification, including ancestor extension. `restore_backup` restores
+unmounted coverage exactly, including empty directories, metadata and link topology.
+For live mounts it copies a private pruned projection, restoring ordinary siblings
+around retained mount ancestors without touching mounted bytes, metadata or attachment.
+Excluded coverage returns252 and retains the entire certified store and manifest for
+a fresh-process retry; it never prints completion or retires partial coverage.
+Producer failures retain their native status. Lexical/symlink admission and checked
+mount inventories guard backup copying, composition, inspection, publication and
+retirement. Restore passes its captured mount map into the removal/copy/move owners;
+each affected operand's enclosing mount identity is compared again at mutation,
+alongside the at/below-tree guard. These are fresh point-in-time observations, not
+atomic exclusion of an arbitrary concurrent mount writer or application-level
+transactional rollback.
 
 Webtrees stages a Caddyfile candidate, preserving existing custom configuration,
 then uses native `caddy validate` and the adapted route graph before publication

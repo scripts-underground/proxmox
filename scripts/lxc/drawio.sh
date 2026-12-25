@@ -53,12 +53,15 @@ function update_script() {
     $STD apt upgrade -y
     msg_ok "Updated Debian LXC"
 
-    USE_ORIGINAL_FILENAME=true fetch_and_deploy_gh_release "drawio" "jgraph/drawio" "singlefile" "latest" "/var/lib/tomcat11/webapps" "draw.war"
+    USE_ORIGINAL_FILENAME=true fetch_and_deploy_gh_release "drawio" "jgraph/drawio" "singlefile" "$CHECK_UPDATE_RELEASE" "/var/lib/tomcat11/webapps" "draw.war"
 
     msg_info "Starting service"
     systemctl start tomcat11
     msg_ok "Service started"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -105,7 +105,7 @@ function update_script() {
       /opt/ampache/advanced-config
     msg_ok "Backup Created"
 
-    fetch_and_deploy_gh_release "Ampache" "ampache/ampache" "prebuild" "latest" "/opt/ampache" "ampache-*_all_php8.4.zip"
+    fetch_and_deploy_gh_release "Ampache" "ampache/ampache" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/ampache" "ampache-*_all_php8.4.zip"
 
     restore_backup
     chmod 664 /opt/ampache/public/rest/.htaccess /opt/ampache/public/play/.htaccess
@@ -116,6 +116,9 @@ function update_script() {
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
     msg_info "Complete database update by visiting: http://${IP}/update.php"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

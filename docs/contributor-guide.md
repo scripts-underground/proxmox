@@ -137,14 +137,20 @@ The bootstrap handles orchestration. Your script should NEVER call:
 - `variables`, `color`, `catch_errors`
 - `motd_ssh`, `customize`, `cleanup_lxc` — `build_container` handles these.
 
-## Variables available to your `install_script()`
+## Variables available to your hooks
 
-Declared by your script:
-- `$APP`, `$var_cpu`, `$var_ram`, `$var_disk`, `$var_os`, `$var_version`
+`install_script()`, `update_script()` and `uninstall_script()` run inside the
+container from self-contained bundles. A bundle carries only the hook itself and:
+- `$APP`, `$NSAPP`, `$REPO_BASE`
+- every `var_lxc_*` variable your script declares
 
-Set by the framework and available inside the container:
-- `$IP`, `$CTID`, `$NSAPP`, `$REPO_BASE`
-- `$PASSWORD` (the root password chosen during install)
+Other script variables and helper functions defined outside the hook do not exist
+there. Declare a `var_lxc_*` variable for anything a hook needs, including the plain
+`var_*` resource settings.
+
+`post_build_script()` and `post_install_script()` run on the host in your script's own
+shell. They see everything your script declares plus `$CTID`; `$IP` is set for
+`post_install_script()`.
 
 ## Helpers available inside the container
 
@@ -211,16 +217,26 @@ update_script() {
     systemctl stop appname
     msg_ok "Stopped $APP"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "appname" "owner/repo" "tarball" "latest" "/opt/appname"
+    # Name everything the app stores in its own directory. Folders the release does
+    # not ship are kept too.
+    local -a CLEAN_INSTALL_KEEP_PATHS=("${CLEAN_INSTALL_KEEP_PATHS[@]}" .env data)
+    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP_UNKNOWN=1 fetch_and_deploy_gh_release "appname" "owner/repo" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/appname"
 
     msg_info "Starting $APP"
     systemctl start appname
     msg_ok "Started $APP"
     msg_ok "Updated Successfully!"
+  else
+    # 1 means "already up to date". Anything else is a failed check.
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }
 ```
+
+`CLEAN_INSTALL=1` deletes the app's old files, so an update without the keep list loses
+user data that lives inside the install directory.
 
 ### Setting up a runtime
 ```bash
@@ -228,7 +244,7 @@ setup_nodejs
 ```
 or with a specific version:
 ```bash
-NODE_VERSION=20 setup_go
+NODE_VERSION=24 setup_nodejs
 ```
 
 ### Setting up a database + user

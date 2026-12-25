@@ -116,7 +116,7 @@ function update_script() {
     systemctl stop forgejo
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_codeberg_release "forgejo" "forgejo/forgejo" "singlefile" "latest" "/opt/forgejo" "forgejo-*-linux-$(get_system_arch)"
+    fetch_and_deploy_codeberg_release "forgejo" "forgejo/forgejo" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/forgejo" "forgejo-*-linux-$(get_system_arch)"
     ln -sf /opt/forgejo/forgejo /usr/local/bin/forgejo
 
     if grep -q "GITEA_WORK_DIR" /etc/systemd/system/forgejo.service; then
@@ -131,10 +131,8 @@ function update_script() {
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
   else
-    local rc=$?
-    if [[ $rc -ne 1 ]]; then
-      return "$rc"
-    fi
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
     msg_ok "No update required. ${APP} is already at the latest version."
   fi
   exit

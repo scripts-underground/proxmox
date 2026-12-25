@@ -65,7 +65,7 @@ function update_script() {
     systemctl stop pairdrop
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "pairdrop" "schlagmichdoch/PairDrop" "tarball"
+    fetch_and_deploy_gh_release "pairdrop" "schlagmichdoch/PairDrop" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Configuring PairDrop"
     cd /opt/pairdrop || exit
@@ -76,6 +76,9 @@ function update_script() {
     systemctl start pairdrop
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

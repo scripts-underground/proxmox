@@ -71,6 +71,40 @@ function post_install_script() {
 }
 
 function update_script() {
+  homepage_deploy_selected_release() {
+    local _homepage_selected="$1" _homepage_stage _homepage_version _homepage_published
+    local _homepage_status=0 _homepage_cleanup_status=0
+    local -n _homepage_version_out="$2" _homepage_published_out="$3"
+    _homepage_version_out=""
+    _homepage_published_out=""
+
+    _homepage_stage=$(_tools_stage_dir homepage-release) || return $?
+    local -a CLEAN_INSTALL_KEEP_PATHS=(.env config public/images public/icons)
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "homepage" "gethomepage/homepage" "tarball" \
+      "$_homepage_selected" /opt/homepage '' '' "$_homepage_stage/release.json" || _homepage_status=$?
+    if [[ "$_homepage_status" == 0 ]]; then
+      _homepage_published=$(jq -er --arg selected "$_homepage_selected" '
+        select(type == "object")
+        | select(.tag_name | type == "string")
+        | select(.tag_name == $selected)
+        | select(.published_at | type == "string" and length > 0)
+        | .published_at
+      ' "$_homepage_stage/release.json") || _homepage_status=$?
+    fi
+    if [[ "$_homepage_status" == 0 ]]; then
+      _homepage_version=$(_gh_version_from_tag "$_homepage_selected") || _homepage_status=$?
+    fi
+    _deploy_remove_owned_trees "$_homepage_stage" || _homepage_cleanup_status=$?
+    if [[ "$_homepage_cleanup_status" != 0 ]]; then
+      msg_error "Homepage release metadata cleanup failed; retained at $_homepage_stage" || true
+    fi
+    [[ "$_homepage_status" == 0 ]] || return "$_homepage_status"
+    [[ "$_homepage_cleanup_status" == 0 ]] || return "$_homepage_cleanup_status"
+    _homepage_version_out="$_homepage_version"
+    _homepage_published_out="$_homepage_published"
+    return 0
+  }
+
   header_info
   check_container_storage
   check_container_resources
@@ -83,44 +117,32 @@ function update_script() {
   ensure_dependencies jq
 
   if check_for_gh_release "homepage" "gethomepage/homepage"; then
+    local homepage_release="$CHECK_UPDATE_RELEASE" homepage_version="" homepage_published_at=""
     msg_info "Stopping service"
     systemctl stop homepage
     msg_ok "Stopped service"
 
-    msg_info "Creating Backup"
-    cp /opt/homepage/.env /opt/homepage.env
-    cp -r /opt/homepage/config /opt/homepage_config_backup
-    [[ -d /opt/homepage/public/images ]] && cp -r /opt/homepage/public/images /opt/homepage_images_backup
-    [[ -d /opt/homepage/public/icons ]] && cp -r /opt/homepage/public/icons /opt/homepage_icons_backup
-    msg_ok "Created Backup"
-
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "homepage" "gethomepage/homepage" "tarball"
-
-    msg_info "Restoring Backup"
-    mv /opt/homepage.env /opt/homepage
-    rm -rf /opt/homepage/config
-    mv /opt/homepage_config_backup /opt/homepage/config
-    msg_ok "Restored Backup"
+    homepage_deploy_selected_release "$homepage_release" homepage_version homepage_published_at || return $?
 
     msg_info "Updating Homepage (Patience)"
-    RELEASE=$(get_latest_github_release "gethomepage/homepage")
     cd /opt/homepage || exit
     echo 'onlyBuiltDependencies=*' >> .npmrc
     $STD pnpm install
     $STD pnpm update --no-save caniuse-lite
-    export NEXT_PUBLIC_VERSION="v$RELEASE"
+    export NEXT_PUBLIC_VERSION="v$homepage_version"
     export NEXT_PUBLIC_REVISION="source"
-    export NEXT_PUBLIC_BUILDTIME=$(curl -fsSL https://api.github.com/repos/gethomepage/homepage/releases/latest | jq -r '.published_at')
+    export NEXT_PUBLIC_BUILDTIME="$homepage_published_at"
     export NEXT_TELEMETRY_DISABLED=1
     $STD pnpm build
-    [[ -d /opt/homepage_images_backup ]] && mv /opt/homepage_images_backup /opt/homepage/public/images
-    [[ -d /opt/homepage_icons_backup ]] && mv /opt/homepage_icons_backup /opt/homepage/public/icons
     msg_ok "Updated Homepage"
 
     msg_info "Starting service"
     systemctl start homepage
     msg_ok "Started service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

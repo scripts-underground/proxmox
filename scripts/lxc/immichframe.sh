@@ -115,7 +115,7 @@ function update_script() {
     cp -r /opt/immichframe/Config /tmp/immichframe_config.bak
     msg_ok "Backed up Configuration"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "immichframe" "immichFrame/ImmichFrame" "tarball" "latest" "/tmp/immichframe"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "immichframe" "immichFrame/ImmichFrame" "tarball" "$CHECK_UPDATE_RELEASE" "/tmp/immichframe"
 
     msg_info "Setting up ImmichFrame"
     ARCH=$(get_system_arch)
@@ -146,6 +146,9 @@ function update_script() {
     systemctl start immichframe
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

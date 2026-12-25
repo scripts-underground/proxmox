@@ -142,7 +142,7 @@ function update_script() {
     create_backup /opt/kimai/var \
       /opt/kimai/.env \
       /opt/kimai/config/packages/local.yaml
-    fetch_and_deploy_gh_release "kimai" "kimai/kimai" "tarball"
+    fetch_and_deploy_gh_release "kimai" "kimai/kimai" "tarball" "$CHECK_UPDATE_RELEASE"
     restore_backup
 
     msg_info "Updating Kimai"
@@ -169,6 +169,9 @@ function update_script() {
     chmod -R 777 /opt/*
     msg_ok "Setup Permissions"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

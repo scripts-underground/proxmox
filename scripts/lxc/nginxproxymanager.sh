@@ -284,6 +284,9 @@ EOF
     systemctl unmask openresty 2> /dev/null || true
     systemctl restart openresty
     msg_ok "Built OpenResty"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   cd /root || exit
@@ -410,6 +413,9 @@ EOF
     systemctl enable -q --now npm
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -83,7 +83,7 @@ function update_script() {
 
       cp /opt/meilisearch-ui/.env.local /tmp/.env.local.bak
       rm -rf /opt/meilisearch-ui
-      fetch_and_deploy_gh_release "meilisearch-ui" "riccox/meilisearch-ui" "tarball"
+      fetch_and_deploy_gh_release "meilisearch-ui" "riccox/meilisearch-ui" "tarball" "$CHECK_UPDATE_RELEASE"
 
       msg_info "Configuring Meilisearch-UI"
       cd /opt/meilisearch-ui || exit
@@ -95,6 +95,9 @@ function update_script() {
       msg_info "Starting Meilisearch-UI"
       systemctl start meilisearch-ui
       msg_ok "Started Meilisearch-UI"
+    else
+      local release_status=$?
+      [[ "$release_status" == 1 ]] || return "$release_status"
     fi
   fi
 

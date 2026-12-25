@@ -112,12 +112,15 @@ function update_script() {
     # Bundle configuration/storage may be redirected by the saved environment.
     # Replace release files only; never remove old-only operator state.
     local -a CLEAN_INSTALL_KEEP_PATHS=("${CLEAN_INSTALL_KEEP_PATHS[@]}" .env data)
-    CLEAN_INSTALL=0 fetch_and_deploy_gh_release "anytype" "grishy/any-sync-bundle" "prebuild" "latest" "/opt/anytype" "any-sync-bundle_*_linux_$(get_system_arch).tar.gz"
+    CLEAN_INSTALL=0 fetch_and_deploy_gh_release "anytype" "grishy/any-sync-bundle" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/anytype" "any-sync-bundle_*_linux_$(get_system_arch).tar.gz"
     chmod +x /opt/anytype/any-sync-bundle
     msg_info "Starting Service"
     systemctl start anytype
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

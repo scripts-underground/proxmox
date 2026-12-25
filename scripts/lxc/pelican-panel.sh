@@ -110,7 +110,7 @@ function update_script() {
     cd /opt/pelican-panel || exit
     $STD php artisan down
     msg_ok "Stopped Service"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "pelican-panel" "pelican-dev/panel" "prebuild" "latest" "/opt/pelican-panel" "panel.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "pelican-panel" "pelican-dev/panel" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/pelican-panel" "panel.tar.gz"
 
     msg_info "Updating Pelican Panel"
     $STD composer install --no-dev --optimize-autoloader --no-interaction
@@ -144,6 +144,9 @@ function update_script() {
     $STD php artisan up
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

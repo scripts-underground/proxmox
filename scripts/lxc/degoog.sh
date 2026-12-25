@@ -17,7 +17,7 @@ var_arm64="${var_arm64:-yes}"
 var_unprivileged="${var_unprivileged:-1}"
 function install_script() {
   msg_info "Installing Bun"
-  curl -fsSL https://bun.sh/install | $STD bash
+  $STD run_downloaded_script https://bun.sh/install bash
   ln -sf /root/.bun/bin/bun /usr/local/bin/bun
   ln -sf /root/.bun/bin/bunx /usr/local/bin/bunx
   msg_ok "Installed Bun"
@@ -86,11 +86,14 @@ function update_script() {
     msg_info "Stopping Service"
     systemctl stop degoog
     msg_ok "Stopped Service"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "degoog" "fccview/degoog" "prebuild" "latest" "/opt/degoog" "degoog_*_prebuild.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "degoog" "fccview/degoog" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/degoog" "degoog_*_prebuild.tar.gz"
     msg_info "Starting Service"
     systemctl start degoog
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

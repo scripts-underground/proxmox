@@ -77,7 +77,7 @@ function update_script() {
     systemctl stop thingsboard
     msg_ok "Stopped Service"
 
-    DPKG_FORCE_CONFOLD=1 fetch_and_deploy_gh_release "thingsboard" "thingsboard/thingsboard" "binary" "latest" "${TMPDIR:-/tmp}" "thingsboard-*.deb"
+    DPKG_FORCE_CONFOLD=1 fetch_and_deploy_gh_release "thingsboard" "thingsboard/thingsboard" "binary" "$CHECK_UPDATE_RELEASE" "${TMPDIR:-/tmp}" "thingsboard-*.deb"
 
     msg_info "Running Database Upgrade"
     $STD /usr/share/thingsboard/bin/install/upgrade.sh
@@ -87,6 +87,9 @@ function update_script() {
     systemctl start thingsboard
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

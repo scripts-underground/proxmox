@@ -339,7 +339,8 @@ were recorded, `has_host` is set, etc.
 ## 10. Position semantics
 
 - **Line and column**: 1-indexed, following mvdan/sh's convention. The
-  first character of the script is `line=1, col=1`.
+  first character of the script is `line=1, col=1`. Columns count UTF-8
+  bytes. The site converts them to UTF-16 before it slices a line.
 - **End position**: End column is *exclusive* — the column *after* the
   last character of the token. For a 3-character keyword `for` at
   column 1, the token is `start_col=1, end_col=4`.

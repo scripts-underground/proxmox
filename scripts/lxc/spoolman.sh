@@ -86,7 +86,7 @@ function update_script() {
     mv /opt/spoolman /opt/spoolman_bak
     msg_ok "Created Backup"
 
-    fetch_and_deploy_gh_release "spoolman" "Donkie/Spoolman" "prebuild" "latest" "/opt/spoolman" "spoolman.zip"
+    fetch_and_deploy_gh_release "spoolman" "Donkie/Spoolman" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/spoolman" "spoolman.zip"
 
     msg_info "Updating Spoolman"
     cd /opt/spoolman || exit
@@ -101,6 +101,9 @@ function update_script() {
     systemctl start spoolman
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -109,7 +109,7 @@ function update_script() {
     rm -rf /opt/mmdl
     msg_ok "Backup Created"
 
-    fetch_and_deploy_gh_release "mmdl" "intri-in/manage-my-damn-life-nextjs" "tarball"
+    fetch_and_deploy_gh_release "mmdl" "intri-in/manage-my-damn-life-nextjs" "tarball" "$CHECK_UPDATE_RELEASE"
     NODE_VERSION="22" setup_nodejs
 
     msg_info "Configuring ${APP}"
@@ -124,6 +124,9 @@ function update_script() {
     systemctl start mmdl
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

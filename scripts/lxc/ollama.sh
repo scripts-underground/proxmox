@@ -126,7 +126,7 @@ function update_script() {
   check_container_storage
   check_container_resources
 
-  local exec_metadata executable resolved prefix arch stage release_status rocm_dir has_rocm=0 active=0
+  local exec_metadata executable resolved prefix arch stage rocm_dir has_rocm=0 active=0
   local -a payload=()
   local pin="${var_appversion:-$var_lxc_release}" var_appversion
   local exec_pattern='path=([^[:space:];}]+)' magic
@@ -222,8 +222,8 @@ function update_script() {
     rm -rf "$stage"
     msg_ok "Updated Ollama; account, models and service configuration preserved"
   else
-    release_status=$?
-    [[ "$release_status" == 1 ]] || exit "$release_status"
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit 0
 }

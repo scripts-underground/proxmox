@@ -103,7 +103,7 @@ function update_script() {
     mv /opt/monica/ /opt/monica-backup
     msg_ok "Backup created"
 
-    fetch_and_deploy_gh_release "monica" "monicahq/monica" "prebuild" "latest" "/opt/monica" "monica-v*.tar.bz2"
+    fetch_and_deploy_gh_release "monica" "monicahq/monica" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/monica" "monica-v*.tar.bz2"
 
     msg_info "Configuring Monica"
     cd /opt/monica || exit
@@ -123,6 +123,9 @@ function update_script() {
     systemctl start apache2
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

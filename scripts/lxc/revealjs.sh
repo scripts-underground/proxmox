@@ -69,7 +69,7 @@ function update_script() {
     msg_ok "Stopped Service"
 
     cp /opt/revealjs/index.html /opt
-    fetch_and_deploy_gh_release "revealjs" "hakimel/reveal.js" "tarball"
+    fetch_and_deploy_gh_release "revealjs" "hakimel/reveal.js" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating ${APP}"
     cd /opt/revealjs || exit
@@ -83,6 +83,9 @@ function update_script() {
     systemctl start revealjs
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

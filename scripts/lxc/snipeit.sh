@@ -101,7 +101,7 @@ function update_script() {
     mv /opt/snipe-it /opt/snipe-it-backup
     msg_ok "Created Backup"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "snipe-it" "grokability/snipe-it" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "snipe-it" "grokability/snipe-it" "tarball" "$CHECK_UPDATE_RELEASE"
     [[ "$(php -v 2> /dev/null)" == PHP\ 8.2* ]] && PHP_VERSION="8.3" PHP_FPM="YES" PHP_MODULE="ldap,soap,xsl" setup_php
     sed -i 's/php8.2/php8.3/g' /etc/nginx/conf.d/snipeit.conf
     setup_composer
@@ -130,6 +130,9 @@ function update_script() {
     systemctl start nginx
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

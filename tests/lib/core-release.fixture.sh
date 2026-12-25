@@ -8,10 +8,7 @@ ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
 work=$(mktemp -d "$TMPDIR/core-release.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/home" "$work/archive/source"
-# Old GitLab release code uses a shared legacy response file. Keep even RED
-# comparisons inside this test's admitted disk scratch rather than that path.
-sed "s|/tmp/gl_rel.json|$work/gl_rel.json|g" "$ROOT/misc/tools.func" > "$work/subject.func"
-source "$work/subject.func"
+source "$ROOT/misc/tools.func"
 export HOME="$work/home" STD=''
 msg_info() { :; }
 msg_ok() { :; }
@@ -183,7 +180,7 @@ for request in generic release; do
     check "$(head -n1 "$work/requests" | cut -d' ' -f1)" yes "F6 $request $scenario authenticates first request"
     if [[ "$scenario" == rejected || "$scenario" == saml || "$scenario" == ip ]]; then
       check "$(tail -n1 "$work/requests" | cut -d' ' -f1)" no "F6 $request $scenario retries unauthenticated"
-      scenario=token-first
+      scenario='token-first'
       if [[ "$request" == generic ]]; then github_api_call https://api.github.com/repos/other/app/releases/latest "$work/response" || true; else _github_release_request https://api.github.com/repos/other/app/releases/latest "$work/response" status || true; fi
       check "$(tail -n1 "$work/requests" | cut -d' ' -f1)" yes "F6 $request fallback never changes another repository's authentication"
     fi

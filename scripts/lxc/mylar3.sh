@@ -77,7 +77,7 @@ function update_script() {
     systemctl stop mylar3
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "mylar3" "MylarComics/mylar3" "tarball"
+    fetch_and_deploy_gh_release "mylar3" "MylarComics/mylar3" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Python Dependencies"
     $STD uv venv --clear /opt/mylar3/.venv
@@ -90,6 +90,9 @@ function update_script() {
     systemctl start mylar3
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }
