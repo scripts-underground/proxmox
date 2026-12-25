@@ -14,9 +14,7 @@ if [[ "${KEEP_NS:-}" != 1 ]]; then
 fi
 ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/..")
 work="$WORK_ROOT"
-# Only the pre-existing GitLab metadata literal is disk-mapped for its fixture.
-sed "s|/tmp/gl_rel.json|$work/gl.json|g" "$ROOT/misc/tools.func" > "$work/tools.func"
-source "$work/tools.func"
+source "$ROOT/misc/tools.func"
 export STD='' HOME="$work/home"
 mkdir -p "$HOME"
 msg_info() { :; }
@@ -167,6 +165,185 @@ for clean in 0 1; do
   check "$(cat "$c/mounted/row")" 'mounted user bytes' "mounted path/$clean failed copy cannot overwrite mount data"
   check "$(signature "$target/state/mount with space")" "$before" "mounted path/$clean failed copy preserves mount identity"
 done
+removal_call() {
+  removal_calls=0 removal_argv=() removal_status=0
+  _deploy_remove_owned_trees "$@" > "$removal_log" 2>&1 || removal_status=$?
+}
+
+removal_check_argv() {
+  local -a expected_argv=(-rf -- "$@")
+  local index
+  check "$removal_calls" 1 "$removal_case exactly one rm call"
+  check "${#removal_argv[@]}" "${#expected_argv[@]}" "$removal_case rm argc"
+  for index in "${!expected_argv[@]}"; do
+    check "${removal_argv[$index]-}" "${expected_argv[$index]}" "$removal_case literal rm argv/$index"
+  done
+}
+
+removal_mount_cases() {
+  local c="$work/removal-mounts" component target operand projected
+  local ordinary_before mounted_before target_before mount_identity old_cwd
+  old_cwd=$(pwd -P)
+  mkdir -p "$c/real/dive" "$c/mounted" "$c/ordinary"
+  printf 'ordinary sibling\n' > "$c/ordinary/row"
+  printf 'mounted sentinel\n' > "$c/mounted/row"
+  chmod 0710 "$c/mounted"
+  chmod 0640 "$c/mounted/row"
+  ln -s "$c/real" "$c/alias"
+  ln -s "$c/real/dive" "$c/walk"
+  ordinary_before=$(snapshot "$c/ordinary")
+  mounted_before=$(snapshot "$c/mounted")
+  cd -P -- "$c"
+  local CDPATH="$c/cdpath"
+  for component in 'installation with spaces' $'tab\tback\\040line\n'; do
+    target="$c/real/$component"
+    mkdir -p "$target/child" "$target/"$'nested \t\\\n' "$c/$component" "$CDPATH/alias/$component"
+    printf 'selected ordinary data\n' > "$target/row"
+    printf 'lexical decoy\n' > "$c/$component/row"
+    mount --bind "$c/mounted" "$target/"$'nested \t\\\n'
+    mount_identity=$(signature "$target/"$'nested \t\\\n')
+    target_before=$(snapshot "$target")
+    ln -s "$target" "$c/terminal"
+    _deploy_removal_mount_path "alias/$component" projected
+    check "$projected" "$target" 'relative comparison ignores conflicting CDPATH'
+    for operand in "$target" "$c/alias/$component" "$c/real/./$component" \
+      "$target/child/.." "$c/walk/../$component" "alias/$component" \
+      "./real/$component" "$c/alias/$component/" "$c/terminal/" \
+      "$target/"$'nested \t\\\n'; do
+      removal_case="mount/$operand"
+      # An ordinary first operand must survive a mount in the second operand.
+      removal_call "$c/ordinary" "$operand"
+      check "$removal_status" 252 "$removal_case refuses whole batch"
+      check "$removal_calls" 0 "$removal_case no rm call"
+      check "$(snapshot "$c/ordinary")" "$ordinary_before" "$removal_case ordinary first operand retained"
+      check "$(snapshot "$target")" "$target_before" "$removal_case selected bytes/metadata retained"
+      check "$(snapshot "$c/mounted")" "$mounted_before" "$removal_case mount bytes/metadata retained"
+      check "$(signature "$target/"$'nested \t\\\n')" "$mount_identity" "$removal_case mount identity retained"
+      check "$(cat "$c/$component/row")" 'lexical decoy' "$removal_case symlink-dot-dot does not select lexical path"
+    done
+    # A terminal symlink is the leaf itself, even when its referent has a mount.
+    removal_case=terminal-symlink-mounted-referent
+    _deploy_removal_mount_path "$c/terminal" projected
+    check "$projected" "$c/terminal" "$removal_case comparison is the link"
+    removal_call "$c/terminal"
+    check "$removal_status" 0 "$removal_case status"
+    removal_check_argv "$c/terminal"
+    check "$(test -L "$c/terminal" && printf present || printf absent)" absent "$removal_case removes only link"
+    check "$(snapshot "$target")" "$target_before" "$removal_case retains referent"
+    umount -- "$target/"$'nested \t\\\n'
+  done
+  cd -P -- "$old_cwd"
+}
+
+removal_operand_cases() {
+  local c="$work/removal-operands" parent projected operand before alias_target
+  parent="$c/"$'space tab\tback\\line\n'
+  mkdir -p "$parent/tree" "$parent/tree-mounted" "$c/referent"
+  printf 'tree data\n' > "$parent/tree/row"
+  printf 'leaf data\n' > "$parent/"$'leaf\n'
+  printf 'referent data\n' > "$c/referent/row"
+  ln -s "$parent" "$c/alias"
+  ln -s "$c/referent" "$parent/link"
+  ln -s "$c/missing-target" "$parent/dangling"
+  before=$(snapshot "$c/referent")
+  mount --bind "$c/referent" "$parent/tree-mounted"
+  _deploy_removal_mount_path "$parent" projected
+  check "$projected" "$parent" 'directory comparison retains trailing newline'
+  _deploy_removal_mount_path "$c/alias/"$'leaf\n' projected
+  check "$projected" "$parent/"$'leaf\n' 'leaf comparison retains parent and basename newlines'
+  removal_case=ordinary-literal-batch
+  removal_call "$c/alias/./tree/" "$c/alias/"$'leaf\n' "$parent/absent" "$parent/link" "$parent/dangling"
+  check "$removal_status" 0 "$removal_case status"
+  removal_check_argv "$c/alias/./tree/" "$c/alias/"$'leaf\n' "$parent/absent" "$parent/link" "$parent/dangling"
+  for operand in tree $'leaf\n' absent link dangling; do
+    check "$({ test -e "$parent/$operand" || test -L "$parent/$operand"; } && printf present || printf absent)" absent "$removal_case removed $operand"
+  done
+  check "$(snapshot "$c/referent")" "$before" "$removal_case referent retained"
+  check "$(snapshot "$parent/tree-mounted")" "$before" "$removal_case sibling-prefix mount retained"
+  umount -- "$parent/tree-mounted"
+  alias_target=$(readlink -- "$c/alias" && printf '.')
+  alias_target=${alias_target%$'\n.'}
+  check "$alias_target" "$parent" "$removal_case ancestor link retained"
+  removal_call
+  check "$removal_status" 0 'zero operands are a no-op'
+  check "$removal_calls" 0 'zero operands never call rm'
+  ln -s / "$c/root-alias"
+  printf 'batch sentinel\n' > "$c/sibling"
+  before=$(snapshot "$c")
+  for operand in '' / // /./ /../ "$c/root-alias/" "$c/root-alias/." "$c/missing/leaf" "$c/sibling/leaf"; do
+    removal_case="invalid/$operand"
+    removal_call "$c/sibling" "$operand"
+    check "$removal_status" 252 "$removal_case refuses batch"
+    check "$removal_calls" 0 "$removal_case no rm call"
+    check "$(snapshot "$c")" "$before" "$removal_case retains all data/links/metadata"
+  done
+}
+
+removal_failure_cases() {
+  local c="$work/removal-failures" saved_reader saved_path fault before new_before projected
+  local removal_resolutions=0
+  mkdir -p "$c/old/tree" "$c/new/tree" "$c/ordinary" "$c/mounted"
+  printf 'old data\n' > "$c/old/tree/row"
+  printf 'new data\n' > "$c/new/tree/row"
+  printf 'ordinary data\n' > "$c/ordinary/row"
+  printf 'mount data\n' > "$c/mounted/row"
+  ln -s "$c/old" "$c/alias"
+  before=$(snapshot "$c")
+  saved_reader=$(declare -f _backup_read_mountinfo)
+  for fault in status unreadable malformed empty; do
+    case "$fault" in
+      status) _backup_read_mountinfo() { return 63; } ;;
+      unreadable) _backup_read_mountinfo() { command cat -- /proc/self/mem; } ;;
+      malformed) _backup_read_mountinfo() { printf 'not mountinfo\n'; } ;;
+      empty) _backup_read_mountinfo() { :; } ;;
+    esac
+    removal_call "$c/ordinary" "$c/alias/tree"
+    check "$removal_status" 252 "inventory/$fault maps to removal refusal"
+    check "$removal_calls" 0 "inventory/$fault no rm call"
+    check "$(snapshot "$c")" "$before" "inventory/$fault no filesystem effects"
+  done
+  eval "$saved_reader"
+  mount --bind "$c/mounted" "$c/new/tree"
+  new_before=$(snapshot "$c/new")
+  before=$(snapshot "$c/old")
+  saved_path=$(declare -f _deploy_removal_mount_path)
+  eval "${saved_path/_deploy_removal_mount_path/removal_real_mount_path}"
+  _deploy_removal_mount_path() {
+    if [[ "$1" == "$c/alias/tree" ]]; then
+      removal_resolutions=$((removal_resolutions + 1))
+      if [[ "$removal_resolutions" == 2 ]]; then command ln -sfn "$c/new" "$c/alias"; fi
+    fi
+    removal_real_mount_path "$@"
+  }
+  removal_call "$c/ordinary" "$c/alias/tree"
+  check "$removal_resolutions" 2 'alias mapping observed again at named path recheck'
+  check "$removal_status" 252 'changed physical mapping refuses batch'
+  check "$removal_calls" 0 'changed physical mapping no rm call'
+  check "$(snapshot "$c/old")" "$before" 'changed physical mapping retains original target'
+  check "$(snapshot "$c/new")" "$new_before" 'changed physical mapping retains new mounted target'
+  check "$(cat "$c/ordinary/row")" 'ordinary data' 'changed physical mapping retains first operand'
+  eval "$saved_path"
+  unset -f removal_real_mount_path
+  umount -- "$c/new/tree"
+  _deploy_removal_mount_path "$c/alias/tree" projected
+  check "$projected" "$c/new/tree" 'restored path observer uses current native mapping'
+}
+
+removal_cases() {
+  local removal_calls=0 removal_status=0 removal_case='' removal_log="$work/removal-output"
+  local -a removal_argv=()
+  rm() {
+    removal_calls=$((removal_calls + 1))
+    removal_argv=("$@")
+    command rm "$@"
+  }
+  removal_mount_cases
+  removal_operand_cases
+  removal_failure_cases
+  unset -f rm
+}
+removal_cases
+
 fresh archive-input
 tar -czf "$c/good.tar.gz" -C "$c" source
 (
@@ -232,7 +409,6 @@ for provider in gh-source gh-archive gh-tag cb-source cb-archive cb-tag gl-sourc
     unset -f cp
     expected=0
     [[ "$fault" == none ]] || expected=252
-    [[ "$provider" != gl-* || "$fault" == none ]] || expected=1
     check "$rc" "$expected" "$provider/$fault actual provider status"
     check "$(cat "$target/config.yaml" 2> /dev/null || true)" 'user config' "$provider/$fault actual config consumer"
     check "$(cat "$target/data/row" 2> /dev/null || true)" 'user data' "$provider/$fault actual data consumer"

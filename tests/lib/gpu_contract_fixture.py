@@ -6,6 +6,52 @@ import stat
 import subprocess
 
 
+def exercise_usb_contract(source, work, run, check, base, sections):
+    """USB serial passthrough adds only its own devices to the active section."""
+    action = f'source {shlex.quote(str(source / "tools/pve/gpu-config.func"))}\nusb_write_lxc_config 987654'
+    mounts = ['/dev/serial/by-id dev/serial/by-id none bind,optional,create=dir'] + [
+        f'/dev/{node} dev/{node} none bind,optional,create=file' for node in ('ttyUSB0', 'ttyUSB1', 'ttyACM0', 'ttyACM1')]
+    active = lambda facts: facts['after'].split('[pve:pending]')[0]
+    added = lambda facts, before: sorted(set(active(facts).splitlines()) - set(before.split('[pve:pending]')[0].splitlines()))
+    expected = sorted(['lxc.cgroup2.devices.allow: c 166:* rwm', 'lxc.cgroup2.devices.allow: c 188:* rwm'] +
+                      ['lxc.mount.entry: ' + mount for mount in mounts])
+
+    restricted = base + 'lxc.cap.drop: sys_time\n# note about ttyUSB\n' + sections
+    facts = run('usb-absent-nodes', action, text=restricted)
+    check('USB works before an adapter is plugged in', 0, facts['status'])
+    check('USB adds exactly its own devices', expected, added(facts, restricted))
+    check('USB keeps capability drops', True, 'lxc.cap.drop: sys_time' in active(facts))
+    check('USB never allows every device', False, 'lxc.cgroup2.devices.allow: a' in facts['after'])
+    check('USB leaves pending and snapshot sections alone', False,
+          'ttyUSB0 dev' in facts['after'].split('[pve:pending]', 1)[1])
+    repeated = run('usb-repeat', action, text=facts['after'])
+    check('USB repeat changes nothing', (0, facts['after']), (repeated['status'], repeated['after']))
+
+    for name, major, minor, valid in [('ttyUSB0', 188, 0, True), ('ttyACM0', 166, 0, True), ('ttyUSB1', 4, 65, False)]:
+        node = work / 'dev' / name
+        os.mknod(node, stat.S_IFCHR | 0o600, os.makedev(major, minor))
+        try:
+            facts = run('usb-node-' + name, action)
+            check('USB present ' + name + ' identity decides', valid, facts['status'] == 0)
+            if not valid:
+                check('USB wrong ' + name + ' leaves the configuration alone', base + sections, facts['after'])
+        finally:
+            node.unlink()
+
+    for name, rules in [('major', 'lxc.cgroup2.devices.deny: c 188:* w\n'), ('minor', 'lxc.cgroup2.devices.deny: c 166:7 rwm\n')]:
+        denied = base + 'lxc.cgroup2.devices.allow: a\n' + rules + sections
+        facts = run('usb-foreign-denial-' + name, action, text=denied)
+        if name == 'major':
+            check('USB refuses a conflicting restriction', (True, denied), (facts['status'] != 0, facts['after']))
+        else:
+            check('USB keeps an unrelated device restriction', True, rules.strip() in active(facts))
+    for scenario in ('write-fail', 'readback-mismatch'):
+        facts = run('usb-' + scenario, action, scenario=scenario)
+        check('USB ' + scenario + ' is a failure', True, facts['status'] != 0)
+    facts = run('usb-invalid-request', action + ' extra')
+    check('USB rejects unexpected arguments', (65, base + sections), (facts['status'], facts['after']))
+
+
 def exercise_gpu_contract(source, work, run, check, base, sections):
     quote = lambda value: shlex.quote(str(value))
     for name, major, minor in [('dri/renderD128', 226, 128), ('fb0', 29, 0), ('kfd', 247, 0)]:

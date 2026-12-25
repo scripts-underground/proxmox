@@ -121,7 +121,7 @@ function update_script() {
     cp /opt/teable/.env /opt/teable.env.bak
     msg_ok "Backed up Configuration"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "teable" "teableio/teable" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "teable" "teableio/teable" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Restoring Configuration"
     mv /opt/teable.env.bak /opt/teable/.env
@@ -149,6 +149,8 @@ function update_script() {
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
   else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
     msg_ok "No update available."
   fi
   exit

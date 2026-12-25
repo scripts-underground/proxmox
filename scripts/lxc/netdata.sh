@@ -20,7 +20,7 @@ var_unprivileged="${var_unprivileged:-1}"
 
 function install_script() {
   msg_info "Installing Netdata"
-  curl -fsSL https://get.netdata.cloud/kickstart.sh | bash -s -- --non-interactive --disable-telemetry
+  run_downloaded_script https://get.netdata.cloud/kickstart.sh bash --non-interactive --disable-telemetry
   msg_ok "Installed Netdata"
 
   msg_info "Configuring Port 80"
@@ -52,7 +52,7 @@ function update_script() {
   fi
 
   msg_info "Updating ${APP}"
-  curl -fsSL https://get.netdata.cloud/kickstart.sh | bash -s -- --non-interactive --disable-telemetry --reinstall
+  run_downloaded_script https://get.netdata.cloud/kickstart.sh bash --non-interactive --disable-telemetry --reinstall
   msg_ok "Updated successfully!"
   exit
 }

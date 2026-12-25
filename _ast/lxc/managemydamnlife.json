@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "managemydamnlife",
   "type": "lxc",
-  "total_lines": 135,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: vhsdream\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/intri-in/manage-my-damn-life-nextjs\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Manage My Damn Life\"\nvar_tags=\"${var_tags:-calendar;tasks}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-6}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y build-essential\n  msg_ok \"Installed Dependencies\"\n\n  NODE_VERSION=\"22\" setup_nodejs\n  setup_mariadb\n\n  msg_info \"Setting up Database\"\n  DB_NAME=\"mmdl\"\n  DB_USER=\"mmdl\"\n  DB_PASS=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | head -c13)\n  $STD mariadb -u root -e \"CREATE DATABASE $DB_NAME;\"\n  $STD mariadb -u root -e \"CREATE USER '$DB_USER'@'localhost' IDENTIFIED by '$DB_PASS';\"\n  $STD mariadb -u root -e \"GRANT ALL ON $DB_NAME.* TO '$DB_USER'@'localhost'; FLUSH PRIVILEGES;\"\n  cat \u003c\u003c EOF \u003e /root/mmdl.creds\nManage My Damn Life Credentials\nDatabase User: $DB_USER\nDatabase Password: $DB_PASS\nDatabase Name: $DB_NAME\nEOF\n  msg_ok \"Set up Database\"\n\n  fetch_and_deploy_gh_release \"mmdl\" \"intri-in/manage-my-damn-life-nextjs\" \"tarball\"\n\n  msg_info \"Configuring ${APP}\"\n  cp /opt/mmdl/sample.env.local /opt/mmdl/.env\n  sed -i -e 's|db|localhost|' \\\n    -e \"s|myuser|${DB_USER}|\" \\\n    -e \"s|mypassword|${DB_PASS}|\" \\\n    -e 's|5433|3306|' \\\n    -e 's|DB_DIALECT=postgres|DB_DIALECT=mysql|' \\\n    -e \"s|sample_install_mmdm|${DB_NAME}|\" \\\n    -e \"s|=PASSWORD|=$(openssl rand -base64 40 | tr -dc 'a-zA-Z0-9' | head -c40)|\" \\\n    /opt/mmdl/.env\n  cd /opt/mmdl || exit\n  export NEXT_TELEMETRY_DISABLED=1\n  export CI=\"true\"\n  $STD npm install\n  $STD npm run migrate\n  $STD npm run build\n  msg_ok \"Configured ${APP}\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/mmdl.service\n[Unit]\nDescription=${APP} Service\nAfter=network.target mariadb.service\n\n[Service]\nWorkingDirectory=/opt/mmdl\nEnvironmentFile=/opt/mmdl/.env\nExecStart=/usr/bin/npm run start\nRestart=on-abnormal\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now mmdl\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/mmdl ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  setup_mariadb\n  if check_for_gh_release \"mmdl\" \"intri-in/manage-my-damn-life-nextjs\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop mmdl\n    msg_ok \"Stopped Service\"\n\n    msg_info \"Creating Backup\"\n    cp /opt/mmdl/.env /opt/mmdl.env\n    rm -rf /opt/mmdl\n    msg_ok \"Backup Created\"\n\n    fetch_and_deploy_gh_release \"mmdl\" \"intri-in/manage-my-damn-life-nextjs\" \"tarball\"\n    NODE_VERSION=\"22\" setup_nodejs\n\n    msg_info \"Configuring ${APP}\"\n    cd /opt/mmdl || exit\n    export NEXT_TELEMETRY_DISABLED=1\n    $STD npm install\n    $STD npm run migrate\n    $STD npm run build\n    msg_ok \"Configured ${APP}\"\n\n    msg_info \"Starting Service\"\n    systemctl start mmdl\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"managemydamnlife\" -- \"$@\"\n",
+  "total_lines": 138,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: vhsdream\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/intri-in/manage-my-damn-life-nextjs\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Manage My Damn Life\"\nvar_tags=\"${var_tags:-calendar;tasks}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-6}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y build-essential\n  msg_ok \"Installed Dependencies\"\n\n  NODE_VERSION=\"22\" setup_nodejs\n  setup_mariadb\n\n  msg_info \"Setting up Database\"\n  DB_NAME=\"mmdl\"\n  DB_USER=\"mmdl\"\n  DB_PASS=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | head -c13)\n  $STD mariadb -u root -e \"CREATE DATABASE $DB_NAME;\"\n  $STD mariadb -u root -e \"CREATE USER '$DB_USER'@'localhost' IDENTIFIED by '$DB_PASS';\"\n  $STD mariadb -u root -e \"GRANT ALL ON $DB_NAME.* TO '$DB_USER'@'localhost'; FLUSH PRIVILEGES;\"\n  cat \u003c\u003c EOF \u003e /root/mmdl.creds\nManage My Damn Life Credentials\nDatabase User: $DB_USER\nDatabase Password: $DB_PASS\nDatabase Name: $DB_NAME\nEOF\n  msg_ok \"Set up Database\"\n\n  fetch_and_deploy_gh_release \"mmdl\" \"intri-in/manage-my-damn-life-nextjs\" \"tarball\"\n\n  msg_info \"Configuring ${APP}\"\n  cp /opt/mmdl/sample.env.local /opt/mmdl/.env\n  sed -i -e 's|db|localhost|' \\\n    -e \"s|myuser|${DB_USER}|\" \\\n    -e \"s|mypassword|${DB_PASS}|\" \\\n    -e 's|5433|3306|' \\\n    -e 's|DB_DIALECT=postgres|DB_DIALECT=mysql|' \\\n    -e \"s|sample_install_mmdm|${DB_NAME}|\" \\\n    -e \"s|=PASSWORD|=$(openssl rand -base64 40 | tr -dc 'a-zA-Z0-9' | head -c40)|\" \\\n    /opt/mmdl/.env\n  cd /opt/mmdl || exit\n  export NEXT_TELEMETRY_DISABLED=1\n  export CI=\"true\"\n  $STD npm install\n  $STD npm run migrate\n  $STD npm run build\n  msg_ok \"Configured ${APP}\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/mmdl.service\n[Unit]\nDescription=${APP} Service\nAfter=network.target mariadb.service\n\n[Service]\nWorkingDirectory=/opt/mmdl\nEnvironmentFile=/opt/mmdl/.env\nExecStart=/usr/bin/npm run start\nRestart=on-abnormal\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now mmdl\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/mmdl ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  setup_mariadb\n  if check_for_gh_release \"mmdl\" \"intri-in/manage-my-damn-life-nextjs\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop mmdl\n    msg_ok \"Stopped Service\"\n\n    msg_info \"Creating Backup\"\n    cp /opt/mmdl/.env /opt/mmdl.env\n    rm -rf /opt/mmdl\n    msg_ok \"Backup Created\"\n\n    fetch_and_deploy_gh_release \"mmdl\" \"intri-in/manage-my-damn-life-nextjs\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n    NODE_VERSION=\"22\" setup_nodejs\n\n    msg_info \"Configuring ${APP}\"\n    cd /opt/mmdl || exit\n    export NEXT_TELEMETRY_DISABLED=1\n    $STD npm install\n    $STD npm run migrate\n    $STD npm run build\n    msg_ok \"Configured ${APP}\"\n\n    msg_info \"Starting Service\"\n    systemctl start mmdl\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"managemydamnlife\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -116,7 +116,7 @@
     "    rm -rf /opt/mmdl",
     "    msg_ok \"Backup Created\"",
     "",
-    "    fetch_and_deploy_gh_release \"mmdl\" \"intri-in/manage-my-damn-life-nextjs\" \"tarball\"",
+    "    fetch_and_deploy_gh_release \"mmdl\" \"intri-in/manage-my-damn-life-nextjs\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "    NODE_VERSION=\"22\" setup_nodejs",
     "",
     "    msg_info \"Configuring ${APP}\"",
@@ -131,6 +131,9 @@
     "    systemctl start mmdl",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -169,7 +172,7 @@
     {
       "name": "update_script",
       "start_line": 91,
-      "end_line": 129,
+      "end_line": 132,
       "name_span": {
         "start_line": 91,
         "start_col": 10,
@@ -419,7 +422,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -1990,6 +1993,20 @@
       "end_col": 87
     },
     {
+      "kind": "string-dq",
+      "start_line": 112,
+      "start_col": 88,
+      "end_line": 112,
+      "end_col": 111
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 112,
+      "start_col": 89,
+      "end_line": 112,
+      "end_col": 110
+    },
+    {
       "kind": "var-assign",
       "op": "=",
       "start_line": 113,
@@ -2198,106 +2215,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 127,
       "start_col": 3,
       "end_line": 127,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 128,
+      "start_col": 5,
+      "end_line": 128,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 128,
+      "start_col": 11,
+      "end_line": 128,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 128,
+      "start_col": 11,
+      "end_line": 128,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 128,
+      "start_col": 26,
+      "end_line": 128,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 129,
+      "start_col": 5,
+      "end_line": 129,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 129,
+      "start_col": 8,
+      "end_line": 129,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 129,
+      "start_col": 9,
+      "end_line": 129,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 129,
+      "start_col": 26,
+      "end_line": 129,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 129,
+      "start_col": 31,
+      "end_line": 129,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 129,
+      "start_col": 34,
+      "end_line": 129,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 129,
+      "start_col": 37,
+      "end_line": 129,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 129,
+      "start_col": 44,
+      "end_line": 129,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 129,
+      "start_col": 45,
+      "end_line": 129,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 130,
+      "start_col": 3,
+      "end_line": 130,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 128,
+      "start_line": 131,
       "start_col": 3,
-      "end_line": 128,
+      "end_line": 131,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 129,
+      "start_line": 132,
       "start_col": 1,
-      "end_line": 129,
+      "end_line": 132,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 131,
+      "start_line": 134,
       "start_col": 1,
-      "end_line": 131,
+      "end_line": 134,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 132,
+      "start_line": 135,
       "start_col": 1,
-      "end_line": 132,
+      "end_line": 135,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 133,
+      "start_line": 136,
       "start_col": 1,
-      "end_line": 133,
+      "end_line": 136,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 1,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 8,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 10,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 21,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 22,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 66,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 84
     },
     {
       "kind": "string-dq",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 88,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 92
     },
     {
       "kind": "param-exp",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 89,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 91
     }
   ],
-  "bootstrap_line": 134,
+  "bootstrap_line": 137,
   "hooks": {
     "header_info": false,
     "install_script": true,

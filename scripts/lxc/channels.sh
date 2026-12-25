@@ -42,7 +42,7 @@ function install_script() {
 
   msg_info "Installing Channels DVR Server (Patience)"
   cd /opt || exit
-  $STD bash <(curl -fsSL https://getchannels.com/dvr/setup.sh)
+  $STD run_downloaded_script https://getchannels.com/dvr/setup.sh bash
   msg_ok "Installed Channels DVR Server"
 }
 

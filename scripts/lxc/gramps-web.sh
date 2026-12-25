@@ -160,7 +160,7 @@ function update_script() {
     systemctl stop gramps-web
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "gramps-web-api" "gramps-project/gramps-web-api" "tarball" "latest" "/opt/gramps-web-api"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "gramps-web-api" "gramps-project/gramps-web-api" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/gramps-web-api"
 
     msg_info "Updating Gramps Web API"
     $STD uv venv -c -p python3.12 /opt/gramps-web/venv
@@ -194,6 +194,9 @@ function update_script() {
     msg_info "Starting Service"
     systemctl start gramps-web
     msg_ok "Started Service"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if check_for_gh_release "gramps-web" "gramps-project/gramps-web"; then
@@ -201,7 +204,7 @@ function update_script() {
     systemctl stop gramps-web
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "gramps-web" "gramps-project/gramps-web" "tarball" "latest" "/opt/gramps-web/frontend"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "gramps-web" "gramps-project/gramps-web" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/gramps-web/frontend"
 
     msg_info "Updating Gramps Web Frontend"
     cd /opt/gramps-web/frontend || exit
@@ -219,6 +222,9 @@ function update_script() {
     msg_info "Starting Service"
     systemctl start gramps-web
     msg_ok "Started Service"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

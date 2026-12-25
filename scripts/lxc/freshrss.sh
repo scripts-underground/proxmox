@@ -97,7 +97,7 @@ function update_script() {
     mv /opt/freshrss /opt/freshrss-backup
     msg_ok "Backup Created"
 
-    fetch_and_deploy_gh_release "freshrss" "FreshRSS/FreshRSS" "tarball"
+    fetch_and_deploy_gh_release "freshrss" "FreshRSS/FreshRSS" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Restoring data and configuration"
     if [[ -d /opt/freshrss-backup/data ]]; then
@@ -122,6 +122,9 @@ function update_script() {
     rm -rf /opt/freshrss-backup
     msg_ok "Cleaned up backup"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

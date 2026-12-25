@@ -106,7 +106,7 @@ function update_script() {
       msg_ok "Migrated uploads to /opt/snowshare_data"
     fi
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "snowshare" "TuroYT/snowshare" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "snowshare" "TuroYT/snowshare" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Snowshare"
     cd /opt/snowshare || exit
@@ -119,6 +119,9 @@ function update_script() {
     systemctl start snowshare
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

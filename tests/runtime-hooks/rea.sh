@@ -50,6 +50,8 @@ runtime_hooks_setup() {
 }
 
 runtime_hooks_model() {
+  # REA supports only Debian 13; the machine running this test may be another OS.
+  OS_TYPE=debian OS_VERSION=13
   get_system_arch() { printf amd64; }
   id() { [[ "$*" == rea ]] || command id "$@"; }
   pkg_install() { [[ "$APP_FAULT" != dependencies ]] || return 42; }

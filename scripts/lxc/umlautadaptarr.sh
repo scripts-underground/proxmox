@@ -77,13 +77,16 @@ function update_script() {
     msg_ok "Stopped Service"
 
     create_backup /opt/UmlautAdaptarr/appsettings.json
-    fetch_and_deploy_gh_release "UmlautAdaptarr" "PCJones/Umlautadaptarr" "prebuild" "latest" "/opt/UmlautAdaptarr" "linux-x64.zip"
+    fetch_and_deploy_gh_release "UmlautAdaptarr" "PCJones/Umlautadaptarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/UmlautAdaptarr" "linux-x64.zip"
     restore_backup
 
     msg_info "Starting Service"
     systemctl start umlautadaptarr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

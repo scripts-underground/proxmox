@@ -118,13 +118,16 @@ function update_script() {
     systemctl stop nginx
     msg_ok "Stopped Services"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "ots" "Luzifer/ots" "prebuild" "latest" "/opt/ots" "ots_linux_$(get_system_arch).tgz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "ots" "Luzifer/ots" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/ots" "ots_linux_$(get_system_arch).tgz"
 
     msg_info "Starting Services"
     systemctl start ots
     systemctl start nginx
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

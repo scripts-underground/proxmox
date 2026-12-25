@@ -29,7 +29,7 @@ function install_script() {
   msg_info "→  https://dokploy.com/install.sh"
 
   msg_info "Installing ${APP} (Patience)"
-  $STD bash <(curl -fsSL https://dokploy.com/install.sh)
+  $STD run_downloaded_script https://dokploy.com/install.sh bash
   msg_ok "Installed ${APP}"
 }
 
@@ -51,7 +51,7 @@ function update_script() {
   fi
 
   msg_info "Updating ${APP}"
-  $STD bash <(curl -fsSL https://dokploy.com/install.sh)
+  $STD run_downloaded_script https://dokploy.com/install.sh bash
   msg_ok "Updated ${APP}"
   exit
 }

@@ -75,13 +75,16 @@ function update_script() {
     msg_ok "Stopped Service"
 
     rm -f /opt/komga/komga.jar
-    USE_ORIGINAL_FILENAME="true" fetch_and_deploy_gh_release "komga" "gotson/komga" "singlefile" "latest" "/opt/komga" "komga*.jar"
+    USE_ORIGINAL_FILENAME="true" fetch_and_deploy_gh_release "komga" "gotson/komga" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/komga" "komga*.jar"
     mv /opt/komga/komga-*.jar /opt/komga/komga.jar
 
     msg_info "Starting Service"
     systemctl start komga
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -81,7 +81,19 @@ def module(c):
 {bootstrap}
 {preparation}
 {build_sections}
+{function(build, 'validate_onboot')}
+{function(build, 'validate_bridge')}
+# The host has exactly the selected Linux bridge.
+ip() {{
+  case "$*" in
+    'link show dev vmbr0') ;;
+    '-o link show dev vmbr0 type bridge') printf '4: vmbr0: <BROADCAST,MULTICAST,UP> mtu 1500\\n' ;;
+    *) return 97 ;;
+  esac
+}}
+log_msg() {{ :; }}
 variables() {{
+  ONBOOT=1 BRG=vmbr0
 {normalization}
   var_lxc_tmpdir={q(c / 'received')}
   LXC_SCRIPT_ID=mutated-default var_lxc_script_id=mutated-default
@@ -310,7 +322,7 @@ curl() {{ case "${{!#}}" in */misc/bootstrap/lxc) /bin/cat {q(S / 'misc/bootstra
 msg_info() { :; }; msg_ok() { :; }; msg_warn() { :; }
 setup_nodejs() { printf package >> "$HOME/software"; }
 get_latest_github_release() { printf release >> "$HOME/software"; printf fixture; }
-check_for_gh_release() { return 0; }
+check_for_gh_release() { CHECK_UPDATE_RELEASE=fixture; }
 systemctl() { printf service >> "$HOME/software"; }; npm() { printf npm >> "$HOME/software"; }
 apk() { printf apk >> "$HOME/software"; }; rc-service() { printf service >> "$HOME/software"; }
 printf '%s\\n%s' "${LXC_REQUIRED_CPU-absent}" "${LXC_REQUIRED_RAM-absent}" > "$HOME/captured"

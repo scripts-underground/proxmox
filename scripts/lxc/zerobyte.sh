@@ -46,7 +46,7 @@ function install_script() {
 
   msg_info "Installing Bun"
   export BUN_INSTALL="/root/.bun"
-  curl -fsSL https://bun.sh/install | $STD bash
+  $STD run_downloaded_script https://bun.sh/install bash
   ln -sf /root/.bun/bin/bun /usr/local/bin/bun
   ln -sf /root/.bun/bin/bunx /usr/local/bin/bunx
   msg_ok "Installed Bun"
@@ -131,7 +131,7 @@ function update_script() {
 
     ensure_dependencies git
     NODE_VERSION="24" setup_nodejs
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "zerobyte" "nicotsx/zerobyte" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "zerobyte" "nicotsx/zerobyte" "tarball" "$CHECK_UPDATE_RELEASE"
 
     restore_backup
 
@@ -146,6 +146,9 @@ function update_script() {
     systemctl start zerobyte
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

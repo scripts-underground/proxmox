@@ -1,15 +1,27 @@
 # shellcheck shell=bash
-# shellcheck source=/dev/null
-source <(curl -fsSL "${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}/misc/build.func") 2> /dev/null
-# shellcheck source=/dev/null
-source <(curl -fsSL "${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}/misc/vm.func") 2> /dev/null
 
-vm_validate
-vm_init_colors
-render_header
-catch_errors
+# ------------------------------------------------------------------------------
+# _vm_load_libraries()
+#
+# - Downloads every library before running any of them, so a failed or cut-off
+#   download stops here and not in the middle of creating a VM
+# ------------------------------------------------------------------------------
+_vm_load_libraries() {
+  local base="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}" library
+  local -a libraries=(core.func error_handler.func tools.func vm.func)
+  local -A text=()
+  for library in "${libraries[@]}"; do
+    if ! text[$library]=$(curl -fsSL "$base/misc/$library") || [[ -z "${text[$library]}" ]] ||
+      ! bash -n <<< "${text[$library]}"; then
+      printf 'FATAL: could not load %s\n' "$base/misc/$library" >&2
+      return 111
+    fi
+  done
+  for library in "${libraries[@]}"; do
+    # shellcheck source=/dev/null
+    source <(printf '%s\n' "${text[$library]}") || return 111
+  done
+}
 
-vm_setup
-vm_create
-vm_start
-complete_install
+_vm_load_libraries || exit $?
+_vm_bootstrap || exit $?

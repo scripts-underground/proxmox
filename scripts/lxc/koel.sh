@@ -220,7 +220,7 @@ function update_script() {
     cp -r /opt/koel/public/img /tmp/koel_backup/ 2> /dev/null || true
     msg_ok "Created Backup"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "koel" "koel/koel" "prebuild" "latest" "/opt/koel" "koel-*.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "koel" "koel/koel" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/koel" "koel-*.tar.gz"
 
     msg_info "Restoring Data"
     cp /tmp/koel_backup/.env /opt/koel/
@@ -246,6 +246,9 @@ function update_script() {
     systemctl start php8.4-fpm nginx
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

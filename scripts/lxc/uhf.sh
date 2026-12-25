@@ -101,13 +101,16 @@ function update_script() {
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
 
     fetch_and_deploy_gh_release "comskip" "swapplications/comskip" "prebuild" "latest" "/opt/comskip" "comskip-${ARCH}-*.zip"
-    fetch_and_deploy_gh_release "uhf-server" "swapplications/uhf-server-dist" "prebuild" "latest" "/opt/uhf-server" "UHF.Server-linux-${ARCH}-*.zip"
+    fetch_and_deploy_gh_release "uhf-server" "swapplications/uhf-server-dist" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/uhf-server" "UHF.Server-linux-${ARCH}-*.zip"
     msg_ok "Updated UHF Server"
 
     msg_info "Starting Service"
     systemctl start uhf-server
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "ownfoil",
   "type": "lxc",
-  "total_lines": 106,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: pajjski\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/a1ex4/ownfoil\n\nAPP=\"Ownfoil\"\nvar_tags=\"${var_tags:-gaming}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y git\n  msg_ok \"Installed Dependencies\"\n\n  setup_uv\n  fetch_and_deploy_gh_release \"ownfoil\" \"a1ex4/ownfoil\" \"tarball\"\n\n  msg_info \"Setting up Ownfoil\"\n  cd /opt/ownfoil || exit\n  $STD uv venv .venv\n  $STD source .venv/bin/activate\n  $STD uv pip install -r requirements.txt\n  msg_ok \"Setup Ownfoil\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/ownfoil.service\n[Unit]\nDescription=Ownfoil Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/ownfoil\nExecStart=/opt/ownfoil/.venv/bin/python /opt/ownfoil/app/app.py\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now ownfoil\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:8465${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/ownfoil ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"ownfoil\" \"a1ex4/ownfoil\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop ownfoil\n    msg_ok \"Stopped Service\"\n\n    msg_info \"Backing up Data\"\n    cp -r /opt/ownfoil/app/config /opt/ownfoil_data_backup\n    msg_ok \"Backed up Data\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"ownfoil\" \"a1ex4/ownfoil\" \"tarball\"\n\n    msg_info \"Installing Dependencies\"\n    cd /opt/ownfoil || exit\n    $STD source .venv/bin/activate\n    $STD uv pip install -r requirements.txt\n    msg_ok \"Installed Dependencies\"\n\n    msg_info \"Restoring Data\"\n    cp -r /opt/ownfoil_data_backup /opt/ownfoil/app/config\n    rm -rf /opt/ownfoil_data_backup\n    msg_ok \"Restored Data\"\n\n    msg_info \"Starting Service\"\n    systemctl start ownfoil\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"ownfoil\" -- \"$@\"\n",
+  "total_lines": 109,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: pajjski\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/a1ex4/ownfoil\n\nAPP=\"Ownfoil\"\nvar_tags=\"${var_tags:-gaming}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y git\n  msg_ok \"Installed Dependencies\"\n\n  setup_uv\n  fetch_and_deploy_gh_release \"ownfoil\" \"a1ex4/ownfoil\" \"tarball\"\n\n  msg_info \"Setting up Ownfoil\"\n  cd /opt/ownfoil || exit\n  $STD uv venv .venv\n  $STD source .venv/bin/activate\n  $STD uv pip install -r requirements.txt\n  msg_ok \"Setup Ownfoil\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/ownfoil.service\n[Unit]\nDescription=Ownfoil Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/ownfoil\nExecStart=/opt/ownfoil/.venv/bin/python /opt/ownfoil/app/app.py\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now ownfoil\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:8465${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/ownfoil ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"ownfoil\" \"a1ex4/ownfoil\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop ownfoil\n    msg_ok \"Stopped Service\"\n\n    msg_info \"Backing up Data\"\n    cp -r /opt/ownfoil/app/config /opt/ownfoil_data_backup\n    msg_ok \"Backed up Data\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"ownfoil\" \"a1ex4/ownfoil\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n\n    msg_info \"Installing Dependencies\"\n    cd /opt/ownfoil || exit\n    $STD source .venv/bin/activate\n    $STD uv pip install -r requirements.txt\n    msg_ok \"Installed Dependencies\"\n\n    msg_info \"Restoring Data\"\n    cp -r /opt/ownfoil_data_backup /opt/ownfoil/app/config\n    rm -rf /opt/ownfoil_data_backup\n    msg_ok \"Restored Data\"\n\n    msg_info \"Starting Service\"\n    systemctl start ownfoil\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"ownfoil\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -85,7 +85,7 @@
     "    cp -r /opt/ownfoil/app/config /opt/ownfoil_data_backup",
     "    msg_ok \"Backed up Data\"",
     "",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"ownfoil\" \"a1ex4/ownfoil\" \"tarball\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"ownfoil\" \"a1ex4/ownfoil\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "",
     "    msg_info \"Installing Dependencies\"",
     "    cd /opt/ownfoil || exit",
@@ -102,6 +102,9 @@
     "    systemctl start ownfoil",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -140,7 +143,7 @@
     {
       "name": "update_script",
       "start_line": 62,
-      "end_line": 100,
+      "end_line": 103,
       "name_span": {
         "start_line": 62,
         "start_col": 10,
@@ -1382,6 +1385,20 @@
       "end_col": 84
     },
     {
+      "kind": "string-dq",
+      "start_line": 81,
+      "start_col": 85,
+      "end_line": 81,
+      "end_col": 108
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 81,
+      "start_col": 86,
+      "end_line": 81,
+      "end_col": 107
+    },
+    {
       "kind": "command",
       "start_line": 83,
       "start_col": 5,
@@ -1552,106 +1569,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 98,
       "start_col": 3,
       "end_line": 98,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 99,
+      "start_col": 5,
+      "end_line": 99,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 99,
+      "start_col": 11,
+      "end_line": 99,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 99,
+      "start_col": 11,
+      "end_line": 99,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 99,
+      "start_col": 26,
+      "end_line": 99,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 100,
+      "start_col": 5,
+      "end_line": 100,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 100,
+      "start_col": 8,
+      "end_line": 100,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 100,
+      "start_col": 9,
+      "end_line": 100,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 100,
+      "start_col": 26,
+      "end_line": 100,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 100,
+      "start_col": 31,
+      "end_line": 100,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 100,
+      "start_col": 34,
+      "end_line": 100,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 100,
+      "start_col": 37,
+      "end_line": 100,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 100,
+      "start_col": 44,
+      "end_line": 100,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 100,
+      "start_col": 45,
+      "end_line": 100,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 101,
+      "start_col": 3,
+      "end_line": 101,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 99,
+      "start_line": 102,
       "start_col": 3,
-      "end_line": 99,
+      "end_line": 102,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 1,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 102,
+      "start_line": 105,
       "start_col": 1,
-      "end_line": 102,
+      "end_line": 105,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 1,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 104,
+      "start_line": 107,
       "start_col": 1,
-      "end_line": 104,
+      "end_line": 107,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 105,
+      "start_line": 108,
       "start_col": 1,
-      "end_line": 105,
+      "end_line": 108,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 105,
+      "start_line": 108,
       "start_col": 8,
-      "end_line": 105,
+      "end_line": 108,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 105,
+      "start_line": 108,
       "start_col": 10,
-      "end_line": 105,
+      "end_line": 108,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 105,
+      "start_line": 108,
       "start_col": 21,
-      "end_line": 105,
+      "end_line": 108,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 105,
+      "start_line": 108,
       "start_col": 22,
-      "end_line": 105,
+      "end_line": 108,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 105,
+      "start_line": 108,
       "start_col": 66,
-      "end_line": 105,
+      "end_line": 108,
       "end_col": 75
     },
     {
       "kind": "string-dq",
-      "start_line": 105,
+      "start_line": 108,
       "start_col": 79,
-      "end_line": 105,
+      "end_line": 108,
       "end_col": 83
     },
     {
       "kind": "param-exp",
-      "start_line": 105,
+      "start_line": 108,
       "start_col": 80,
-      "end_line": 105,
+      "end_line": 108,
       "end_col": 82
     }
   ],
-  "bootstrap_line": 105,
+  "bootstrap_line": 108,
   "hooks": {
     "header_info": false,
     "install_script": true,

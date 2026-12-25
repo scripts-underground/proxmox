@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "solidtime",
   "type": "lxc",
-  "total_lines": 147,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://www.solidtime.io/\n\nAPP=\"SolidTime\"\nvar_tags=\"${var_tags:-time-tracking;productivity;business}\"\nvar_cpu=\"${var_cpu:-4}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y caddy\n  msg_ok \"Installed Dependencies\"\n\n  PHP_VERSION=\"8.3\" PHP_FPM=\"YES\" PHP_MODULES=\"bcmath,gd,intl,xml,zip,pdo_pgsql,redis,mbstring,curl\" setup_php\n  setup_composer\n  NODE_VERSION=\"22\" setup_nodejs\n  PG_VERSION=\"16\" setup_postgresql\n  PG_DB_NAME=\"solidtime\" PG_DB_USER=\"solidtime\" setup_postgresql_db\n\n  fetch_and_deploy_gh_release \"solidtime\" \"solidtime-io/solidtime\" \"tarball\"\n\n  msg_info \"Setting up SolidTime\"\n  cd /opt/solidtime || exit\n  cp .env.example .env\n  sed -i \"s|^APP_ENV=.*|APP_ENV=production|\" .env\n  sed -i \"s|^APP_DEBUG=.*|APP_DEBUG=false|\" .env\n  sed -i \"s|^APP_URL=.*|APP_URL=http://${LOCAL_IP}|\" .env\n  sed -i \"s|^APP_ENABLE_REGISTRATION=.*|APP_ENABLE_REGISTRATION=true|\" .env\n  sed -i \"s|^DB_CONNECTION=.*|DB_CONNECTION=pgsql|\" .env\n  sed -i \"s|^DB_HOST=.*|DB_HOST=127.0.0.1|\" .env\n  sed -i \"s|^DB_PORT=.*|DB_PORT=5432|\" .env\n  sed -i \"s|^DB_DATABASE=.*|DB_DATABASE=${PG_DB_NAME}|\" .env\n  sed -i \"s|^DB_USERNAME=.*|DB_USERNAME=${PG_DB_USER}|\" .env\n  sed -i \"s|^DB_PASSWORD=.*|DB_PASSWORD=${PG_DB_PASS}|\" .env\n  sed -i \"s|^FILESYSTEM_DISK=.*|FILESYSTEM_DISK=local|\" .env\n  sed -i \"s|^PUBLIC_FILESYSTEM_DISK=.*|PUBLIC_FILESYSTEM_DISK=public|\" .env\n  sed -i \"s|^MAIL_MAILER=.*|MAIL_MAILER=log|\" .env\n  sed -i \"s|^SESSION_SECURE_COOKIE=.*|SESSION_SECURE_COOKIE=false|\" .env\n  grep -q \"^SESSION_SECURE_COOKIE=\" .env || echo \"SESSION_SECURE_COOKIE=false\" \u003e\u003e .env\n  sed -i \"s|^APP_FORCE_HTTPS=.*|APP_FORCE_HTTPS=false|\" .env\n  grep -q \"^APP_FORCE_HTTPS=\" .env || echo \"APP_FORCE_HTTPS=false\" \u003e\u003e .env\n  $STD composer install --no-dev --optimize-autoloader\n  php artisan self-host:generate-keys \u003e /tmp/solidtime.keys 2\u003e /dev/null\n  while IFS= read -r line; do\n    KEY=\"${line%%=*}\"\n    [[ -z \"$KEY\" || \"${KEY:0:1}\" == \"#\" ]] \u0026\u0026 continue\n    sed -i \"/^${KEY}=/d\" .env\n    echo \"$line\" \u003e\u003e .env\n  done \u003c /tmp/solidtime.keys\n  rm -f /tmp/solidtime.keys\n  $STD npm install\n  $STD npm run build\n  rm -rf node_modules\n  mkdir -p storage/framework/{cache,sessions,views} storage/logs bootstrap/cache\n  chown -R www-data:www-data /opt/solidtime\n  chmod -R 775 storage bootstrap/cache\n  $STD php artisan storage:link\n  $STD php artisan migrate --force\n  $STD php artisan passport:client --personal --name=\"API\" -n\n  $STD php artisan optimize:clear\n  msg_ok \"Set up SolidTime\"\n\n  msg_info \"Configuring Caddy\"\n  PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION . \".\" . PHP_MINOR_VERSION;')\n  cat \u003c\u003c EOF \u003e /etc/caddy/Caddyfile\n:80 {\n    root * /opt/solidtime/public\n    php_fastcgi unix//run/php/php${PHP_VER}-fpm.sock\n    file_server\n    encode gzip\n}\nEOF\n  usermod -aG www-data caddy\n  systemctl enable -q --now php${PHP_VER}-fpm\n  systemctl restart caddy\n  msg_ok \"Configured Caddy\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n  echo -e \"${INFO}${YW}HTTPS is not enabled by default (use domain + reverse proxy/TLS if needed).${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/solidtime ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"solidtime\" \"solidtime-io/solidtime\"; then\n    msg_info \"Stopping Services\"\n    systemctl stop caddy\n    msg_ok \"Stopped Services\"\n\n    msg_info \"Backing up Data\"\n    cp /opt/solidtime/.env /opt/solidtime.env.bak\n    cp -r /opt/solidtime/storage /opt/solidtime_storage_backup\n    msg_ok \"Backed up Data\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"solidtime\" \"solidtime-io/solidtime\" \"tarball\"\n\n    msg_info \"Restoring Data\"\n    cp /opt/solidtime.env.bak /opt/solidtime/.env\n    rm -f /opt/solidtime.env.bak\n    cp -r /opt/solidtime_storage_backup/. /opt/solidtime/storage\n    rm -rf /opt/solidtime_storage_backup\n    msg_ok \"Restored Data\"\n\n    msg_info \"Updating Application\"\n    cd /opt/solidtime || exit\n    $STD composer install --no-dev --optimize-autoloader\n    $STD npm install\n    $STD npm run build\n    $STD php artisan migrate --force\n    $STD php artisan optimize:clear\n    chown -R www-data:www-data /opt/solidtime\n    msg_ok \"Updated Application\"\n\n    msg_info \"Starting Services\"\n    systemctl start caddy\n    msg_ok \"Started Services\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"solidtime\" -- \"$@\"\n",
+  "total_lines": 150,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://www.solidtime.io/\n\nAPP=\"SolidTime\"\nvar_tags=\"${var_tags:-time-tracking;productivity;business}\"\nvar_cpu=\"${var_cpu:-4}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y caddy\n  msg_ok \"Installed Dependencies\"\n\n  PHP_VERSION=\"8.3\" PHP_FPM=\"YES\" PHP_MODULES=\"bcmath,gd,intl,xml,zip,pdo_pgsql,redis,mbstring,curl\" setup_php\n  setup_composer\n  NODE_VERSION=\"22\" setup_nodejs\n  PG_VERSION=\"16\" setup_postgresql\n  PG_DB_NAME=\"solidtime\" PG_DB_USER=\"solidtime\" setup_postgresql_db\n\n  fetch_and_deploy_gh_release \"solidtime\" \"solidtime-io/solidtime\" \"tarball\"\n\n  msg_info \"Setting up SolidTime\"\n  cd /opt/solidtime || exit\n  cp .env.example .env\n  sed -i \"s|^APP_ENV=.*|APP_ENV=production|\" .env\n  sed -i \"s|^APP_DEBUG=.*|APP_DEBUG=false|\" .env\n  sed -i \"s|^APP_URL=.*|APP_URL=http://${LOCAL_IP}|\" .env\n  sed -i \"s|^APP_ENABLE_REGISTRATION=.*|APP_ENABLE_REGISTRATION=true|\" .env\n  sed -i \"s|^DB_CONNECTION=.*|DB_CONNECTION=pgsql|\" .env\n  sed -i \"s|^DB_HOST=.*|DB_HOST=127.0.0.1|\" .env\n  sed -i \"s|^DB_PORT=.*|DB_PORT=5432|\" .env\n  sed -i \"s|^DB_DATABASE=.*|DB_DATABASE=${PG_DB_NAME}|\" .env\n  sed -i \"s|^DB_USERNAME=.*|DB_USERNAME=${PG_DB_USER}|\" .env\n  sed -i \"s|^DB_PASSWORD=.*|DB_PASSWORD=${PG_DB_PASS}|\" .env\n  sed -i \"s|^FILESYSTEM_DISK=.*|FILESYSTEM_DISK=local|\" .env\n  sed -i \"s|^PUBLIC_FILESYSTEM_DISK=.*|PUBLIC_FILESYSTEM_DISK=public|\" .env\n  sed -i \"s|^MAIL_MAILER=.*|MAIL_MAILER=log|\" .env\n  sed -i \"s|^SESSION_SECURE_COOKIE=.*|SESSION_SECURE_COOKIE=false|\" .env\n  grep -q \"^SESSION_SECURE_COOKIE=\" .env || echo \"SESSION_SECURE_COOKIE=false\" \u003e\u003e .env\n  sed -i \"s|^APP_FORCE_HTTPS=.*|APP_FORCE_HTTPS=false|\" .env\n  grep -q \"^APP_FORCE_HTTPS=\" .env || echo \"APP_FORCE_HTTPS=false\" \u003e\u003e .env\n  $STD composer install --no-dev --optimize-autoloader\n  php artisan self-host:generate-keys \u003e /tmp/solidtime.keys 2\u003e /dev/null\n  while IFS= read -r line; do\n    KEY=\"${line%%=*}\"\n    [[ -z \"$KEY\" || \"${KEY:0:1}\" == \"#\" ]] \u0026\u0026 continue\n    sed -i \"/^${KEY}=/d\" .env\n    echo \"$line\" \u003e\u003e .env\n  done \u003c /tmp/solidtime.keys\n  rm -f /tmp/solidtime.keys\n  $STD npm install\n  $STD npm run build\n  rm -rf node_modules\n  mkdir -p storage/framework/{cache,sessions,views} storage/logs bootstrap/cache\n  chown -R www-data:www-data /opt/solidtime\n  chmod -R 775 storage bootstrap/cache\n  $STD php artisan storage:link\n  $STD php artisan migrate --force\n  $STD php artisan passport:client --personal --name=\"API\" -n\n  $STD php artisan optimize:clear\n  msg_ok \"Set up SolidTime\"\n\n  msg_info \"Configuring Caddy\"\n  PHP_VER=$(php -r 'echo PHP_MAJOR_VERSION . \".\" . PHP_MINOR_VERSION;')\n  cat \u003c\u003c EOF \u003e /etc/caddy/Caddyfile\n:80 {\n    root * /opt/solidtime/public\n    php_fastcgi unix//run/php/php${PHP_VER}-fpm.sock\n    file_server\n    encode gzip\n}\nEOF\n  usermod -aG www-data caddy\n  systemctl enable -q --now php${PHP_VER}-fpm\n  systemctl restart caddy\n  msg_ok \"Configured Caddy\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n  echo -e \"${INFO}${YW}HTTPS is not enabled by default (use domain + reverse proxy/TLS if needed).${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/solidtime ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"solidtime\" \"solidtime-io/solidtime\"; then\n    msg_info \"Stopping Services\"\n    systemctl stop caddy\n    msg_ok \"Stopped Services\"\n\n    msg_info \"Backing up Data\"\n    cp /opt/solidtime/.env /opt/solidtime.env.bak\n    cp -r /opt/solidtime/storage /opt/solidtime_storage_backup\n    msg_ok \"Backed up Data\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"solidtime\" \"solidtime-io/solidtime\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n\n    msg_info \"Restoring Data\"\n    cp /opt/solidtime.env.bak /opt/solidtime/.env\n    rm -f /opt/solidtime.env.bak\n    cp -r /opt/solidtime_storage_backup/. /opt/solidtime/storage\n    rm -rf /opt/solidtime_storage_backup\n    msg_ok \"Restored Data\"\n\n    msg_info \"Updating Application\"\n    cd /opt/solidtime || exit\n    $STD composer install --no-dev --optimize-autoloader\n    $STD npm install\n    $STD npm run build\n    $STD php artisan migrate --force\n    $STD php artisan optimize:clear\n    chown -R www-data:www-data /opt/solidtime\n    msg_ok \"Updated Application\"\n\n    msg_info \"Starting Services\"\n    systemctl start caddy\n    msg_ok \"Started Services\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"solidtime\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -120,7 +120,7 @@
     "    cp -r /opt/solidtime/storage /opt/solidtime_storage_backup",
     "    msg_ok \"Backed up Data\"",
     "",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"solidtime\" \"solidtime-io/solidtime\" \"tarball\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"solidtime\" \"solidtime-io/solidtime\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "",
     "    msg_info \"Restoring Data\"",
     "    cp /opt/solidtime.env.bak /opt/solidtime/.env",
@@ -143,6 +143,9 @@
     "    systemctl start caddy",
     "    msg_ok \"Started Services\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -181,7 +184,7 @@
     {
       "name": "update_script",
       "start_line": 96,
-      "end_line": 141,
+      "end_line": 144,
       "name_span": {
         "start_line": 96,
         "start_col": 10,
@@ -2346,6 +2349,20 @@
       "end_col": 95
     },
     {
+      "kind": "string-dq",
+      "start_line": 116,
+      "start_col": 96,
+      "end_line": 116,
+      "end_col": 119
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 116,
+      "start_col": 97,
+      "end_line": 116,
+      "end_col": 118
+    },
+    {
       "kind": "command",
       "start_line": 118,
       "start_col": 5,
@@ -2579,106 +2596,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 139,
       "start_col": 3,
       "end_line": 139,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 140,
+      "start_col": 5,
+      "end_line": 140,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 140,
+      "start_col": 11,
+      "end_line": 140,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 140,
+      "start_col": 11,
+      "end_line": 140,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 140,
+      "start_col": 26,
+      "end_line": 140,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 141,
+      "start_col": 5,
+      "end_line": 141,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 141,
+      "start_col": 8,
+      "end_line": 141,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 141,
+      "start_col": 9,
+      "end_line": 141,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 141,
+      "start_col": 26,
+      "end_line": 141,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 141,
+      "start_col": 31,
+      "end_line": 141,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 141,
+      "start_col": 34,
+      "end_line": 141,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 141,
+      "start_col": 37,
+      "end_line": 141,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 141,
+      "start_col": 44,
+      "end_line": 141,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 141,
+      "start_col": 45,
+      "end_line": 141,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 142,
+      "start_col": 3,
+      "end_line": 142,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 140,
+      "start_line": 143,
       "start_col": 3,
-      "end_line": 140,
+      "end_line": 143,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 141,
+      "start_line": 144,
       "start_col": 1,
-      "end_line": 141,
+      "end_line": 144,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 143,
+      "start_line": 146,
       "start_col": 1,
-      "end_line": 143,
+      "end_line": 146,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 144,
+      "start_line": 147,
       "start_col": 1,
-      "end_line": 144,
+      "end_line": 147,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 145,
+      "start_line": 148,
       "start_col": 1,
-      "end_line": 145,
+      "end_line": 148,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 146,
+      "start_line": 149,
       "start_col": 1,
-      "end_line": 146,
+      "end_line": 149,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 146,
+      "start_line": 149,
       "start_col": 8,
-      "end_line": 146,
+      "end_line": 149,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 146,
+      "start_line": 149,
       "start_col": 10,
-      "end_line": 146,
+      "end_line": 149,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 146,
+      "start_line": 149,
       "start_col": 21,
-      "end_line": 146,
+      "end_line": 149,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 146,
+      "start_line": 149,
       "start_col": 22,
-      "end_line": 146,
+      "end_line": 149,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 146,
+      "start_line": 149,
       "start_col": 66,
-      "end_line": 146,
+      "end_line": 149,
       "end_col": 77
     },
     {
       "kind": "string-dq",
-      "start_line": 146,
+      "start_line": 149,
       "start_col": 81,
-      "end_line": 146,
+      "end_line": 149,
       "end_col": 85
     },
     {
       "kind": "param-exp",
-      "start_line": 146,
+      "start_line": 149,
       "start_col": 82,
-      "end_line": 146,
+      "end_line": 149,
       "end_col": 84
     }
   ],
-  "bootstrap_line": 146,
+  "bootstrap_line": 149,
   "hooks": {
     "header_info": false,
     "install_script": true,

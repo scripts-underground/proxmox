@@ -87,7 +87,7 @@ function update_script() {
     msg_ok "Created backup"
 
     msg_info "Updating Metabase"
-    RELEASE=$(get_latest_github_release "metabase/metabase")
+    RELEASE=$(_gh_version_from_tag "$CHECK_UPDATE_RELEASE") || return $?
     curl -fsSL "https://downloads.metabase.com/v${RELEASE}.x/metabase.jar" -o /opt/metabase/metabase.jar
     echo "${RELEASE}" > ~/.metabase
     msg_ok "Updated Metabase"
@@ -100,6 +100,9 @@ function update_script() {
     systemctl start metabase
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

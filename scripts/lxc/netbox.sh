@@ -126,7 +126,7 @@ function update_script() {
     mv /opt/netbox/ /opt/netbox-backup
     msg_ok "Backed up NetBox configurations"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "netbox" "netbox-community/netbox" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "netbox" "netbox-community/netbox" "tarball" "$CHECK_UPDATE_RELEASE"
 
     cp -r /opt/netbox-backup/netbox/netbox/configuration.py /opt/netbox/netbox/netbox/
     cp -r /opt/netbox-backup/netbox/{media,scripts,reports}/ /opt/netbox/netbox/
@@ -141,6 +141,9 @@ function update_script() {
     systemctl start netbox netbox-rq
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

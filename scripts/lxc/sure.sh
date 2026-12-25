@@ -164,7 +164,7 @@ EOF
       msg_ok "Stopped services"
     fi
 
-    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP="storage ${CLEAN_INSTALL_KEEP:-}" fetch_and_deploy_gh_release "Sure" "we-promise/sure" "tarball" "latest" "/opt/sure"
+    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP="storage ${CLEAN_INSTALL_KEEP:-}" fetch_and_deploy_gh_release "Sure" "we-promise/sure" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/sure"
     RUBY_VERSION=$(cat /opt/sure/.ruby-version) RUBY_INSTALL_RAILS=false HOME=/root setup_ruby
 
     msg_info "Updating Sure"
@@ -186,6 +186,9 @@ EOF
     systemctl start sure sure-worker
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }
