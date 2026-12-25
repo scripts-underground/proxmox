@@ -74,7 +74,7 @@ function update_script() {
 
     create_backup /opt/fmd-server/config.yml /opt/fmd-server/db
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gl_release "fmd-server" "fmd-foss/fmd-server" "prebuild" "latest" "/opt/fmd-server" "fmd-server-*.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gl_release "fmd-server" "fmd-foss/fmd-server" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/fmd-server" "fmd-server-*.zip"
 
     msg_info "Configuring FMD-Server"
     cd /opt/fmd-server || exit
@@ -87,6 +87,9 @@ function update_script() {
     systemctl start fmd-server
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

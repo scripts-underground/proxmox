@@ -5,13 +5,17 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/runtime-hooks/harness.sh"
 app=cronmaster
 script_type=addon
-variants=(fresh update checker download uninstall)
+variants=(fresh update checker backup download uninstall)
 hook_paths=()
 runtime_hooks_variant() {
-  case "$variant" in checker) fault=checker ;; uninstall) role=uninstall ;; esac
+  case "$variant" in checker) fault=checker ;; backup) fault=backup-store ;; uninstall) role=uninstall ;; esac
 }
 runtime_hooks_model() {
   node() { printf 'v22.0.0\n'; }
+  mkdir() {
+    [[ "$APP_FAULT" != backup-store || "${!#}" != "$var_addon_backup_dir" ]] || return 73
+    command mkdir "$@"
+  }
   curl() {
     [[ "$APP_FAULT" != checker ]] || return 17
     local out='' format='' url='' tag=v2.0.0 body
@@ -51,7 +55,7 @@ runtime_hooks_setup() {
     printf '1.0.0\n' > "$c/home/.cronmaster"
   fi
 }
-runtime_hooks_expected() { [[ "$fault" != checker ]] || expected=17; }
+runtime_hooks_expected() { case "$fault" in checker) expected=17 ;; backup-store) expected=73 ;; esac }
 runtime_hooks_assert() {
   if [[ "$role" == uninstall ]]; then
     check "$(test -d "$c/opt/cronmaster" && printf present || printf absent)" absent "$app scoped uninstall removes app"
@@ -59,6 +63,9 @@ runtime_hooks_assert() {
   elif [[ "$role" == update ]]; then
     check "$(cat "$c/config/operator.env")" 'operator cron configuration' "$app/$variant configured bytes retained"
     check "$(stat -c %a "$c/config/operator.env")" 600 "$app/$variant configured mode retained"
+    case "$fault" in
+      checker | backup-store) check "$(stat -c %s "$c/services")" 0 "$app/$variant error leaves the service running" ;;
+    esac
     if [[ "$rc" == 0 ]]; then
       check "$(cat "$c/opt/cronmaster/server.js")" 'new cron consumer' "$app selected source reaches consumer"
       check "$(grep -c 'fixture/cronmaster/releases/tags/v2.0.0$' "$c/requests" || true)" 1 "$app selected release and baked repository reach deployment"

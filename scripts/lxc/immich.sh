@@ -706,7 +706,7 @@ EOF
       $STD sudo -u postgres psql -d immich -c "REINDEX INDEX clip_index;"
     else
       local vectorchord_rc=$?
-      [[ "$vectorchord_rc" == 1 ]] || exit "$vectorchord_rc"
+      [[ "$vectorchord_rc" == 1 ]] || return "$vectorchord_rc"
     fi
     ensure_dependencies ccache gcc-13 g++-13
 
@@ -1026,7 +1026,7 @@ PY
     msg_ok "Updated successfully!"
   else
     local checker_rc=$?
-    [[ "$checker_rc" == 1 ]] || exit "$checker_rc"
+    [[ "$checker_rc" == 1 ]] || return "$checker_rc"
     [[ -f "$HOME/.immich_library_revisions" ]] || compile_immich_libraries
     mkdir -p "$GEO_DIR"
     if [[ ! -s "$GEO_DIR/countryInfo.txt" ]]; then

@@ -125,7 +125,7 @@ function update_script() {
 
     create_backup /opt/bookorbit/.env
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "bookorbit" "bookorbit/bookorbit" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "bookorbit" "bookorbit/bookorbit" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Rebuilding Application"
     cd /opt/bookorbit || exit
@@ -152,6 +152,9 @@ function update_script() {
     systemctl start bookorbit
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

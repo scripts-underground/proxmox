@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "zwave-js-ui",
   "type": "lxc",
-  "total_lines": 104,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://zwave-js.github.io/zwave-js-ui/#/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Zwave-JS-UI\"\nvar_tags=\"${var_tags:-smart-home;zwave}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-0}\"\n\nfunction install_script() {\n  RELEASE_ARCH=\"linux\"\n  [[ \"$(uname -m)\" == \"aarch64\" ]] \u0026\u0026 RELEASE_ARCH=\"linux-arm64\"\n\n  ZWAVE_BIN=\"zwave-js-ui-linux\"\n  [[ \"$(uname -m)\" == \"aarch64\" ]] \u0026\u0026 ZWAVE_BIN=\"zwave-js-ui\"\n\n  fetch_and_deploy_gh_release \"zwave-js-ui\" \"zwave-js/zwave-js-ui\" \"prebuild\" \"latest\" \"/opt/zwave-js-ui\" \"zwave-js-ui-v*-${RELEASE_ARCH}.zip\"\n\n  msg_info \"Configuring Z-Wave JS UI\"\n  mkdir -p /opt/zwave_store\n  cat \u003c\u003c EOF \u003e /opt/.env\nZWAVEJS_EXTERNAL_CONFIG=/opt/zwave_store/.config-db\nSTORE_DIR=/opt/zwave_store\nEOF\n  msg_ok \"Configured Z-Wave JS UI\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/zwave-js-ui.service\n[Unit]\nDescription=zwave-js-ui\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nUser=root\nWorkingDirectory=/opt/zwave-js-ui\nExecStart=/opt/zwave-js-ui/${ZWAVE_BIN}\nEnvironmentFile=/opt/.env\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now zwave-js-ui\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:8091${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/zwave-js-ui ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"zwave-js-ui\" \"zwave-js/zwave-js-ui\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop zwave-js-ui\n    msg_ok \"Stopped Service\"\n\n    RELEASE_ARCH=\"linux\"\n    [[ \"$(uname -m)\" == \"aarch64\" ]] \u0026\u0026 RELEASE_ARCH=\"linux-arm64\"\n\n    ZWAVE_BIN=\"zwave-js-ui-linux\"\n    [[ \"$(uname -m)\" == \"aarch64\" ]] \u0026\u0026 ZWAVE_BIN=\"zwave-js-ui\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"zwave-js-ui\" \"zwave-js/zwave-js-ui\" \"prebuild\" \"latest\" \"/opt/zwave-js-ui\" \"zwave-js-ui-v*-${RELEASE_ARCH}.zip\"\n\n    msg_info \"Starting Service\"\n    systemctl start zwave-js-ui\n    msg_ok \"Started Service\"\n\n    msg_info \"Cleanup\"\n    rm -rf /opt/zwave-js-ui/store\n    msg_ok \"Cleaned\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"zwave-js-ui\" -- \"$@\"\n",
+  "total_lines": 107,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://zwave-js.github.io/zwave-js-ui/#/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Zwave-JS-UI\"\nvar_tags=\"${var_tags:-smart-home;zwave}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-0}\"\n\nfunction install_script() {\n  RELEASE_ARCH=\"linux\"\n  [[ \"$(uname -m)\" == \"aarch64\" ]] \u0026\u0026 RELEASE_ARCH=\"linux-arm64\"\n\n  ZWAVE_BIN=\"zwave-js-ui-linux\"\n  [[ \"$(uname -m)\" == \"aarch64\" ]] \u0026\u0026 ZWAVE_BIN=\"zwave-js-ui\"\n\n  fetch_and_deploy_gh_release \"zwave-js-ui\" \"zwave-js/zwave-js-ui\" \"prebuild\" \"latest\" \"/opt/zwave-js-ui\" \"zwave-js-ui-v*-${RELEASE_ARCH}.zip\"\n\n  msg_info \"Configuring Z-Wave JS UI\"\n  mkdir -p /opt/zwave_store\n  cat \u003c\u003c EOF \u003e /opt/.env\nZWAVEJS_EXTERNAL_CONFIG=/opt/zwave_store/.config-db\nSTORE_DIR=/opt/zwave_store\nEOF\n  msg_ok \"Configured Z-Wave JS UI\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/zwave-js-ui.service\n[Unit]\nDescription=zwave-js-ui\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nUser=root\nWorkingDirectory=/opt/zwave-js-ui\nExecStart=/opt/zwave-js-ui/${ZWAVE_BIN}\nEnvironmentFile=/opt/.env\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now zwave-js-ui\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:8091${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/zwave-js-ui ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"zwave-js-ui\" \"zwave-js/zwave-js-ui\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop zwave-js-ui\n    msg_ok \"Stopped Service\"\n\n    RELEASE_ARCH=\"linux\"\n    [[ \"$(uname -m)\" == \"aarch64\" ]] \u0026\u0026 RELEASE_ARCH=\"linux-arm64\"\n\n    ZWAVE_BIN=\"zwave-js-ui-linux\"\n    [[ \"$(uname -m)\" == \"aarch64\" ]] \u0026\u0026 ZWAVE_BIN=\"zwave-js-ui\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"zwave-js-ui\" \"zwave-js/zwave-js-ui\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/zwave-js-ui\" \"zwave-js-ui-v*-${RELEASE_ARCH}.zip\"\n\n    msg_info \"Starting Service\"\n    systemctl start zwave-js-ui\n    msg_ok \"Started Service\"\n\n    msg_info \"Cleanup\"\n    rm -rf /opt/zwave-js-ui/store\n    msg_ok \"Cleaned\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"zwave-js-ui\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -90,7 +90,7 @@
     "    ZWAVE_BIN=\"zwave-js-ui-linux\"",
     "    [[ \"$(uname -m)\" == \"aarch64\" ]] \u0026\u0026 ZWAVE_BIN=\"zwave-js-ui\"",
     "",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"zwave-js-ui\" \"zwave-js/zwave-js-ui\" \"prebuild\" \"latest\" \"/opt/zwave-js-ui\" \"zwave-js-ui-v*-${RELEASE_ARCH}.zip\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"zwave-js-ui\" \"zwave-js/zwave-js-ui\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/zwave-js-ui\" \"zwave-js-ui-v*-${RELEASE_ARCH}.zip\"",
     "",
     "    msg_info \"Starting Service\"",
     "    systemctl start zwave-js-ui",
@@ -100,6 +100,9 @@
     "    rm -rf /opt/zwave-js-ui/store",
     "    msg_ok \"Cleaned\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -138,7 +141,7 @@
     {
       "name": "update_script",
       "start_line": 66,
-      "end_line": 98,
+      "end_line": 101,
       "name_span": {
         "start_line": 66,
         "start_col": 10,
@@ -388,7 +391,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -1779,28 +1782,35 @@
       "start_line": 86,
       "start_col": 97,
       "end_line": 86,
-      "end_col": 105
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 86,
-      "start_col": 106,
-      "end_line": 86,
-      "end_col": 124
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 86,
-      "start_col": 125,
-      "end_line": 86,
-      "end_col": 161
+      "end_col": 120
     },
     {
       "kind": "param-exp",
       "start_line": 86,
-      "start_col": 141,
+      "start_col": 98,
       "end_line": 86,
-      "end_col": 156
+      "end_col": 119
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 86,
+      "start_col": 121,
+      "end_line": 86,
+      "end_col": 139
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 86,
+      "start_col": 140,
+      "end_line": 86,
+      "end_col": 176
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 86,
+      "start_col": 156,
+      "end_line": 86,
+      "end_col": 171
     },
     {
       "kind": "command",
@@ -1888,106 +1898,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 96,
       "start_col": 3,
       "end_line": 96,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 97,
+      "start_col": 5,
+      "end_line": 97,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 97,
+      "start_col": 11,
+      "end_line": 97,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 97,
+      "start_col": 11,
+      "end_line": 97,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 97,
+      "start_col": 26,
+      "end_line": 97,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 98,
+      "start_col": 5,
+      "end_line": 98,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 98,
+      "start_col": 8,
+      "end_line": 98,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 98,
+      "start_col": 9,
+      "end_line": 98,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 98,
+      "start_col": 26,
+      "end_line": 98,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 98,
+      "start_col": 31,
+      "end_line": 98,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 98,
+      "start_col": 34,
+      "end_line": 98,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 98,
+      "start_col": 37,
+      "end_line": 98,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 98,
+      "start_col": 44,
+      "end_line": 98,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 98,
+      "start_col": 45,
+      "end_line": 98,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 99,
+      "start_col": 3,
+      "end_line": 99,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 97,
+      "start_line": 100,
       "start_col": 3,
-      "end_line": 97,
+      "end_line": 100,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 1,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 1,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 101,
+      "start_line": 104,
       "start_col": 1,
-      "end_line": 101,
+      "end_line": 104,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 102,
+      "start_line": 105,
       "start_col": 1,
-      "end_line": 102,
+      "end_line": 105,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 1,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 8,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 10,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 21,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 22,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 66,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 79
     },
     {
       "kind": "string-dq",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 83,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 87
     },
     {
       "kind": "param-exp",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 84,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 86
     }
   ],
-  "bootstrap_line": 103,
+  "bootstrap_line": 106,
   "hooks": {
     "header_info": false,
     "install_script": true,

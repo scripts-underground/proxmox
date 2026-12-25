@@ -65,11 +65,14 @@ function update_script() {
     msg_info "Stopping Services"
     systemctl stop upsnap
     msg_ok "Stopped Services"
-    fetch_and_deploy_gh_release "upsnap" "seriousm4x/UpSnap" "prebuild" "latest" "/opt/upsnap" "UpSnap_*_linux_$(get_system_arch).zip"
+    fetch_and_deploy_gh_release "upsnap" "seriousm4x/UpSnap" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/upsnap" "UpSnap_*_linux_$(get_system_arch).zip"
     msg_info "Starting Services"
     systemctl start upsnap
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

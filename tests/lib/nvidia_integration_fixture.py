@@ -358,7 +358,8 @@ check('equivalent permission set is not duplicated', 1, len(re.findall(r'c 195:\
 sys.path.insert(0, str(SOURCE / 'tests/lib'))
 from nvidia_policy_cases import exercise_policy
 exercise_policy(WORK, run, check, base, sections)
-from gpu_contract_fixture import exercise_gpu_contract
+from gpu_contract_fixture import exercise_gpu_contract, exercise_usb_contract
+exercise_usb_contract(SOURCE, WORK, run, check, base, sections)
 exercise_gpu_contract(SOURCE, WORK, run, check, base, sections)
 from intel_sources_fixture import exercise_intel_sources
 exercise_intel_sources(SOURCE, WORK, run, check, base, sections)
@@ -386,6 +387,8 @@ for name, scenario, features, answer in [
     ('main-ok', 'ok', 'nvidia', 'n\n'),
     ('main-query-fail', 'query-fail', 'nvidia', 'y\n'),
     ('main-cancel', 'cancel', 'nvidia', 'y\n'),
+    ('main-real-usb', 'ok', 'usb', 'n\n'),
+    ('main-real-usb-fail', 'write-fail', 'usb', 'y\n'),
     ('main-mixed', 'write-fail', 'usb nvidia', 'y\n'),
     ('main-multi', 'second-fail', 'nvidia', 'y\n'),
     ('main-siblings', 'ok', 'intel amd', 'n\n'),
@@ -453,7 +456,8 @@ header_info() {{ :; }}
 prompt_features() {{ SELECTED_FEATURES=({features}); }}
 select_lxc_cts() {{ SELECTED_CTIDS={'"987654 987655"' if name == 'main-multi' else '987654'}; }}
 '''
-    common_stale = ('gpu_config_node() { return 0; }; gpu_write_lxc_config() { printf "stale-common\\n" >> "$NVIDIA_WORK/events"; }'
+    common_stale = ('gpu_config_node() { return 0; }; gpu_write_lxc_config() { printf "stale-common\\n" >> "$NVIDIA_WORK/events"; }; '
+                    'usb_write_lxc_config() { printf "stale-usb\\n" >> "$NVIDIA_WORK/events"; }'
                     if scenario.startswith('common-') else ':')
     real_setup = ''
     if name.startswith('main-real-'):
@@ -471,6 +475,8 @@ select_lxc_cts() {{ SELECTED_CTIDS={'"987654 987655"' if name == 'main-multi' el
                       'export ' + ' '.join('GPU_TEST_' + key + '=' + quote(value) for key, value in settings.items()) +
                       f' PATH={quote(WORK / "provider-models/bin")}:"$PATH"\n' +
                       f'source {quote(WORK / "provider-models/transport.func")}\n')
+    # The real USB cases keep the tool's own function.
+    usb_model = '' if name.startswith('main-real-usb') else f'apply_usb_passthrough() {{ printf "usb %s\\n" "$*" >> {quote(calls)}; }}'
     code = prefix + f'''
 REPO_BASE=offline
 curl() {{ case "${{!#}}" in
@@ -509,7 +515,7 @@ pveversion() {{ :; }}
 {common_stale}
 {startup}
 {operator_overrides}
-apply_usb_passthrough() {{ printf 'usb\\n' >> {quote(calls)}; }}
+{usb_model}
 passthrough_intel_to_lxc() {{ printf 'intel %s\\n' "$*" >> {quote(calls)}; }}
 install_intel_tools_in_ct() {{ printf 'intel-tools %s\\n' "$*" >> {quote(calls)}; {'return 45' if name == 'main-intel-tools-fail' else ':'}; }}
 passthrough_amd_to_lxc() {{ printf 'amd %s\\n' "$*" >> {quote(calls)}; }}
@@ -556,18 +562,25 @@ printf 'operator-selection:%s:%s\\n' "${{SELECTED_FEATURES[*]}}" "$SELECTED_CTID
                                     'main-old-api-amd', 'main-exit-zero-intel',
                                     'main-private-component', 'main-no-emitter-intel',
                                      'main-emitter-fail-usb', 'main-emitter-exit-intel',
-                                     'main-common-missing-usb', 'main-real-intel-optional-group',
+                                     'main-real-usb', 'main-real-intel-optional-group',
                                      'main-real-amd-without-nvidia',
                                    'main-malformed-nv-usb', 'main-exit-nv-intel', 'main-probe-nv-usb',
                                    'main-running-requested', 'main-stopped-requested') else {
         'main-reboot-fail': 43, 'main-status-unknown': 65}.get(name, 1)
     check(name + ' status', expected_status, result.returncode)
-    if scenario.startswith('common-') and features != 'usb':
-        check(name + ' no GPU producer effects', False, (WORK / 'events').exists())
+    if scenario.startswith('common-'):
+        check(name + ' no producer effects', False, (WORK / 'events').exists())
         check(name + ' no config or CT effects', (base + sections, ''), (conf.read_text(), effects))
         check(name + ' precise missing common-owner diagnostic', True,
-              'Shared GPU configuration support unavailable' in result.stderr)
-    if name.startswith('main-real-'):
+              'Shared device configuration support unavailable; nothing was changed' in result.stderr)
+        check(name + ' no false Updated', False, 'Updated:' in result.stdout)
+    if name == 'main-real-usb':
+        check(name + ' container configuration', True, '/dev/ttyUSB0 dev/ttyUSB0 ' in conf.read_text().split('[pve:pending]')[0])
+        check(name + ' reported after publication', True, 'Updated:' in result.stdout)
+    elif name == 'main-real-usb-fail':
+        check(name + ' keeps original bytes', base + sections, conf.read_text())
+        check(name + ' no false Updated', False, 'Updated:' in result.stdout)
+    elif name.startswith('main-real-'):
         marker = '/dev/dri/renderD128 dev/dri/renderD128 ' if features == 'intel' else '/dev/kfd dev/kfd '
         if 'config-fail' in name:
             check(name + ' refusal retains original bytes', base + sections, conf.read_text())

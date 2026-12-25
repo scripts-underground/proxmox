@@ -71,12 +71,15 @@ function update_script() {
     systemctl stop configarr-task.timer
     msg_ok "Stopped Timer"
     create_backup /opt/configarr/config.yml /opt/configarr/secrets.yml /opt/configarr/.env
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "configarr" "raydak-labs/configarr" "prebuild" "latest" "/opt/configarr" "configarr-linux-$(get_system_arch).tar.xz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "configarr" "raydak-labs/configarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/configarr" "configarr-linux-$(get_system_arch).tar.xz"
     restore_backup
     msg_info "Starting Timer"
     systemctl start configarr-task.timer
     msg_ok "Started Timer"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

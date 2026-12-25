@@ -4,6 +4,11 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/runtime-hooks/addon-release.sh"
 app=immich-public-proxy
 release_app='Immich Public Proxy' release_mode=tarball release_asset=unused.tar.gz
+variants+=(backup)
+runtime_hooks_model() {
+  addon_release_model
+  addon_release_backup_model
+}
 addon_release_setup() {
   mkdir -p "$c/opt/$app/app" "$c/payload/app"
   printf 'operator config\n' > "$c/opt/$app/app/config.json"

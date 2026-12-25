@@ -17,7 +17,8 @@ This script automates the process of creating a Virtual Machine (VM) using the o
 
 ## Notes
 
-- The disk must have a minimum size of 32GB and its size cannot be changed during the creation of the VM.
+- The disk must have a minimum size of 32GB. Advanced settings can make it larger.
+- The script installs the current stable release. Set `VM_URL` to use another image.
 - After the script completes, click on the VM, then on the Summary or Console tab to find the VM IP.
 
 ## Links

@@ -79,13 +79,16 @@ function update_script() {
     systemctl stop lidarr
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "lidarr" "Lidarr/Lidarr" "prebuild" "latest" "/opt/Lidarr" "Lidarr.master.*.linux-core-$(get_system_arch both x64 arm64).tar.gz"
+    fetch_and_deploy_gh_release "lidarr" "Lidarr/Lidarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/Lidarr" "Lidarr.master.*.linux-core-$(get_system_arch both x64 arm64).tar.gz"
     chmod 775 /opt/Lidarr
 
     msg_info "Starting Service"
     systemctl start lidarr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -121,7 +121,7 @@ function update_script() {
     cp -r /opt/yourls/user /opt/yourls_user.bak
     msg_ok "Backed up Configuration"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "yourls" "YOURLS/YOURLS" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "yourls" "YOURLS/YOURLS" "tarball" "$CHECK_UPDATE_RELEASE"
     chown -R www-data:www-data /opt/yourls
 
     msg_info "Restoring Configuration"
@@ -133,6 +133,9 @@ function update_script() {
     systemctl start nginx
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

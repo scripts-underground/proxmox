@@ -273,7 +273,7 @@ try:
             if fault == 'postinst':
                 write(case / 'postinst-fail', 'fail native maintainer script\n')
             result = deploy(case, provider, force='1')
-            wanted = (1 if provider == 'gitlab' else 100) if fault in ('both', 'postinst') else (1 if provider == 'gitlab' else 250) if fault == 'download' else {'github': 18, 'codeberg': 22, 'gitlab': 1}[provider]
+            wanted = (1 if provider == 'gitlab' else 100) if fault in ('both', 'postinst') else 250 if fault == 'download' else {'github': 18, 'codeberg': 22, 'gitlab': 18}[provider]
             check(provider + '/' + fault + ' failure status', wanted, result.returncode)
             check(provider + '/' + fault + ' marker not published', 'prior-marker\n' if provider != 'url' else '<absent>', read(marker))
             check(provider + '/' + fault + ' no successful postinst', oldcounter, read(counter))

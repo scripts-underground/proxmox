@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "convertx",
   "type": "lxc",
-  "total_lines": 130,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Omar Minaya | MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/C4illin/ConvertX\n\n# shellcheck disable=SC2034\nAPP=\"ConvertX\"\nvar_tags=\"${var_tags:-converter}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-20}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_gpu=\"${var_gpu:-yes}\"\n\nfunction install_script() {\n  setup_imagemagick\n\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    assimp-utils \\\n    calibre \\\n    dcraw \\\n    dvisvgm \\\n    ffmpeg \\\n    inkscape \\\n    libreoffice-writer \\\n    libva2 \\\n    libvips-tools \\\n    lmodern \\\n    mupdf-tools \\\n    pandoc \\\n    poppler-utils \\\n    potrace \\\n    python3-numpy \\\n    texlive \\\n    texlive-fonts-recommended \\\n    texlive-latex-extra \\\n    texlive-latex-recommended \\\n    texlive-xetex\n  msg_ok \"Installed Dependencies\"\n\n  setup_hwaccel\n\n  NODE_VERSION=\"22\" NODE_MODULE=\"bun\" setup_nodejs\n\n  fetch_and_deploy_gh_release \"ConvertX\" \"C4illin/ConvertX\" \"tarball\"\n\n  msg_info \"Installing ConvertX\"\n  cd /opt/convertx || exit\n  mkdir -p data\n  $STD bun install\n\n  JWT_SECRET=$(openssl rand -base64 32 | tr -dc 'a-zA-Z0-9' | head -c 32)\n  cat \u003c\u003c EOF \u003e /opt/convertx/.env\nJWT_SECRET=$JWT_SECRET\nHTTP_ALLOWED=true\nPORT=3000\nEOF\n  msg_ok \"Installed ConvertX\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/convertx.service\n[Unit]\nDescription=ConvertX File Converter\nAfter=network.target\n\n[Service]\nType=exec\nWorkingDirectory=/opt/convertx\nEnvironmentFile=/opt/convertx/.env\nExecStart=/bin/bun dev\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now convertx\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/convertx ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"ConvertX\" \"C4illin/ConvertX\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop convertx\n    msg_ok \"Stopped Service\"\n\n    ensure_dependencies libreoffice-writer\n\n    create_backup /opt/convertx/data\n\n    fetch_and_deploy_gh_release \"ConvertX\" \"C4illin/ConvertX\" \"tarball\"\n\n    restore_backup\n\n    msg_info \"Updating ConvertX\"\n    cd /opt/convertx || exit\n    $STD bun install\n    msg_ok \"Updated ConvertX\"\n\n    msg_info \"Starting Service\"\n    systemctl start convertx\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"convertx\" -- \"$@\"\n",
+  "total_lines": 133,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Omar Minaya | MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/C4illin/ConvertX\n\n# shellcheck disable=SC2034\nAPP=\"ConvertX\"\nvar_tags=\"${var_tags:-converter}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-20}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_gpu=\"${var_gpu:-yes}\"\n\nfunction install_script() {\n  setup_imagemagick\n\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    assimp-utils \\\n    calibre \\\n    dcraw \\\n    dvisvgm \\\n    ffmpeg \\\n    inkscape \\\n    libreoffice-writer \\\n    libva2 \\\n    libvips-tools \\\n    lmodern \\\n    mupdf-tools \\\n    pandoc \\\n    poppler-utils \\\n    potrace \\\n    python3-numpy \\\n    texlive \\\n    texlive-fonts-recommended \\\n    texlive-latex-extra \\\n    texlive-latex-recommended \\\n    texlive-xetex\n  msg_ok \"Installed Dependencies\"\n\n  setup_hwaccel\n\n  NODE_VERSION=\"22\" NODE_MODULE=\"bun\" setup_nodejs\n\n  fetch_and_deploy_gh_release \"ConvertX\" \"C4illin/ConvertX\" \"tarball\"\n\n  msg_info \"Installing ConvertX\"\n  cd /opt/convertx || exit\n  mkdir -p data\n  $STD bun install\n\n  JWT_SECRET=$(openssl rand -base64 32 | tr -dc 'a-zA-Z0-9' | head -c 32)\n  cat \u003c\u003c EOF \u003e /opt/convertx/.env\nJWT_SECRET=$JWT_SECRET\nHTTP_ALLOWED=true\nPORT=3000\nEOF\n  msg_ok \"Installed ConvertX\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/convertx.service\n[Unit]\nDescription=ConvertX File Converter\nAfter=network.target\n\n[Service]\nType=exec\nWorkingDirectory=/opt/convertx\nEnvironmentFile=/opt/convertx/.env\nExecStart=/bin/bun dev\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now convertx\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/convertx ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"ConvertX\" \"C4illin/ConvertX\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop convertx\n    msg_ok \"Stopped Service\"\n\n    ensure_dependencies libreoffice-writer\n\n    create_backup /opt/convertx/data\n\n    fetch_and_deploy_gh_release \"ConvertX\" \"C4illin/ConvertX\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n\n    restore_backup\n\n    msg_info \"Updating ConvertX\"\n    cd /opt/convertx || exit\n    $STD bun install\n    msg_ok \"Updated ConvertX\"\n\n    msg_info \"Starting Service\"\n    systemctl start convertx\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"convertx\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -115,7 +115,7 @@
     "",
     "    create_backup /opt/convertx/data",
     "",
-    "    fetch_and_deploy_gh_release \"ConvertX\" \"C4illin/ConvertX\" \"tarball\"",
+    "    fetch_and_deploy_gh_release \"ConvertX\" \"C4illin/ConvertX\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "",
     "    restore_backup",
     "",
@@ -128,6 +128,9 @@
     "    systemctl start convertx",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -164,7 +167,7 @@
     {
       "name": "update_script",
       "start_line": 94,
-      "end_line": 126,
+      "end_line": 129,
       "name_span": {
         "start_line": 94,
         "start_col": 10,
@@ -1587,6 +1590,20 @@
       "end_col": 72
     },
     {
+      "kind": "string-dq",
+      "start_line": 111,
+      "start_col": 73,
+      "end_line": 111,
+      "end_col": 96
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 111,
+      "start_col": 74,
+      "end_line": 111,
+      "end_col": 95
+    },
+    {
       "kind": "command",
       "start_line": 113,
       "start_col": 5,
@@ -1708,92 +1725,197 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 124,
       "start_col": 3,
       "end_line": 124,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 125,
+      "start_col": 5,
+      "end_line": 125,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 125,
+      "start_col": 11,
+      "end_line": 125,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 125,
+      "start_col": 11,
+      "end_line": 125,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 125,
+      "start_col": 26,
+      "end_line": 125,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 126,
+      "start_col": 5,
+      "end_line": 126,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 126,
+      "start_col": 8,
+      "end_line": 126,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 126,
+      "start_col": 9,
+      "end_line": 126,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 126,
+      "start_col": 26,
+      "end_line": 126,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 126,
+      "start_col": 31,
+      "end_line": 126,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 126,
+      "start_col": 34,
+      "end_line": 126,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 126,
+      "start_col": 37,
+      "end_line": 126,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 126,
+      "start_col": 44,
+      "end_line": 126,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 126,
+      "start_col": 45,
+      "end_line": 126,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 127,
+      "start_col": 3,
+      "end_line": 127,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 125,
+      "start_line": 128,
       "start_col": 3,
-      "end_line": 125,
+      "end_line": 128,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 126,
+      "start_line": 129,
       "start_col": 1,
-      "end_line": 126,
+      "end_line": 129,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 128,
+      "start_line": 131,
       "start_col": 1,
-      "end_line": 128,
+      "end_line": 131,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 129,
+      "start_line": 132,
       "start_col": 1,
-      "end_line": 129,
+      "end_line": 132,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 129,
+      "start_line": 132,
       "start_col": 8,
-      "end_line": 129,
+      "end_line": 132,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 129,
+      "start_line": 132,
       "start_col": 10,
-      "end_line": 129,
+      "end_line": 132,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 129,
+      "start_line": 132,
       "start_col": 21,
-      "end_line": 129,
+      "end_line": 132,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 129,
+      "start_line": 132,
       "start_col": 22,
-      "end_line": 129,
+      "end_line": 132,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 129,
+      "start_line": 132,
       "start_col": 66,
-      "end_line": 129,
+      "end_line": 132,
       "end_col": 76
     },
     {
       "kind": "string-dq",
-      "start_line": 129,
+      "start_line": 132,
       "start_col": 80,
-      "end_line": 129,
+      "end_line": 132,
       "end_col": 84
     },
     {
       "kind": "param-exp",
-      "start_line": 129,
+      "start_line": 132,
       "start_col": 81,
-      "end_line": 129,
+      "end_line": 132,
       "end_col": 83
     }
   ],
-  "bootstrap_line": 129,
+  "bootstrap_line": 132,
   "hooks": {
     "header_info": false,
     "install_script": true,

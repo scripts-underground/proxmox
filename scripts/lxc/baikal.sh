@@ -104,7 +104,7 @@ function update_script() {
 
     PHP_APACHE="YES" PHP_VERSION="8.3" setup_php
     setup_composer
-    fetch_and_deploy_gh_release "baikal" "sabre-io/Baikal" "tarball"
+    fetch_and_deploy_gh_release "baikal" "sabre-io/Baikal" "tarball" "$CHECK_UPDATE_RELEASE"
     restore_backup
     chown -R www-data:www-data /opt/baikal/
     chmod -R 755 /opt/baikal/
@@ -118,6 +118,9 @@ function update_script() {
     systemctl start apache2
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

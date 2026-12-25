@@ -87,7 +87,7 @@ function update_script() {
     mv /opt/listmonk/ /opt/listmonk-backup
     msg_ok "Backed up data"
 
-    fetch_and_deploy_gh_release "listmonk" "knadh/listmonk" "prebuild" "latest" "/opt/listmonk" "listmonk_*_linux_$(get_system_arch).tar.gz"
+    fetch_and_deploy_gh_release "listmonk" "knadh/listmonk" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/listmonk" "listmonk_*_linux_$(get_system_arch).tar.gz"
 
     msg_info "Configuring listmonk"
     mv /opt/listmonk-backup/config.toml /opt/listmonk/config.toml
@@ -100,6 +100,9 @@ function update_script() {
     systemctl start listmonk
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -200,6 +200,13 @@ function update_script() {
     fi
   )
 
+  # Applied before the release check, so a failed check cannot hold it back.
+  if [[ "$region_migrated" == 1 ]]; then
+    msg_info "Applying Environment Configuration"
+    systemctl restart garmin-grafana
+    msg_ok "Applied Environment Configuration"
+  fi
+
   if check_for_gh_release "garmin-grafana" "arpanghosh8453/garmin-grafana"; then
     msg_info "Stopping Services"
     systemctl stop garmin-grafana
@@ -210,7 +217,7 @@ function update_script() {
     cp -r /opt/garmin-grafana/.garminconnect /opt/garmin-grafana-tokens.bak
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "garmin-grafana" "arpanghosh8453/garmin-grafana" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "garmin-grafana" "arpanghosh8453/garmin-grafana" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Restoring Data"
     cp /opt/garmin-grafana.env.bak /opt/garmin-grafana/.env
@@ -236,10 +243,9 @@ function update_script() {
     $STD systemctl restart grafana-server
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
-  elif [[ "$region_migrated" == 1 ]]; then
-    msg_info "Applying Environment Configuration"
-    systemctl restart garmin-grafana
-    msg_ok "Applied Environment Configuration"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -215,7 +215,7 @@ function update_script() {
       /opt/dawarich/app/config/master.key \
       /opt/dawarich/app/config/credentials.yml.enc
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "dawarich" "Freika/dawarich" "tarball" "latest" "/opt/dawarich/app"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "dawarich" "$var_lxc_git_repo" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/dawarich/app"
 
     RUBY_VERSION=$(cat /opt/dawarich/app/.ruby-version 2> /dev/null || echo "3.4.6")
     RUBY_VERSION=${RUBY_VERSION} RUBY_INSTALL_RAILS="false" HOME=/root setup_ruby
@@ -263,6 +263,9 @@ function update_script() {
     systemctl start dawarich-web dawarich-worker
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

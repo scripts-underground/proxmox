@@ -77,7 +77,7 @@ function update_script() {
     msg_ok "Stopped Service"
 
     PYTHON_VERSION="3.12" setup_uv
-    fetch_and_deploy_gh_release "scrappar" "thecfu/scraparr" "tarball" "latest" "/opt/scraparr"
+    fetch_and_deploy_gh_release "scrappar" "thecfu/scraparr" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/scraparr"
 
     msg_info "Updating Scraparr"
     $STD uv venv --clear /opt/scraparr/.venv
@@ -91,6 +91,9 @@ function update_script() {
     systemctl start scraparr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

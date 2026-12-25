@@ -104,11 +104,12 @@ function post_install_script() {
 
 function update_script() {
   if check_for_gh_release "cronmaster" "$var_addon_repo" "${var_appversion:-}"; then
+    # First, because it can refuse: the installed version then keeps running.
+    BACKUP_DIR="$var_addon_backup_dir" create_backup "$var_addon_config_path"
+
     msg_info "Stopping service"
     systemctl stop "$var_addon_service" &> /dev/null || true
     msg_ok "Stopped service"
-
-    BACKUP_DIR="$var_addon_backup_dir" create_backup "$var_addon_config_path"
 
     CLEAN_INSTALL=1 fetch_and_deploy_gh_release "cronmaster" "$var_addon_repo" "prebuild" "${CHECK_UPDATE_RELEASE:-latest}" "$var_addon_install_path" "cronmaster_*_prebuild.tar.gz"
 

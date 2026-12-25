@@ -28,7 +28,7 @@ function install_script() {
 
   msg_info "Installing Bun"
   export BUN_INSTALL=/opt/bun
-  curl -fsSL https://bun.sh/install | $STD bash
+  $STD run_downloaded_script https://bun.sh/install bash
   ln -sf /opt/bun/bin/bun /usr/local/bin/bun
   ln -sf /opt/bun/bin/bun /usr/local/bin/bunx
   msg_ok "Installed Bun"
@@ -164,12 +164,12 @@ EOF
 
     msg_info "Installing Bun"
     export BUN_INSTALL=/opt/bun
-    curl -fsSL https://bun.sh/install | $STD bash
+    $STD run_downloaded_script https://bun.sh/install bash
     ln -sf /opt/bun/bin/bun /usr/local/bin/bun
     ln -sf /opt/bun/bin/bun /usr/local/bin/bunx
     msg_ok "Installed Bun"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "gitea-mirror" "RayLabsHQ/gitea-mirror" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "gitea-mirror" "RayLabsHQ/gitea-mirror" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating and rebuilding ${APP}"
     cd /opt/gitea-mirror || exit
@@ -187,6 +187,9 @@ EOF
     systemctl start gitea-mirror
     msg_ok "Service Started"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

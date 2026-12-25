@@ -31,5 +31,5 @@
 {% capture d %}<svg xmlns="http://www.w3.org/2000/svg" width="{{ w }}" height="{{ h }}"><rect x="4" y="4" width="{{ rx }}" height="{{ ry }}" rx="8" fill="{{ dbg[idx] }}"/><text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="20" font-weight="700" fill="{{ dtc[idx] }}">{{ initials }}</text></svg>{% endcapture %}
 {% assign le = l | replace: "#", "%23" | replace: "<", "%3C" | replace: ">", "%3E" | replace: '"', "%22" %}
 {% assign de = d | replace: "#", "%23" | replace: "<", "%3C" | replace: ">", "%3E" | replace: '"', "%22" %}
-<img src="{{ include.src }}" alt="{{ initials }}" class="{{ include.class | default: 'script-logo' }}" width="{{ w }}" height="{{ h }}" loading="lazy" data-light="{{ le }}" data-dark="{{ de }}" onerror="var t=document.documentElement.classList.contains('dark')?'dark':'light';this.src='data:image/svg+xml,'+this.dataset[t];this.onerror=null">
+<img src="{{ include.src | relative_url }}" alt="{{ initials }}" class="{{ include.class | default: 'script-logo' }}" width="{{ w }}" height="{{ h }}" loading="lazy" data-light="{{ le }}" data-dark="{{ de }}" onerror="var t=document.documentElement.classList.contains('dark')?'dark':'light';this.src='data:image/svg+xml,'+this.dataset[t];this.onerror=null">
 {% endif %}

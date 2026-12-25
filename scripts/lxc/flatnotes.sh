@@ -89,7 +89,7 @@ function update_script() {
     cp -r /opt/flatnotes/data /opt/flatnotes_data_backup
     msg_ok "Backed up Configuration and Data"
 
-    fetch_and_deploy_gh_release "flatnotes" "dullage/flatnotes" "tarball"
+    fetch_and_deploy_gh_release "flatnotes" "dullage/flatnotes" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Flatnotes"
     cd /opt/flatnotes/client || exit
@@ -113,6 +113,9 @@ function update_script() {
     systemctl start flatnotes
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

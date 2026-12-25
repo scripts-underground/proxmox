@@ -45,7 +45,7 @@ function install_script() {
   DOCKER_CONFIG_PATH='/etc/docker/daemon.json'
   mkdir -p $(dirname $DOCKER_CONFIG_PATH)
   echo -e '{\n  "log-driver": "journald"\n}' > /etc/docker/daemon.json
-  $STD sh <(curl -fsSL https://get.docker.com)
+  $STD run_downloaded_script https://get.docker.com sh
   msg_ok "Installed Docker $DOCKER_LATEST_VERSION"
 
   msg_info "Pulling Portainer $PORTAINER_LATEST_VERSION Image"
@@ -135,7 +135,7 @@ function update_script() {
     msg_info "Installing Home Assistant Community Store (HACS)"
     $STD apt update
     cd /var/lib/docker/volumes/hass_config/_data || exit
-    $STD bash <(curl -fsSL https://get.hacs.xyz)
+    $STD run_downloaded_script https://get.hacs.xyz bash
     msg_ok "Installed Home Assistant Community Store (HACS)"
     echo -e "\n Reboot Home Assistant and clear browser cache then Add HACS integration.\n"
     exit
@@ -143,7 +143,7 @@ function update_script() {
   if [ "$UPD" == "4" ]; then
     msg_info "Installing FileBrowser"
     RELEASE=$(curl -fsSL https://api.github.com/repos/filebrowser/filebrowser/releases/latest | grep -o '"tag_name": ".*"' | sed 's/"//g' | sed 's/tag_name: //g')
-    $STD curl -fsSL https://github.com/filebrowser/filebrowser/releases/download/v2.23.0/linux-amd64-filebrowser.tar.gz | tar -xzv -C /usr/local/bin
+    $STD _gh_deploy_archive_binary filebrowser filebrowser/filebrowser v2.23.0 /usr/local/bin/filebrowser linux-amd64-filebrowser.tar.gz filebrowser
     $STD filebrowser config init -a '0.0.0.0'
     $STD filebrowser config set -a '0.0.0.0'
     $STD filebrowser users add admin scripts-underground.org --perm.admin

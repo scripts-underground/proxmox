@@ -15,7 +15,7 @@ title: Home
     {% assign labels = "LXC|Addons|PVE Tools|VMs" | split: "|" %}
     {% for col in collections %}
     <div class="category-column">
-      <h2>{{ labels[forloop.index0] }} | <a href="/{{ col }}/">All</a> <span class="count-meta">5/{{ site[col].size }}</span></h2>
+      <h2>{{ labels[forloop.index0] }} | <a href="{{ '/' | append: col | append: '/' | relative_url }}">All</a> <span class="count-meta">5/{{ site[col].size }}</span></h2>
       {% assign sorted = site[col] | sort: "updated_at" | reverse %}
       {% for item in sorted limit:5 %}
         {% include script_card.html item=item %}
@@ -55,18 +55,18 @@ function card(s, idx) {
   let i = idx % 8;
   let date = fmtDate(s.updated_at);
   let res = date ? '<span>' + date + '</span>' : "";
-  let tags = (s.tags || []).slice(0, 4).map(function(t) { return '<a href="/?tag=' + encodeURIComponent(t) + '" class="tag" onclick="event.stopPropagation();setF(\'' + t + '\');return false">' + t + '</a>'; }).join("");
+  let tags = (s.tags || []).slice(0, 4).map(function(t) { return '<a href="' + siteURL("/?tag=") + encodeURIComponent(t) + '" class="tag" onclick="event.stopPropagation();setF(\'' + t + '\');return false">' + t + '</a>'; }).join("");
   let d = (s.description || "").length > 120 ? s.description.slice(0, 120) + "…" : (s.description || "");
-  let logo = '<img src="' + (s.logo || "") + '" alt="' + inits + '" class="script-card-logo" width="40" height="40" loading="lazy" onerror="this.src=\'' + fb(inits, 40, 40, i) + '\';this.onerror=null">';
+  let logo = '<img src="' + siteURL(s.logo || "") + '" alt="' + inits + '" class="script-card-logo" width="40" height="40" loading="lazy" onerror="this.src=\'' + fb(inits, 40, 40, i) + '\';this.onerror=null">';
   let top = logo + (res ? '<div class="script-card-resources">' + res + '</div>' : "");
-  let titleLink = '<a href="' + s.page + '">' + s.title + '</a>';
-  return '<div class="script-card" onclick="location.href=\'' + s.page + '\'"><div class="script-card-top">' + top + '</div><div class="script-card-info"><div class="script-card-title">' + titleLink + '</div>' + (d ? '<div class="script-card-desc">' + d + '</div>' : "") + (tags ? '<div class="script-card-tags">' + tags + '</div>' : "") + '</div></div>';
+  let titleLink = '<a href="' + siteURL(s.page) + '">' + s.title + '</a>';
+  return '<div class="script-card" onclick="location.href=\'' + siteURL(s.page) + '\'"><div class="script-card-top">' + top + '</div><div class="script-card-info"><div class="script-card-title">' + titleLink + '</div>' + (d ? '<div class="script-card-desc">' + d + '</div>' : "") + (tags ? '<div class="script-card-tags">' + tags + '</div>' : "") + '</div></div>';
 }
 
 function setF(t) {
   const selection = resolveCatalogueTag(t, tagAliases);
   filterTag = filterTag?.key === selection?.key ? null : selection;
-  history.replaceState(null, "", filterTag ? "?tag=" + encodeURIComponent(filterTag.key) : "/");
+  history.replaceState(null, "", filterTag ? "?tag=" + encodeURIComponent(filterTag.key) : siteURL("/"));
   render();
 }
 
@@ -102,13 +102,13 @@ function render() {
     });
     var sortBtns = window.sortBtns(sm, t);
     var total = scripts.filter(function(s) { return s.type === t; }).length;
-    return '<div class="category-column"><h2>' + LABELS[t] + ' | <a href="/' + t + '/">All</a> <span class="count-meta">' + (cnt[t] || 0) + "/" + total + '</span>' + sortBtns + "</h2>" + items.map(function(s) { return cardHTML(s, scripts.indexOf(s)); }).join("") + "</div>";
+    return '<div class="category-column"><h2>' + LABELS[t] + ' | <a href="' + siteURL("/" + t + "/") + '">All</a> <span class="count-meta">' + (cnt[t] || 0) + "/" + total + '</span>' + sortBtns + "</h2>" + items.map(function(s) { return cardHTML(s, scripts.indexOf(s)); }).join("") + "</div>";
   }).join("");
 }
 
 document.getElementById("search").addEventListener("input", render);
 
-fetch("/scripts.json").then(function(r) { return r.json(); }).then(function(d) {
+fetch(siteURL("/scripts.json")).then(function(r) { return r.json(); }).then(function(d) {
   scripts = d.scripts;
   tagAliases = d.tag_aliases || {};
   filterTag = resolveCatalogueTag(new URLSearchParams(location.search).get("tag"), tagAliases);

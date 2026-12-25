@@ -89,12 +89,15 @@ function update_script() {
     create_backup /opt/blocky/config.yml
     ARCH=$(uname -m)
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "blocky" "0xERR0R/blocky" "prebuild" "latest" "/opt/blocky" "blocky_*_Linux_${ARCH}.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "blocky" "0xERR0R/blocky" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/blocky" "blocky_*_Linux_${ARCH}.tar.gz"
     restore_backup
     msg_info "Starting Service"
     systemctl start blocky
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

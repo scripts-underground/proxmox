@@ -76,12 +76,15 @@ function update_script() {
   if check_for_gh_release "openobserve" "openobserve/openobserve"; then
     msg_info "Updating OpenObserve"
     systemctl stop openobserve
-    RELEASE=$(get_latest_github_release "openobserve/openobserve")
+    RELEASE=$(_gh_version_from_tag "$CHECK_UPDATE_RELEASE")
     tar zxf <(curl -fsSL "https://downloads.openobserve.ai/releases/openobserve/v${RELEASE}/openobserve-v${RELEASE}-linux-$(get_system_arch).tar.gz") -C /opt/openobserve
     echo "${RELEASE}" > /opt/${APP}_version.txt
     systemctl start openobserve
     msg_ok "Updated OpenObserve"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

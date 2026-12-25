@@ -13,13 +13,14 @@ port: 8006
 maintainer: alexindigo
 ---
 
-Creates a Proxmox VE virtual machine inside your existing Proxmox host — nested virtualization for sandboxed PVE environments.
+Creates a Debian 13 virtual machine prepared for Proxmox VE inside your existing Proxmox host: nested virtualization for sandboxed PVE environments.
 
 ## Notes
 
 - Requires CPU with virtualization support (host CPU mode)
-- Cloud-Init used to bootstrap PVE packages on Debian 13
-- PVE web interface will be available on port 8006 of the VM
+- Proxmox VE is not installed automatically. The script prints the steps, which follow the [official guide](https://pve.proxmox.com/wiki/Install_Proxmox_VE_on_Debian_13_Trixie)
+- Cloud-Init sets the root password: your `VM_PASSWORD`, or a generated one the script prints
+- After those steps, the PVE web interface is available on port 8006 of the VM
 
 ## Links
 

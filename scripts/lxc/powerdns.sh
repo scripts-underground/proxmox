@@ -17,11 +17,11 @@ var_version="${var_version:-13}"
 var_arm64="${var_arm64:-yes}"
 var_unprivileged="${var_unprivileged:-1}"
 
-function escape_sql() {
-  printf '%s' "$1" | sed "s/'/''/g"
-}
-
 function install_script() {
+  function escape_sql() {
+    printf '%s' "$1" | sed "s/'/''/g"
+  }
+
   msg_info "Installing Dependencies"
   $STD apt install -y sqlite3
   msg_ok "Installed Dependencies"
@@ -172,7 +172,7 @@ function update_script() {
     cp /opt/poweradmin/powerdns.db /opt/poweradmin_powerdns.db.bak
     msg_ok "Backed up Configuration"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "poweradmin" "poweradmin/poweradmin" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "poweradmin" "poweradmin/poweradmin" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Poweradmin"
     cp /opt/poweradmin_settings.php.bak /opt/poweradmin/config/settings.php
@@ -189,6 +189,9 @@ function update_script() {
     systemctl restart pdns apache2
     msg_ok "Restarted Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

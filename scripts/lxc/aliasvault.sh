@@ -339,7 +339,7 @@ function update_script() {
   fi
 
   if check_for_gh_release "aliasvault" "aliasvault/aliasvault"; then
-    RELEASE=$(get_latest_github_release "aliasvault/aliasvault")
+    RELEASE=$(_gh_version_from_tag "$CHECK_UPDATE_RELEASE")
     msg_info "Preparing Build Toolchain"
     ensure_dependencies clang
     msg_ok "Prepared Build Toolchain"
@@ -350,7 +350,7 @@ function update_script() {
     msg_ok "Stopped Services"
 
     local -a CLEAN_INSTALL_KEEP_PATHS=("${CLEAN_INSTALL_KEEP_PATHS[@]}" .env certificates data client/wwwroot/appsettings.json)
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "aliasvault" "aliasvault/aliasvault" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "aliasvault" "aliasvault/aliasvault" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Building Core Libraries (Patience)"
     source "$HOME/.cargo/env"
@@ -395,6 +395,9 @@ function update_script() {
     systemctl start aliasvault-api aliasvault-admin aliasvault-smtp aliasvault-taskrunner
     msg_ok "Started Services"
     msg_ok "Updated successfully to ${RELEASE}!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

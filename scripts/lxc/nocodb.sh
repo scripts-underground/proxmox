@@ -73,12 +73,15 @@ function update_script() {
     else
       nocodb_arch="x64"
     fi
-    fetch_and_deploy_gh_release "nocodb" "nocodb/nocodb" "singlefile" "latest" "/opt/nocodb/" "Noco-linux-${nocodb_arch}"
+    fetch_and_deploy_gh_release "nocodb" "nocodb/nocodb" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/nocodb/" "Noco-linux-${nocodb_arch}"
 
     msg_info "Starting Service"
     systemctl start nocodb
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -12,6 +12,7 @@ require 'ipaddr'
 require 'strscan'
 require 'set'
 require_relative 'catalogue-tags'
+require_relative 'publication-repository'
 require_relative 'agent/evidence'
 require_relative 'agent/deployment'
 
@@ -53,7 +54,7 @@ module AgentArtifacts
       raise Error, 'duplicate LXC slug in scripts.json' unless @scripts.map { |s| s['slug'] }.uniq.size == @scripts.size
       @registry = YAML.safe_load(read('tools/agent/lxc-variables.yml'))
       @tag_registry = CatalogueTags.load(root)
-      @mirrors = AgentArtifacts.enabled_mirrors(YAML.safe_load(read('_data/mirrors.yml')))
+      @mirrors = AgentArtifacts.published_mirrors(root)
       @documents, @asts, @sources = {}, {}, {}
       @scripts.each do |script|
         slug = script.fetch('slug')
@@ -92,16 +93,26 @@ module AgentArtifacts
     end
   end
 
-  def self.enabled_mirrors(mirrors)
+  # Website commands and agent artifacts both take their script URLs from here.
+  def self.published_mirrors(root, env: ENV)
+    enabled_mirrors(YAML.safe_load(File.read(File.join(root, '_data/mirrors.yml'))), PublicationRepository.resolve(root, env: env))
+  end
+
+  # Pages show one command; it uses the first enabled mirror.
+  def self.scripts_base(root, env: ENV)
+    published_mirrors(root, env: env).values.first.fetch('url')
+  end
+
+  def self.enabled_mirrors(mirrors, repository)
     mirrors.reject { |_, m| m['enabled'] == false }.to_h do |name, mirror|
-      [name, {'url' => mirror_base(name, mirror['url'])}]
+      [name, {'url' => mirror_base(name, mirror['url'], repository)}]
     end
   end
 
-  def self.mirror_base(name, value)
+  def self.mirror_base(name, value, repository)
     error = "mirror #{name.inspect}: expected an absolute HTTPS base URL without credentials, query or fragment"
     raise Error, error unless value.is_a?(String)
-    base = value.gsub('{owner}', 'scripts-underground').gsub('{repo}', 'proxmox')
+    base = PublicationRepository.expand(value, repository)
     uri, path = http_base(base, error, https_only: true)
     # Mirror URLs select shell bytes and have a narrower path alphabet.
     raise Error, error unless %r{\A[a-z0-9._~/%-]*\z}i.match?(path)

@@ -92,7 +92,7 @@ function update_script() {
   if check_for_gh_release "feishin" "jeffvli/feishin"; then
     create_backup /opt/feishin/.env
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "feishin" "jeffvli/feishin" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "feishin" "jeffvli/feishin" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Rebuilding Feishin Web"
     cd /opt/feishin || exit
@@ -122,6 +122,9 @@ function update_script() {
     msg_ok "Published Web Assets"
 
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }
