@@ -102,12 +102,31 @@ function update_script() {
     fi
 
     msg_info "Switching update script to Seerr"
-    TMP_UPDATE=$(mktemp)
-    cat << 'EOF' > "$TMP_UPDATE"
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/ct/seerr.sh)"
-EOF
-    mv "$TMP_UPDATE" /usr/bin/update
-    chmod +x /usr/bin/update
+    jellyseerr_publish_updater() {
+      local stage status
+      declare -F run_downloaded_script _tools_stage_dir > /dev/null || return $?
+      stage=$(mktemp /usr/bin/.update.XXXXXXXX) || return $?
+      if {
+        printf '#!/usr/bin/env bash\n' &&
+          declare -f run_downloaded_script _tools_stage_dir &&
+          printf '%s\n' 'msg_error() { builtin printf "%s\n" "$*" >&2; }' &&
+          printf 'run_downloaded_script %q %q\nexit "$?"\n' \
+            https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/ct/seerr.sh bash
+      } > "$stage"; then
+        if chmod 0755 "$stage" && mv -T -- "$stage" /usr/bin/update; then
+          return 0
+        else
+          status=$?
+        fi
+      else
+        status=$?
+      fi
+      if ! rm -f -- "$stage"; then
+        builtin printf 'Unable to remove updater stage: %s\n' "$stage" >&2 || true
+      fi
+      return "$status"
+    }
+    jellyseerr_publish_updater
     msg_ok "Switched update script to Seerr"
     msg_warn "Please type 'update' again to complete the migration"
     exit 0
