@@ -14,7 +14,7 @@ Coolify is a self-hostable PaaS (an open-source Heroku/Netlify/Vercel alternativ
 
 ## Notes
 
-- Runs inside an existing LXC container (Debian/Ubuntu only) — this addon coexists with the full [Coolify LXC script]({{ '/lxc/coolify/' | relative_url }}), which creates a dedicated container
+- Runs inside an existing LXC container (Debian/Ubuntu only) — this addon coexists with the full [Coolify LXC script](/scripts/lxc/coolify), which creates a dedicated container
 - Installs Docker if missing; the LXC must have **nesting enabled** (`pct set <ctid> --features nesting=1`) for Docker to run
 - Deploys to `/data/coolify` by running the official external installer from `cdn.coollabs.io` — not audited by this repository; review it before continuing
 - Access the web UI at `http://<ip>:8000` to complete setup (create the admin account on first visit)

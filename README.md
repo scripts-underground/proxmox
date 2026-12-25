@@ -87,7 +87,7 @@ bundle exec jekyll serve --livereload
 
 The install commands on generated pages use `site.github.repository_nwo` from the
 `jekyll-github-metadata` plugin. Locally without a GitHub token, it falls back
-to `scripts-underground/proxmox` as the default repo. Pages render
+to `alexindigo/scripts-underground-proxmox` as the default repo. Pages render
 fine — the base URL in install commands will just point to the fallback repo
 instead of your fork.
 
@@ -124,12 +124,12 @@ shellcheck shfmt`).
 ### Project Structure
 
 ```
-_lxc/         LXC script metadata (Jekyll collection)    → /lxc/:slug/
+_ct/          CT/LXC script metadata (Jekyll collection) → /ct/:slug/
 _addon/       Addon script metadata                      → /addon/:slug/
 _pve/         PVE host tool metadata                     → /pve/:slug/
 _vm/          VM script metadata                         → /vm/:slug/
 scripts/      Executable bash scripts (one per app)
-  lxc/        LXC install scripts
+  ct/         CT/LXC install scripts
   addon/      Container addon scripts
   pve/        PVE host tool scripts
   vm/         VM creation scripts

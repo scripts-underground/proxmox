@@ -17,10 +17,7 @@ TurnKey ownCloud is an open-source file sharing server and collaboration platfor
 
 ## Notes
 
-- Start VM when completed is disabled by default
-- The image is an installer. After the script completes, start the VM, open its Console and install to the first, empty disk; the second disk is the installer
-- After the reboot, set the passwords in the Console, then remove the installer disk: `qm disk unlink <vmid> --idlist scsi1 --force`
-- Install guide with details: `https://github.com/community-scripts/ProxmoxVE/discussions/144`
+- This VM requires extra installation steps, see install guide at `https://github.com/community-scripts/ProxmoxVE/discussions/144`
 
 ## Links
 
