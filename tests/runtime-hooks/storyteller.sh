@@ -16,7 +16,15 @@ release_providers=(gl)
 release_tags=(web-v2.15.0)
 release_assets=(unused.tar.gz)
 release_formats=(tarball)
-variants+=(old-layout)
+variants+=(old-layout changed-old-layout)
+
+# The literal unit older versions of the script wrote.
+storyteller_old_unit() {
+  printf '%s\n' '[Unit]' 'Description=Storyteller' 'After=network.target' '' '[Service]' 'Type=simple' 'User=root' \
+    'WorkingDirectory=/opt/storyteller/web/.next/standalone/web' 'EnvironmentFile=/opt/storyteller/.env' \
+    'ExecStart=/usr/bin/node --enable-source-maps server.js' 'Restart=on-failure' 'RestartSec=5' '' \
+    '[Install]' 'WantedBy=multi-user.target'
+}
 
 runtime_hooks_model() { kept_state_build_model; }
 kept_state_build() {
@@ -42,9 +50,13 @@ kept_state_build() {
 eval "$(declare -f runtime_hooks_setup | sed '1s/runtime_hooks_setup/storyteller_kept_setup/')"
 runtime_hooks_setup() {
   storyteller_kept_setup
-  local directory=$storyteller_runtime
-  [[ "$variant" != old-layout ]] || directory=/opt/storyteller/web/.next/standalone/web
-  printf '[Service]\n# operator unit\nWorkingDirectory=%s\n' "$directory" > "$c/etc/systemd/system/storyteller.service"
+  local unit="$c/etc/systemd/system/storyteller.service"
+  case "$variant" in
+    old-layout) storyteller_old_unit > "$unit" ;;
+    changed-old-layout) storyteller_old_unit | sed 's/^User=root$/User=operator/' > "$unit" ;;
+    *) printf '[Service]\n# operator unit\nWorkingDirectory=%s\n' "$storyteller_runtime" > "$unit" ;;
+  esac
+  command cp "$unit" "$c/unit-before"
 }
 storyteller_updated_assert() {
   local runtime="$c$storyteller_runtime" standalone="$c/opt/storyteller/applications/web/.next/standalone" unit="$c/etc/systemd/system/storyteller.service" platform=linux-x64 path
@@ -57,8 +69,12 @@ storyteller_updated_assert() {
   done
   check "$(readlink "$runtime/.env")" /opt/storyteller/.env "$app/$mode/$variant server reads the kept settings"
   check "$(grep -c 'ghost-story/dist/cli/bin.js install model tiny.en$' "$c/builds")" 1 "$app/$mode/$variant speech model installed"
-  check "$(grep '^WorkingDirectory=' "$unit")" "WorkingDirectory=$storyteller_runtime" "$app/$mode/$variant service runs the current layout"
-  check "$(grep -c '^# operator unit$' "$unit" || true)" "$([[ "$variant" == old-layout ]] && printf 0 || printf 1)" "$app/$mode/$variant only the old unit is replaced"
+  if [[ "$variant" == old-layout ]]; then
+    check "$(grep '^WorkingDirectory=' "$unit")" "WorkingDirectory=$storyteller_runtime" "$app/$mode/$variant service runs the current layout"
+  else
+    check "$(cmp -s "$c/unit-before" "$unit" && printf same || printf changed)" same "$app/$mode/$variant operator's unit untouched"
+  fi
+  check "$(grep -q 'has your own changes' "$c/output" && printf yes || printf no)" "$([[ "$variant" == changed-old-layout ]] && printf yes || printf no)" "$app/$mode/$variant reports only a changed old unit"
 }
 eval "$(declare -f runtime_hooks_assert | sed '1s/runtime_hooks_assert/storyteller_kept_assert/')"
 runtime_hooks_assert() {

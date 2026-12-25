@@ -36,7 +36,8 @@ storyteller_dependencies() {
     lsof \
     procps || return $?
   msg_ok "Installed Dependencies"
-  NODE_VERSION="24" NODE_MODULE="corepack,yarn" setup_nodejs
+  # corepack brings the yarn command; npm refuses a second package that owns it.
+  NODE_VERSION="24" NODE_MODULE="corepack" setup_nodejs
 }
 
 # Follows upstream's Dockerfile: build the workspace, then place the files Next.js
@@ -81,9 +82,9 @@ storyteller_build() (
   $STD node libraries/ghost-story/dist/cli/bin.js install model tiny.en
 )
 
-storyteller_write_service() {
+storyteller_unit() {
   local standalone=/opt/storyteller/applications/web/.next/standalone
-  cat << EOF > /etc/systemd/system/storyteller.service || return $?
+  cat << EOF
 [Unit]
 Description=Storyteller
 After=network.target
@@ -105,11 +106,47 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
+}
+
+storyteller_write_service() {
+  storyteller_unit > /etc/systemd/system/storyteller.service || return $?
   systemctl daemon-reload
 }
 
+# The exact unit from older versions of this script. Upstream moved the app from
+# web/ to applications/web/ in web-v2.14.9.
+storyteller_has_old_unit() {
+  cmp -s - /etc/systemd/system/storyteller.service << EOF
+[Unit]
+Description=Storyteller
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/storyteller/web/.next/standalone/web
+EnvironmentFile=/opt/storyteller/.env
+ExecStart=/usr/bin/node --enable-source-maps server.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+# A unit with the operator's own changes is never replaced, only reported.
+storyteller_update_service() {
+  if storyteller_has_old_unit; then
+    storyteller_write_service
+  elif grep -qs '^WorkingDirectory=/opt/storyteller/web/' /etc/systemd/system/storyteller.service; then
+    msg_warn "storyteller.service has your own changes and still runs the old version in /opt/storyteller/web. Merge your changes into the unit below, then run: systemctl daemon-reload && systemctl restart storyteller"
+    storyteller_unit
+  fi
+}
+
 # Only the hooks and var_lxc_* context enter the cold bundles.
-var_lxc_storyteller_recipe=$(declare -f storyteller_dependencies storyteller_build storyteller_write_service)
+var_lxc_storyteller_recipe=$(declare -f storyteller_dependencies storyteller_build storyteller_unit storyteller_write_service storyteller_has_old_unit storyteller_update_service)
 
 function install_script() {
   # shellcheck disable=SC1091
@@ -196,8 +233,7 @@ function update_script() {
     msg_ok "Rebuilt Storyteller"
 
     msg_info "Starting Service"
-    # Upstream moved the app from web/ to applications/web/ in web-v2.14.9.
-    if grep -qxF 'WorkingDirectory=/opt/storyteller/web/.next/standalone/web' /etc/systemd/system/storyteller.service; then storyteller_write_service || return $?; fi
+    storyteller_update_service || return $?
     systemctl start storyteller
     msg_ok "Started Service"
     msg_ok "Updated successfully!"

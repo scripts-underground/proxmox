@@ -30,7 +30,9 @@ function install_script() {
   msg_ok "Installed Dependencies"
 
   PYTHON_VERSION="3.13" setup_uv
-  NODE_VERSION="24" NODE_MODULE="corepack,pnpm" setup_nodejs
+  # corepack brings the pnpm command; npm refuses a second package that owns it.
+  export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  NODE_VERSION="24" NODE_MODULE="corepack" setup_nodejs
 
   msg_info "Installing Deno"
   export DENO_INSTALL="/usr/local"
@@ -134,7 +136,9 @@ function update_script() {
     fi
   fi
 
-  NODE_VERSION="24" NODE_MODULE="corepack,pnpm" setup_nodejs
+  # corepack brings the pnpm command; npm refuses a second package that owns it.
+  export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  NODE_VERSION="24" NODE_MODULE="corepack" setup_nodejs
 
   if check_for_gh_release "metube" "alexta69/metube"; then
     msg_info "Stopping Service"

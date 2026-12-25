@@ -63,12 +63,10 @@ pingvin_build() (
   fi
 )
 
-pingvin_write_services() {
-  local role unit script
-  for role in backend frontend; do
-    unit=pingvin-share script=start
-    [[ "$role" != backend ]] || unit=pingvin-share-backend script=prod
-    cat << EOF > "/etc/systemd/system/$unit.service" || return $?
+pingvin_unit() {
+  local role=$1 script=start
+  [[ "$role" != backend ]] || script=prod
+  cat << EOF
 [Unit]
 Description=Pingvin Share ($role)
 After=network.target
@@ -85,7 +83,40 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
-  done
+}
+
+# The exact unit from older versions of this script. It started a file the build
+# never made.
+pingvin_has_old_unit() {
+  cmp -s - /etc/systemd/system/pingvin-share.service << EOF
+[Unit]
+Description=Pingvin Share
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/pingvin-share
+EnvironmentFile=/opt/pingvin-share/.env
+ExecStart=/usr/bin/node /opt/pingvin-share/backend/dist/main.js
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+# A unit with the operator's own changes is never replaced, only reported.
+pingvin_write_services() {
+  local unit=/etc/systemd/system/pingvin-share
+  pingvin_unit backend > "$unit-backend.service" || return $?
+  if [[ ! -e "$unit.service" ]] || pingvin_has_old_unit; then
+    pingvin_unit frontend > "$unit.service" || return $?
+  else
+    msg_warn "pingvin-share.service has your own changes, but it must now run only the web interface. Merge your changes into the unit below, then run: systemctl daemon-reload && systemctl restart pingvin-share"
+    pingvin_unit frontend
+  fi
   # Same routing as upstream's image, on the advertised port.
   cat << EOF > /etc/caddy/Caddyfile || return $?
 :80 {
@@ -97,7 +128,7 @@ EOF
 }
 
 # Only the hooks and var_lxc_* context enter the cold bundles.
-var_lxc_pingvin_share_recipe=$(declare -f pingvin_dependencies pingvin_write_env pingvin_build pingvin_write_services)
+var_lxc_pingvin_share_recipe=$(declare -f pingvin_dependencies pingvin_write_env pingvin_build pingvin_unit pingvin_has_old_unit pingvin_write_services)
 
 function install_script() {
   # shellcheck disable=SC1091
