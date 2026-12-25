@@ -89,7 +89,8 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
 
   tests:
-    runs-on: ubuntu-latest
+    # Newer images replace the GNU tools that Debian and Proxmox VE ship.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
         with:
@@ -107,10 +108,11 @@ jobs:
       - name: Test the AST and policy tools
         run: go test -C tools/ast ./...
       - name: Test the framework, update hooks and helpers
-        # Fixtures use mounts, so they need root and disk scratch space.
+        # Fixtures use mounts and check ownership of every parent directory, so they
+        # need root and scratch space on disk that only root can write.
         run: |
-          mkdir -p "$RUNNER_TEMP/tests"
-          sudo env PATH="$PATH" TMPDIR="$RUNNER_TEMP/tests" tests/ci
+          sudo mkdir -p /var/lib/scripts-underground-tests
+          sudo env PATH="$PATH" TMPDIR=/var/lib/scripts-underground-tests tests/ci
 
   mcp:
     permissions:

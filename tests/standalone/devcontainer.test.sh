@@ -67,7 +67,8 @@ check "$(sed 's/ .*//' "$work/effects" | tr '\n' ' ')" 'build run exec ' 'build,
 for argument in --memory=16g --memory-swap=16g --pids-limit=512 --cpus=8 -p4000:4000; do
   check "$(grep -c -- "^run .*$argument " "$work/effects")" 1 "docker run receives $argument"
 done
-check "$(grep -cF -- "-eNOTE=a\\ b\\nc" "$work/effects")" 1 'environment values keep spaces and newlines'
+note=$(printf '%q' $'-eNOTE=a b\nc')
+check "$(grep -cF -- "$note" "$work/effects")" 1 'environment values keep spaces and newlines'
 launch
 check "$(cat "$work/effects")" "$command_line" 'a matching running container is reused'
 container "$checkout" "$limits" false

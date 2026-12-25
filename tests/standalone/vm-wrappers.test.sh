@@ -164,45 +164,45 @@ JSON
 
 # Columns: id machine cpu cache bios disk cores ram name bridge mac vlan mtu cloud-init start media wan
 declare -A defaults=(
-  [archlinux - vm]='105 pc kvm64 none ovmf 4G 1 1024 archlinux vmbr0 - - - yes yes - -'
-  [debian - vm]='105 pc kvm64 none ovmf 8G 2 2048 debian vmbr0 - - - yes yes - -'
-  [docker - vm]='105 q35 host none ovmf 10G 2 4096 docker vmbr0 - - - yes yes - -'
-  [haos - vm]='105 pc kvm64 none ovmf 32G 2 4096 haos vmbr0 - - - no yes - -'
-  [nextcloud - vm]='105 pc kvm64 none seabios 12G 2 2048 turnkey-nextcloud-vm vmbr0 - - - no no installer -'
-  [opnsense - vm]='105 pc kvm64 none seabios 10G 4 8192 opnsense vmbr0 - - - no no installer vmbr1'
-  [owncloud - vm]='105 pc kvm64 none seabios 12G 2 2048 owncloud vmbr0 - - - no no installer -'
-  [proxmox - ve - vm]='105 pc host none ovmf 30G 4 4096 pve vmbr0 - - - yes yes - -'
-  [turnkey]='105 pc kvm64 none seabios 8G 2 2048 turnkey vmbr0 - - - no no installer -'
-  [ubuntu2204 - vm]='105 pc kvm64 none ovmf 5G 2 2048 ubuntu vmbr0 - - - yes yes - -'
-  [ubuntu2404 - vm]='105 pc kvm64 none ovmf 7G 2 2048 ubuntu vmbr0 - - - yes yes - -'
+  ["archlinux-vm"]='105 pc kvm64 none ovmf 4G 1 1024 archlinux vmbr0 - - - yes yes - -'
+  ["debian-vm"]='105 pc kvm64 none ovmf 8G 2 2048 debian vmbr0 - - - yes yes - -'
+  ["docker-vm"]='105 q35 host none ovmf 10G 2 4096 docker vmbr0 - - - yes yes - -'
+  ["haos-vm"]='105 pc kvm64 none ovmf 32G 2 4096 haos vmbr0 - - - no yes - -'
+  ["nextcloud-vm"]='105 pc kvm64 none seabios 12G 2 2048 turnkey-nextcloud-vm vmbr0 - - - no no installer -'
+  ["opnsense-vm"]='105 pc kvm64 none seabios 10G 4 8192 opnsense vmbr0 - - - no no installer vmbr1'
+  ["owncloud-vm"]='105 pc kvm64 none seabios 12G 2 2048 owncloud vmbr0 - - - no no installer -'
+  ["proxmox-ve-vm"]='105 pc host none ovmf 30G 4 4096 pve vmbr0 - - - yes yes - -'
+  ["turnkey"]='105 pc kvm64 none seabios 8G 2 2048 turnkey vmbr0 - - - no no installer -'
+  ["ubuntu2204-vm"]='105 pc kvm64 none ovmf 5G 2 2048 ubuntu vmbr0 - - - yes yes - -'
+  ["ubuntu2404-vm"]='105 pc kvm64 none ovmf 7G 2 2048 ubuntu vmbr0 - - - yes yes - -'
 )
 mac=AA:BB:CC:DD:EE:01
 declare -A chosen=(
-  [archlinux - vm]="200 q35 host writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
-  [debian - vm]="200 q35 host writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
-  [docker - vm]="200 pc kvm64 writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
-  [haos - vm]="200 q35 host writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 no no - -"
-  [nextcloud - vm]="200 q35 host writethrough seabios 12G 6 6000 mybox vmbr7 $mac 30 9000 no yes installer -"
-  [opnsense - vm]="200 q35 host writethrough seabios 10G 6 6000 mybox vmbr7 $mac - - no yes installer vmbr8"
-  [owncloud - vm]="200 q35 host writethrough seabios 40G 6 6000 mybox vmbr7 $mac 30 9000 no yes installer -"
-  [proxmox - ve - vm]="200 pc host none ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
-  [turnkey]="200 q35 host writethrough seabios 40G 6 6000 mybox vmbr7 $mac 30 9000 no yes installer -"
-  [ubuntu2204 - vm]="200 q35 host writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
-  [ubuntu2404 - vm]="200 q35 host writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
+  ["archlinux-vm"]="200 q35 host writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
+  ["debian-vm"]="200 q35 host writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
+  ["docker-vm"]="200 pc kvm64 writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
+  ["haos-vm"]="200 q35 host writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 no no - -"
+  ["nextcloud-vm"]="200 q35 host writethrough seabios 12G 6 6000 mybox vmbr7 $mac 30 9000 no yes installer -"
+  ["opnsense-vm"]="200 q35 host writethrough seabios 10G 6 6000 mybox vmbr7 $mac - - no yes installer vmbr8"
+  ["owncloud-vm"]="200 q35 host writethrough seabios 40G 6 6000 mybox vmbr7 $mac 30 9000 no yes installer -"
+  ["proxmox-ve-vm"]="200 pc host none ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
+  ["turnkey"]="200 q35 host writethrough seabios 40G 6 6000 mybox vmbr7 $mac 30 9000 no yes installer -"
+  ["ubuntu2204-vm"]="200 q35 host writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
+  ["ubuntu2404-vm"]="200 q35 host writethrough ovmf 40G 6 6000 mybox vmbr7 $mac 30 9000 yes no - -"
 )
 turnkey_isos=https://mirror.turnkeylinux.org/turnkeylinux/images/iso
 declare -A images=(
-  [archlinux - vm]=https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2
-  [debian - vm]=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2
-  [docker - vm]=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2
-  [haos - vm]=https://github.com/home-assistant/operating-system/releases/download/18.4/haos_ova-18.4.qcow2.xz
-  [nextcloud - vm]=$turnkey_isos/turnkey-nextcloud-18.1-bookworm-amd64.iso
-  [opnsense - vm]=https://pkg.opnsense.org/releases/26.7/OPNsense-26.7-vga-amd64.img.bz2
-  [owncloud - vm]=$turnkey_isos/turnkey-owncloud-19.1.1-trixie-amd64.iso
-  [proxmox - ve - vm]=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2
-  [turnkey]=$turnkey_isos/turnkey-ansible-19.1.3-trixie-amd64.iso
-  [ubuntu2204 - vm]=https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img
-  [ubuntu2404 - vm]=https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+  ["archlinux-vm"]=https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2
+  ["debian-vm"]=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2
+  ["docker-vm"]=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2
+  ["haos-vm"]=https://github.com/home-assistant/operating-system/releases/download/18.4/haos_ova-18.4.qcow2.xz
+  ["nextcloud-vm"]=$turnkey_isos/turnkey-nextcloud-18.1-bookworm-amd64.iso
+  ["opnsense-vm"]=https://pkg.opnsense.org/releases/26.7/OPNsense-26.7-vga-amd64.img.bz2
+  ["owncloud-vm"]=$turnkey_isos/turnkey-owncloud-19.1.1-trixie-amd64.iso
+  ["proxmox-ve-vm"]=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2
+  ["turnkey"]=$turnkey_isos/turnkey-ansible-19.1.3-trixie-amd64.iso
+  ["ubuntu2204-vm"]=https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img
+  ["ubuntu2404-vm"]=https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
 )
 
 for slug in "${wrappers[@]}"; do
