@@ -24,11 +24,41 @@ runtime_hooks_setup() {
     chmod 0600 "$c$kept_root/$path"
     command chown 12345:12346 "$c$kept_root/$path"
   done
+  mkdir -p "$(dirname "$c$release_executable")"
   release_outcomes_write_executable "$c$release_executable" 'installed v1.0.0'
   release_outcomes_write_executable "$payload/${release_executable##*/}" "selected ${release_tags[0]}"
   release_outcomes_snapshot
   kept_state_manifest > "$c/kept-before"
 }
+
+# Source-built apps model only package managers and unit control. Every command is
+# recorded with its directory; the release's own files must already be in place.
+kept_state_build_model() {
+  release_outcomes_model
+  : > "$c/builds"
+  : > "$c/unit-calls"
+  apt() { :; }
+  setup_nodejs() { :; }
+  corepack() { kept_state_command corepack "$@"; }
+  npm() { kept_state_command npm "$@"; }
+  npx() { kept_state_command npx "$@"; }
+  node() { kept_state_command node "$@"; }
+  eval "$(declare -f systemctl | sed '1s/systemctl/kept_state_service/')"
+  systemctl() {
+    printf '%s\n' "$*" >> "$c/unit-calls"
+    case "$*" in
+      "stop $app" | "start $app") kept_state_service "$@" ;;
+      "start "*" $app") kept_state_service start "$app" ;;
+      daemon-reload | enable* | restart* | stop*) ;;
+      *) return 65 ;;
+    esac
+  }
+}
+kept_state_command() {
+  printf '%s|%s\n' "$PWD" "$*" >> "$c/builds"
+  kept_state_build "$@"
+}
+kept_state_build() { :; }
 
 release_outcomes_state_assert() {
   local status=0
