@@ -163,7 +163,7 @@ COLLECTIONS.each do |type, dir|
       if pc
         has_pc = true
         line = ast['source_lines'][pc['line'] - 1]
-        if line =~ /\$\{var_(?:lxc_)?pinned_commit:-([^}]*)\}/
+        if line =~ /\$\{var_(?:lxc_)?pinned_commit:?-([^}]*)\}/
           raw = $1.strip
           pinned_commit = raw unless raw.empty?
         end

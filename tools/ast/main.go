@@ -379,19 +379,6 @@ var shellEvalCommands = map[string]bool{
 	".":      true,
 }
 
-// utf16LenOfLine returns the length of a string in UTF-16 code units.
-func utf16LenOfLine(s string) int {
-	n := 0
-	for _, r := range s {
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
-}
-
 // --- Walker state ------------------------------------------------------------
 
 type frameType int
@@ -452,11 +439,11 @@ func (w *walker) posLine(p syntax.Pos) int {
 	return int(p.Line())
 }
 
+// posCol returns a 1-based UTF-8 byte column. Every emitted column is in bytes;
+// the site converts them where it indexes JavaScript strings.
 func (w *walker) posCol(p syntax.Pos) int {
 	if w.recipe != nil && p.IsValid() {
-		col := w.recipe.byteCol(p)
-		line := w.scriptLines[w.posLine(p)-1]
-		return utf16LenOfLine(line[:min(col-1, len(line))]) + 1
+		return w.recipe.byteCol(p)
 	}
 	return int(p.Col())
 }
@@ -969,11 +956,9 @@ func (w *walker) visitNode(n syntax.Node) {
 			}
 			hd.MarkerStart.Text, hd.MarkerEnd.Text = delimText, delimText
 			hd.MarkerEnd.StartCol = len(closing) - len(delimText) + 1
-			hd.MarkerEnd.EndCol = hd.MarkerEnd.StartCol + utf16LenOfLine(delimText)
+			hd.MarkerEnd.EndCol = hd.MarkerEnd.StartCol + len(delimText)
 			if hd.Code {
 				hd.Expand = false
-				hd.MarkerStart.StartCol = utf16LenOfLine(w.scriptLines[hd.MarkerStart.Line-1][:hd.MarkerStart.StartCol-1]) + 1
-				hd.MarkerStart.EndCol = utf16LenOfLine(w.scriptLines[hd.MarkerStart.Line-1][:hd.MarkerStart.EndCol-1]) + 1
 			}
 		}
 		w.heredocs = append(w.heredocs, hd)
@@ -1025,7 +1010,7 @@ func (w *walker) visitNode(n syntax.Node) {
 
 	case *syntax.Comment:
 		startLine := w.posLine(x.Pos())
-		maxEndCol := utf16LenOfLine(w.scriptLines[startLine-1]) + 1
+		maxEndCol := len(w.scriptLines[startLine-1]) + 1
 		endCol := w.posCol(x.End())
 		if endCol > maxEndCol {
 			endCol = maxEndCol

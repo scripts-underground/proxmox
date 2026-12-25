@@ -1074,8 +1074,8 @@ class AgentArtifactsTest < Minitest::Test
       ast = @loader.asts.fetch(slug)
       redirect = ast.fetch('tokens').find { |token| token['op'] == '>' && token['start_line'] == 5 }
       line = ast.fetch('source_lines').fetch(4)
-      assert_equal line.index('>') + 1, redirect.fetch('start_col')
-      refute_equal line.b.index('>') + 1, redirect.fetch('start_col')
+      assert_equal line.b.index('>') + 1, redirect.fetch('start_col')
+      refute_equal line.index('>') + 1, redirect.fetch('start_col')
 
       units = deployment_builder.observed_services(slug).to_h { |item| [item.fetch('name'), item] }
       unicode_unit = units.fetch('example.service')
