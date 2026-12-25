@@ -66,13 +66,15 @@ make_work_dir() {
 # start_guest <disk> [QEMU option ...]
 # The guest's bridge vmbr0 ends in QEMU's own network. Its DHCP server also answers
 # the VMs behind that bridge, and the guest has a fixed address outside its range.
+# Without a boot index the BIOS can pick an added empty disk and stop there.
 start_guest() {
   qemu-system-x86_64 -name proxmox -machine q35,accel=kvm -cpu host -smp "$(nproc)" -m 12G \
     -display none -monitor none \
     -chardev "file,id=console,path=$LOGS/proxmox-console.log,append=on" -serial chardev:console \
     -netdev user,id=net0,ipv6=off,net=10.0.2.0/24,dhcpstart=10.0.2.50,hostfwd=tcp:127.0.0.1:2222-10.0.2.10:22 \
     -device "virtio-net-pci,netdev=net0,mac=$NIC_MAC,addr=0x10" \
-    -drive "file=$1,format=qcow2,if=virtio,cache=unsafe,discard=unmap,detect-zeroes=unmap" \
+    -drive "file=$1,format=qcow2,if=none,id=system,cache=unsafe,discard=unmap,detect-zeroes=unmap" \
+    -device virtio-blk-pci,drive=system,bootindex=1 \
     "${@:2}" < /dev/null &
   QEMU_PID=$!
   wait_for_boot ''
