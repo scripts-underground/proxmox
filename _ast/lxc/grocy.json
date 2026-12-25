@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "grocy",
   "type": "lxc",
-  "total_lines": 86,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://grocy.info/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"grocy\"\nvar_tags=\"${var_tags:-grocery;household}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-2}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y apt-transport-https\n  msg_ok \"Installed Dependencies\"\n\n  PHP_VERSION=\"8.5\" PHP_APACHE=\"YES\" setup_php\n  fetch_and_deploy_gh_release \"grocy\" \"grocy/grocy\" \"prebuild\" \"latest\" \"/var/www/html\" \"grocy*.zip\"\n\n  msg_info \"Configuring grocy\"\n  chown -R www-data:www-data /var/www/html\n  cp /var/www/html/config-dist.php /var/www/html/data/config.php\n  chmod +x /var/www/html/update.sh\n\n  cat \u003c\u003c EOF \u003e /etc/apache2/sites-available/grocy.conf\n\u003cVirtualHost *:80\u003e\n  ServerAdmin webmaster@localhost\n  DocumentRoot /var/www/html/public\n  ErrorLog /var/log/apache2/error.log\n\u003cDirectory /var/www/html/public\u003e\n  Options Indexes FollowSymLinks MultiViews\n  AllowOverride All\n  Order allow,deny\n  allow from all\n\u003c/Directory\u003e\n\u003c/VirtualHost\u003e\nEOF\n  $STD a2dissite 000-default.conf\n  $STD a2ensite grocy.conf\n  $STD a2enmod rewrite\n  systemctl reload apache2\n  msg_ok \"Configured grocy\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -f /etc/apache2/sites-available/grocy.conf ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  php_ver=$(php -v | head -n 1 | awk '{print $2}')\n  if [[ ! $php_ver == \"8.5\"* ]]; then\n    PHP_VERSION=\"8.5\" PHP_APACHE=\"YES\" setup_php\n  fi\n  if check_for_gh_release \"grocy\" \"grocy/grocy\"; then\n    msg_info \"Updating grocy\"\n    bash /var/www/html/update.sh\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"grocy\" -- \"$@\"\n",
+  "total_lines": 89,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://grocy.info/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"grocy\"\nvar_tags=\"${var_tags:-grocery;household}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-2}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y apt-transport-https\n  msg_ok \"Installed Dependencies\"\n\n  PHP_VERSION=\"8.5\" PHP_APACHE=\"YES\" setup_php\n  fetch_and_deploy_gh_release \"grocy\" \"grocy/grocy\" \"prebuild\" \"latest\" \"/var/www/html\" \"grocy*.zip\"\n\n  msg_info \"Configuring grocy\"\n  chown -R www-data:www-data /var/www/html\n  cp /var/www/html/config-dist.php /var/www/html/data/config.php\n  chmod +x /var/www/html/update.sh\n\n  cat \u003c\u003c EOF \u003e /etc/apache2/sites-available/grocy.conf\n\u003cVirtualHost *:80\u003e\n  ServerAdmin webmaster@localhost\n  DocumentRoot /var/www/html/public\n  ErrorLog /var/log/apache2/error.log\n\u003cDirectory /var/www/html/public\u003e\n  Options Indexes FollowSymLinks MultiViews\n  AllowOverride All\n  Order allow,deny\n  allow from all\n\u003c/Directory\u003e\n\u003c/VirtualHost\u003e\nEOF\n  $STD a2dissite 000-default.conf\n  $STD a2ensite grocy.conf\n  $STD a2enmod rewrite\n  systemctl reload apache2\n  msg_ok \"Configured grocy\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -f /etc/apache2/sites-available/grocy.conf ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  php_ver=$(php -v | head -n 1 | awk '{print $2}')\n  if [[ ! $php_ver == \"8.5\"* ]]; then\n    PHP_VERSION=\"8.5\" PHP_APACHE=\"YES\" setup_php\n  fi\n  if check_for_gh_release \"grocy\" \"grocy/grocy\"; then\n    msg_info \"Updating grocy\"\n    bash /var/www/html/update.sh\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"grocy\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -82,6 +82,9 @@
     "    msg_info \"Updating grocy\"",
     "    bash /var/www/html/update.sh",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -120,7 +123,7 @@
     {
       "name": "update_script",
       "start_line": 62,
-      "end_line": 80,
+      "end_line": 83,
       "name_span": {
         "start_line": 62,
         "start_col": 10,
@@ -345,7 +348,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -1530,106 +1533,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 78,
       "start_col": 3,
       "end_line": 78,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 79,
+      "start_col": 5,
+      "end_line": 79,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 79,
+      "start_col": 11,
+      "end_line": 79,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 79,
+      "start_col": 11,
+      "end_line": 79,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 79,
+      "start_col": 26,
+      "end_line": 79,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 80,
+      "start_col": 5,
+      "end_line": 80,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 80,
+      "start_col": 8,
+      "end_line": 80,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 80,
+      "start_col": 9,
+      "end_line": 80,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 80,
+      "start_col": 26,
+      "end_line": 80,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 80,
+      "start_col": 31,
+      "end_line": 80,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 80,
+      "start_col": 34,
+      "end_line": 80,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 80,
+      "start_col": 37,
+      "end_line": 80,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 80,
+      "start_col": 44,
+      "end_line": 80,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 80,
+      "start_col": 45,
+      "end_line": 80,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 81,
+      "start_col": 3,
+      "end_line": 81,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 79,
+      "start_line": 82,
       "start_col": 3,
-      "end_line": 79,
+      "end_line": 82,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 80,
+      "start_line": 83,
       "start_col": 1,
-      "end_line": 80,
+      "end_line": 83,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 82,
+      "start_line": 85,
       "start_col": 1,
-      "end_line": 82,
+      "end_line": 85,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 83,
+      "start_line": 86,
       "start_col": 1,
-      "end_line": 83,
+      "end_line": 86,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 84,
+      "start_line": 87,
       "start_col": 1,
-      "end_line": 84,
+      "end_line": 87,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 1,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 8,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 10,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 21,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 22,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 66,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 73
     },
     {
       "kind": "string-dq",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 77,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 81
     },
     {
       "kind": "param-exp",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 78,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 80
     }
   ],
-  "bootstrap_line": 85,
+  "bootstrap_line": 88,
   "hooks": {
     "header_info": false,
     "install_script": true,

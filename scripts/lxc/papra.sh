@@ -106,7 +106,7 @@ function update_script() {
 
     create_backup /opt/papra/apps/papra-server/.env
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "papra" "papra-hq/papra" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "papra" "papra-hq/papra" "tarball" "$CHECK_UPDATE_RELEASE"
 
     restore_backup
 
@@ -145,6 +145,9 @@ EOF
     systemctl start papra
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -67,7 +67,7 @@ function update_script() {
       msg_ok "Installed Dependencies"
 
       NODE_VERSION="22" setup_nodejs
-      fetch_and_deploy_gh_release "cronicle" "jhuckaby/Cronicle" "tarball"
+      fetch_and_deploy_gh_release "cronicle" "jhuckaby/Cronicle" "tarball" "$CHECK_UPDATE_RELEASE"
 
       msg_info "Configuring Cronicle Worker"
       cd /opt/cronicle || exit
@@ -79,6 +79,9 @@ function update_script() {
       echo -e "\n Add Masters secret key to /opt/cronicle/conf/config.json \n"
       msg_ok "Updated successfully!"
       exit
+    else
+      local release_status=$?
+      [[ "$release_status" == 1 ]] || return "$release_status"
     fi
   fi
 }

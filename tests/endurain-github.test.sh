@@ -32,8 +32,10 @@ systemctl() { :; }
 create_backup() { :; }
 restore_backup() { :; }
 check_for_gh_release() {
+  export CHECK_UPDATE_RELEASE=''
   log_call check "$@"
-  [[ "${DUE:-0}" == 1 ]]
+  [[ "${DUE:-0}" == 1 ]] || return 1
+  CHECK_UPDATE_RELEASE=v1.0.0
 }
 fetch_and_deploy_gh_release() { log_call fetch "$@"; }
 export -f log_call msg_info msg_ok msg_error header_info check_container_storage \
@@ -50,7 +52,7 @@ DUE=1 run_hook update_script
 calls=$(< "$work/calls.log")
 [[ "$rc" == 0 ]]
 [[ "$calls" == "check endurain endurain-project/endurain"* ]]
-[[ "$calls" == *"fetch endurain endurain-project/endurain tarball latest $work/opt/endurain"* ]]
+[[ "$calls" == *"fetch endurain endurain-project/endurain tarball v1.0.0 $work/opt/endurain"* ]]
 printf 'PASS a due update checks and deploys the GitHub repo\n'
 
 DUE=0 run_hook update_script

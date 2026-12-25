@@ -19,72 +19,104 @@ var_version="${var_version:-13}"
 var_arm64="${var_arm64:-yes}"
 var_unprivileged="${var_unprivileged:-1}"
 
-function install_script() {
+storyteller_dependencies() {
   msg_info "Installing Dependencies"
   $STD apt install -y \
     build-essential \
+    cmake \
     git \
     pkg-config \
     libsqlite3-dev \
     sqlite3 \
     python3-setuptools \
-    ffmpeg
+    argon2 \
+    ffmpeg \
+    libcurl4t64 \
+    libxml2 \
+    lsof \
+    procps || return $?
   msg_ok "Installed Dependencies"
+  # corepack brings the yarn command; npm refuses a second package that owns it.
+  NODE_VERSION="24" NODE_MODULE="corepack" setup_nodejs
+}
 
-  NODE_VERSION="24" NODE_MODULE="corepack,yarn" setup_nodejs
-
-  READIUM_ARCH=$(uname -m)
-  [[ "$READIUM_ARCH" == "aarch64" ]] && READIUM_ARCH="arm64"
-  fetch_and_deploy_gh_release "readium" "readium/cli" "prebuild" "latest" "/opt/readium" "readium_linux_${READIUM_ARCH}.tar.gz"
-  ln -sf /opt/readium/readium /usr/local/bin/readium
-
-  fetch_and_deploy_gl_release "storyteller" "storyteller-platform/storyteller" "tarball" "latest" "/opt/storyteller" "" "web-v2"
-
-  msg_info "Setting up Storyteller"
-  cd /opt/storyteller || exit
-
-  $STD corepack yarn install --network-timeout 600000
-  $STD gcc -g -fPIC -rdynamic -shared web/sqlite/uuid.c -o web/sqlite/uuid.c.so
-  STORYTELLER_SECRET_KEY=$(openssl rand -base64 32)
-  cat << EOF > /opt/storyteller/.env
-STORYTELLER_SECRET_KEY=${STORYTELLER_SECRET_KEY}
-STORYTELLER_DATA_DIR=/opt/storyteller/data
-PORT=8001
-HOSTNAME=0.0.0.0
-READIUM_PORT=9000
-NODE_ENV=production
-NEXT_TELEMETRY_DISABLED=1
-EOF
-  mkdir -p /opt/storyteller/data
-  cat << EOF > ~/storyteller.creds
-Storyteller Credentials
-=======================
-Secret Key: ${STORYTELLER_SECRET_KEY}
-EOF
-  msg_ok "Set up Storyteller"
-
-  msg_info "Building Storyteller"
-  cd /opt/storyteller || exit
-  export CI=1
-  export NODE_ENV=production
-  export NEXT_TELEMETRY_DISABLED=1
-  export SQLITE_NATIVE_BINDING=/opt/storyteller/node_modules/better-sqlite3/build/Release/better_sqlite3.node
-  $STD corepack yarn workspaces foreach -Rpt --from @storyteller-platform/web --exclude @storyteller-platform/eslint run build
-  mkdir -p /opt/storyteller/web/.next/standalone/web/.next/static
-  cp -rT /opt/storyteller/web/.next/static /opt/storyteller/web/.next/standalone/web/.next/static
-  if [[ -d /opt/storyteller/web/public ]]; then
-    mkdir -p /opt/storyteller/web/.next/standalone/web/public
-    cp -rT /opt/storyteller/web/public /opt/storyteller/web/.next/standalone/web/public
+# Follows upstream's Dockerfile: build the workspace, then place the files Next.js
+# does not trace next to its standalone server.
+storyteller_build() (
+  local web=/opt/storyteller/applications/web arch platform standalone runtime path
+  standalone="$web/.next/standalone" runtime="$web/.next/standalone/applications/web"
+  cd /opt/storyteller || return $?
+  if [[ ! -f "$web/package.json" ]]; then
+    msg_error "Unsupported Storyteller source layout: $web is missing"
+    return 252
   fi
-  mkdir -p /opt/storyteller/web/.next/standalone/web/migrations
-  cp -rT /opt/storyteller/web/migrations /opt/storyteller/web/.next/standalone/web/migrations
-  mkdir -p /opt/storyteller/web/.next/standalone/web/sqlite
-  cp -rT /opt/storyteller/web/sqlite /opt/storyteller/web/.next/standalone/web/sqlite
-  ln -sf /opt/storyteller/.env /opt/storyteller/web/.next/standalone/web/.env
-  msg_ok "Built Storyteller"
+  arch=$(get_system_arch) || return $?
+  case "$arch" in
+    amd64) platform=linux-x64 ;;
+    arm64) platform=linux-arm64 ;;
+    *) return 65 ;;
+  esac
+  export CI=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NEXT_TELEMETRY_DISABLED=1
+  export SQLITE_NATIVE_BINDING=/opt/storyteller/node_modules/better-sqlite3/build/Release/better_sqlite3.node
+  cp -a docker-scripts/. scripts/ || return $?
+  $STD corepack yarn install --immutable || return $?
+  export NODE_ENV=production
+  $STD corepack yarn workspaces foreach -Rpt --from @storyteller-platform/web --exclude @storyteller-platform/eslint run build || return $?
 
-  msg_info "Creating Service"
-  cat << EOF > /etc/systemd/system/storyteller.service
+  mkdir -p "$runtime/.next/cache" "$runtime/sqlite" "$runtime/work-dist/@storyteller-platform/align/prebuilds" "$standalone/node_modules" || return $?
+  for path in public .next/static migrations work-dist file-write-dist; do
+    cp -rT "$web/$path" "$runtime/$path" || return $?
+  done
+  cp "$web/sqlite/uuid.c.so" "$runtime/sqlite/" || return $?
+  cp -rT scripts "$runtime/scripts" || return $?
+  cp -rT "libraries/align/prebuilds/$platform" "$runtime/work-dist/@storyteller-platform/align/prebuilds/$platform" || return $?
+  cp node_modules/@echogarden/icu-segmentation-wasm/wasm/*.wasm "$runtime/work-dist/" || return $?
+  for path in @parcel kuromoji; do
+    cp -rT "node_modules/$path" "$standalone/node_modules/$path" || return $?
+  done
+  ln -sfn /opt/storyteller/.env "$runtime/.env" || return $?
+
+  # Whisper binaries and the default model live in ~/.local/share/ghost-story.
+  $STD node libraries/ghost-story/dist/cli/bin.js install binary "$platform-cpu" || return $?
+  if [[ "$arch" == amd64 ]]; then $STD node libraries/ghost-story/dist/cli/bin.js install binary linux-x64-cpu-legacy || return $?; fi
+  $STD node libraries/ghost-story/dist/cli/bin.js install model tiny.en
+)
+
+storyteller_unit() {
+  local standalone=/opt/storyteller/applications/web/.next/standalone
+  cat << EOF
+[Unit]
+Description=Storyteller
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=$standalone/applications/web
+Environment=HOME=/root
+Environment=SQLITE_NATIVE_BINDING=$standalone/node_modules/better-sqlite3/build/Release/better_sqlite3.node
+Environment=ERROR_ALIGN_NATIVE_BINDING=$standalone/applications/web/work-dist/@storyteller-platform/align/
+Environment=STORYTELLER_WORKER=worker.mjs
+Environment=STORYTELLER_FILE_WRITE_WORKER=fileWriteWorker.mjs
+EnvironmentFile=/opt/storyteller/.env
+ExecStart=/usr/bin/node --enable-source-maps server.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+storyteller_write_service() {
+  storyteller_unit > /etc/systemd/system/storyteller.service || return $?
+  systemctl daemon-reload
+}
+
+# The exact unit from older versions of this script. Upstream moved the app from
+# web/ to applications/web/ in web-v2.14.9.
+storyteller_has_old_unit() {
+  cmp -s - /etc/systemd/system/storyteller.service << EOF
 [Unit]
 Description=Storyteller
 After=network.target
@@ -101,6 +133,62 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
+}
+
+# A unit with the operator's own changes is never replaced, only reported.
+storyteller_update_service() {
+  if storyteller_has_old_unit; then
+    storyteller_write_service
+  elif grep -qs '^WorkingDirectory=/opt/storyteller/web/' /etc/systemd/system/storyteller.service; then
+    msg_warn "storyteller.service has your own changes and still runs the old version in /opt/storyteller/web. Merge your changes into the unit below, then run: systemctl daemon-reload && systemctl restart storyteller"
+    storyteller_unit
+  fi
+}
+
+# Only the hooks and var_lxc_* context enter the cold bundles.
+var_lxc_storyteller_recipe=$(declare -f storyteller_dependencies storyteller_build storyteller_unit storyteller_write_service storyteller_has_old_unit storyteller_update_service)
+
+function install_script() {
+  # shellcheck disable=SC1091
+  source /dev/stdin <<< "$var_lxc_storyteller_recipe" || return $?
+  storyteller_dependencies || return $?
+
+  READIUM_ARCH=$(uname -m)
+  [[ "$READIUM_ARCH" == "aarch64" ]] && READIUM_ARCH="arm64"
+  fetch_and_deploy_gh_release "readium" "readium/cli" "prebuild" "latest" "/opt/readium" "readium_linux_${READIUM_ARCH}.tar.gz"
+  ln -sf /opt/readium/readium /usr/local/bin/readium
+
+  fetch_and_deploy_gl_release "storyteller" "storyteller-platform/storyteller" "tarball" "latest" "/opt/storyteller" "" "web-v2"
+
+  msg_info "Setting up Storyteller"
+  mkdir -p /opt/storyteller/data
+  if [[ ! -f /opt/storyteller/.env ]]; then
+    STORYTELLER_SECRET_KEY=$(openssl rand -base64 32)
+    cat << EOF > /opt/storyteller/.env
+STORYTELLER_SECRET_KEY=${STORYTELLER_SECRET_KEY}
+STORYTELLER_DATA_DIR=/opt/storyteller/data
+PORT=8001
+HOSTNAME=0.0.0.0
+READIUM_PORT=9000
+NODE_ENV=production
+NEXT_TELEMETRY_DISABLED=1
+EOF
+    chmod 600 /opt/storyteller/.env
+    cat << EOF > ~/storyteller.creds
+Storyteller Credentials
+=======================
+Secret Key: ${STORYTELLER_SECRET_KEY}
+EOF
+    chmod 600 ~/storyteller.creds
+  fi
+  msg_ok "Set up Storyteller"
+
+  msg_info "Building Storyteller"
+  storyteller_build || return $?
+  msg_ok "Built Storyteller"
+
+  msg_info "Creating Service"
+  storyteller_write_service || return $?
   systemctl enable -q --now storyteller
   msg_ok "Created Service"
 }
@@ -126,47 +214,32 @@ function update_script() {
     exit
   fi
 
-  NODE_VERSION="24" NODE_MODULE="corepack,yarn" setup_nodejs
-
   if check_for_gl_release "storyteller" "storyteller-platform/storyteller" "" "" "web-v2"; then
+    # shellcheck disable=SC1091
+    source /dev/stdin <<< "$var_lxc_storyteller_recipe" || return $?
+    storyteller_dependencies || return $?
+
     msg_info "Stopping Service"
     systemctl stop storyteller
     msg_ok "Stopped Service"
 
-    create_backup /opt/storyteller/.env
-
-    CLEAN_INSTALL=1 fetch_and_deploy_gl_release "storyteller" "storyteller-platform/storyteller" "tarball" "latest" "/opt/storyteller" "" "web-v2"
-
-    restore_backup
+    # The library, database, settings and any other folder the release does not
+    # ship stay in place.
+    local -a CLEAN_INSTALL_KEEP_PATHS=("${CLEAN_INSTALL_KEEP_PATHS[@]}" .env data)
+    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP_UNKNOWN=1 fetch_and_deploy_gl_release "storyteller" "storyteller-platform/storyteller" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/storyteller" "" "web-v2" || return $?
 
     msg_info "Rebuilding Storyteller"
-    cd /opt/storyteller || exit
-    export NODE_OPTIONS="--max-old-space-size=4096"
-
-    $STD corepack yarn install --network-timeout 600000
-    $STD gcc -g -fPIC -rdynamic -shared web/sqlite/uuid.c -o web/sqlite/uuid.c.so
-    export CI=1
-    export NODE_ENV=production
-    export NEXT_TELEMETRY_DISABLED=1
-    export SQLITE_NATIVE_BINDING=/opt/storyteller/node_modules/better-sqlite3/build/Release/better_sqlite3.node
-    $STD corepack yarn workspaces foreach -Rpt --from @storyteller-platform/web --exclude @storyteller-platform/eslint run build
-    mkdir -p /opt/storyteller/web/.next/standalone/web/.next/static
-    cp -rT /opt/storyteller/web/.next/static /opt/storyteller/web/.next/standalone/web/.next/static
-    if [[ -d /opt/storyteller/web/public ]]; then
-      mkdir -p /opt/storyteller/web/.next/standalone/web/public
-      cp -rT /opt/storyteller/web/public /opt/storyteller/web/.next/standalone/web/public
-    fi
-    mkdir -p /opt/storyteller/web/.next/standalone/web/migrations
-    cp -rT /opt/storyteller/web/migrations /opt/storyteller/web/.next/standalone/web/migrations
-    mkdir -p /opt/storyteller/web/.next/standalone/web/sqlite
-    cp -rT /opt/storyteller/web/sqlite /opt/storyteller/web/.next/standalone/web/sqlite
-    ln -sf /opt/storyteller/.env /opt/storyteller/web/.next/standalone/web/.env
+    storyteller_build || return $?
     msg_ok "Rebuilt Storyteller"
 
     msg_info "Starting Service"
+    storyteller_update_service || return $?
     systemctl start storyteller
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

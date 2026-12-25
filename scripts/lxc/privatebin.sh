@@ -110,7 +110,7 @@ function update_script() {
     }
     local data_present=no
     [[ ! -e /opt/privatebin/data && ! -L /opt/privatebin/data ]] || data_present=yes
-    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP="cfg data ${CLEAN_INSTALL_KEEP:-}" fetch_and_deploy_gh_release "privatebin" "PrivateBin/PrivateBin" "tarball"
+    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP="cfg data ${CLEAN_INSTALL_KEEP:-}" fetch_and_deploy_gh_release "privatebin" "PrivateBin/PrivateBin" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Configuring ${APP}"
     if [[ "$data_present" == no ]]; then
@@ -121,6 +121,9 @@ function update_script() {
     systemctl reload nginx php8.2-fpm
     msg_ok "Configured ${APP}"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

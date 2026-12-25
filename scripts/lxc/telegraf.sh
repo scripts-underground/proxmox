@@ -48,6 +48,13 @@ function update_script() {
     exit
   fi
 
+  # The vendor replaces its signing key now and then; an old copy blocks updates.
+  setup_deb822_repo \
+    "telegraf" \
+    "https://repos.influxdata.com/influxdata-archive.key" \
+    "https://repos.influxdata.com/debian" \
+    "stable" || return $?
+
   msg_info "Stopping Service"
   systemctl stop telegraf
   msg_ok "Stopped Service"

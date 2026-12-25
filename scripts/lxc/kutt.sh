@@ -109,7 +109,7 @@ function update_script() {
     cp /opt/kutt/.env /opt/kutt-backup/
     msg_ok "Backed up data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "kutt" "thedevs-network/kutt" "tarball" "latest"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "kutt" "thedevs-network/kutt" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Restoring data"
     [ -d /opt/kutt-backup/custom ] && cp -r /opt/kutt-backup/custom /opt/kutt/
@@ -128,6 +128,9 @@ function update_script() {
     systemctl start kutt
     msg_ok "Started services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

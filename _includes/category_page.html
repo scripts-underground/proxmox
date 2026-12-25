@@ -1,5 +1,5 @@
 <div class="collection-index">
-  <h1><a href="/" class="back-arrow">←</a> {{ include.title }}</h1>
+  <h1><a href="{{ '/' | relative_url }}" class="back-arrow">←</a> {{ include.title }}</h1>
 
   <div class="cat-filter-bar filter-bar">
     <input type="text" class="cat-search filter-input" placeholder="Search...">
@@ -60,7 +60,7 @@
 
   search.addEventListener("input", render);
 
-  fetch("/scripts.json").then(function(r) { return r.json(); }).then(function(d) {
+  fetch(siteURL("/scripts.json")).then(function(r) { return r.json(); }).then(function(d) {
     scripts = d.scripts;
     tagAliases = d.tag_aliases || {};
     bar.style.display = "flex";

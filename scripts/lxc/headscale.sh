@@ -52,13 +52,16 @@ function update_script() {
     systemctl stop headscale
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "headscale" "juanfont/headscale" "binary"
+    fetch_and_deploy_gh_release "headscale" "juanfont/headscale" "binary" "$CHECK_UPDATE_RELEASE"
     fetch_and_deploy_gh_release "headscale-admin" "GoodiesHQ/headscale-admin" "prebuild" "latest" "/opt/headscale-admin" "admin.zip"
 
     msg_info "Starting Service"
     systemctl enable -q --now headscale
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

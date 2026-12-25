@@ -22,7 +22,7 @@ function install_script() {
   msg_info "Setting up Redis Repository"
   setup_deb822_repo \
     "redis" \
-    "https://packages.redis.io/gpg" \
+    "https://packages.redis.io/keys/deb" \
     "https://packages.redis.io/deb" \
     "trixie"
   msg_ok "Setup Redis Repository"
@@ -49,6 +49,13 @@ function update_script() {
     msg_error "No ${APP} Installation Found!"
     exit
   fi
+
+  # Redis revoked its earlier signing key in December 2026; this replaces a stored copy.
+  setup_deb822_repo \
+    "redis" \
+    "https://packages.redis.io/keys/deb" \
+    "https://packages.redis.io/deb" \
+    "trixie" || return $?
 
   msg_info "Updating ${APP} LXC"
   $STD apt update

@@ -597,29 +597,28 @@ in `misc/vm.func`. The VM bootstrap shim (`misc/bootstrap/vm`) sources
 framework files and calls lifecycle functions in order:
 
 ```
-source build.func + vm.func
-  → guard (check install_script defined)
-  → vm_validate
-  → vm_init_colors
-  → render_header
-  → catch_errors
-  → vm_setup
-  → vm_create
+download core.func, error_handler.func, tools.func, vm.func; then source them
+  → vm_validate, colors, render_header, catch_errors
+  → vm_setup            runs pre_build_script, then checks the VM_ settings
+  → vm_select_storage
+  → vm_download_image
+  → vm_create           one qm create with every disk and setting
   → vm_start
-  → complete_install
+  → vm_complete         checks the VM's state, then runs post_install_script
 ```
+
+The first failing step ends the run. A VM that already exists by then is kept and
+named in the error. `build.func` is not loaded: its LXC wizard has functions with
+the same names.
 
 The VM script supplies:
 
 - **`header_info()`** (optional) — custom ASCII art. If defined,
   `render_header()` dispatches to it; otherwise a generic fallback
   displays `$APP`.
-- **`install_script()`** — app install logic (executed via SSH into
-  the running VM, injected by `vm_inject_install()`).
-- **`update_script()`** — update logic (same pattern as LXC).
 - **`post_install_script()`** — final message and access URL.
-- **`default_settings()` / `advanced_settings()`** (or just
-  `pre_build_script` hook) — set VM globals.
+- **`pre_build_script()`** — shows the menus and sets the VM globals, usually through
+  `vm_default_settings()` and `vm_advanced_settings()`. Must return nonzero on failure.
 
 ### Conversion map
 
@@ -649,9 +648,9 @@ The VM script supplies:
 | `pve_check()` function | 🏭 `vm_validate()` in `vm.func` |
 | `ssh_check()` function | 🏭 `vm_validate()` in `vm.func` |
 | `exit-script()` function | 🏭 `exit_script` in `build.func` |
-| `start_script()` function | ✅ Copy — called by `pre_build_script` hook |
-| `default_settings()` function | ✅ Copy — sets `VM_` globals |
-| `advanced_settings()` function | ✅ Copy — sets `VM_` globals (remove `METHOD=` line) |
+| `start_script()` function | 🔄 Copy as `vm_start_script()` — called by `pre_build_script` hook |
+| `default_settings()` function | 🔄 Copy as `vm_default_settings()` — sets `VM_` globals |
+| `advanced_settings()` function | 🔄 Copy as `vm_advanced_settings()` — sets `VM_` globals (remove `METHOD=` line) |
 | `whiptail --title "This will create …"` confirmation | 📝 Move into `pre_build_script()` hook |
 | `check_root; arch_check; pve_check; ssh_check` inline | ❌ Remove (handled by `vm_validate()`) |
 | `start_script` inline call | 📝 Move into `pre_build_script()` hook |
@@ -664,7 +663,6 @@ The VM script supplies:
 | `pvesm alloc …` (inline) | 🏭 `vm_create()` in `vm.func` |
 | `qm importdisk …` (inline) | 🏭 `vm_create()` in `vm.func` |
 | `qm set … -efidisk0 … -scsi0 …` (inline) | 🏭 `vm_create()` in `vm.func` |
-| `qm set -description` (HTML block, inline) | 🏭 `vm_create()` in `vm.func` |
 | `qm resize …` (inline) | 🏭 `vm_create()` in `vm.func` |
 | `if [ "$START_VM" == "yes" ]; then qm start; fi` | 🏭 `vm_start()` reads `VM_START` |
 | `post_update_to_api "done"` | ❌ Removed (telemetry) |
@@ -674,30 +672,32 @@ The VM script supplies:
 ### Variable contract
 
 Every global the VM script sets for `vm.func` to read must use the
-`VM_` prefix. This prevents accidental namespace collisions with LXC
-globals set by `build.func`.
+`VM_` prefix. Values are plain: never `qm` options or property fragments.
 
 | Script sets | `vm.func` reads | Purpose | Example value |
 |---|---|---|---|
 | `VM_VMID` | `${VM_VMID}` | VM ID | `100` |
 | `VM_STORAGE` | `${VM_STORAGE}` | Storage pool | `local-lvm` (set by `vm_select_storage()`) |
-| `VM_MACHINE` | `${VM_MACHINE:-}` | Machine type | `""` or `" -machine q35"` |
-| `VM_CPU` | `${VM_CPU:-}` | CPU model | `""` or `" -cpu host"` |
-| `VM_DISK_FORMAT` | `${VM_DISK_FORMAT:-qcow2}` | EFI disk format | `""` or `",efitype=4m"` |
-| `VM_START` | `${VM_START:-yes}` | Auto-start after creation | `"yes"` or `"no"` |
-| `VM_OSTYPE` | `${VM_OSTYPE:-l26}` | OS type for qm | `"l26"` |
-| `VM_BIOS` | `${VM_BIOS:-ovmf}` | BIOS type | `"ovmf"` or `"seabios"` |
-| `VM_URL` | `${VM_URL:-}` | Image download URL | `https://cloud-images.ubuntu.com/…` |
-| `VM_CLOUD_INIT` | `${VM_CLOUD_INIT:-yes}` | Enable cloud-init | `"yes"` or `"no"` |
-| `VM_DISK_CACHE` | `${VM_DISK_CACHE:-}` | Disk cache | `""` or `"cache=writethrough,"` |
-| `VM_CORE_COUNT` | `${VM_CORE_COUNT:-2}` | CPU cores | `2` |
-| `VM_RAM_SIZE` | `${VM_RAM_SIZE:-2048}` | RAM in MB | `2048` |
-| `VM_DISK_SIZE` | `${VM_DISK_SIZE:-10G}` | Disk size | `"10G"` |
-| `VM_HN` | `${VM_HN:-vm}` | Hostname | `"ubuntu"` |
-| `VM_BRG` | `${VM_BRG:-vmbr0}` | Bridge | `"vmbr0"` |
-| `VM_MAC` | `${VM_MAC:-$GEN_MAC}` | MAC address | `"02:AA:BB:CC:DD:EE"` |
-| `VM_VLAN` | `${VM_VLAN:-}` | VLAN tag | `""` or `",tag=100"` |
-| `VM_MTU` | `${VM_MTU:-}` | MTU size | `""` or `",mtu=1500"` |
+| `VM_MACHINE` | default `pc` | Machine type (`pc` is i440fx) | `pc` or `q35` |
+| `VM_CPU` | default `kvm64` | CPU model | `kvm64` or `host` |
+| `VM_START` | default `yes` | Start after creation | `yes` or `no` |
+| `VM_ONBOOT` | default `yes` | Start together with the host | `yes` or `no` |
+| `VM_OSTYPE` | default `l26` | OS type for qm | `l26` |
+| `VM_BIOS` | default `ovmf` | Firmware | `ovmf` or `seabios` |
+| `VM_URL` | required | Image, plain or compressed with xz or bzip2 | `https://cloud-images.ubuntu.com/…` |
+| `VM_MEDIA` | default `disk` | `disk`: an installed system. `installer`: an installer image that boots as a disk, next to an empty `scsi0` | `disk` or `installer` |
+| `VM_CLOUD_INIT` | default `no` | Add a cloud-init drive with a root password and DHCP | `yes` or `no` |
+| `VM_PASSWORD` | generated | Root password for cloud-init | |
+| `VM_DISK_CACHE` | default `none` | Disk cache | `none` or `writethrough` |
+| `VM_CORE_COUNT` | default `2` | CPU cores | `2` |
+| `VM_RAM_SIZE` | default `2048` | RAM in MB | `2048` |
+| `VM_DISK_SIZE` | default `10G` | Disk size | `10G` |
+| `VM_HN` | default `vm` | Hostname | `ubuntu` |
+| `VM_BRG` | default `vmbr0` | Bridge | `vmbr0` |
+| `VM_WAN_BRG` | optional | Bridge for a second network card | `vmbr1` |
+| `VM_MAC` | generated | MAC address | `02:AA:BB:CC:DD:EE` |
+| `VM_VLAN` | optional | VLAN tag | `100` |
+| `VM_MTU` | optional | MTU size | `1500` |
 
 ### Migration checklist
 
@@ -722,15 +722,15 @@ item left unchecked must be explained in a comment or commit message.
 #### Functions — copy from upstream
 
 - [ ] `header_info()` — custom ASCII art (copy; must NOT be named `header_info_fallback`)
-- [ ] `start_script()` — default-vs-advanced choice
-- [ ] `default_settings()` — VM globals (rename to new `VM_` names)
-- [ ] `advanced_settings()` — whiptail menus (rename to new `VM_` names; remove `METHOD=`)
+- [ ] `start_script()` → `vm_start_script()` — default-vs-advanced choice
+- [ ] `default_settings()` → `vm_default_settings()` — VM globals (rename to new `VM_` names)
+- [ ] `advanced_settings()` → `vm_advanced_settings()` — whiptail menus (rename to new `VM_` names; remove `METHOD=`)
 
 #### Functions — remove (handled by framework)
 
 - [ ] `error_handler()` — handled by `error_handler.func`
-- [ ] `get_valid_nextid()` — handled by `pvesh get /cluster/nextid`
-- [ ] `cleanup_vmid()` — handled by `vm_create`
+- [ ] `get_valid_nextid()` — provided by `vm.func`, with `vm_id_available`
+- [ ] `cleanup_vmid()` — not used; a failed run never deletes a VM
 - [ ] `cleanup()` — handled by `on_exit`
 - [ ] `msg_info()` / `msg_ok()` / `msg_error()` — handled by `core.func`
 - [ ] `check_root()` — handled by `vm_validate`
@@ -742,11 +742,12 @@ item left unchecked must be explained in a comment or commit message.
 #### Variables — copy with rename
 
 For each, rename from the upstream name to the `VM_`-prefixed fork name
-in both `default_settings()` and `advanced_settings()`:
+in both `vm_default_settings()` and `vm_advanced_settings()`, and drop option text
+such as `,tag=` or ` -cpu`:
 
 - [ ] `MACHINE` → `VM_MACHINE`
 - [ ] `CPU_TYPE` → `VM_CPU`
-- [ ] `FORMAT` → `VM_DISK_FORMAT`
+- [ ] `FORMAT` removed (handled by `vm_create`)
 - [ ] `START_VM` → `VM_START`
 - [ ] `CORE_COUNT` → `VM_CORE_COUNT`
 - [ ] `RAM_SIZE` → `VM_RAM_SIZE`
@@ -827,12 +828,13 @@ framework's `render_header()` will dispatch to it.
 
 #### 4. Rename globals to `VM_` prefix
 
-In `default_settings()` and `advanced_settings()`, rename every relevant
-variable (see the checklist above). For example:
+Rename the callbacks to `vm_default_settings()`, `vm_advanced_settings()` and
+`vm_start_script()`, and rename every relevant variable (see the checklist above).
+Store plain values. For example:
 
-- `MACHINE=""` → `VM_MACHINE=""`
-- `CPU_TYPE=""` → `VM_CPU=""`
-- `FORMAT=",efitype=4m"` → `VM_DISK_FORMAT=",efitype=4m"`
+- `MACHINE=" -machine q35"` → `VM_MACHINE="q35"`
+- `CPU_TYPE=" -cpu host"` → `VM_CPU="host"`
+- `VLAN=",tag=$VLAN1"` → `VM_VLAN="$VLAN1"`
 - `START_VM="yes"` → `VM_START="yes"`
 - `CORE_COUNT="2"` → `VM_CORE_COUNT="2"`
 - `HN="ubuntu"` → `VM_HN="ubuntu"`
@@ -858,14 +860,14 @@ function pre_build_script() {
     header_info && exit_script
   fi
 
-  start_script
+  vm_start_script || return $?
   VM_CLOUD_INIT="${VM_CLOUD_INIT:-yes}"
 }
 ```
 
-`start_script()` itself is copied as-is from upstream (it chooses
-default vs advanced). `default_settings()`/`advanced_settings()` use
-the renamed `VM_` globals.
+`vm_start_script()` chooses default or advanced settings. Pass every failure on, for
+example `VM_VMID=$(get_valid_nextid) || return $?`: the framework stops when
+`pre_build_script()` returns nonzero.
 
 #### 6. Create `post_install_script()`
 
@@ -876,28 +878,21 @@ URL, cloud-init message) into a `post_install_script()` function:
 function post_install_script() {
   msg_ok "Created a ${APP} VM ${CL}${BL}(${VM_HN})"
   msg_ok "Completed successfully!\n"
-  msg_info "Setup Cloud-Init before starting"
-  msg_info "More info at https://github.com/community-scripts/ProxmoxVE/discussions/272"
+  echo "More info about Cloud-Init at https://github.com/community-scripts/ProxmoxVE/discussions/272"
 }
 ```
 
-#### 7. Create `install_script()` (optional)
+The framework does not run anything inside the VM. If the user has to finish an
+installation, print the steps here.
 
-If the VM requires software installation via SSH, define
-`install_script()`. The framework injects it via `vm_inject_install()`.
-
-#### 8. Create `update_script()` (optional)
-
-Same pattern as LXC — copied from upstream, unchanged.
-
-#### 9. Add the bootstrap source
+#### 7. Add the bootstrap source
 
 ```bash
 # framework bootstrap
 source <(curl -fsSL "$REPO_BASE/misc/bootstrap/vm")
 ```
 
-#### 10. Verification
+#### 8. Verification
 
 ```bash
 shfmt -i 2 -ci -sr -w scripts/vm/<slug>.sh

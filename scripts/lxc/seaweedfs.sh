@@ -76,12 +76,15 @@ function update_script() {
     systemctl stop seaweedfs
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "seaweedfs" "seaweedfs/seaweedfs" "prebuild" "latest" "/opt/seaweedfs" "linux_$(get_system_arch).tar.gz"
+    fetch_and_deploy_gh_release "seaweedfs" "seaweedfs/seaweedfs" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/seaweedfs" "linux_$(get_system_arch).tar.gz"
 
     msg_info "Starting Service"
     systemctl start seaweedfs
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

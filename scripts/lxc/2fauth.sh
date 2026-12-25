@@ -125,7 +125,7 @@ function update_script() {
       sed -i 's/php8\.[0-9]/php8.4/g' /etc/nginx/conf.d/2fauth.conf
     fi
 
-    fetch_and_deploy_gh_release "2fauth" "Bubka/2FAuth" "tarball"
+    fetch_and_deploy_gh_release "2fauth" "Bubka/2FAuth" "tarball" "$CHECK_UPDATE_RELEASE"
     setup_composer
     restore_backup
 
@@ -141,6 +141,9 @@ function update_script() {
     $STD systemctl restart nginx
     msg_ok "Configured 2FAuth"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "lobehub",
   "type": "lxc",
-  "total_lines": 171,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/lobehub/lobehub\n\n# shellcheck disable=SC2034\nAPP=\"LobeHub\"\nvar_tags=\"${var_tags:-ai;chat}\"\nvar_cpu=\"${var_cpu:-6}\"\nvar_ram=\"${var_ram:-10240}\"\nvar_disk=\"${var_disk:-15}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y build-essential\n  msg_ok \"Installed Dependencies\"\n\n  PG_VERSION=\"17\" PG_MODULES=\"pgvector\" setup_postgresql\n\n  CODENAME=$(. /etc/os-release \u0026\u0026 echo \"${VERSION_CODENAME:-bookworm}\")\n  fetch_and_deploy_gh_release \"paradedb\" \"paradedb/paradedb\" \"binary\" \"latest\" \"\" \"postgresql-17-pg-search_*-1PARADEDB-${CODENAME}_$(get_system_arch).deb\"\n\n  msg_info \"Configuring pg_search preload library\"\n  if ! grep -q \"shared_preload_libraries.*pg_search\" /etc/postgresql/17/main/postgresql.conf; then\n    echo \"shared_preload_libraries = 'pg_search'\" \u003e\u003e /etc/postgresql/17/main/postgresql.conf\n  fi\n  systemctl restart postgresql\n  msg_ok \"Configured pg_search preload library\"\n\n  PG_DB_NAME=\"lobehub\" PG_DB_USER=\"lobehub\" PG_DB_EXTENSIONS=\"vector,pg_search\" setup_postgresql_db\n\n  NODE_VERSION=\"24\" NODE_MODULE=\"pnpm\" setup_nodejs\n\n  fetch_and_deploy_gh_release \"lobehub\" \"lobehub/lobehub\" \"tarball\"\n\n  msg_info \"Building Application\"\n  cd /opt/lobehub || exit\n  export DATABASE_URL=\"postgres://${PG_DB_USER}:${PG_DB_PASS}@localhost:5432/${PG_DB_NAME}\"\n  export DATABASE_DRIVER=\"node\"\n  KEY_VAULTS_SECRET=\"$(openssl rand -base64 32)\"\n  AUTH_SECRET=\"$(openssl rand -base64 32)\"\n  export KEY_VAULTS_SECRET\n  export AUTH_SECRET\n  export APP_URL=\"http://localhost:3210\"\n  $STD pnpm install\n  $STD pnpm run build:docker\n  msg_ok \"Built Application\"\n\n  msg_info \"Configuring Application\"\n  KEY_VAULTS_SECRET=$(openssl rand -base64 32)\n  AUTH_SECRET=$(openssl rand -base64 32)\n  cat \u003c\u003c EOF \u003e /opt/lobehub/.env\nDATABASE_URL=postgres://${PG_DB_USER}:${PG_DB_PASS}@localhost:5432/${PG_DB_NAME}\nDATABASE_DRIVER=node\nKEY_VAULTS_SECRET=${KEY_VAULTS_SECRET}\nAUTH_SECRET=${AUTH_SECRET}\nAPP_URL=http://${LOCAL_IP}:3210\nHOSTNAME=0.0.0.0\nPORT=3210\nNODE_ENV=production\nEOF\n  msg_ok \"Configured Application\"\n\n  msg_info \"Setting Up Standalone\"\n  cp -r /opt/lobehub/.next/static /opt/lobehub/.next/standalone/.next/static\n  cp -r /opt/lobehub/public /opt/lobehub/.next/standalone/public\n  cp -r /opt/lobehub/scripts/migrateServerDB/* /opt/lobehub/.next/standalone/\n  cp -r /opt/lobehub/packages/database/migrations /opt/lobehub/.next/standalone/migrations\n  msg_ok \"Set Up Standalone\"\n\n  msg_info \"Running Database Migrations\"\n  cd /opt/lobehub/.next/standalone || exit\n  set -a \u0026\u0026 source /opt/lobehub/.env \u0026\u0026 set +a\n  $STD node /opt/lobehub/.next/standalone/docker.cjs\n  msg_ok \"Ran Database Migrations\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/lobehub.service\n[Unit]\nDescription=LobeHub\nAfter=network.target postgresql.service\nRequires=postgresql.service\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/lobehub/.next/standalone\nEnvironmentFile=/opt/lobehub/.env\nExecStart=/usr/bin/node /opt/lobehub/.next/standalone/server.js\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now lobehub\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3210${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/lobehub ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"lobehub\" \"lobehub/lobehub\"; then\n    msg_info \"Stopping Services\"\n    systemctl stop lobehub\n    msg_ok \"Stopped Services\"\n\n    msg_info \"Backing up Data\"\n    cp /opt/lobehub/.env /opt/lobehub.env.bak\n    msg_ok \"Backed up Data\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"lobehub\" \"lobehub/lobehub\" \"tarball\"\n\n    msg_info \"Restoring Configuration\"\n    cp /opt/lobehub.env.bak /opt/lobehub/.env\n    rm -f /opt/lobehub.env.bak\n    msg_ok \"Restored Configuration\"\n\n    msg_info \"Building Application\"\n    cd /opt/lobehub || exit\n    export NODE_OPTIONS=\"--max-old-space-size=8192\"\n    $STD pnpm install\n    $STD pnpm run build:docker\n    unset NODE_OPTIONS\n    msg_ok \"Built Application\"\n\n    msg_info \"Setting Up Standalone\"\n    cp -r /opt/lobehub/.next/static /opt/lobehub/.next/standalone/.next/static\n    cp -r /opt/lobehub/public /opt/lobehub/.next/standalone/public\n    cp -r /opt/lobehub/scripts/migrateServerDB/* /opt/lobehub/.next/standalone/\n    cp -r /opt/lobehub/packages/database/migrations /opt/lobehub/.next/standalone/migrations\n    msg_ok \"Set Up Standalone\"\n\n    msg_info \"Running Database Migrations\"\n    cd /opt/lobehub/.next/standalone || exit\n    set -a \u0026\u0026 source /opt/lobehub/.env \u0026\u0026 set +a\n    $STD node /opt/lobehub/.next/standalone/docker.cjs\n    msg_ok \"Ran Database Migrations\"\n\n    msg_info \"Starting Services\"\n    systemctl start lobehub\n    msg_ok \"Started Services\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"lobehub\" -- \"$@\"\n",
+  "total_lines": 174,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/lobehub/lobehub\n\n# shellcheck disable=SC2034\nAPP=\"LobeHub\"\nvar_tags=\"${var_tags:-ai;chat}\"\nvar_cpu=\"${var_cpu:-6}\"\nvar_ram=\"${var_ram:-10240}\"\nvar_disk=\"${var_disk:-15}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y build-essential\n  msg_ok \"Installed Dependencies\"\n\n  PG_VERSION=\"17\" PG_MODULES=\"pgvector\" setup_postgresql\n\n  CODENAME=$(. /etc/os-release \u0026\u0026 echo \"${VERSION_CODENAME:-bookworm}\")\n  fetch_and_deploy_gh_release \"paradedb\" \"paradedb/paradedb\" \"binary\" \"latest\" \"\" \"postgresql-17-pg-search_*-1PARADEDB-${CODENAME}_$(get_system_arch).deb\"\n\n  msg_info \"Configuring pg_search preload library\"\n  if ! grep -q \"shared_preload_libraries.*pg_search\" /etc/postgresql/17/main/postgresql.conf; then\n    echo \"shared_preload_libraries = 'pg_search'\" \u003e\u003e /etc/postgresql/17/main/postgresql.conf\n  fi\n  systemctl restart postgresql\n  msg_ok \"Configured pg_search preload library\"\n\n  PG_DB_NAME=\"lobehub\" PG_DB_USER=\"lobehub\" PG_DB_EXTENSIONS=\"vector,pg_search\" setup_postgresql_db\n\n  NODE_VERSION=\"24\" NODE_MODULE=\"pnpm\" setup_nodejs\n\n  fetch_and_deploy_gh_release \"lobehub\" \"lobehub/lobehub\" \"tarball\"\n\n  msg_info \"Building Application\"\n  cd /opt/lobehub || exit\n  export DATABASE_URL=\"postgres://${PG_DB_USER}:${PG_DB_PASS}@localhost:5432/${PG_DB_NAME}\"\n  export DATABASE_DRIVER=\"node\"\n  KEY_VAULTS_SECRET=\"$(openssl rand -base64 32)\"\n  AUTH_SECRET=\"$(openssl rand -base64 32)\"\n  export KEY_VAULTS_SECRET\n  export AUTH_SECRET\n  export APP_URL=\"http://localhost:3210\"\n  $STD pnpm install\n  $STD pnpm run build:docker\n  msg_ok \"Built Application\"\n\n  msg_info \"Configuring Application\"\n  KEY_VAULTS_SECRET=$(openssl rand -base64 32)\n  AUTH_SECRET=$(openssl rand -base64 32)\n  cat \u003c\u003c EOF \u003e /opt/lobehub/.env\nDATABASE_URL=postgres://${PG_DB_USER}:${PG_DB_PASS}@localhost:5432/${PG_DB_NAME}\nDATABASE_DRIVER=node\nKEY_VAULTS_SECRET=${KEY_VAULTS_SECRET}\nAUTH_SECRET=${AUTH_SECRET}\nAPP_URL=http://${LOCAL_IP}:3210\nHOSTNAME=0.0.0.0\nPORT=3210\nNODE_ENV=production\nEOF\n  msg_ok \"Configured Application\"\n\n  msg_info \"Setting Up Standalone\"\n  cp -r /opt/lobehub/.next/static /opt/lobehub/.next/standalone/.next/static\n  cp -r /opt/lobehub/public /opt/lobehub/.next/standalone/public\n  cp -r /opt/lobehub/scripts/migrateServerDB/* /opt/lobehub/.next/standalone/\n  cp -r /opt/lobehub/packages/database/migrations /opt/lobehub/.next/standalone/migrations\n  msg_ok \"Set Up Standalone\"\n\n  msg_info \"Running Database Migrations\"\n  cd /opt/lobehub/.next/standalone || exit\n  set -a \u0026\u0026 source /opt/lobehub/.env \u0026\u0026 set +a\n  $STD node /opt/lobehub/.next/standalone/docker.cjs\n  msg_ok \"Ran Database Migrations\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/lobehub.service\n[Unit]\nDescription=LobeHub\nAfter=network.target postgresql.service\nRequires=postgresql.service\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/lobehub/.next/standalone\nEnvironmentFile=/opt/lobehub/.env\nExecStart=/usr/bin/node /opt/lobehub/.next/standalone/server.js\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now lobehub\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3210${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/lobehub ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"lobehub\" \"lobehub/lobehub\"; then\n    msg_info \"Stopping Services\"\n    systemctl stop lobehub\n    msg_ok \"Stopped Services\"\n\n    msg_info \"Backing up Data\"\n    cp /opt/lobehub/.env /opt/lobehub.env.bak\n    msg_ok \"Backed up Data\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"lobehub\" \"lobehub/lobehub\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n\n    msg_info \"Restoring Configuration\"\n    cp /opt/lobehub.env.bak /opt/lobehub/.env\n    rm -f /opt/lobehub.env.bak\n    msg_ok \"Restored Configuration\"\n\n    msg_info \"Building Application\"\n    cd /opt/lobehub || exit\n    export NODE_OPTIONS=\"--max-old-space-size=8192\"\n    $STD pnpm install\n    $STD pnpm run build:docker\n    unset NODE_OPTIONS\n    msg_ok \"Built Application\"\n\n    msg_info \"Setting Up Standalone\"\n    cp -r /opt/lobehub/.next/static /opt/lobehub/.next/standalone/.next/static\n    cp -r /opt/lobehub/public /opt/lobehub/.next/standalone/public\n    cp -r /opt/lobehub/scripts/migrateServerDB/* /opt/lobehub/.next/standalone/\n    cp -r /opt/lobehub/packages/database/migrations /opt/lobehub/.next/standalone/migrations\n    msg_ok \"Set Up Standalone\"\n\n    msg_info \"Running Database Migrations\"\n    cd /opt/lobehub/.next/standalone || exit\n    set -a \u0026\u0026 source /opt/lobehub/.env \u0026\u0026 set +a\n    $STD node /opt/lobehub/.next/standalone/docker.cjs\n    msg_ok \"Ran Database Migrations\"\n\n    msg_info \"Starting Services\"\n    systemctl start lobehub\n    msg_ok \"Started Services\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"lobehub\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -137,7 +137,7 @@
     "    cp /opt/lobehub/.env /opt/lobehub.env.bak",
     "    msg_ok \"Backed up Data\"",
     "",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"lobehub\" \"lobehub/lobehub\" \"tarball\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"lobehub\" \"lobehub/lobehub\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "",
     "    msg_info \"Restoring Configuration\"",
     "    cp /opt/lobehub.env.bak /opt/lobehub/.env",
@@ -169,6 +169,9 @@
     "    systemctl start lobehub",
     "    msg_ok \"Started Services\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -205,7 +208,7 @@
     {
       "name": "update_script",
       "start_line": 114,
-      "end_line": 167,
+      "end_line": 170,
       "name_span": {
         "start_line": 114,
         "start_col": 10,
@@ -1467,15 +1470,15 @@
       "end_col": 9
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 50,
       "start_col": 10,
       "end_line": 50,
       "end_col": 21
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 50,
       "start_col": 10,
       "end_line": 50,
@@ -2418,6 +2421,20 @@
       "end_col": 86
     },
     {
+      "kind": "string-dq",
+      "start_line": 133,
+      "start_col": 87,
+      "end_line": 133,
+      "end_col": 110
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 133,
+      "start_col": 88,
+      "end_line": 133,
+      "end_col": 109
+    },
+    {
       "kind": "command",
       "start_line": 135,
       "start_col": 5,
@@ -2782,92 +2799,197 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 165,
       "start_col": 3,
       "end_line": 165,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 166,
+      "start_col": 5,
+      "end_line": 166,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 166,
+      "start_col": 11,
+      "end_line": 166,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 166,
+      "start_col": 11,
+      "end_line": 166,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 166,
+      "start_col": 26,
+      "end_line": 166,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 167,
+      "start_col": 5,
+      "end_line": 167,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 167,
+      "start_col": 8,
+      "end_line": 167,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 167,
+      "start_col": 9,
+      "end_line": 167,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 167,
+      "start_col": 26,
+      "end_line": 167,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 167,
+      "start_col": 31,
+      "end_line": 167,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 167,
+      "start_col": 34,
+      "end_line": 167,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 167,
+      "start_col": 37,
+      "end_line": 167,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 167,
+      "start_col": 44,
+      "end_line": 167,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 167,
+      "start_col": 45,
+      "end_line": 167,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 168,
+      "start_col": 3,
+      "end_line": 168,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 166,
+      "start_line": 169,
       "start_col": 3,
-      "end_line": 166,
+      "end_line": 169,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 167,
+      "start_line": 170,
       "start_col": 1,
-      "end_line": 167,
+      "end_line": 170,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 169,
+      "start_line": 172,
       "start_col": 1,
-      "end_line": 169,
+      "end_line": 172,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 170,
+      "start_line": 173,
       "start_col": 1,
-      "end_line": 170,
+      "end_line": 173,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 170,
+      "start_line": 173,
       "start_col": 8,
-      "end_line": 170,
+      "end_line": 173,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 170,
+      "start_line": 173,
       "start_col": 10,
-      "end_line": 170,
+      "end_line": 173,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 170,
+      "start_line": 173,
       "start_col": 21,
-      "end_line": 170,
+      "end_line": 173,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 170,
+      "start_line": 173,
       "start_col": 22,
-      "end_line": 170,
+      "end_line": 173,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 170,
+      "start_line": 173,
       "start_col": 66,
-      "end_line": 170,
+      "end_line": 173,
       "end_col": 75
     },
     {
       "kind": "string-dq",
-      "start_line": 170,
+      "start_line": 173,
       "start_col": 79,
-      "end_line": 170,
+      "end_line": 173,
       "end_col": 83
     },
     {
       "kind": "param-exp",
-      "start_line": 170,
+      "start_line": 173,
       "start_col": 80,
-      "end_line": 170,
+      "end_line": 173,
       "end_col": 82
     }
   ],
-  "bootstrap_line": 170,
+  "bootstrap_line": 173,
   "hooks": {
     "header_info": false,
     "install_script": true,

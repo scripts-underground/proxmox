@@ -70,7 +70,7 @@ function update_script() {
 
     create_backup /opt/teddycloud/certs /opt/teddycloud/config /opt/teddycloud/data
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "teddycloud" "toniebox-reverse-engineering/teddycloud" "prebuild" "latest" "/opt/teddycloud" "teddycloud.amd64.release*.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "teddycloud" "toniebox-reverse-engineering/teddycloud" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/teddycloud" "teddycloud.amd64.release*.zip"
 
     restore_backup
 
@@ -78,6 +78,9 @@ function update_script() {
     systemctl start teddycloud
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -25,7 +25,7 @@ curl() {
   local body
   body=$(printf '{"tag_name":"%s","draft":false,"prerelease":false}' "${GH_TAG:-v2.0.0}")
   while [[ "$1" != -o ]]; do shift; done
-  [[ "$*" == *gitlab* ]] && body='[{"tag_name":"v2.0.0"}]'
+  [[ "$*" != *gitlab* ]] || body=$(jq -cn --arg tag "${GL_TAG:-v2.0.0}" '[{tag_name:$tag}]')
   printf '%s' "$body" > "$2"
   printf 200
 }
@@ -93,3 +93,21 @@ printf 1.0.0 > /opt/myapp_version.txt
 check_for_gl_release MyApp o/r latest
 [[ "$CHECK_UPDATE_RELEASE" == v2.0.0 ]]
 printf 'PASS GitLab check reads own marker only; latest pin is no pin\n'
+
+reset
+printf 'version/4.2' > /opt/myapp_version.txt
+first=0 second=0
+GL_TAG=version/4.2 check_for_gl_release MyApp o/r || first=$?
+adopted=$(< "$HOME/.myapp")
+GL_TAG=version/4.2 check_for_gl_release MyApp o/r || second=$?
+[[ "$adopted/$first/$second" == version/4.2/1/1 ]]
+printf 'PASS GitLab legacy word tag stays literal across repeated checks\n'
+
+reset
+printf 'v2.0.0' > /opt/myapp_version.txt
+mkdir "$HOME/.myapp"
+CHECK_UPDATE_RELEASE=stale rc=0
+check_for_gl_release MyApp o/r || rc=$?
+[[ "$rc" == 252 && -z "$CHECK_UPDATE_RELEASE" ]]
+[[ "$(< /opt/myapp_version.txt)" == v2.0.0 ]]
+printf 'PASS GitLab failed marker migration is an error and keeps legacy bytes\n'

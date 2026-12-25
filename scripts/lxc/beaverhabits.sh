@@ -79,7 +79,7 @@ function update_script() {
 
     create_backup /opt/beaverhabits/.user
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "beaverhabits" "daya0576/beaverhabits" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "beaverhabits" "daya0576/beaverhabits" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Syncing Dependencies"
     cd /opt/beaverhabits || exit
@@ -92,6 +92,9 @@ function update_script() {
     systemctl start beaverhabits
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

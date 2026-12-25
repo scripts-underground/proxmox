@@ -275,7 +275,7 @@ function update_script() {
     create_backup /opt/postiz/.env \
       /opt/postiz/uploads
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "postiz" "gitroomhq/postiz-app" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "postiz" "gitroomhq/postiz-app" "tarball" "$CHECK_UPDATE_RELEASE"
 
     restore_backup
 
@@ -299,6 +299,9 @@ function update_script() {
     systemctl start postiz-backend postiz-frontend postiz-orchestrator
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

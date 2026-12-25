@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "semaphore",
   "type": "lxc",
-  "total_lines": 135,
-  "source": "#!/usr/bin/env bash\n# shellcheck disable=SC2034,SC2155\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: kristocopani\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://semaphoreui.com/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Semaphore\"\nvar_tags=\"${var_tags:-devops}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-ubuntu}\"\nvar_version=\"${var_version:-24.04}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    git \\\n    ansible\n  msg_ok \"Installed Dependencies\"\n\n  fetch_and_deploy_gh_release \"semaphore\" \"semaphoreui/semaphore\" \"binary\" \"latest\" \"/opt/semaphore\" \"semaphore_*_linux_$(get_system_arch).deb\"\n\n  msg_info \"Configuring Semaphore\"\n  mkdir -p /opt/semaphore\n  cd /opt/semaphore || exit\n  SEM_HASH=$(openssl rand -base64 32)\n  SEM_ENCRYPTION=$(openssl rand -base64 32)\n  SEM_KEY=$(openssl rand -base64 32)\n  SEM_PW=$(openssl rand -base64 12)\n  cat \u003c\u003c EOF \u003e /opt/semaphore/config.json\n{\n  \"sqlite\": {\n    \"host\": \"/opt/semaphore/database.sqlite\"\n  },\n  \"dialect\": \"sqlite\",\n  \"tmp_path\": \"/opt/semaphore/tmp\",\n  \"cookie_hash\": \"${SEM_HASH}\",\n  \"cookie_encryption\": \"${SEM_ENCRYPTION}\",\n  \"access_key_encryption\": \"${SEM_KEY}\"\n}\nEOF\n  $STD semaphore user add --admin --login admin --email admin@community-scripts.org --name Administrator --password \"${SEM_PW}\" --config /opt/semaphore/config.json\n  echo \"${SEM_PW}\" \u003e ~/semaphore.creds\n  msg_ok \"Setup Semaphore\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/semaphore.service\n[Unit]\nDescription=Semaphore UI\nDocumentation=https://docs.semaphoreui.com/\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nExecStart=/usr/bin/semaphore server --config /opt/semaphore/config.json\nRestart=always\nRestartSec=10s\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now semaphore\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /etc/systemd/system/semaphore.service ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"semaphore\" \"semaphoreui/semaphore\"; then\n    if [[ -f /opt/semaphore/semaphore_db.bolt ]]; then\n      msg_warn \"WARNING: Due to bugs with BoltDB database, update script will move your application\"\n      msg_warn \"to use SQLite database instead. Make sure you have a backup of your data!\"\n      echo \"\"\n      read -r -p \"${TAB3}Do you want to continue? (y/N): \" CONFIRM\n      if [[ ! \"$CONFIRM\" =~ ^[Yy]$ ]]; then\n        exit 0\n      else\n        msg_info \"Moving from BoltDB to SQLite\"\n        sed -i \\\n          -e 's|\"bolt\": {|\"sqlite\": {|' \\\n          -e 's|/semaphore_db.bolt\"|/database.sqlite\"|' \\\n          -e '/semaphore_db.bolt/d' \\\n          -e '/\"dialect\"/d' \\\n          -e '/^  },$/a\\  \"dialect\": \"sqlite\",' \\\n          /opt/semaphore/config.json\n        msg_ok \"Moved from BoltDB to SQLite\"\n      fi\n    fi\n\n    msg_info \"Stopping Service\"\n    systemctl stop semaphore\n    msg_ok \"Stopped Service\"\n\n    fetch_and_deploy_gh_release \"semaphore\" \"semaphoreui/semaphore\" \"binary\" \"latest\" \"/opt/semaphore\" \"semaphore_*_linux_$(get_system_arch).deb\"\n\n    if [[ -f /opt/semaphore/semaphore_db.bolt ]]; then\n      $STD semaphore migrate --from-boltdb /opt/semaphore/semaphore_db.bolt --config /opt/semaphore/config.json\n      rm -f /opt/semaphore/semaphore_db.bolt\n    fi\n\n    msg_info \"Starting Service\"\n    systemctl start semaphore\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"semaphore\" -- \"$@\"\n",
+  "total_lines": 138,
+  "source": "#!/usr/bin/env bash\n# shellcheck disable=SC2034,SC2155\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: kristocopani\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://semaphoreui.com/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Semaphore\"\nvar_tags=\"${var_tags:-devops}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-ubuntu}\"\nvar_version=\"${var_version:-24.04}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    git \\\n    ansible\n  msg_ok \"Installed Dependencies\"\n\n  fetch_and_deploy_gh_release \"semaphore\" \"semaphoreui/semaphore\" \"binary\" \"latest\" \"/opt/semaphore\" \"semaphore_*_linux_$(get_system_arch).deb\"\n\n  msg_info \"Configuring Semaphore\"\n  mkdir -p /opt/semaphore\n  cd /opt/semaphore || exit\n  SEM_HASH=$(openssl rand -base64 32)\n  SEM_ENCRYPTION=$(openssl rand -base64 32)\n  SEM_KEY=$(openssl rand -base64 32)\n  SEM_PW=$(openssl rand -base64 12)\n  cat \u003c\u003c EOF \u003e /opt/semaphore/config.json\n{\n  \"sqlite\": {\n    \"host\": \"/opt/semaphore/database.sqlite\"\n  },\n  \"dialect\": \"sqlite\",\n  \"tmp_path\": \"/opt/semaphore/tmp\",\n  \"cookie_hash\": \"${SEM_HASH}\",\n  \"cookie_encryption\": \"${SEM_ENCRYPTION}\",\n  \"access_key_encryption\": \"${SEM_KEY}\"\n}\nEOF\n  $STD semaphore user add --admin --login admin --email admin@community-scripts.org --name Administrator --password \"${SEM_PW}\" --config /opt/semaphore/config.json\n  echo \"${SEM_PW}\" \u003e ~/semaphore.creds\n  msg_ok \"Setup Semaphore\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/semaphore.service\n[Unit]\nDescription=Semaphore UI\nDocumentation=https://docs.semaphoreui.com/\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nExecStart=/usr/bin/semaphore server --config /opt/semaphore/config.json\nRestart=always\nRestartSec=10s\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now semaphore\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /etc/systemd/system/semaphore.service ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"semaphore\" \"semaphoreui/semaphore\"; then\n    if [[ -f /opt/semaphore/semaphore_db.bolt ]]; then\n      msg_warn \"WARNING: Due to bugs with BoltDB database, update script will move your application\"\n      msg_warn \"to use SQLite database instead. Make sure you have a backup of your data!\"\n      echo \"\"\n      read -r -p \"${TAB3}Do you want to continue? (y/N): \" CONFIRM\n      if [[ ! \"$CONFIRM\" =~ ^[Yy]$ ]]; then\n        exit 0\n      else\n        msg_info \"Moving from BoltDB to SQLite\"\n        sed -i \\\n          -e 's|\"bolt\": {|\"sqlite\": {|' \\\n          -e 's|/semaphore_db.bolt\"|/database.sqlite\"|' \\\n          -e '/semaphore_db.bolt/d' \\\n          -e '/\"dialect\"/d' \\\n          -e '/^  },$/a\\  \"dialect\": \"sqlite\",' \\\n          /opt/semaphore/config.json\n        msg_ok \"Moved from BoltDB to SQLite\"\n      fi\n    fi\n\n    msg_info \"Stopping Service\"\n    systemctl stop semaphore\n    msg_ok \"Stopped Service\"\n\n    fetch_and_deploy_gh_release \"semaphore\" \"semaphoreui/semaphore\" \"binary\" \"$CHECK_UPDATE_RELEASE\" \"/opt/semaphore\" \"semaphore_*_linux_$(get_system_arch).deb\"\n\n    if [[ -f /opt/semaphore/semaphore_db.bolt ]]; then\n      $STD semaphore migrate --from-boltdb /opt/semaphore/semaphore_db.bolt --config /opt/semaphore/config.json\n      rm -f /opt/semaphore/semaphore_db.bolt\n    fi\n\n    msg_info \"Starting Service\"\n    systemctl start semaphore\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"semaphore\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "# shellcheck disable=SC2034,SC2155",
@@ -120,7 +120,7 @@
     "    systemctl stop semaphore",
     "    msg_ok \"Stopped Service\"",
     "",
-    "    fetch_and_deploy_gh_release \"semaphore\" \"semaphoreui/semaphore\" \"binary\" \"latest\" \"/opt/semaphore\" \"semaphore_*_linux_$(get_system_arch).deb\"",
+    "    fetch_and_deploy_gh_release \"semaphore\" \"semaphoreui/semaphore\" \"binary\" \"$CHECK_UPDATE_RELEASE\" \"/opt/semaphore\" \"semaphore_*_linux_$(get_system_arch).deb\"",
     "",
     "    if [[ -f /opt/semaphore/semaphore_db.bolt ]]; then",
     "      $STD semaphore migrate --from-boltdb /opt/semaphore/semaphore_db.bolt --config /opt/semaphore/config.json",
@@ -131,6 +131,9 @@
     "    systemctl start semaphore",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -169,7 +172,7 @@
     {
       "name": "update_script",
       "start_line": 81,
-      "end_line": 129,
+      "end_line": 132,
       "name_span": {
         "start_line": 81,
         "start_col": 10,
@@ -1919,35 +1922,42 @@
       "start_line": 116,
       "start_col": 78,
       "end_line": 116,
-      "end_col": 86
+      "end_col": 101
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 116,
+      "start_col": 79,
+      "end_line": 116,
+      "end_col": 100
     },
     {
       "kind": "string-dq",
       "start_line": 116,
-      "start_col": 87,
+      "start_col": 102,
       "end_line": 116,
-      "end_col": 103
+      "end_col": 118
     },
     {
       "kind": "string-dq",
       "start_line": 116,
-      "start_col": 104,
+      "start_col": 119,
       "end_line": 116,
-      "end_col": 146
+      "end_col": 161
     },
     {
       "kind": "cmd-subst",
       "start_line": 116,
-      "start_col": 123,
+      "start_col": 138,
       "end_line": 116,
-      "end_col": 141
+      "end_col": 156
     },
     {
       "kind": "command",
       "start_line": 116,
-      "start_col": 125,
+      "start_col": 140,
       "end_line": 116,
-      "end_col": 140
+      "end_col": 155
     },
     {
       "kind": "keyword",
@@ -2077,106 +2087,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 127,
       "start_col": 3,
       "end_line": 127,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 128,
+      "start_col": 5,
+      "end_line": 128,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 128,
+      "start_col": 11,
+      "end_line": 128,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 128,
+      "start_col": 11,
+      "end_line": 128,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 128,
+      "start_col": 26,
+      "end_line": 128,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 129,
+      "start_col": 5,
+      "end_line": 129,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 129,
+      "start_col": 8,
+      "end_line": 129,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 129,
+      "start_col": 9,
+      "end_line": 129,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 129,
+      "start_col": 26,
+      "end_line": 129,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 129,
+      "start_col": 31,
+      "end_line": 129,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 129,
+      "start_col": 34,
+      "end_line": 129,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 129,
+      "start_col": 37,
+      "end_line": 129,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 129,
+      "start_col": 44,
+      "end_line": 129,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 129,
+      "start_col": 45,
+      "end_line": 129,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 130,
+      "start_col": 3,
+      "end_line": 130,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 128,
+      "start_line": 131,
       "start_col": 3,
-      "end_line": 128,
+      "end_line": 131,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 129,
+      "start_line": 132,
       "start_col": 1,
-      "end_line": 129,
+      "end_line": 132,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 131,
+      "start_line": 134,
       "start_col": 1,
-      "end_line": 131,
+      "end_line": 134,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 132,
+      "start_line": 135,
       "start_col": 1,
-      "end_line": 132,
+      "end_line": 135,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 133,
+      "start_line": 136,
       "start_col": 1,
-      "end_line": 133,
+      "end_line": 136,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 1,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 8,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 10,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 21,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 22,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 66,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 77
     },
     {
       "kind": "string-dq",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 81,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 85
     },
     {
       "kind": "param-exp",
-      "start_line": 134,
+      "start_line": 137,
       "start_col": 82,
-      "end_line": 134,
+      "end_line": 137,
       "end_col": 84
     }
   ],
-  "bootstrap_line": 134,
+  "bootstrap_line": 137,
   "hooks": {
     "header_info": false,
     "install_script": true,

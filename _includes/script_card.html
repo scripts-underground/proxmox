@@ -32,7 +32,7 @@
     {% if item.tags %}
       <div class="script-card-tags">
         {% for tag in item.tags limit:4 %}
-          <a href="/?tag={{ tag | slugify }}" class="tag">{{ tag }}</a>
+          <a href="{{ '/' | relative_url }}?tag={{ tag | slugify }}" class="tag">{{ tag }}</a>
         {% endfor %}
       </div>
     {% endif %}

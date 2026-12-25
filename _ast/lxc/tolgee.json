@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "tolgee",
   "type": "lxc",
-  "total_lines": 101,
-  "source": "#!/usr/bin/env bash\n# shellcheck disable=SC2034\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/tolgee/tolgee-platform\n\nAPP=\"Tolgee\"\nvar_tags=\"${var_tags:-localization;i18n;developer-tools}\"\nvar_cpu=\"${var_cpu:-4}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-20}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  JAVA_VERSION=\"21\" setup_java\n  PG_VERSION=\"16\" setup_postgresql\n  PG_DB_NAME=\"tolgee\" PG_DB_USER=\"tolgee\" setup_postgresql_db\n\n  fetch_and_deploy_gh_release \"tolgee\" \"tolgee/tolgee-platform\" \"singlefile\" \"latest\" \"/opt/tolgee\" \"tolgee-*.jar\"\n\n  msg_info \"Setting up Tolgee\"\n  mkdir -p /opt/tolgee_data\n  find /opt/tolgee -maxdepth 1 -type f -name 'tolgee-*.jar' -exec mv {} /opt/tolgee/tolgee.jar \\;\n\n  cat \u003c\u003c EOF \u003e /opt/tolgee_data/.env\nSERVER_PORT=8080\nTOLGEE_POSTGRES_AUTOSTART_ENABLED=false\nSPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/${PG_DB_NAME}\nSPRING_DATASOURCE_USERNAME=${PG_DB_USER}\nSPRING_DATASOURCE_PASSWORD=${PG_DB_PASS}\nTOLGEE_AUTHENTICATION_ENABLED=true\nTOLGEE_AUTHENTICATION_INITIAL_USERNAME=admin\nTOLGEE_FILE_STORAGE_FS_DATA_PATH=/opt/tolgee_data\nEOF\n  msg_ok \"Set up Tolgee\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/tolgee.service\n[Unit]\nDescription=Tolgee Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/tolgee\nEnvironmentFile=/opt/tolgee_data/.env\nExecStart=/usr/bin/java -jar /opt/tolgee/tolgee\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now tolgee\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8080${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/tolgee ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"tolgee\" \"tolgee/tolgee-platform\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop tolgee\n    msg_ok \"Stopped Service\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"tolgee\" \"tolgee/tolgee-platform\" \"singlefile\" \"latest\" \"/opt/tolgee\" \"tolgee-*.jar\"\n    find /opt/tolgee -maxdepth 1 -type f -name 'tolgee-*.jar' -exec mv {} /opt/tolgee/tolgee.jar \\;\n\n    msg_info \"Starting Service\"\n    systemctl start tolgee\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"tolgee\" -- \"$@\"\n",
+  "total_lines": 104,
+  "source": "#!/usr/bin/env bash\n# shellcheck disable=SC2034\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/tolgee/tolgee-platform\n\nAPP=\"Tolgee\"\nvar_tags=\"${var_tags:-localization;i18n;developer-tools}\"\nvar_cpu=\"${var_cpu:-4}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-20}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  JAVA_VERSION=\"21\" setup_java\n  PG_VERSION=\"16\" setup_postgresql\n  PG_DB_NAME=\"tolgee\" PG_DB_USER=\"tolgee\" setup_postgresql_db\n\n  fetch_and_deploy_gh_release \"tolgee\" \"tolgee/tolgee-platform\" \"singlefile\" \"latest\" \"/opt/tolgee\" \"tolgee-*.jar\"\n\n  msg_info \"Setting up Tolgee\"\n  mkdir -p /opt/tolgee_data\n  find /opt/tolgee -maxdepth 1 -type f -name 'tolgee-*.jar' -exec mv {} /opt/tolgee/tolgee.jar \\;\n\n  cat \u003c\u003c EOF \u003e /opt/tolgee_data/.env\nSERVER_PORT=8080\nTOLGEE_POSTGRES_AUTOSTART_ENABLED=false\nSPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/${PG_DB_NAME}\nSPRING_DATASOURCE_USERNAME=${PG_DB_USER}\nSPRING_DATASOURCE_PASSWORD=${PG_DB_PASS}\nTOLGEE_AUTHENTICATION_ENABLED=true\nTOLGEE_AUTHENTICATION_INITIAL_USERNAME=admin\nTOLGEE_FILE_STORAGE_FS_DATA_PATH=/opt/tolgee_data\nEOF\n  msg_ok \"Set up Tolgee\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/tolgee.service\n[Unit]\nDescription=Tolgee Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/tolgee\nEnvironmentFile=/opt/tolgee_data/.env\nExecStart=/usr/bin/java -jar /opt/tolgee/tolgee\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now tolgee\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8080${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/tolgee ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"tolgee\" \"tolgee/tolgee-platform\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop tolgee\n    msg_ok \"Stopped Service\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"tolgee\" \"tolgee/tolgee-platform\" \"singlefile\" \"$CHECK_UPDATE_RELEASE\" \"/opt/tolgee\" \"tolgee-*.jar\"\n    find /opt/tolgee -maxdepth 1 -type f -name 'tolgee-*.jar' -exec mv {} /opt/tolgee/tolgee.jar \\;\n\n    msg_info \"Starting Service\"\n    systemctl start tolgee\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"tolgee\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "# shellcheck disable=SC2034",
@@ -91,13 +91,16 @@
     "    systemctl stop tolgee",
     "    msg_ok \"Stopped Service\"",
     "",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"tolgee\" \"tolgee/tolgee-platform\" \"singlefile\" \"latest\" \"/opt/tolgee\" \"tolgee-*.jar\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"tolgee\" \"tolgee/tolgee-platform\" \"singlefile\" \"$CHECK_UPDATE_RELEASE\" \"/opt/tolgee\" \"tolgee-*.jar\"",
     "    find /opt/tolgee -maxdepth 1 -type f -name 'tolgee-*.jar' -exec mv {} /opt/tolgee/tolgee.jar \\;",
     "",
     "    msg_info \"Starting Service\"",
     "    systemctl start tolgee",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -135,7 +138,7 @@
     {
       "name": "update_script",
       "start_line": 72,
-      "end_line": 96,
+      "end_line": 99,
       "name_span": {
         "start_line": 72,
         "start_col": 10,
@@ -1469,21 +1472,28 @@
       "start_line": 87,
       "start_col": 96,
       "end_line": 87,
-      "end_col": 104
+      "end_col": 119
     },
     {
-      "kind": "string-dq",
+      "kind": "param-exp",
       "start_line": 87,
-      "start_col": 105,
+      "start_col": 97,
       "end_line": 87,
       "end_col": 118
     },
     {
       "kind": "string-dq",
       "start_line": 87,
-      "start_col": 119,
+      "start_col": 120,
       "end_line": 87,
       "end_col": 133
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 87,
+      "start_col": 134,
+      "end_line": 87,
+      "end_col": 148
     },
     {
       "kind": "command",
@@ -1550,99 +1560,204 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 94,
       "start_col": 3,
       "end_line": 94,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 95,
+      "start_col": 5,
+      "end_line": 95,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 95,
+      "start_col": 11,
+      "end_line": 95,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 95,
+      "start_col": 11,
+      "end_line": 95,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 95,
+      "start_col": 26,
+      "end_line": 95,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 96,
+      "start_col": 5,
+      "end_line": 96,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 96,
+      "start_col": 8,
+      "end_line": 96,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 96,
+      "start_col": 9,
+      "end_line": 96,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 96,
+      "start_col": 26,
+      "end_line": 96,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 96,
+      "start_col": 31,
+      "end_line": 96,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 96,
+      "start_col": 34,
+      "end_line": 96,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 96,
+      "start_col": 37,
+      "end_line": 96,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 96,
+      "start_col": 44,
+      "end_line": 96,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 96,
+      "start_col": 45,
+      "end_line": 96,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 97,
+      "start_col": 3,
+      "end_line": 97,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 95,
+      "start_line": 98,
       "start_col": 3,
-      "end_line": 95,
+      "end_line": 98,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 96,
+      "start_line": 99,
       "start_col": 1,
-      "end_line": 96,
+      "end_line": 99,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 1,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 99,
+      "start_line": 102,
       "start_col": 1,
-      "end_line": 99,
+      "end_line": 102,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 1,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 8,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 10,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 21,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 22,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 66,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 74
     },
     {
       "kind": "string-dq",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 78,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 82
     },
     {
       "kind": "param-exp",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 79,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 81
     }
   ],
-  "bootstrap_line": 100,
+  "bootstrap_line": 103,
   "hooks": {
     "header_info": false,
     "install_script": true,

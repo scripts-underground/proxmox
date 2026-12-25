@@ -1,4 +1,5 @@
 """Exercise the shared owner, not installed applications or native CT mutation."""
+from contextlib import ExitStack
 import copy
 import json
 import os
@@ -10,6 +11,7 @@ import hashlib
 from unittest.mock import patch
 
 from test_context import AdmissionError, Context, NestedOwner, Resource, Run, load_json, sha
+from preservation_contract import validate_pending_binding, validate_preservation_ack
 
 
 class BrokenIdentityOwner(NestedOwner):
@@ -678,6 +680,223 @@ class Ownership(unittest.TestCase):
         self.assertLess(accepted.name,destroyed.name)
         self.assertEqual(ackpath.read_bytes(),raw)
         print('PRESERVATION_BARRIER negatives=14 stop_pending_copy_ack_accept_destroy order=actual-records creation_ack_bytes_unchanged',flush=True)
+
+    def pure_preservation_call(self, validator, *args):
+        """Tripwires apply only to the supplied-value call, not fixture custody."""
+        with ExitStack() as stack:
+            for target in ('builtins.open', 'io.open', 'os.open', 'os.stat', 'os.lstat',
+                           'os.listdir', 'os.scandir', 'os.readlink', 'os.system',
+                           'subprocess.Popen', 'subprocess.run', 'time.time_ns', 'time.time',
+                           'time.monotonic', 'test_context.read_custody', 'test_context.safe_parents',
+                           'test_context.query'):
+                stack.enter_context(patch(target, side_effect=AssertionError('pure contract accessed ' + target)))
+            for obj, names in ((self.native, ('observe', 'invoke', 'evidence_identity')),
+                               (self.owner, ('checked', 'file_fact', 'evidence_identity'))):
+                for name in names:
+                    stack.enter_context(patch.object(obj, name, side_effect=AssertionError('pure contract accessed ' + name)))
+            return validator(*args)
+
+    def preservation_expected(self):
+        op = self.owner_run.context.operation
+        doc = self.owner_run.context.document
+        return dict(run=self.owner_run.directory.name, run_id=op['run_id'], suite=op['suite'], mode=op['mode'],
+                    target=doc['target']['uuid'], source=doc['source']['tree_sha256'],
+                    context_sha256=sha(self.owner_run.context.path.read_bytes()), resource=self.owner.current.__dict__,
+                    creation=self.owner.creation, creation_sha256=sha(json.dumps(self.owner.creation, sort_keys=True).encode()),
+                    current=self.native.evidence_identity(self.owner.current))
+
+    def pending_contract_cases(self, pending):
+        yield 'valid', copy.deepcopy(pending), None
+        for field in ('run', 'run_id', 'suite', 'mode', 'target', 'source', 'context_sha256',
+                      'resource', 'creation', 'creation_sha256', 'current'):
+            candidate = copy.deepcopy(pending)
+            candidate['binding'][field] = 'different observed ' + field
+            yield field, candidate, 'pending current binding changed'
+        for scope in ('pending', 'binding'):
+            original = pending if scope == 'pending' else pending['binding']
+            for field in (*original, 'extra'):
+                candidate = copy.deepcopy(pending)
+                value = candidate if scope == 'pending' else candidate['binding']
+                if field == 'extra':value[field] = None
+                else:del value[field]
+                yield scope + '-' + field, candidate, 'schema fields'
+        for value in (None, [], 'not an object'):
+            yield 'pending-type-' + repr(value), value, 'schema fields'
+            candidate = copy.deepcopy(pending)
+            candidate['binding'] = value
+            yield 'binding-type-' + repr(value), candidate, 'schema fields'
+        for value, error in ((0, 'pending current binding changed'), (False, 'pending current binding changed'), (True, None)):
+            candidate = copy.deepcopy(pending)
+            candidate['schema'] = value
+            yield 'pending-schema-' + repr(value), candidate, error
+        # Existing presence-only fields and loose schema1 equality stay unchanged.
+        for field in ('result', 'transition_sha256'):
+            candidate = copy.deepcopy(pending)
+            candidate['binding'][field] = {'different': 'consumer validates this relationship'}
+            yield field + '-presence-only', candidate, None
+
+    def test_pending_contract_pure_live_parity(self):
+        self.owner.create()
+        ackpath, ack = self.approve()
+        raw = self.owner.pending.read_bytes()
+        ack_raw = ackpath.read_bytes()
+        pending = json.loads(raw)
+        expected = self.preservation_expected()
+        for name, candidate, error in self.pending_contract_cases(pending):
+            with self.subTest(case=name):
+                try:
+                    if error:
+                        with self.assertRaisesRegex(ValueError, error):
+                            self.pure_preservation_call(validate_pending_binding, candidate, expected)
+                    else:
+                        self.pure_preservation_call(validate_pending_binding, candidate, expected)
+                    self.owner.pending.write_text(json.dumps(candidate, sort_keys=True))
+                    if error:
+                        self.refuse(lambda: self.owner.verify_preservation(record=False), error)
+                    else:
+                        matching = copy.deepcopy(ack)
+                        fact = self.owner.file_fact(self.owner.pending)
+                        matching['pending_sha256'] = fact['sha256']
+                        matching['external_manifest']['pending'] = fact
+                        matching['external_manifest_sha256'] = sha(json.dumps(matching['external_manifest'], sort_keys=True).encode())
+                        ackpath.write_text(json.dumps(matching, sort_keys=True))
+                        self.assertEqual(self.owner.verify_preservation(record=False), matching)
+                finally:
+                    self.owner.pending.write_bytes(raw)
+                    ackpath.write_bytes(ack_raw)
+        self.assertEqual(self.native.calls, [['create', 2012, []], ['stop', 2012, []]])
+        self.assertEqual(self.owner.pending.read_bytes(), raw)
+        self.assertEqual(ackpath.read_bytes(), ack_raw)
+
+    def ack_contract_cases(self, ack, pending, now_ns):
+        yield 'valid', copy.deepcopy(ack), None
+        for scope in ('ack', 'manifest'):
+            original = ack if scope == 'ack' else ack['external_manifest']
+            for field in (*original, 'extra'):
+                candidate = copy.deepcopy(ack)
+                value = candidate if scope == 'ack' else candidate['external_manifest']
+                if field == 'extra':value[field] = None
+                else:del value[field]
+                yield scope + '-' + field, candidate, 'schema fields'
+        for value in (None, [], 'not an object'):
+            yield 'ack-type-' + repr(value), value, 'schema fields'
+            candidate = copy.deepcopy(ack)
+            candidate['external_manifest'] = value
+            yield 'manifest-type-' + repr(value), candidate, 'schema fields'
+        for field, values, error in (
+                ('schema', (0, False, True, 1.0, '1'), 'stale/wrong preservation acknowledgement'),
+                ('pending_sha256', ('0' * 64, 'A' * 64, 'bad', None), 'stale/wrong preservation acknowledgement'),
+                ('external_manifest_sha256', ('0' * 64, 'A' * 64, 'bad', None), 'external manifest hash mismatch')):
+            for value in values:
+                candidate = copy.deepcopy(ack)
+                candidate[field] = value
+                yield field + '-' + repr(value), candidate, error
+        for field, values in (
+                ('schema', (0, False)), ('files', ([], list(reversed(pending['evidence'])))),
+                ('copied_at_ns', (False, True, float(now_ns), str(now_ns), pending['created_ns'] - 1, now_ns + 60 * 10**9 + 1)),
+                ('archive_bytes', (False, True, 1.0, '1', 0, -1)),
+                ('archive_sha256', ('bad', 'A' * 64, 'a' * 63, 'a' * 65, 'a' * 64 + '\n', None, False)),
+                ('destination', ('relative/archive', '', None, False))):
+            for value in values:
+                candidate = copy.deepcopy(ack)
+                candidate['external_manifest'][field] = value
+                candidate['external_manifest_sha256'] = sha(json.dumps(candidate['external_manifest'], sort_keys=True).encode())
+                yield field + '-' + repr(value), candidate, 'external preservation manifest mismatch'
+        for field, value in (('path', '/different/pending'), ('bytes', 0), ('sha256', '0' * 64), ('extra', None)):
+            candidate = copy.deepcopy(ack)
+            candidate['external_manifest']['pending'][field] = value
+            candidate['external_manifest_sha256'] = sha(json.dumps(candidate['external_manifest'], sort_keys=True).encode())
+            yield 'pending-fact-' + field, candidate, 'external preservation manifest mismatch'
+        candidate = copy.deepcopy(ack)
+        candidate['external_manifest']['destination'] += '/changed-without-rehash'
+        yield 'manifest-content-hash', candidate, 'external manifest hash mismatch'
+        for field, value in (('copied_at_ns', pending['created_ns']), ('copied_at_ns', now_ns + 60 * 10**9),
+                             ('archive_bytes', 1), ('schema', True)):
+            candidate = copy.deepcopy(ack)
+            candidate['external_manifest'][field] = value
+            candidate['external_manifest_sha256'] = sha(json.dumps(candidate['external_manifest'], sort_keys=True).encode())
+            yield 'accepted-' + field + '-' + repr(value), candidate, None
+
+    def test_ack_contract_pure_live_parity(self):
+        self.owner.create()
+        ackpath, ack = self.approve()
+        raw = ackpath.read_bytes()
+        pending_raw = self.owner.pending.read_bytes()
+        pending = json.loads(pending_raw)
+        pending_fact = self.owner.file_fact(self.owner.pending)
+        now_ns = time.time_ns()
+        self.assertGreater(len(pending['evidence']), 1, 'reordering needs distinct evidence facts')
+        for name, candidate, error in self.ack_contract_cases(ack, pending, now_ns):
+            with self.subTest(case=name):
+                try:
+                    if error:
+                        with self.assertRaisesRegex(ValueError, error):
+                            self.pure_preservation_call(validate_preservation_ack, candidate, pending, pending_fact, now_ns)
+                    else:
+                        self.assertEqual(self.pure_preservation_call(validate_preservation_ack, candidate, pending, pending_fact, now_ns), candidate)
+                    ackpath.write_text(json.dumps(candidate, sort_keys=True))
+                    # Supply the identical observation time to both paths, including exact bounds.
+                    with patch('test_context.time.time_ns', return_value=now_ns):
+                        if error:self.refuse(lambda: self.owner.verify_preservation(record=False), error)
+                        else:self.assertEqual(self.owner.verify_preservation(record=False), candidate)
+                finally:
+                    ackpath.write_bytes(raw)
+        self.assertEqual(self.native.calls, [['create', 2012, []], ['stop', 2012, []]])
+        self.assertEqual(self.owner.pending.read_bytes(), pending_raw)
+        self.assertEqual(ackpath.read_bytes(), raw)
+
+    def test_ack_contract_binds_original_pending_bytes(self):
+        self.owner.create()
+        self.assertEqual(self.owner.prepare_preservation(), 0)
+        # Same decoded document, different bytes from the protocol's canonical encoding.
+        self.owner.pending.write_bytes(self.owner.pending.read_bytes() + b'\n')
+        ackpath, ack = self.approve()
+        pending = json.loads(self.owner.pending.read_text())
+        fact = self.owner.file_fact(self.owner.pending)
+        canonical_hash = sha(json.dumps(pending, sort_keys=True).encode())
+        self.assertNotEqual(canonical_hash, fact['sha256'])
+        self.assertEqual(self.pure_preservation_call(validate_preservation_ack, ack, pending, fact, time.time_ns()), ack)
+        self.assertEqual(self.owner.verify_preservation(record=False), ack)
+        ack['pending_sha256'] = canonical_hash
+        with self.assertRaisesRegex(ValueError, 'stale/wrong preservation acknowledgement'):
+            self.pure_preservation_call(validate_preservation_ack, ack, pending, fact, time.time_ns())
+        ackpath.write_text(json.dumps(ack, sort_keys=True))
+        self.assertEqual(self.owner.finish(0), 70)
+        self.assertNotIn('destroy', [call[0] for call in self.native.calls])
+
+    def test_preservation_rechecks_identity_after_data_acceptance(self):
+        self.owner.create()
+        self.approve()
+        original = self.owner_run.record
+        events = []
+
+        def replace_after_acceptance(label, data):
+            receipt = original(label, data)
+            events.append(label)
+            if label == 'preservation-accepted':
+                foreign = self.owner.current.__dict__ | {'volume_uuid': 'foreign-after-validation'}
+                (self.root / '2012').write_text(json.dumps(foreign))
+            return receipt
+
+        with patch.object(self.owner_run, 'record', side_effect=replace_after_acceptance):
+            self.assertEqual(self.owner.finish(0), 70)
+        self.assertIn('preservation-accepted', events)
+        self.assertIn('preservation-refused', events)
+        self.assertLess(events.index('preservation-accepted'), events.index('preservation-refused'))
+        self.assertNotIn('destroy', [call[0] for call in self.native.calls])
+        self.assertEqual(self.native.observe(2012).volume_uuid, 'foreign-after-validation')
+
+    def test_preservation_keeps_external_exceptions_outside_value_conversion(self):
+        self.owner.create()
+        self.approve()
+        for method, error in (('evidence_identity', ValueError('native observation failed directly')),
+                              ('file_fact', OSError('evidence read failed directly'))):
+            with self.subTest(method=method):
+                with patch.object(self.owner, method, side_effect=error):
+                    with self.assertRaises(type(error)) as raised:
+                        self.owner.verify_preservation(record=False)
+                self.assertIs(raised.exception, error)
+        self.assertNotIn('destroy', [call[0] for call in self.native.calls])
 
     def test_authorized_rollback_lineage(self):
         self.owner.create()

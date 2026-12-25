@@ -156,7 +156,7 @@ function update_script() {
   check_container_storage
   check_container_resources
   [[ -x /opt/llama-cpp/llama-server && -f /var/lib/llama-cpp/.backend ]] || exit 250
-  local backend arch asset stage release build status active=0
+  local backend arch asset stage release build active=0
   local -a payload=()
   local pin="${var_appversion:-$var_lxc_release}" var_appversion
   backend=$(< /var/lib/llama-cpp/.backend)
@@ -206,8 +206,8 @@ function update_script() {
     rm -rf "$stage"
     msg_ok "Updated llama.cpp; model store, presets and service configuration preserved"
   else
-    status=$?
-    [[ "$status" == 1 ]] || exit "$status"
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit 0
 }

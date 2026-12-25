@@ -65,7 +65,7 @@ function update_script() {
     systemctl stop caddy
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "cyberchef" "gchq/CyberChef" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "cyberchef" "gchq/CyberChef" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Building CyberChef"
     cd /opt/cyberchef || exit
@@ -78,6 +78,9 @@ function update_script() {
     systemctl start caddy
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

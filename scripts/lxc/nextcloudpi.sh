@@ -25,7 +25,7 @@ function install_script() {
   msg_custom "${TAB3}${GATEWAY}${BGN}${CL}" "\e[1;34m" "→  https://raw.githubusercontent.com/nextcloud/nextcloudpi/master/install.sh"
 
   msg_info "Installing NextCloudPi (Patience)"
-  $STD bash <(curl -fsSL https://raw.githubusercontent.com/nextcloud/nextcloudpi/master/install.sh)
+  $STD run_downloaded_script https://raw.githubusercontent.com/nextcloud/nextcloudpi/master/install.sh bash
   msg_ok "Installed NextCloudPi"
 }
 

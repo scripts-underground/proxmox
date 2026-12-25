@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "trek",
   "type": "lxc",
-  "total_lines": 211,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/liketrek/TREK\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"TREK\"\nvar_tags=\"${var_tags:-travel;planning;collaboration}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    build-essential \\\n    libkitinerary-bin\n  msg_ok \"Installed Dependencies\"\n\n  NODE_VERSION=\"24\" setup_nodejs\n  fetch_and_deploy_gh_release \"trek\" \"liketrek/TREK\" \"tarball\"\n\n  msg_info \"Setup TREK\"\n  cd /opt/trek || exit\n  $STD npm ci\n  $STD npm run build --workspace=shared\n  $STD npm run build --workspace=client\n  $STD npm run build --workspace=server\n  msg_ok \"Setup TREK\"\n\n  msg_info \"Setting up TREK Workspace\"\n  rm -rf /opt/trek/server/public\n  mkdir -p /opt/trek/server/public\n  cp -a /opt/trek/client/dist/. /opt/trek/server/public/\n  if [[ -d /opt/trek/client/public/fonts ]]; then\n    mkdir -p /opt/trek/server/public/fonts\n    cp -a /opt/trek/client/public/fonts/. /opt/trek/server/public/fonts/\n  fi\n  mkdir -p \\\n    /opt/trek/data/logs \\\n    /opt/trek/uploads/files \\\n    /opt/trek/uploads/covers \\\n    /opt/trek/uploads/avatars \\\n    /opt/trek/uploads/photos\n  rm -rf /opt/trek/server/data\n  rm -rf /opt/trek/server/uploads\n  ln -s /opt/trek/data /opt/trek/server/data\n  ln -s /opt/trek/uploads /opt/trek/server/uploads\n  cd /opt/trek || exit\n  $STD npm prune --omit=dev\n  msg_ok \"Set up TREK Workspace\"\n\n  msg_info \"Configuring TREK\"\n  ENCRYPTION_KEY=$(openssl rand -hex 32)\n  ADMIN_EMAIL=\"admin@trek.local\"\n  ADMIN_PASSWORD=$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 16)\n  cat \u003c\u003c EOF \u003e /opt/trek/server/.env\nNODE_ENV=production\nHOST=0.0.0.0\nPORT=3000\nENCRYPTION_KEY=${ENCRYPTION_KEY}\nADMIN_EMAIL=${ADMIN_EMAIL}\nADMIN_PASSWORD=${ADMIN_PASSWORD}\nTZ=UTC\nLOG_LEVEL=info\nDEFAULT_LANGUAGE=en\nALLOWED_ORIGINS=\nCOOKIE_SECURE=false\nFORCE_HTTPS=false\nTRUST_PROXY=1\nEOF\n  chmod 600 /opt/trek/server/.env\n  msg_ok \"Configured TREK\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/trek.service\n[Unit]\nDescription=TREK Travel Planner\nDocumentation=https://github.com/liketrek/TREK\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/trek/server\nEnvironmentFile=/opt/trek/server/.env\nEnvironment=XDG_CACHE_HOME=/tmp/trek-kf6-cache\nEnvironment=QT_QPA_PLATFORM=offscreen\nExecStart=/usr/bin/node --require tsconfig-paths/register dist/index.js\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now trek\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/trek ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  NODE_VERSION=\"24\" setup_nodejs\n\n  if check_for_gh_release \"trek\" \"liketrek/TREK\"; then\n    MIGRATION=0\n    grep -qF \"ExecStart=/usr/bin/node --import tsx src/index.ts\" \\\n      /etc/systemd/system/trek.service \u0026\u0026 MIGRATION=1\n\n    msg_info \"Stopping Service\"\n    systemctl stop trek\n    msg_ok \"Stopped Service\"\n\n    ensure_dependencies \"libkitinerary-bin\"\n\n    create_backup /opt/trek/server/.env \\\n      /opt/trek/data \\\n      /opt/trek/uploads\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"trek\" \"liketrek/TREK\" \"tarball\"\n\n    msg_info \"Building TREK\"\n    cd /opt/trek || exit\n    $STD npm ci\n    $STD npm run build --workspace=shared\n    $STD npm run build --workspace=client\n    $STD npm run build --workspace=server\n    msg_ok \"Built TREK\"\n\n    msg_info \"Setting up TREK Workspace\"\n    rm -rf /opt/trek/server/public\n    mkdir -p /opt/trek/server/public/fonts\n    cp -a /opt/trek/client/dist/. /opt/trek/server/public/\n    cp -a /opt/trek/client/public/fonts/. /opt/trek/server/public/fonts/\n\n    restore_backup\n\n    rm -rf /opt/trek/server/data /opt/trek/server/uploads\n    ln -s /opt/trek/data /opt/trek/server/data\n    ln -s /opt/trek/uploads /opt/trek/server/uploads\n\n    rm -rf /opt/trek/node_modules\n    cd /opt/trek || exit\n    $STD npm ci --workspace=server --omit=dev\n    msg_ok \"Set up TREK Workspace\"\n\n    if [[ \"$MIGRATION\" == \"1\" ]]; then\n      msg_info \"Migrating TREK Service\"\n      cat \u003c\u003c EOF \u003e /etc/systemd/system/trek.service\n[Unit]\nDescription=TREK Travel Planner\nDocumentation=https://github.com/liketrek/TREK\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/trek/server\nEnvironmentFile=/opt/trek/server/.env\nEnvironment=XDG_CACHE_HOME=/tmp/trek-kf6-cache\nEnvironment=QT_QPA_PLATFORM=offscreen\nExecStart=/usr/bin/node --require tsconfig-paths/register dist/index.js\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n      systemctl daemon-reload\n      msg_ok \"Migrated TREK Service\"\n    fi\n\n    msg_info \"Starting Service\"\n    systemctl start trek\n    msg_ok \"Started Service\"\n    msg_ok \"Updated Successfully!\"\n  fi\n\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"trek\" -- \"$@\"\n",
+  "total_lines": 214,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/liketrek/TREK\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"TREK\"\nvar_tags=\"${var_tags:-travel;planning;collaboration}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    build-essential \\\n    libkitinerary-bin\n  msg_ok \"Installed Dependencies\"\n\n  NODE_VERSION=\"24\" setup_nodejs\n  fetch_and_deploy_gh_release \"trek\" \"liketrek/TREK\" \"tarball\"\n\n  msg_info \"Setup TREK\"\n  cd /opt/trek || exit\n  $STD npm ci\n  $STD npm run build --workspace=shared\n  $STD npm run build --workspace=client\n  $STD npm run build --workspace=server\n  msg_ok \"Setup TREK\"\n\n  msg_info \"Setting up TREK Workspace\"\n  rm -rf /opt/trek/server/public\n  mkdir -p /opt/trek/server/public\n  cp -a /opt/trek/client/dist/. /opt/trek/server/public/\n  if [[ -d /opt/trek/client/public/fonts ]]; then\n    mkdir -p /opt/trek/server/public/fonts\n    cp -a /opt/trek/client/public/fonts/. /opt/trek/server/public/fonts/\n  fi\n  mkdir -p \\\n    /opt/trek/data/logs \\\n    /opt/trek/uploads/files \\\n    /opt/trek/uploads/covers \\\n    /opt/trek/uploads/avatars \\\n    /opt/trek/uploads/photos\n  rm -rf /opt/trek/server/data\n  rm -rf /opt/trek/server/uploads\n  ln -s /opt/trek/data /opt/trek/server/data\n  ln -s /opt/trek/uploads /opt/trek/server/uploads\n  cd /opt/trek || exit\n  $STD npm prune --omit=dev\n  msg_ok \"Set up TREK Workspace\"\n\n  msg_info \"Configuring TREK\"\n  ENCRYPTION_KEY=$(openssl rand -hex 32)\n  ADMIN_EMAIL=\"admin@trek.local\"\n  ADMIN_PASSWORD=$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 16)\n  cat \u003c\u003c EOF \u003e /opt/trek/server/.env\nNODE_ENV=production\nHOST=0.0.0.0\nPORT=3000\nENCRYPTION_KEY=${ENCRYPTION_KEY}\nADMIN_EMAIL=${ADMIN_EMAIL}\nADMIN_PASSWORD=${ADMIN_PASSWORD}\nTZ=UTC\nLOG_LEVEL=info\nDEFAULT_LANGUAGE=en\nALLOWED_ORIGINS=\nCOOKIE_SECURE=false\nFORCE_HTTPS=false\nTRUST_PROXY=1\nEOF\n  chmod 600 /opt/trek/server/.env\n  msg_ok \"Configured TREK\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/trek.service\n[Unit]\nDescription=TREK Travel Planner\nDocumentation=https://github.com/liketrek/TREK\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/trek/server\nEnvironmentFile=/opt/trek/server/.env\nEnvironment=XDG_CACHE_HOME=/tmp/trek-kf6-cache\nEnvironment=QT_QPA_PLATFORM=offscreen\nExecStart=/usr/bin/node --require tsconfig-paths/register dist/index.js\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now trek\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/trek ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  NODE_VERSION=\"24\" setup_nodejs\n\n  if check_for_gh_release \"trek\" \"liketrek/TREK\"; then\n    MIGRATION=0\n    grep -qF \"ExecStart=/usr/bin/node --import tsx src/index.ts\" \\\n      /etc/systemd/system/trek.service \u0026\u0026 MIGRATION=1\n\n    msg_info \"Stopping Service\"\n    systemctl stop trek\n    msg_ok \"Stopped Service\"\n\n    ensure_dependencies \"libkitinerary-bin\"\n\n    create_backup /opt/trek/server/.env \\\n      /opt/trek/data \\\n      /opt/trek/uploads\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"trek\" \"liketrek/TREK\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n\n    msg_info \"Building TREK\"\n    cd /opt/trek || exit\n    $STD npm ci\n    $STD npm run build --workspace=shared\n    $STD npm run build --workspace=client\n    $STD npm run build --workspace=server\n    msg_ok \"Built TREK\"\n\n    msg_info \"Setting up TREK Workspace\"\n    rm -rf /opt/trek/server/public\n    mkdir -p /opt/trek/server/public/fonts\n    cp -a /opt/trek/client/dist/. /opt/trek/server/public/\n    cp -a /opt/trek/client/public/fonts/. /opt/trek/server/public/fonts/\n\n    restore_backup\n\n    rm -rf /opt/trek/server/data /opt/trek/server/uploads\n    ln -s /opt/trek/data /opt/trek/server/data\n    ln -s /opt/trek/uploads /opt/trek/server/uploads\n\n    rm -rf /opt/trek/node_modules\n    cd /opt/trek || exit\n    $STD npm ci --workspace=server --omit=dev\n    msg_ok \"Set up TREK Workspace\"\n\n    if [[ \"$MIGRATION\" == \"1\" ]]; then\n      msg_info \"Migrating TREK Service\"\n      cat \u003c\u003c EOF \u003e /etc/systemd/system/trek.service\n[Unit]\nDescription=TREK Travel Planner\nDocumentation=https://github.com/liketrek/TREK\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/trek/server\nEnvironmentFile=/opt/trek/server/.env\nEnvironment=XDG_CACHE_HOME=/tmp/trek-kf6-cache\nEnvironment=QT_QPA_PLATFORM=offscreen\nExecStart=/usr/bin/node --require tsconfig-paths/register dist/index.js\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n      systemctl daemon-reload\n      msg_ok \"Migrated TREK Service\"\n    fi\n\n    msg_info \"Starting Service\"\n    systemctl start trek\n    msg_ok \"Started Service\"\n    msg_ok \"Updated Successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"trek\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -148,7 +148,7 @@
     "      /opt/trek/data \\",
     "      /opt/trek/uploads",
     "",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"trek\" \"liketrek/TREK\" \"tarball\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"trek\" \"liketrek/TREK\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "",
     "    msg_info \"Building TREK\"",
     "    cd /opt/trek || exit",
@@ -206,6 +206,9 @@
     "    systemctl start trek",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated Successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "",
     "  exit",
@@ -245,7 +248,7 @@
     {
       "name": "update_script",
       "start_line": 117,
-      "end_line": 205,
+      "end_line": 208,
       "name_span": {
         "start_line": 117,
         "start_col": 10,
@@ -520,7 +523,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -2063,6 +2066,20 @@
       "end_col": 81
     },
     {
+      "kind": "string-dq",
+      "start_line": 144,
+      "start_col": 82,
+      "end_line": 144,
+      "end_col": 105
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 144,
+      "start_col": 83,
+      "end_line": 144,
+      "end_col": 104
+    },
+    {
       "kind": "command",
       "start_line": 146,
       "start_col": 5,
@@ -2497,106 +2514,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 202,
       "start_col": 3,
       "end_line": 202,
-      "end_col": 5
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 203,
+      "start_col": 5,
+      "end_line": 203,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 203,
+      "start_col": 11,
+      "end_line": 203,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 203,
+      "start_col": 11,
+      "end_line": 203,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 203,
+      "start_col": 26,
+      "end_line": 203,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 204,
+      "start_col": 5,
+      "end_line": 204,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 204,
+      "start_col": 8,
+      "end_line": 204,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 204,
+      "start_col": 9,
+      "end_line": 204,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 204,
+      "start_col": 26,
+      "end_line": 204,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 204,
+      "start_col": 31,
+      "end_line": 204,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 204,
+      "start_col": 34,
+      "end_line": 204,
+      "end_col": 36
     },
     {
       "kind": "command",
       "start_line": 204,
-      "start_col": 3,
+      "start_col": 37,
       "end_line": 204,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 204,
+      "start_col": 44,
+      "end_line": 204,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 204,
+      "start_col": 45,
+      "end_line": 204,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 205,
+      "start_col": 3,
+      "end_line": 205,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 207,
+      "start_col": 3,
+      "end_line": 207,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 205,
+      "start_line": 208,
       "start_col": 1,
-      "end_line": 205,
+      "end_line": 208,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 207,
+      "start_line": 210,
       "start_col": 1,
-      "end_line": 207,
+      "end_line": 210,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 208,
+      "start_line": 211,
       "start_col": 1,
-      "end_line": 208,
+      "end_line": 211,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 209,
+      "start_line": 212,
       "start_col": 1,
-      "end_line": 209,
+      "end_line": 212,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 210,
+      "start_line": 213,
       "start_col": 1,
-      "end_line": 210,
+      "end_line": 213,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 210,
+      "start_line": 213,
       "start_col": 8,
-      "end_line": 210,
+      "end_line": 213,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 210,
+      "start_line": 213,
       "start_col": 10,
-      "end_line": 210,
+      "end_line": 213,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 210,
+      "start_line": 213,
       "start_col": 21,
-      "end_line": 210,
+      "end_line": 213,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 210,
+      "start_line": 213,
       "start_col": 22,
-      "end_line": 210,
+      "end_line": 213,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 210,
+      "start_line": 213,
       "start_col": 66,
-      "end_line": 210,
+      "end_line": 213,
       "end_col": 72
     },
     {
       "kind": "string-dq",
-      "start_line": 210,
+      "start_line": 213,
       "start_col": 76,
-      "end_line": 210,
+      "end_line": 213,
       "end_col": 80
     },
     {
       "kind": "param-exp",
-      "start_line": 210,
+      "start_line": 213,
       "start_col": 77,
-      "end_line": 210,
+      "end_line": 213,
       "end_col": 79
     }
   ],
-  "bootstrap_line": 210,
+  "bootstrap_line": 213,
   "hooks": {
     "header_info": false,
     "install_script": true,

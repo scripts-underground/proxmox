@@ -91,12 +91,15 @@ function update_script() {
     elif [ "$ARCH" = "aarch64" ]; then
       ETV_ARCH="arm64"
     fi
-    fetch_and_deploy_gh_release "ersatztv" "ErsatzTV/ErsatzTV" "prebuild" "latest" "/opt/ErsatzTV" "*linux-${ETV_ARCH}.tar.gz"
+    fetch_and_deploy_gh_release "ersatztv" "ErsatzTV/ErsatzTV" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/ErsatzTV" "*linux-${ETV_ARCH}.tar.gz"
 
     msg_info "Starting ErsatzTV"
     systemctl start ersatzTV
     msg_ok "Started ErsatzTV"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   if check_for_gh_release "ersatztv-ffmpeg" "ErsatzTV/ErsatzTV-ffmpeg"; then
     msg_info "Stopping ErsatzTV"
@@ -109,7 +112,7 @@ function update_script() {
     elif [ "$ARCH" = "aarch64" ]; then
       FFM_ARCH="linuxarm64"
     fi
-    fetch_and_deploy_gh_release "ersatztv-ffmpeg" "ErsatzTV/ErsatzTV-ffmpeg" "prebuild" "latest" "/opt/ErsatzTV-ffmpeg" "*-${FFM_ARCH}-gpl-7.1.tar.xz"
+    fetch_and_deploy_gh_release "ersatztv-ffmpeg" "ErsatzTV/ErsatzTV-ffmpeg" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/ErsatzTV-ffmpeg" "*-${FFM_ARCH}-gpl-7.1.tar.xz"
 
     msg_info "Setting ErsatzTV-ffmpeg links"
     chmod +x /opt/ErsatzTV-ffmpeg/bin/*
@@ -122,6 +125,9 @@ function update_script() {
     systemctl start ersatzTV
     msg_ok "Started ErsatzTV"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

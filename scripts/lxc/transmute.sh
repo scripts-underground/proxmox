@@ -138,7 +138,7 @@ function update_script() {
     msg_ok "Stopped Service"
 
     create_backup /opt/transmute/backend/.env /opt/transmute/data
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "transmute" "transmute-app/transmute" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "transmute" "transmute-app/transmute" "tarball" "$CHECK_UPDATE_RELEASE"
     restore_backup
 
     msg_info "Updating Python Dependencies"
@@ -157,6 +157,9 @@ function update_script() {
     systemctl start transmute
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

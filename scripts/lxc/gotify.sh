@@ -66,18 +66,21 @@ function update_script() {
     exit
   fi
   if check_for_gh_release "gotify" "gotify/server"; then
+    local arch
+    arch=$(get_system_arch) || return $?
     msg_info "Stopping ${APP}"
     systemctl stop gotify
     msg_ok "Stopped ${APP}"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "gotify" "gotify/server" "prebuild" "latest" "/opt/gotify" "gotify-linux-$(get_system_arch).zip"
-
-    chmod +x "/opt/gotify/gotify-linux-$(get_system_arch)"
+    _gh_deploy_archive_binary "gotify" "gotify/server" "$CHECK_UPDATE_RELEASE" "/opt/gotify/gotify-linux-${arch}" "gotify-linux-${arch}.zip" "gotify-linux-${arch}"
 
     msg_info "Starting ${APP}"
     systemctl start gotify
     msg_ok "Started ${APP}"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -87,13 +87,16 @@ function update_script() {
     msg_ok "Stopped iVentoy"
 
     create_backup /opt/iventoy/data /opt/iventoy/iso
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "iventoy" "ventoy/PXE" "prebuild" "latest" "/opt/iventoy" "iventoy-*-linux-${IVENTOY_ARCH}.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "iventoy" "ventoy/PXE" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/iventoy" "iventoy-*-linux-${IVENTOY_ARCH}.tar.gz"
     restore_backup
 
     msg_info "Starting iVentoy"
     $STD /opt/iventoy/iventoy.sh -R start
     msg_ok "Started iVentoy"
     msg_ok "Updated Successfully"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

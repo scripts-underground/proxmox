@@ -104,7 +104,7 @@ function update_script() {
     fi
     msg_ok "Backed up env file"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "tududi" "chrisvel/tududi" "tarball" "latest" "/opt/tududi"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "tududi" "chrisvel/tududi" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/tududi"
 
     msg_info "Updating Tududi"
     cd /opt/tududi || exit
@@ -125,6 +125,9 @@ function update_script() {
     systemctl start tududi
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

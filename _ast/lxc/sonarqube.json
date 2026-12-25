@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "sonarqube",
   "type": "lxc",
-  "total_lines": 126,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: prop4n\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://docs.sonarsource.com/sonarqube-server\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"SonarQube\"\nvar_tags=\"${var_tags:-automation}\"\nvar_cpu=\"${var_cpu:-4}\"\nvar_ram=\"${var_ram:-6144}\"\nvar_disk=\"${var_disk:-25}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  JAVA_VERSION=\"21\" setup_java\n  PG_VERSION=\"17\" setup_postgresql\n  PG_DB_NAME=\"sonarqube\" PG_DB_USER=\"sonarqube\" setup_postgresql_db\n  msg_ok \"Installed Dependencies\"\n\n  msg_info \"Setting up SonarQube\"\n  RELEASE=$(curl -s \"https://binaries.sonarsource.com/s3api?prefix=Distribution/sonarqube/sonarqube-\u0026delimiter=/\" |\n    grep -oP 'sonarqube-[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+\\.zip' |\n    sort -V | tail -n1)\n  fetch_and_deploy_from_url \"https://binaries.sonarsource.com/Distribution/sonarqube/${RELEASE}\" /opt/sonarqube\n  $STD useradd -r -m -U -d /opt/sonarqube -s /bin/bash sonarqube\n  chown -R sonarqube:sonarqube /opt/sonarqube\n  chmod -R 755 /opt/sonarqube\n  mkdir -p /opt/sonarqube/conf\n  cat \u003c\u003c EOF \u003e /opt/sonarqube/conf/sonar.properties\nsonar.jdbc.username=${PG_DB_USER}\nsonar.jdbc.password=${PG_DB_PASS}\nsonar.jdbc.url=jdbc:postgresql://localhost/${PG_DB_NAME}\nsonar.web.host=0.0.0.0\nsonar.web.port=9000\nEOF\n  chmod +x /opt/sonarqube/bin/linux-x86-64/sonar.sh\n  echo ${RELEASE} \u003e\u003e ~/.sonarqube\n  msg_ok \"Configured SonarQube\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/sonarqube.service\n[Unit]\nDescription=SonarQube service\nAfter=postgresql.service\n\n[Service]\nType=forking\nExecStart=/opt/sonarqube/bin/linux-x86-64/sonar.sh start\nExecStop=/opt/sonarqube/bin/linux-x86-64/sonar.sh stop\nUser=sonarqube\nGroup=sonarqube\nRestart=on-failure\nLimitNOFILE=131072\nLimitNPROC=8192\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now sonarqube\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:9000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/sonarqube ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"sonarqube\" \"SonarSource/sonarqube\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop sonarqube\n    msg_ok \"Stopped Service\"\n\n    msg_info \"Creating Backup\"\n    BACKUP_DIR=\"/opt/sonarqube-backup\"\n    mv /opt/sonarqube ${BACKUP_DIR}\n    msg_ok \"Created Backup\"\n\n    msg_info \"Updating SonarQube\"\n    RELEASE=$(curl -s \"https://binaries.sonarsource.com/s3api?prefix=Distribution/sonarqube/sonarqube-\u0026delimiter=/\" |\n      grep -oP 'sonarqube-[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+\\.zip' |\n      sort -V | tail -n1)\n    fetch_and_deploy_from_url \"https://binaries.sonarsource.com/Distribution/sonarqube/${RELEASE}\" /opt/sonarqube\n    echo \"${RELEASE}\" \u003e ~/.sonarqube\n    msg_ok \"Updated SonarQube\"\n\n    msg_info \"Restoring Backup\"\n    cp -rp ${BACKUP_DIR}/data/ /opt/sonarqube/data/\n    cp -rp ${BACKUP_DIR}/extensions/ /opt/sonarqube/extensions/\n    cp -p ${BACKUP_DIR}/conf/sonar.properties /opt/sonarqube/conf/sonar.properties\n    rm -rf ${BACKUP_DIR}\n    chown -R sonarqube:sonarqube /opt/sonarqube\n    msg_ok \"Restored Backup\"\n\n    msg_info \"Starting Service\"\n    systemctl start sonarqube\n    msg_ok \"Service Started\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"sonarqube\" -- \"$@\"\n",
+  "total_lines": 129,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: prop4n\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://docs.sonarsource.com/sonarqube-server\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"SonarQube\"\nvar_tags=\"${var_tags:-automation}\"\nvar_cpu=\"${var_cpu:-4}\"\nvar_ram=\"${var_ram:-6144}\"\nvar_disk=\"${var_disk:-25}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  JAVA_VERSION=\"21\" setup_java\n  PG_VERSION=\"17\" setup_postgresql\n  PG_DB_NAME=\"sonarqube\" PG_DB_USER=\"sonarqube\" setup_postgresql_db\n  msg_ok \"Installed Dependencies\"\n\n  msg_info \"Setting up SonarQube\"\n  RELEASE=$(curl -s \"https://binaries.sonarsource.com/s3api?prefix=Distribution/sonarqube/sonarqube-\u0026delimiter=/\" |\n    grep -oP 'sonarqube-[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+\\.zip' |\n    sort -V | tail -n1)\n  fetch_and_deploy_from_url \"https://binaries.sonarsource.com/Distribution/sonarqube/${RELEASE}\" /opt/sonarqube\n  $STD useradd -r -m -U -d /opt/sonarqube -s /bin/bash sonarqube\n  chown -R sonarqube:sonarqube /opt/sonarqube\n  chmod -R 755 /opt/sonarqube\n  mkdir -p /opt/sonarqube/conf\n  cat \u003c\u003c EOF \u003e /opt/sonarqube/conf/sonar.properties\nsonar.jdbc.username=${PG_DB_USER}\nsonar.jdbc.password=${PG_DB_PASS}\nsonar.jdbc.url=jdbc:postgresql://localhost/${PG_DB_NAME}\nsonar.web.host=0.0.0.0\nsonar.web.port=9000\nEOF\n  chmod +x /opt/sonarqube/bin/linux-x86-64/sonar.sh\n  echo ${RELEASE} \u003e\u003e ~/.sonarqube\n  msg_ok \"Configured SonarQube\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/sonarqube.service\n[Unit]\nDescription=SonarQube service\nAfter=postgresql.service\n\n[Service]\nType=forking\nExecStart=/opt/sonarqube/bin/linux-x86-64/sonar.sh start\nExecStop=/opt/sonarqube/bin/linux-x86-64/sonar.sh stop\nUser=sonarqube\nGroup=sonarqube\nRestart=on-failure\nLimitNOFILE=131072\nLimitNPROC=8192\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now sonarqube\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:9000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/sonarqube ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"sonarqube\" \"SonarSource/sonarqube\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop sonarqube\n    msg_ok \"Stopped Service\"\n\n    msg_info \"Creating Backup\"\n    BACKUP_DIR=\"/opt/sonarqube-backup\"\n    mv /opt/sonarqube ${BACKUP_DIR}\n    msg_ok \"Created Backup\"\n\n    msg_info \"Updating SonarQube\"\n    RELEASE=$(curl -s \"https://binaries.sonarsource.com/s3api?prefix=Distribution/sonarqube/sonarqube-\u0026delimiter=/\" |\n      grep -oP 'sonarqube-[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+\\.zip' |\n      sort -V | tail -n1)\n    fetch_and_deploy_from_url \"https://binaries.sonarsource.com/Distribution/sonarqube/${RELEASE}\" /opt/sonarqube\n    echo \"${RELEASE}\" \u003e ~/.sonarqube\n    msg_ok \"Updated SonarQube\"\n\n    msg_info \"Restoring Backup\"\n    cp -rp ${BACKUP_DIR}/data/ /opt/sonarqube/data/\n    cp -rp ${BACKUP_DIR}/extensions/ /opt/sonarqube/extensions/\n    cp -p ${BACKUP_DIR}/conf/sonar.properties /opt/sonarqube/conf/sonar.properties\n    rm -rf ${BACKUP_DIR}\n    chown -R sonarqube:sonarqube /opt/sonarqube\n    msg_ok \"Restored Backup\"\n\n    msg_info \"Starting Service\"\n    systemctl start sonarqube\n    msg_ok \"Service Started\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"sonarqube\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -122,6 +122,9 @@
     "    systemctl start sonarqube",
     "    msg_ok \"Service Started\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -160,7 +163,7 @@
     {
       "name": "update_script",
       "start_line": 79,
-      "end_line": 120,
+      "end_line": 123,
       "name_span": {
         "start_line": 79,
         "start_col": 10,
@@ -440,7 +443,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -2000,106 +2003,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 118,
       "start_col": 3,
       "end_line": 118,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 119,
+      "start_col": 5,
+      "end_line": 119,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 119,
+      "start_col": 11,
+      "end_line": 119,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 119,
+      "start_col": 11,
+      "end_line": 119,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 119,
+      "start_col": 26,
+      "end_line": 119,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 120,
+      "start_col": 5,
+      "end_line": 120,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 120,
+      "start_col": 8,
+      "end_line": 120,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 120,
+      "start_col": 9,
+      "end_line": 120,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 120,
+      "start_col": 26,
+      "end_line": 120,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 120,
+      "start_col": 31,
+      "end_line": 120,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 120,
+      "start_col": 34,
+      "end_line": 120,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 120,
+      "start_col": 37,
+      "end_line": 120,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 120,
+      "start_col": 44,
+      "end_line": 120,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 120,
+      "start_col": 45,
+      "end_line": 120,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 121,
+      "start_col": 3,
+      "end_line": 121,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 119,
+      "start_line": 122,
       "start_col": 3,
-      "end_line": 119,
+      "end_line": 122,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 120,
+      "start_line": 123,
       "start_col": 1,
-      "end_line": 120,
+      "end_line": 123,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 122,
+      "start_line": 125,
       "start_col": 1,
-      "end_line": 122,
+      "end_line": 125,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 123,
+      "start_line": 126,
       "start_col": 1,
-      "end_line": 123,
+      "end_line": 126,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 124,
+      "start_line": 127,
       "start_col": 1,
-      "end_line": 124,
+      "end_line": 127,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 125,
+      "start_line": 128,
       "start_col": 1,
-      "end_line": 125,
+      "end_line": 128,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 125,
+      "start_line": 128,
       "start_col": 8,
-      "end_line": 125,
+      "end_line": 128,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 125,
+      "start_line": 128,
       "start_col": 10,
-      "end_line": 125,
+      "end_line": 128,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 125,
+      "start_line": 128,
       "start_col": 21,
-      "end_line": 125,
+      "end_line": 128,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 125,
+      "start_line": 128,
       "start_col": 22,
-      "end_line": 125,
+      "end_line": 128,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 125,
+      "start_line": 128,
       "start_col": 66,
-      "end_line": 125,
+      "end_line": 128,
       "end_col": 77
     },
     {
       "kind": "string-dq",
-      "start_line": 125,
+      "start_line": 128,
       "start_col": 81,
-      "end_line": 125,
+      "end_line": 128,
       "end_col": 85
     },
     {
       "kind": "param-exp",
-      "start_line": 125,
+      "start_line": 128,
       "start_col": 82,
-      "end_line": 125,
+      "end_line": 128,
       "end_col": 84
     }
   ],
-  "bootstrap_line": 125,
+  "bootstrap_line": 128,
   "hooks": {
     "header_info": false,
     "install_script": true,

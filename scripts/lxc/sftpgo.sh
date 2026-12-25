@@ -27,7 +27,7 @@ function install_script() {
     "sftpgo" \
     "https://oss.sftpgo.com/apt/gpg.key" \
     "https://oss.sftpgo.com/apt" \
-    "./"
+    "$(get_os_info codename)"
 
   msg_info "Installing SFTPGo"
   $STD apt install -y sftpgo
@@ -54,7 +54,7 @@ function update_script() {
     "sftpgo" \
     "https://oss.sftpgo.com/apt/gpg.key" \
     "https://oss.sftpgo.com/apt" \
-    "./"
+    "$(get_os_info codename)"
 
   msg_info "Updating SFTPGo"
   $STD apt update

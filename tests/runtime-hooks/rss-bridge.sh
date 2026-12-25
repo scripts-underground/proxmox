@@ -259,6 +259,12 @@ CGI
   chmod 0755 "$c/local/bin/cgi-fcgi"
 }
 
+# The release lint runs PHP through find, which cannot call the php8.4 function.
+rss_bridge_fixture_php() {
+  printf '#!/bin/sh\nexec php "$@"\n' > "$c/local/bin/php8.4"
+  chmod 0755 "$c/local/bin/php8.4"
+}
+
 runtime_hooks_setup() {
   local installed=1.0.0 operator_dir="$c/config/overrides with spaces"
   mkdir -p "$c/"{run-php,app,config,state-data/tmp,cache/rss-bridge,local/lib/rss-bridge,opt/rss-bridge-stage,usr/bin} \
@@ -266,6 +272,7 @@ runtime_hooks_setup() {
   touch "$c/"{requests,downloads,packages,composer,config-tests,config-admission,activation,marker-at-restart,active-checks,probes,probe-fault,maintenance-env,override-reads}
   rss_bridge_fixture_release
   rss_bridge_fixture_cgi
+  rss_bridge_fixture_php
   [[ "$role" == update ]] || return 0
 
   cp -a "$c/payload/." "$c/app/"

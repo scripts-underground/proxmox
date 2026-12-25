@@ -72,7 +72,7 @@ function update_script() {
     systemctl stop prometheus
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "prometheus" "prometheus/prometheus" "prebuild" "latest" "/usr/local/bin" "*linux-$(get_system_arch).tar.gz"
+    fetch_and_deploy_gh_release "prometheus" "prometheus/prometheus" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "*linux-$(get_system_arch).tar.gz"
     rm -f /usr/local/bin/prometheus.yml
 
     msg_info "Starting Service"
@@ -80,6 +80,9 @@ function update_script() {
     msg_ok "Started Service"
 
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

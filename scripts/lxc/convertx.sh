@@ -108,7 +108,7 @@ function update_script() {
 
     create_backup /opt/convertx/data
 
-    fetch_and_deploy_gh_release "ConvertX" "C4illin/ConvertX" "tarball"
+    fetch_and_deploy_gh_release "ConvertX" "C4illin/ConvertX" "tarball" "$CHECK_UPDATE_RELEASE"
 
     restore_backup
 
@@ -121,6 +121,9 @@ function update_script() {
     systemctl start convertx
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

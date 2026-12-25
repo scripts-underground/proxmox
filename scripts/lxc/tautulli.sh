@@ -78,6 +78,7 @@ function update_script() {
   fi
 
   if check_for_gh_release "Tautulli" "Tautulli/Tautulli"; then
+    local tautulli_release="$CHECK_UPDATE_RELEASE"
     PYTHON_VERSION="3.13" setup_uv
 
     msg_info "Stopping Service"
@@ -89,11 +90,11 @@ function update_script() {
     cp /opt/Tautulli/tautulli.db /opt/tautulli.db.backup
     msg_ok "Backed up config and database"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Tautulli" "Tautulli/Tautulli" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Tautulli" "Tautulli/Tautulli" "tarball" "$tautulli_release"
 
     msg_info "Updating Tautulli"
     cd /opt/Tautulli || exit
-    TAUTULLI_VERSION=$(get_latest_github_release "Tautulli/Tautulli" "false")
+    TAUTULLI_VERSION="$tautulli_release"
     echo "${TAUTULLI_VERSION}" > /opt/Tautulli/version.txt
     echo "master" > /opt/Tautulli/branch.txt
     $STD uv venv -c
@@ -113,6 +114,9 @@ function update_script() {
     systemctl start tautulli
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

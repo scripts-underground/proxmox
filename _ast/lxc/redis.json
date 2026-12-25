@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "redis",
   "type": "lxc",
-  "total_lines": 64,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://redis.io/\n\n# shellcheck disable=SC2034\nAPP=\"Redis\"\nvar_tags=\"${var_tags:-database}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Setting up Redis Repository\"\n  setup_deb822_repo \\\n    \"redis\" \\\n    \"https://packages.redis.io/gpg\" \\\n    \"https://packages.redis.io/deb\" \\\n    \"trixie\"\n  msg_ok \"Setup Redis Repository\"\n\n  msg_info \"Installing Redis\"\n  $STD apt install -y redis\n  sed -i 's/^bind .*/bind 0.0.0.0/' /etc/redis/redis.conf\n  systemctl enable -q --now redis-server\n  msg_ok \"Installed Redis\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following IP:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}${IP}:6379${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -f /lib/systemd/system/redis-server.service ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  msg_info \"Updating ${APP} LXC\"\n  $STD apt update\n  $STD apt upgrade -y\n  msg_ok \"Updated successfully!\"\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"redis\" -- \"$@\"\n",
+  "total_lines": 71,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://redis.io/\n\n# shellcheck disable=SC2034\nAPP=\"Redis\"\nvar_tags=\"${var_tags:-database}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Setting up Redis Repository\"\n  setup_deb822_repo \\\n    \"redis\" \\\n    \"https://packages.redis.io/keys/deb\" \\\n    \"https://packages.redis.io/deb\" \\\n    \"trixie\"\n  msg_ok \"Setup Redis Repository\"\n\n  msg_info \"Installing Redis\"\n  $STD apt install -y redis\n  sed -i 's/^bind .*/bind 0.0.0.0/' /etc/redis/redis.conf\n  systemctl enable -q --now redis-server\n  msg_ok \"Installed Redis\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following IP:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}${IP}:6379${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -f /lib/systemd/system/redis-server.service ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  # Redis revoked its earlier signing key in December 2026; this replaces a stored copy.\n  setup_deb822_repo \\\n    \"redis\" \\\n    \"https://packages.redis.io/keys/deb\" \\\n    \"https://packages.redis.io/deb\" \\\n    \"trixie\" || return $?\n\n  msg_info \"Updating ${APP} LXC\"\n  $STD apt update\n  $STD apt upgrade -y\n  msg_ok \"Updated successfully!\"\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"redis\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -29,7 +29,7 @@
     "  msg_info \"Setting up Redis Repository\"",
     "  setup_deb822_repo \\",
     "    \"redis\" \\",
-    "    \"https://packages.redis.io/gpg\" \\",
+    "    \"https://packages.redis.io/keys/deb\" \\",
     "    \"https://packages.redis.io/deb\" \\",
     "    \"trixie\"",
     "  msg_ok \"Setup Redis Repository\"",
@@ -56,6 +56,13 @@
     "    msg_error \"No ${APP} Installation Found!\"",
     "    exit",
     "  fi",
+    "",
+    "  # Redis revoked its earlier signing key in December 2026; this replaces a stored copy.",
+    "  setup_deb822_repo \\",
+    "    \"redis\" \\",
+    "    \"https://packages.redis.io/keys/deb\" \\",
+    "    \"https://packages.redis.io/deb\" \\",
+    "    \"trixie\" || return $?",
     "",
     "  msg_info \"Updating ${APP} LXC\"",
     "  $STD apt update",
@@ -98,7 +105,7 @@
     {
       "name": "update_script",
       "start_line": 44,
-      "end_line": 58,
+      "end_line": 65,
       "name_span": {
         "start_line": 44,
         "start_col": 10,
@@ -297,7 +304,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -644,7 +651,7 @@
       "start_line": 25,
       "start_col": 5,
       "end_line": 25,
-      "end_col": 36
+      "end_col": 41
     },
     {
       "kind": "string-dq",
@@ -1053,162 +1060,226 @@
       "end_col": 5
     },
     {
-      "kind": "command",
+      "kind": "comment",
       "start_line": 53,
       "start_col": 3,
       "end_line": 53,
+      "end_col": 89
+    },
+    {
+      "kind": "command",
+      "start_line": 54,
+      "start_col": 3,
+      "end_line": 54,
+      "end_col": 20
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 55,
+      "start_col": 5,
+      "end_line": 55,
+      "end_col": 12
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 56,
+      "start_col": 5,
+      "end_line": 56,
+      "end_col": 41
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 57,
+      "start_col": 5,
+      "end_line": 57,
+      "end_col": 36
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 58,
+      "start_col": 5,
+      "end_line": 58,
+      "end_col": 13
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 58,
+      "start_col": 14,
+      "end_line": 58,
+      "end_col": 16
+    },
+    {
+      "kind": "command",
+      "start_line": 58,
+      "start_col": 17,
+      "end_line": 58,
+      "end_col": 23
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 58,
+      "start_col": 24,
+      "end_line": 58,
+      "end_col": 26
+    },
+    {
+      "kind": "command",
+      "start_line": 60,
+      "start_col": 3,
+      "end_line": 60,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 53,
+      "start_line": 60,
       "start_col": 12,
-      "end_line": 53,
+      "end_line": 60,
       "end_col": 33
     },
     {
       "kind": "param-exp",
-      "start_line": 53,
+      "start_line": 60,
       "start_col": 22,
-      "end_line": 53,
+      "end_line": 60,
       "end_col": 28
     },
     {
       "kind": "param-exp",
-      "start_line": 54,
+      "start_line": 61,
       "start_col": 3,
-      "end_line": 54,
+      "end_line": 61,
       "end_col": 7
     },
     {
       "kind": "command",
-      "start_line": 54,
+      "start_line": 61,
       "start_col": 8,
-      "end_line": 54,
+      "end_line": 61,
       "end_col": 11
     },
     {
       "kind": "param-exp",
-      "start_line": 55,
+      "start_line": 62,
       "start_col": 3,
-      "end_line": 55,
+      "end_line": 62,
       "end_col": 7
     },
     {
       "kind": "command",
-      "start_line": 55,
+      "start_line": 62,
       "start_col": 8,
-      "end_line": 55,
+      "end_line": 62,
       "end_col": 11
     },
     {
       "kind": "command",
-      "start_line": 56,
+      "start_line": 63,
       "start_col": 3,
-      "end_line": 56,
+      "end_line": 63,
       "end_col": 9
     },
     {
       "kind": "string-dq",
-      "start_line": 56,
+      "start_line": 63,
       "start_col": 10,
-      "end_line": 56,
+      "end_line": 63,
       "end_col": 33
     },
     {
       "kind": "command",
-      "start_line": 57,
+      "start_line": 64,
       "start_col": 3,
-      "end_line": 57,
+      "end_line": 64,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 58,
+      "start_line": 65,
       "start_col": 1,
-      "end_line": 58,
+      "end_line": 65,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 60,
+      "start_line": 67,
       "start_col": 1,
-      "end_line": 60,
+      "end_line": 67,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 61,
+      "start_line": 68,
       "start_col": 1,
-      "end_line": 61,
+      "end_line": 68,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 62,
+      "start_line": 69,
       "start_col": 1,
-      "end_line": 62,
+      "end_line": 69,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 63,
+      "start_line": 70,
       "start_col": 1,
-      "end_line": 63,
+      "end_line": 70,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 63,
+      "start_line": 70,
       "start_col": 8,
-      "end_line": 63,
+      "end_line": 70,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 63,
+      "start_line": 70,
       "start_col": 10,
-      "end_line": 63,
+      "end_line": 70,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 63,
+      "start_line": 70,
       "start_col": 21,
-      "end_line": 63,
+      "end_line": 70,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 63,
+      "start_line": 70,
       "start_col": 22,
-      "end_line": 63,
+      "end_line": 70,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 63,
+      "start_line": 70,
       "start_col": 66,
-      "end_line": 63,
+      "end_line": 70,
       "end_col": 73
     },
     {
       "kind": "string-dq",
-      "start_line": 63,
+      "start_line": 70,
       "start_col": 77,
-      "end_line": 63,
+      "end_line": 70,
       "end_col": 81
     },
     {
       "kind": "param-exp",
-      "start_line": 63,
+      "start_line": 70,
       "start_col": 78,
-      "end_line": 63,
+      "end_line": 70,
       "end_col": 80
     }
   ],
-  "bootstrap_line": 63,
+  "bootstrap_line": 70,
   "hooks": {
     "header_info": false,
     "install_script": true,

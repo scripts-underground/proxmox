@@ -88,7 +88,7 @@ function update_script() {
     fi
 
     mv /opt/projectsend/includes/sys.config.php /opt/sys.config.php
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "projectsend" "projectsend/projectsend" "prebuild" "latest" "/opt/projectsend" "projectsend-r*.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "projectsend" "projectsend/projectsend" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/projectsend" "projectsend-r*.zip"
     mv /opt/sys.config.php /opt/projectsend/includes/sys.config.php
     chown -R www-data:www-data /opt/projectsend
     chmod -R 775 /opt/projectsend
@@ -97,6 +97,9 @@ function update_script() {
     systemctl start apache2
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

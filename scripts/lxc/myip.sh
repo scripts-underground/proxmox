@@ -65,12 +65,15 @@ function update_script() {
     systemctl stop myip
     msg_ok "Stopped Services"
     cp /opt/myip/.env /opt
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "myip" "jason5ng32/MyIP" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "myip" "jason5ng32/MyIP" "tarball" "$CHECK_UPDATE_RELEASE"
     mv /opt/.env /opt/myip
     msg_info "Starting Services"
     systemctl start myip
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

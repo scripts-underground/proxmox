@@ -1,26 +1,84 @@
 # shellcheck shell=bash
-GEN_MAC=02:$(openssl rand -hex 5 | awk '{print toupper($0)}' | sed 's/\(..\)/\1:/g; s/.$//') 2> /dev/null || true
+# VM creation helpers. Sourced by misc/bootstrap/vm, which then calls _vm_bootstrap.
+# Every step checks its own statuses: steps run in && and || lists, where errexit is off.
+
+# ------------------------------------------------------------------------------
+# _vm_used_ids()
+#
+# - Prints every VM/CT ID used in the cluster, one per line
+# - Also prints the numbers in LVM volume names: a volume left behind by a
+#   deleted guest still blocks its ID
+# ------------------------------------------------------------------------------
+_vm_used_ids() {
+  local guests volumes=''
+  guests=$(pvesh get /cluster/resources --type vm --output-format json) || return 69
+  [[ "$guests" == \[*\] ]] || return 69
+  if command -v lvs > /dev/null 2>&1; then
+    volumes=$(lvs --noheadings -o lv_name) || return 69
+  fi
+  # grep reports "nothing found" as a failure; an empty list is a valid answer.
+  { grep -oE '"vmid" *: *"?[0-9]+' <<< "$guests" | grep -oE '[0-9]+$'; } || true
+  tr -s ' _-' '\n' <<< "$volumes" | grep -xE '[0-9]+' || true
+}
+
+# ------------------------------------------------------------------------------
+# vm_id_available()
+#
+# - Returns 0 if the ID is free, 1 if it is in use, 65 if it is malformed and
+#   69 if the cluster or LVM could not be asked
+# ------------------------------------------------------------------------------
+vm_id_available() {
+  local id="${1:-}" used
+  if [[ ! "$id" =~ ^[1-9][0-9]{2,8}$ ]]; then
+    msg_error "Invalid VM ID '$id': use a number from 100 to 999999999"
+    return 65
+  fi
+  used=$(_vm_used_ids) || {
+    msg_error "Could not check which VM IDs are in use"
+    return 69
+  }
+  if grep -qxF "$id" <<< "$used"; then return 1; fi
+}
 
 # ------------------------------------------------------------------------------
 # get_valid_nextid()
-# Resolves the next free VMID. Starts from the cluster suggestion and skips
-# IDs already in use (as VM/LXC config or LVM volume). Mirrors the resolver
-# upstream VM scripts expect; the framework provides it so scripts stay thin.
+#
+# - Prints the first free ID, starting from $1 or the cluster's suggestion
+# - Prints nothing and returns nonzero if no answer is available
 # ------------------------------------------------------------------------------
-_is_vmid_free() {
-  local id="$1"
-  [[ ! "$id" =~ ^[0-9]+$ ]] && return 1
-  if [[ -f "/etc/pve/qemu-server/${id}.conf" ]] || [[ -f "/etc/pve/lxc/${id}.conf" ]]; then return 1; fi
-  if command -v lvs > /dev/null 2>&1 && lvs --noheadings -o lv_name 2> /dev/null | grep -qE "(^|[-_])${id}($|[-_])"; then return 1; fi
-  return 0
+get_valid_nextid() {
+  local id="${1:-}" status
+  if [[ -z "$id" ]]; then
+    id=$(pvesh get /cluster/nextid) || {
+      msg_error "Could not get the next free VM ID"
+      return 69
+    }
+  fi
+  while true; do
+    status=0
+    vm_id_available "$id" || status=$?
+    case "$status" in
+      0) break ;;
+      1) id=$((id + 1)) ;;
+      *) return "$status" ;;
+    esac
+  done
+  echo "$id"
 }
 
-get_valid_nextid() {
-  local suggested_id="${1:-$(pvesh get /cluster/nextid 2> /dev/null)}"
-  while ! _is_vmid_free "$suggested_id"; do
-    suggested_id=$((suggested_id + 1))
-  done
-  echo "$suggested_id"
+# ------------------------------------------------------------------------------
+# vm_generate_mac()
+#
+# - Sets GEN_MAC, the address of net0 when the user does not choose one
+# ------------------------------------------------------------------------------
+vm_generate_mac() {
+  local bytes
+  bytes=$(openssl rand -hex 5) && [[ "$bytes" =~ ^[0-9a-f]{10}$ ]] || {
+    msg_error "Could not generate a MAC address"
+    return 1
+  }
+  bytes=${bytes^^}
+  GEN_MAC="02:${bytes:0:2}:${bytes:2:2}:${bytes:4:2}:${bytes:6:2}:${bytes:8:2}"
 }
 
 vm_init_colors() {
@@ -52,139 +110,350 @@ vm_init_colors() {
   INFO="${TAB}💡${TAB}${CL}"
 }
 
+# Runs before the message helpers are initialized, so it prints plain text.
 vm_validate() {
   if ! command -v pveversion > /dev/null 2>&1; then
-    echo "Error: must run on Proxmox VE host"
-    exit 1
+    echo "Error: must run on Proxmox VE host" >&2
+    return 1
   fi
-  if [ "$(id -u)" -ne 0 ]; then
-    echo "Error: must run as root"
-    exit 1
+  if [[ "$(id -u)" != 0 ]]; then
+    echo "Error: must run as root" >&2
+    return 1
   fi
-  if [ "$(dpkg --print-architecture)" != "amd64" ]; then
-    echo "Error: amd64 architecture required"
-    exit 1
-  fi
-}
-
-vm_select_storage() {
-  STORAGE_MENU=()
-  MSG_MAX_LENGTH=0
-  while read -r line; do
-    TAG=$(echo "$line" | awk '{print $1}')
-    TYPE=$(echo "$line" | awk '{printf "%-10s", $2}')
-    FREE=$(echo "$line" | numfmt --field 4-6 --from-unit=K --to=iec --format %.2f | awk '{printf( "%9sB", $6)}')
-    STORAGE_MENU+=("$TAG" "  Type: $TYPE Free: $FREE " "OFF")
-  done < <(pvesm status -content images | awk 'NR>1')
-  VALID=$(pvesm status -content images | awk 'NR>1')
-  if [ -z "$VALID" ]; then
-    echo "Error: no valid storage found"
-    exit 1
-  elif [ $((${#STORAGE_MENU[@]} / 3)) -eq 1 ]; then
-    VM_STORAGE=${STORAGE_MENU[0]}
-  else
-    while [ -z "${VM_STORAGE:+x}" ]; do
-      VM_STORAGE=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "Storage Pools" --radiolist \
-        "Which storage pool?\n" 16 $((MSG_MAX_LENGTH + 23)) 6 "${STORAGE_MENU[@]}" 3>&1 1>&2 2>&3)
-    done
+  if [[ "$(dpkg --print-architecture)" != amd64 ]]; then
+    echo "Error: amd64 architecture required" >&2
+    return 1
   fi
 }
 
-vm_download_image() {
-  local url="${VM_URL:-}"
-  [ -z "$url" ] && {
-    echo "Error: VM_URL not set"
-    exit 1
-  }
-  msg_info "Downloading VM image"
-  curl -f#SL -o "$(basename "$url")" "$url"
-  VM_FILE="$(basename "$url")"
-  msg_ok "Downloaded $VM_FILE"
+# _vm_choice <variable> <default> [other value ...]
+# Gives an empty setting its default and refuses a value that is not listed.
+_vm_choice() {
+  local name="$1" allowed
+  shift
+  [[ -n "${!name:-}" ]] || printf -v "$name" '%s' "$1"
+  for allowed in "$@"; do
+    if [[ "${!name}" == "$allowed" ]]; then return 0; fi
+  done
+  msg_error "$name is '${!name}', expected one of: $*"
+  return 65
 }
 
-vm_create() {
-  local vm_ostype="${VM_OSTYPE:-l26}"
-  local vm_bios="${VM_BIOS:-ovmf}"
-  local vm_machine="${VM_MACHINE:-}"
-  local vm_disk_format="${VM_DISK_FORMAT:-qcow2}"
-  local vm_disk_cache="${VM_DISK_CACHE:-}"
-  local vm_cpu="${VM_CPU:-}"
-  local vm_ci="${VM_CLOUD_INIT:-yes}"
-
-  msg_info "Creating VM $VM_VMID"
-  qm create "$VM_VMID" -agent 1${vm_machine:+ $vm_machine} -tablet 0 -localtime 1 \
-    -bios "$vm_bios"${vm_cpu:+ $vm_cpu} -cores "${VM_CORE_COUNT:-2}" -memory "${VM_RAM_SIZE:-2048}" \
-    -name "${VM_HN:-vm}" -net0 "virtio,bridge=${VM_BRG:-vmbr0},macaddr=${VM_MAC:-$GEN_MAC}" \
-    -onboot 1 -ostype "$vm_ostype" -scsihw virtio-scsi-pci
-
-  pvesm alloc "$VM_STORAGE" "$VM_VMID" "vm-${VM_VMID}-disk-0" 4M 1>&/dev/null
-
-  local import_fmt=""
-  [ "$vm_disk_format" = "raw" ] && import_fmt="-format raw"
-
-  qm importdisk "$VM_VMID" "$VM_FILE" "$VM_STORAGE" $import_fmt 1>&/dev/null
-
-  local disk0_ref="${VM_STORAGE}:vm-${VM_VMID}-disk-0"
-  local disk1_ref="${VM_STORAGE}:vm-${VM_VMID}-disk-1"
-
-  local efi=",efitype=4m"
-  [ "$vm_bios" != "ovmf" ] && efi=""
-
-  qm set "$VM_VMID" \
-    -efidisk0 "${disk0_ref}${efi}" \
-    -scsi0 "${disk1_ref},${vm_disk_cache:+$vm_disk_cache,}size=${VM_DISK_SIZE:-10G}" \
-    ${vm_ci:+-ide2 "${VM_STORAGE}:cloudinit"} \
-    -boot order=scsi0 \
-    -serial0 socket > /dev/null
-
-  qm resize "$VM_VMID" scsi0 "${VM_DISK_SIZE:-10G}" > /dev/null
-  msg_ok "Created VM $VM_VMID"
+# _vm_number <variable>: a decimal number, or empty.
+_vm_number() {
+  if [[ "${!1:-}" =~ ^[0-9]*$ ]]; then return 0; fi
+  msg_error "$1 is '${!1}', expected a number"
+  return 65
 }
 
-vm_start() {
-  if [[ "${VM_START:-yes}" != "yes" ]]; then
-    msg_info "Skipping VM start (VM_START=$VM_START)"
-    return 0
+# ------------------------------------------------------------------------------
+# vm_check_settings()
+#
+# - Fills in the defaults and checks the settings the wrapper chose
+# - Runs before the download, so a typo does not cost a large transfer
+# ------------------------------------------------------------------------------
+vm_check_settings() {
+  local bridge
+  _vm_choice VM_MACHINE pc q35 || return $?
+  _vm_choice VM_CPU kvm64 host || return $?
+  _vm_choice VM_DISK_CACHE none writethrough || return $?
+  _vm_choice VM_BIOS ovmf seabios || return $?
+  _vm_choice VM_CLOUD_INIT no yes || return $?
+  _vm_choice VM_START yes no || return $?
+  _vm_choice VM_ONBOOT yes no || return $?
+  _vm_choice VM_MEDIA disk installer || return $?
+  _vm_number VM_VLAN || return $?
+  _vm_number VM_MTU || return $?
+  : "${VM_DISK_SIZE:=10G}" "${VM_CORE_COUNT:=2}" "${VM_RAM_SIZE:=2048}" "${VM_HN:=vm}" "${VM_BRG:=vmbr0}" "${VM_OSTYPE:=l26}"
+  if [[ ! "$VM_DISK_SIZE" =~ ^[1-9][0-9]*G$ ]]; then
+    msg_error "VM_DISK_SIZE is '$VM_DISK_SIZE', expected a size such as 10G"
+    return 65
   fi
-  VM_PASSWORD="${VM_PASSWORD:-$(openssl rand -base64 12 | tr -dc 'a-zA-Z0-9' | head -c13)}"
-  qm set "$VM_VMID" --ciuser root --cipassword "$VM_PASSWORD" > /dev/null 2>&1 || true
-  qm start "$VM_VMID" > /dev/null
-  msg_ok "Started VM $VM_VMID"
+  if [[ ! "${VM_VMID:-}" =~ ^[1-9][0-9]{2,8}$ ]]; then
+    msg_error "VM_VMID is '${VM_VMID:-}', expected a number from 100 to 999999999"
+    return 65
+  fi
+  # SDN vnets are network interfaces of the host too.
+  for bridge in "$VM_BRG" ${VM_WAN_BRG:+"$VM_WAN_BRG"}; do
+    if ! ip link show dev "$bridge" > /dev/null 2>&1; then
+      msg_error "Bridge '$bridge' does not exist on this host"
+      return 65
+    fi
+  done
 }
 
 # ------------------------------------------------------------------------------
 # vm_setup()
 #
-# - Pre-build preparation: fires pre_build_script hook (if defined)
-# - Script's start_script passes through to default_settings/advanced_settings
+# - Runs the wrapper's pre_build_script hook (menus), then checks its settings
 # ------------------------------------------------------------------------------
 vm_setup() {
-  execute_optional_hook pre_build_script
+  execute_optional_hook pre_build_script || return $?
+  vm_check_settings
 }
 
-vm_wait_for_ssh() {
-  local ip="${1:-}"
-  local timeout="${2:-180}"
-  local waited=0
-  [ -z "$ip" ] && {
-    echo "Warning: no IP, skipping SSH wait"
-    return 1
+# ------------------------------------------------------------------------------
+# vm_select_storage()
+#
+# - Sets VM_STORAGE to an active storage that can hold VM disks
+# - Uses a preselected VM_STORAGE or the only choice without asking
+# ------------------------------------------------------------------------------
+vm_select_storage() {
+  local wanted="${VM_STORAGE:-}" table name type state free item selected=ON width=0
+  local -a names=() menu=()
+  VM_STORAGE=''
+  table=$(pvesm status --content images) || {
+    msg_error "Could not list the storages"
+    return 69
   }
-  while [ $waited -lt $timeout ]; do
-    if sshpass -p "$VM_PASSWORD" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=3 root@"$ip" exit 2> /dev/null; then
+  # Columns: name, type, status, total, used, available (KiB), percent
+  while read -r name type state _ _ free _; do
+    [[ "$state" == active ]] || continue
+    if [[ "$name" == "$wanted" ]]; then
+      VM_STORAGE=$name
       return 0
     fi
-    sleep 5
-    waited=$((waited + 5))
-  done
-  echo "Warning: SSH timeout after ${timeout}s"
-  return 1
+    free=$(numfmt --from-unit=1024 --to=iec --format %.2f "$free" 2> /dev/null) || free='? '
+    printf -v item '  Type: %-10s Free: %9s ' "$type" "${free}B"
+    names+=("$name")
+    # Preselect the first entry, so Enter alone is a valid answer.
+    menu+=("$name" "$item" "$selected")
+    selected=OFF
+    if ((${#name} + ${#item} > width)); then width=$((${#name} + ${#item})); fi
+  done <<< "$table"
+
+  if [[ -n "$wanted" ]]; then
+    msg_error "Storage '$wanted' is not an active storage for VM disks"
+    return 65
+  fi
+  case "${#names[@]}" in
+    0)
+      msg_error "No active storage for VM disks found"
+      return 69
+      ;;
+    1) VM_STORAGE=${names[0]} ;;
+    *)
+      VM_STORAGE=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "Storage Pools" --radiolist \
+        "Which storage pool?\n" 16 $((width + 23)) 6 "${menu[@]}" 3>&1 1>&2 2>&3) && [[ -n "$VM_STORAGE" ]] || {
+        VM_STORAGE=''
+        msg_error "No storage selected"
+        return 1
+      }
+      ;;
+  esac
 }
 
-vm_inject_install() {
-  local ip="${1:-}"
-  [ -z "$ip" ] && return 1
-  if declare -F install_script > /dev/null 2>&1; then
-    sshpass -p "$VM_PASSWORD" ssh -o StrictHostKeyChecking=no root@"$ip" bash <<< "$(declare -f install_script); install_script"
+# _vm_decode_image <download> <image>
+# Decompresses by content, since a URL does not have to end in the real type.
+_vm_decode_image() {
+  local magic
+  magic=$(od -An -tx1 -N6 -- "$1") || return $?
+  case "${magic//[[:space:]]/}" in
+    fd377a585a00) xz -dc -- "$1" > "$2" || return $? ;;
+    425a68*) bzip2 -dc -- "$1" > "$2" || return $? ;;
+    *)
+      mv -- "$1" "$2"
+      return $?
+      ;;
+  esac
+  rm -f -- "$1"
+}
+
+# ------------------------------------------------------------------------------
+# vm_download_image()
+#
+# - Downloads VM_URL into a private directory and decompresses it
+# - Sets VM_FILE to the usable image only when everything succeeded
+# ------------------------------------------------------------------------------
+vm_download_image() {
+  local status=0
+  VM_FILE=''
+  if [[ -z "${VM_URL:-}" ]]; then
+    msg_error "VM_URL is not set"
+    return 65
   fi
+  _vm_image_stage=$(_tools_stage_dir vm-image) || {
+    _vm_image_stage=''
+    msg_error "Could not create a directory for the VM image"
+    return 1
+  }
+  # Names the directory, so an interrupted download can be found and deleted.
+  echo -e "${INFO}${YW}Downloading ${VM_URL} to ${_vm_image_stage}${CL}"
+  curl -f#SL -o "$_vm_image_stage/download" -- "$VM_URL" || status=$?
+  if [[ "$status" != 0 ]]; then
+    msg_error "Could not download $VM_URL"
+    return "$status"
+  fi
+  msg_info "Preparing VM image"
+  _vm_decode_image "$_vm_image_stage/download" "$_vm_image_stage/image" || status=$?
+  if [[ "$status" != 0 || ! -s "$_vm_image_stage/image" ]]; then
+    msg_error "The file from $VM_URL is empty or damaged"
+    return $((status ? status : 65))
+  fi
+  VM_FILE="$_vm_image_stage/image"
+  msg_ok "Downloaded VM image"
+}
+
+# Deletes the download; the VM has its own copy by then, or was never created.
+_vm_remove_image() {
+  rm -rf -- "$_vm_image_stage" || {
+    msg_error "Could not delete the downloaded image in $_vm_image_stage"
+    return 1
+  }
+  _vm_image_stage='' VM_FILE=''
+}
+
+# Prints the size the guest sees. qemu-img also lists the sizes of child nodes,
+# so the value has to come from the top level of its JSON.
+_vm_image_bytes() {
+  local info
+  info=$(qemu-img info --output=json "$1") || return $?
+  perl -MJSON::PP -e 'local $/; print decode_json(<STDIN>)->{"virtual-size"}' <<< "$info"
+}
+
+# ------------------------------------------------------------------------------
+# vm_create()
+#
+# - Creates the VM with its disks, network, firmware and cloud-init in one
+#   qm create, which removes its own leftovers if it fails
+# - VM_MEDIA=disk: the image becomes scsi0, grown to VM_DISK_SIZE
+# - VM_MEDIA=installer: scsi0 is an empty disk of VM_DISK_SIZE and the image is
+#   scsi1, which boots until it is removed. SeaBIOS tries only the first hard disk
+#   of the boot order, so the empty one cannot come first and be skipped
+# - Sets _vm_created_id once the VM exists
+# ------------------------------------------------------------------------------
+vm_create() {
+  local gib="${VM_DISK_SIZE%G}" cache='' onboot=1 net0 bytes=0 status=0
+  local -a args
+  _vm_created_id=''
+  if [[ "$VM_DISK_CACHE" == writethrough ]]; then cache=',cache=writethrough'; fi
+  if [[ "$VM_ONBOOT" == no ]]; then onboot=0; fi
+  net0="virtio,bridge=$VM_BRG,macaddr=${VM_MAC:-$GEN_MAC}${VM_VLAN:+,tag=$VM_VLAN}${VM_MTU:+,mtu=$VM_MTU}"
+  args=(--agent 1 --tablet 0 --localtime 1 --machine "$VM_MACHINE" --cpu "$VM_CPU" --bios "$VM_BIOS"
+    --cores "$VM_CORE_COUNT" --memory "$VM_RAM_SIZE" --name "$VM_HN" --net0 "$net0"
+    --onboot "$onboot" --ostype "$VM_OSTYPE" --scsihw virtio-scsi-pci --serial0 socket)
+  if [[ -n "${VM_WAN_BRG:-}" ]]; then args+=(--net1 "virtio,bridge=$VM_WAN_BRG"); fi
+  if [[ "$VM_BIOS" == ovmf ]]; then args+=(--efidisk0 "$VM_STORAGE:1,efitype=4m,pre-enrolled-keys=0"); fi
+
+  if [[ "$VM_MEDIA" == installer ]]; then
+    args+=(--scsi0 "$VM_STORAGE:$gib$cache" --scsi1 "$VM_STORAGE:0,import-from=$VM_FILE" --boot 'order=scsi1;scsi0')
+  else
+    bytes=$(_vm_image_bytes "$VM_FILE") && [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || {
+      msg_error "The file from $VM_URL is not a disk image"
+      return 65
+    }
+    # qm cannot shrink a disk, so a smaller choice would leave a half-made VM.
+    if ((gib * 1024 ** 3 < bytes)); then
+      msg_error "Disk size $VM_DISK_SIZE is too small: the image needs $(((bytes + 1024 ** 3 - 1) / 1024 ** 3))G"
+      return 65
+    fi
+    args+=(--scsi0 "$VM_STORAGE:0,import-from=$VM_FILE$cache" --boot order=scsi0)
+  fi
+
+  if [[ "$VM_CLOUD_INIT" == yes ]]; then
+    if [[ -z "${VM_PASSWORD:-}" ]]; then
+      VM_PASSWORD=$(openssl rand -hex 12) && [[ -n "$VM_PASSWORD" ]] || {
+        msg_error "Could not generate a password"
+        return 1
+      }
+      _vm_password_generated=yes
+    fi
+    args+=(--ide2 "$VM_STORAGE:cloudinit" --ciuser root --cipassword "$VM_PASSWORD" --ipconfig0 ip=dhcp)
+  fi
+
+  msg_info "Creating VM $VM_VMID"
+  qm create "$VM_VMID" "${args[@]}" > /dev/null || status=$?
+  if [[ "$status" != 0 ]]; then
+    msg_error "Could not create VM $VM_VMID"
+    return "$status"
+  fi
+  _vm_created_id=$VM_VMID
+  if [[ "$VM_MEDIA" == disk ]] && ((gib * 1024 ** 3 > bytes)); then
+    qm resize "$VM_VMID" scsi0 "$VM_DISK_SIZE" > /dev/null || status=$?
+    if [[ "$status" != 0 ]]; then
+      msg_error "Could not resize the disk of VM $VM_VMID to $VM_DISK_SIZE"
+      return "$status"
+    fi
+  fi
+  msg_ok "Created VM $VM_VMID"
+}
+
+vm_start() {
+  local status=0
+  if [[ "$VM_START" != yes ]]; then return 0; fi
+  msg_info "Starting VM $VM_VMID"
+  qm start "$VM_VMID" > /dev/null || status=$?
+  if [[ "$status" != 0 ]]; then
+    msg_error "Could not start VM $VM_VMID"
+    return "$status"
+  fi
+  msg_ok "Started VM $VM_VMID"
+}
+
+# A generated password exists nowhere else, so the user has to see it.
+# Printed with echo because the msg_ helpers also write to a log file.
+_vm_show_login() {
+  if [[ "${_vm_password_generated:-}" != yes ]]; then return 0; fi
+  echo -e "${INFO}${YW}Console login: ${BGN}root${CL}${YW}, password: ${BGN}${VM_PASSWORD}${CL}"
+}
+
+# ------------------------------------------------------------------------------
+# vm_complete()
+#
+# - Asks PVE whether the VM is running (or stopped, with VM_START=no)
+# - Shows the generated login, then runs the post_install_script hook
+# ------------------------------------------------------------------------------
+vm_complete() {
+  local expected=running state status=0
+  if [[ "$VM_START" != yes ]]; then expected=stopped; fi
+  state=$(qm status "$VM_VMID") || status=$?
+  if [[ "$status" != 0 || "$state" != "status: $expected" ]]; then
+    msg_error "VM $VM_VMID should be $expected, but PVE reports '${state}'"
+    return $((status ? status : 1))
+  fi
+  _vm_show_login
+  execute_optional_hook post_install_script || status=$?
+  # A hook may end with msg_info, whose spinner would outlive the script.
+  stop_spinner
+  return "$status"
+}
+
+# Says what a failed run left behind. A VM is never deleted automatically.
+_vm_report_failure() {
+  if [[ -z "$_vm_created_id" ]]; then
+    if [[ -n "$_vm_image_stage" ]]; then _vm_remove_image || true; fi
+    return 0
+  fi
+  msg_error "VM $_vm_created_id was created and is still there. Check it, or remove it with: qm destroy $_vm_created_id"
+  if [[ -n "$_vm_image_stage" ]]; then msg_error "The downloaded image is still in $_vm_image_stage"; fi
+  _vm_show_login
+}
+
+_vm_lifecycle() {
+  vm_generate_mac &&
+    vm_setup &&
+    vm_select_storage &&
+    vm_download_image &&
+    vm_create &&
+    _vm_remove_image &&
+    vm_start &&
+    vm_complete
+}
+
+# ------------------------------------------------------------------------------
+# _vm_bootstrap()
+#
+# - Entry point of misc/bootstrap/vm; the first failing step ends the run
+# ------------------------------------------------------------------------------
+_vm_bootstrap() {
+  local status=0
+  _vm_created_id='' _vm_image_stage='' _vm_password_generated=''
+  vm_validate || return $?
+  load_functions
+  vm_init_colors
+  render_header
+  catch_errors
+  _vm_lifecycle || status=$?
+  if [[ "$status" != 0 ]]; then _vm_report_failure; fi
+  return "$status"
 }

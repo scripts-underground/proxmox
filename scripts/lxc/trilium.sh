@@ -88,7 +88,7 @@ function update_script() {
     [[ "$RELEASE_ARCH" == "x86_64" ]] && RELEASE_ARCH="x64"
     [[ "$RELEASE_ARCH" == "aarch64" ]] && RELEASE_ARCH="arm64"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Trilium" "TriliumNext/Trilium" "prebuild" "latest" "/opt/trilium" "TriliumNotes-Server-*linux-${RELEASE_ARCH}.tar.xz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Trilium" "TriliumNext/Trilium" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/trilium" "TriliumNotes-Server-*linux-${RELEASE_ARCH}.tar.xz"
 
     msg_info "Restoring Database"
     mkdir -p "$(dirname "${DB_RESTORE_PATH}")"
@@ -101,6 +101,9 @@ function update_script() {
     sleep 1
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

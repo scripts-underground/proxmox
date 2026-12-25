@@ -156,7 +156,7 @@ function update_script() {
     cp -r /opt/shlink/data /opt/shlink/data.bak
     msg_ok "Backed up Configuration"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "shlink" "shlinkio/shlink" "prebuild" "latest" "/opt/shlink" "shlink*_php8.5_dist.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "shlink" "shlinkio/shlink" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/shlink" "shlink*_php8.5_dist.zip"
 
     msg_info "Restoring Configuration"
     mv /opt/shlink/.env.bak /opt/shlink/.env
@@ -178,12 +178,18 @@ function update_script() {
     systemctl start shlink
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if [[ -d /opt/shlink-web-client ]]; then
     if check_for_gh_release "shlink-web-client" "shlinkio/shlink-web-client"; then
-      CLEAN_INSTALL=1 fetch_and_deploy_gh_release "shlink-web-client" "shlinkio/shlink-web-client" "prebuild" "latest" "/opt/shlink-web-client" "shlink-web-client_*_dist.zip"
+      CLEAN_INSTALL=1 fetch_and_deploy_gh_release "shlink-web-client" "shlinkio/shlink-web-client" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/shlink-web-client" "shlink-web-client_*_dist.zip"
       msg_ok "Updated Web Client"
+    else
+      local release_status=$?
+      [[ "$release_status" == 1 ]] || return "$release_status"
     fi
   fi
   exit

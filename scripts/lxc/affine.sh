@@ -220,7 +220,7 @@ function update_script() {
   if check_for_gh_release "affine_app" "toeverything/AFFiNE"; then
     release_status=0
   else
-    release_status=$?
+    local release_status=$?
     [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 

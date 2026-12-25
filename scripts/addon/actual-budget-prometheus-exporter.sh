@@ -42,7 +42,7 @@ function install_script() {
   $STD apt install -y build-essential python3
   msg_ok "Installed Dependencies"
 
-  fetch_and_deploy_gh_release "actual-budget-prometheus-exporter" "sakowicz/actual-budget-prometheus-exporter" "tarball" "latest"
+  fetch_and_deploy_gh_release "actual-budget-prometheus-exporter" "sakowicz/actual-budget-prometheus-exporter" "tarball" "latest" "$var_addon_install_path"
   NODE_VERSION="22" setup_nodejs
 
   msg_info "Building Actual-Budget-Prometheus-Exporter"
@@ -106,7 +106,7 @@ function update_script() {
     systemctl stop actual-budget-prometheus-exporter
     msg_ok "Stopped service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "actual-budget-prometheus-exporter" "sakowicz/actual-budget-prometheus-exporter" "tarball" "$CHECK_UPDATE_RELEASE"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "actual-budget-prometheus-exporter" "sakowicz/actual-budget-prometheus-exporter" "tarball" "$CHECK_UPDATE_RELEASE" "$var_addon_install_path"
     NODE_VERSION="22" setup_nodejs
 
     msg_info "Building Actual-Budget-Prometheus-Exporter"
