@@ -1768,6 +1768,8 @@ normalized relative paths; absolute/root/dot/dot-dot/empty components, trailing
 slashes and wildcard paths fail65 before effects. Legacy string control separators
 also fail65; array elements are never word-split. Missing paths can receive source
 defaults. Symlink ancestors protect the link itself.
+`CLEAN_INSTALL_KEEP_UNKNOWN=1` additionally keeps every top-level entry the release
+does not ship, so a clean replacement only removes files inside folders it owns.
 
 A private source-only projection uses archive hardlinks when supported, independent
 directories and checked full-copy fallback after removing owned partial links.
@@ -1834,6 +1836,15 @@ over the install without `CLEAN_INSTALL` and keep `config` whole. Nothing the
 release does not ship is removed: libraries or custom data paths inside the install
 survive, and files dropped by a newer release stay behind unused. Their cold cases
 share `tests/lib/runtime-hooks/kept-state.sh`.
+
+HedgeDoc, Pingvin Share and Storyteller share their dependency, build and unit steps
+between the install and update hooks through a `var_lxc_<app>_recipe` value, because
+bundles carry only the hooks and `var_lxc_*` context. HedgeDoc uses upstream's release
+archive with the prebuilt frontend and is extracted over the install, as upstream
+documents. Pingvin Share builds its backend and frontend packages and serves both
+through Caddy on port 80. Storyteller follows upstream's Dockerfile for the
+`applications/web` layout. Updates repair only the exact broken settings and units
+written by earlier versions of these scripts; anything an operator changed is kept.
 
 Kanboard updates its Git checkout with `git merge --ff-only --no-overwrite-ignore`
 on the revision it just fetched and compared. Git refuses the update when it would

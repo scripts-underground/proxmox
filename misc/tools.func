@@ -4148,6 +4148,8 @@ _diagnose_deb_failure() {
 # Existing CLEAN_INSTALL_KEEP paths and mount points never leave the live tree.
 # A private source projection excludes their defaults; only replaceable siblings
 # enter the same-filesystem aside. Root metadata is never copied from extraction.
+# CLEAN_INSTALL_KEEP_UNKNOWN=1 also keeps top-level entries the release does not
+# ship, so folders users added next to the app are never cleaned away.
 # Invalid keep paths return65 before effects; deployment failures return252.
 _deploy_replace_contents() {
   local source="$1" target="$2" clean="$3" aside='' stage entry path part rest mount parent replace_error=0
@@ -4246,6 +4248,9 @@ _deploy_replace_contents() {
   fi
   while IFS= read -r -d '' entry; do
     if [[ -d "$entry" && ! -L "$entry" ]] && mountpoint -q "$entry" 2> /dev/null; then protected["${entry##*/}"]=1; fi
+    if [[ "$clean" == 1 && "${CLEAN_INSTALL_KEEP_UNKNOWN:-0}" == 1 && ! -e "$stage/payload/${entry##*/}" && ! -L "$stage/payload/${entry##*/}" ]]; then
+      protected["${entry##*/}"]=1
+    fi
   done < "$stage/target"
   for entry in "${!protected[@]}"; do
     parent="$entry"

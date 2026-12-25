@@ -63,6 +63,26 @@ deploy
 [[ -z "$(find "$CASE/target" -name '.deploy-aside*')" ]]
 printf 'PASS clean deployment leaves mount points and root dotfiles untouched\n'
 
+for keep_unknown in 0 1; do
+  fresh "unknown-$keep_unknown"
+  mkdir -p "$work/src/app/owned" "$CASE/target/owned" "$CASE/target/my books"
+  printf 'new owned' > "$work/src/app/owned/file"
+  tar -czf "$work/owned.tar.gz" -C "$work/src" app
+  rm -r "$work/src/app/owned"
+  ASSET="$work/owned.tar.gz"
+  printf 'old owned' > "$CASE/target/owned/stale"
+  printf 'book' > "$CASE/target/my books/one"
+  CLEAN_INSTALL_KEEP_UNKNOWN=$keep_unknown deploy
+  [[ "$(< "$CASE/target/content")" == 'new payload' && "$(< "$CASE/target/owned/file")" == 'new owned' ]]
+  [[ ! -e "$CASE/target/owned/stale" ]]
+  if [[ "$keep_unknown" == 1 ]]; then
+    [[ "$(< "$CASE/target/my books/one")" == book ]]
+  else
+    [[ ! -e "$CASE/target/my books" ]]
+  fi
+done
+printf 'PASS keep-unknown retains folders the release does not ship and still cleans the ones it does\n'
+
 fresh copy
 mkdir "$CASE/target/data"
 printf 'mounted data' > "$CASE/target/data/row"
