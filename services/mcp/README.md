@@ -33,13 +33,13 @@ This server has no authentication, rate limiting or approval workflow.
 
 | # | Tool | Use |
 |---|---|---|
-| 1 | `search_scripts` | All words AND canonicalized tags; default 10, max 25; compact id/slug/title/tags/snippet and `matched` field names |
-| 2 | `list_tags` | Case-insensitive prefix-filtered tags/counts; default 30, max 100 |
-| 3 | `get_script` | Metadata/notes, variable names and compact deployment summary; `section` pages guidance, `field` recovers prose |
-| 4 | `get_script_variables` | Default script-declared descriptors and other accepted framework names; `scope`/`names` select descriptors; evidence/dynamic refs opt-in |
-| 5 | `build_install_command` | Validate every accepted input and return a quoted command; `include_details: true` adds the full effective-value/provenance audit |
+| 1 | `search_scripts` | All words AND canonicalized tags; default 10, max 25; items contain `slug`, `title`, `tags`, `snippet` and `matched` |
+| 2 | `list_tags` | `tags` maps canonical tags to counts; case-insensitive prefix; default 30, max 100 |
+| 3 | `get_script` | Metadata/notes, true flags, script variable names, framework variable count and compact deployment summary; `section` pages guidance, `field` recovers prose |
+| 4 | `get_script_variables` | Script-declared descriptors and other framework names by default; `scope`/`names` select descriptors; `include_evidence` adds compatibility, bounds scope and sources; dynamic refs opt-in |
+| 5 | `build_install_command` | Validate every accepted input and return a quoted command; `include_details: true` adds effective values, provenance, notices and execution context |
 | 6 | `get_script_source` | Source chunks, max 8000 Unicode characters; follow `next_offset` |
-| 7 | `plan_deployment` | Shared command validation plus static input audit, supplied override descriptors, deployment summary and unchecked host-facts checklist; details opt-in |
+| 7 | `plan_deployment` | Shared command validation plus static input audit, supplied override descriptors and unchecked host facts; `include_details: true` adds summaries, compatibility, full descriptors, requirement text and notices |
 
 Only `type: "lxc"` is accepted (optional on search/tags). Unknown input
 properties are rejected. Every tool offers an optional `revision`; pin the
@@ -50,9 +50,11 @@ Every emitted tool result, including both structured JSON and the identical
 JSON text, fits 24 KiB. Pages shrink to fit. If one entry still exceeds the
 budget, display prose (title, description, notes, variable label/help) may be
 shortened with ` [truncated]` and a `truncated` entry naming the field and
-`follow_up: {tool, args}`. Search descriptions become marked snippets of at
-most 160 Unicode characters; `get_script` reads the full description. Search
-still matches/ranks the entire description, not the snippet.
+`follow_up: {tool, args}`. A shortened search snippet ends in ` [truncated]`
+and is at most 160 Unicode characters. Pass the hit's `slug` and the page's
+`revision` to `get_script` for the full description. An oversized search title
+can still have a page-level `truncated` entry. Search matches and ranks on the
+entire description.
 
 Follow recovery handles before relying on abbreviated prose, especially notes.
 `get_script` with `field` (a prose JSON pointer), `offset` (default 0) and
@@ -99,7 +101,9 @@ with accepted text-token matches, in that order; it is not a confidence score.
 Empty text queries return `matched: []`, even with tag filters. Ranking and
 provenance use the same matching pass; full matched paragraphs are not repeated.
 
-Read the script and every page in the selected scope before building a command;
+`get_script` reports `script_variable_names`, `framework_variable_total` and
+only true `flags` (omitted if none). It includes compatibility without source
+evidence. Read the script and every page in the selected scope before building a command;
 read descriptors for every override, not every inherited input. Variable reads
 default to `scope: "script"`: only descriptors whose origin is script-declared
 (including sizing/OS defaults) are returned in `items`. Other accepted names
@@ -120,8 +124,8 @@ only for unset values. Without an operator, `default.empty_semantics` states
 the empty behavior explicitly. An empty value that does not trigger the default
 still has to pass the [variable domain](../../tools/agent/README.md#variable-contract).
 Variable `rules` IDs refer only to rules used on that page; unrelated rules
-are omitted. Compatibility
-facts appear once; evidence is opt-in. Dynamic tags/branches appear once in
+are omitted. `include_evidence: true` adds compatibility, descriptor sources
+and `domain.bounds_scope` when present. Dynamic tags/branches appear once in
 `dynamic`, not duplicated in each variable domain.
 
 Commands always include `mode='default'`, the selected mirror's `REPO_BASE`
@@ -163,18 +167,19 @@ lists. Conflicting package-manager families or cited source guards return
 A default target still is not an independently tested installation.
 
 Command results default to `valid`, `command`, `errors`, concise `warnings`,
-`execution_context` and `revision`. `include_details: true` additionally returns
+and `revision`. `include_details: true` additionally returns
 `effective_values`, `requested_selection`, `effective_selection`,
-`installer_tracking_ref: "main"` and `installer_pinned: false`, including on
-validation failures. This changes the former full-audit default; clients needing
-those fields must opt in. Shadowing, empty-default and compatibility diagnostics
+`installer_tracking_ref: "main"`, `installer_pinned: false`, `execution_context`
+and `notices`, including on validation failures. Shadowing, empty-default and compatibility diagnostics
 remain in the compact result. Errors direct callers to the appropriate
 `get_script_variables` names/scope, without relaxing validation.
 
-Every command result retains a moving-main warning: revision pins catalogue
-and validation only. The command downloads the mirror's current main when run,
+Revision pins catalogue and validation only. The command downloads the
+mirror's current main when run,
 which may differ from inspected bytes. Installed updater code/libraries are
 frozen in bundles; later base-relative fetches use the baked main REPO_BASE.
+Detailed results put this moving-main notice, the syntax-only validation
+notice and any unresolved host/expression-default notice in `notices`.
 Source `source_url` instead names
 exact revisioned bytes using public `manifest.site_url`, never the private fetch
 origin; absent public URL means null.
@@ -190,11 +195,10 @@ cached manifest to advertise that enum; it does not fetch script/index data.
 Git precedence, quoting and emission for both tools. `valid` means static input
 validation, never approval to execute or proof of target-host readiness.
 
-Default plans return a short script summary, execution context, requested and
-effective value rows for supplied non-sensitive inputs, emitted flags,
-script-declared names, descriptors/rules
-only for supplied non-sensitive overrides, compatibility, compact deployment
-summary, unresolved inputs, warnings and command. Requested `""` stays distinct
+Default plans add requested and effective value rows, emitted flags and
+descriptors/rules for supplied non-sensitive inputs, unresolved inputs and
+unchecked host facts to the compact command result. Git selections appear
+when present. Requested `""` stays distinct
 from omission. Effective values are static inputs, not observed CT settings;
 expression/host-derived values remain null. Empty auto-selected storage/ID
 inputs are explicitly unresolved. Unknown and sensitive inputs are refused;
@@ -204,20 +208,23 @@ rejected secret values never enter the audit or descriptor output.
 `host_facts: {status: "unchecked", items: [...]}` for the selected Linux/OVS bridge,
 active rootdir and vztmpl storage roles, free CTID/configs/backing volumes,
 OS/version/host-architecture template availability, free CPU/RAM/disk plus
-template staging space, and the selected onboot effect. IDs are not reserved;
-installer substitution/storage fallbacks remain possible. Architecture/libc
-requirements from reviewed compatibility facts are included when present.
+template staging space, and the selected onboot effect. Each fact has an `id`
+and `target`. By default, `requirement` adds information about ID reservation,
+storage fallback and install-time startup, or gives the full script-specific
+architecture/libc requirement when present.
 The MCP never queries the host or runs these checks.
 
 Host-check targets expose the relevant effective defaults without repeating them
-as value rows. `include_details: true` adds full effective-value/provenance audit and all
-non-sensitive descriptors with evidence. Descriptor lists shrink to fit the
+as value rows. `include_details: true` adds full requirement text, `summary`,
+`script_variable_names`, `compatibility`, `deployment` and `values_semantics`.
+It also adds the detailed command fields and all non-sensitive descriptors
+with evidence. Descriptor lists shrink to fit the
 wire budget with `variables.total` and an exact-name `variables.follow_up`
 handle to `get_script_variables`; rules are page-local. Follow it to completion.
 Commands/defaults/domains/constraints are never shortened. Irreducibly oversized
 plans return `result_too_large`, not a partial command or input audit.
 
-Normal `get_script` and plan results carry the artifact's compact `deployment`:
+Normal `get_script` results carry the artifact's compact `deployment`:
 authored review status/runtime highlights/warnings, partial observed counts,
 framework reference and section names/counts (read with the `section` selector).
 Review identities and artifact paths stay in detailed reads. Missing guidance is

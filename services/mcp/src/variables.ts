@@ -201,7 +201,13 @@ export function resolveValues(descriptors: Descriptor[], values: Record<string, 
   }
   const selection = resolveGitSelection(descriptors, values, effective);
   errors.push(...selection.errors); warnings.push(...selection.warnings);
-  if (Object.values(effective).some(v => v === null)) warnings.push('Host/expression defaults are unresolved; determined on the target host.');
-  warnings.push('Syntactic validation only; installer must check resources, templates and cross-field requirements.');
-  return { errors, warnings, effective_values: effective, emitted, requested_selection: selection.requested_selection, effective_selection: selection.effective_selection };
+  return { errors, warnings, notices: validationNotices(effective), effective_values: effective, emitted,
+    requested_selection: selection.requested_selection, effective_selection: selection.effective_selection };
+}
+
+function validationNotices(effective: Record<string, string | null>) {
+  const notices: string[] = [];
+  if (Object.values(effective).some(v => v === null)) notices.push('Host/expression defaults are unresolved; determined on the target host.');
+  notices.push('Syntactic validation only; installer must check resources, templates and cross-field requirements.');
+  return notices;
 }

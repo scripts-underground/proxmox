@@ -11,7 +11,8 @@ export function renderInstallCommand(base: string, path: string): string {
 export function prepareCommand(detail: Detail, manifest: Manifest, mirror: string | undefined, values: Record<string, string>) {
   const resolved = resolveValues(detail.variables, values);
   const compatibility = checkCompatibility(detail.compatibility, resolved.effective_values);
-  resolved.errors.push(...compatibility.errors); resolved.warnings.push(...compatibility.warnings, MOVING_MAIN_NOTICE);
+  resolved.errors.push(...compatibility.errors); resolved.warnings.push(...compatibility.warnings);
+  resolved.notices.push(MOVING_MAIN_NOTICE);
   if (resolved.effective_selection) resolved.warnings.push(`Git checkout: ${resolved.effective_selection.mode} ${resolved.effective_selection.value}.`);
   const name = mirror ?? 'github';
   if (!Object.hasOwn(manifest.mirrors, name)) {
@@ -31,8 +32,9 @@ export function prepareCommand(detail: Detail, manifest: Manifest, mirror: strin
     execution_context: detail.execution_context, revision: manifest.revision };
 }
 export function commandProjection(prepared: ReturnType<typeof prepareCommand>, includeDetails = false) {
-  const { effective_values, emitted, requested_selection, effective_selection, installer_tracking_ref, installer_pinned, ...compact } = prepared;
-  return { ...compact, ...(includeDetails ? { effective_values, requested_selection, effective_selection, installer_tracking_ref, installer_pinned } : {}) };
+  const { effective_values, emitted, requested_selection, effective_selection, installer_tracking_ref, installer_pinned,
+    notices, execution_context, ...compact } = prepared;
+  return { ...compact, ...(includeDetails ? { effective_values, requested_selection, effective_selection, installer_tracking_ref, installer_pinned, notices, execution_context } : {}) };
 }
 export function buildCommand(detail: Detail, manifest: Manifest, mirror: string | undefined, values: Record<string, string>, includeDetails = false) {
   return commandProjection(prepareCommand(detail, manifest, mirror, values), includeDetails);

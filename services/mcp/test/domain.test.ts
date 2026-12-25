@@ -5,7 +5,7 @@ import { buildCommand, quote } from '../src/command';
 import { checkCompatibility, domainReason, resolveValues, validDomain } from '../src/variables';
 import { type Descriptor, type Detail, type Domain, type Manifest } from '../src/data';
 import { budget, resultSize, RESULT_BUDGET } from '../src/results';
-import { decodeCursor, page } from '../src/catalogue';
+import { decodeCursor, windowPage } from '../src/catalogue';
 import { checkRequest } from '../src/index';
 
 export const descriptor = (name: string, overrides: Partial<Descriptor> = {}): Descriptor => ({ name, origin: 'script', label: name, help: null, sensitive: false,
@@ -245,19 +245,22 @@ test('compatibility rejects negative evidence but does not invent support lists'
     assert.equal(checkCompatibility({ ...facts, package_managers: [], requirements: [requirement] }, { var_os: 'alpine', var_version: '3.22' }).errors[0].code, 'incompatible_os');
   }
 });
-test('every command result states moving-main provenance even when invalid', () => {
+test('detailed command results state moving-main provenance even when invalid', () => {
   const detail = { variables: [descriptor('var_cpu', { domain: { kind: 'integer', min: 1 } })], source: { path: 'scripts/lxc/fixture.sh' }, execution_context: 'run as root on the Proxmox host' } as Detail;
   for (const values of [{}, { var_cpu: '0' }] as Record<string, string>[]) {
     const r = buildCommand(detail, manifest, 'github', values, true);
     assert.equal(r.installer_tracking_ref, 'main'); assert.equal(r.installer_pinned, false);
-    assert.ok(r.warnings.some(w => typeof w === 'string' && w.includes('may differ from inspected code')));
+    assert.deepEqual(r.warnings, []);
+    assert.equal(r.notices?.length, 2, 'no host-default notice when all defaults resolve');
+    assert.ok(r.notices?.some(notice => notice.includes('Syntactic validation only')));
+    assert.ok(r.notices?.some(notice => notice.includes('may differ from inspected code')));
   }
 });
 test('compact commands still validate framework inputs and expose details only on request', () => {
   const detail = { variables: [descriptor('var_cpu', { origin: 'framework', domain: { kind: 'integer', min: 1 }, default: { kind: 'literal', value: '2' } })],
     source: { path: 'scripts/lxc/fixture.sh' }, execution_context: 'run as root on the Proxmox host' } as Detail;
   const compact = buildCommand(detail, manifest, 'github', { var_cpu: '3' });
-  assert.deepEqual(Object.keys(compact).sort(), ['valid', 'command', 'errors', 'warnings', 'execution_context', 'revision'].sort());
+  assert.deepEqual(Object.keys(compact).sort(), ['valid', 'command', 'errors', 'warnings', 'revision'].sort());
   assert.equal(compact.valid, true); assert.match(compact.command!, /var_cpu='3'/);
   const invalid = buildCommand(detail, manifest, 'github', { var_cpu: '0' });
   assert.equal(invalid.valid, false); assert.match(invalid.errors[0].guidance, /names=\["var_cpu"\]/);
@@ -266,10 +269,13 @@ test('compact commands still validate framework inputs and expose details only o
   assert.deepEqual(detailed.effective_values, { var_cpu: '3' });
   assert.equal(detailed.command, compact.command); assert.deepEqual(detailed.errors, compact.errors);
   assert.equal(detailed.installer_pinned, false);
+  assert.equal(detailed.execution_context, detail.execution_context);
 });
 test('byte budget shrinks pages without losing identifiers or accepting changed filters', () => {
-  const p = page(Array.from({ length: 25 }, (_, id) => ({ id, text: '\u00e9'.repeat(1000) })), 0, 25, manifest.revision, 'scope');
+  const items = Array.from({ length: 25 }, (_, id) => ({ id, text: '\u00e9'.repeat(1000) }));
+  const p = windowPage(items, 0, 25, manifest.revision, 'scope', rows => ({ items: rows, total: items.length }));
   assert.ok(p.items.length < 25); assert.ok(resultSize(p) <= RESULT_BUDGET);
+  assert.deepEqual(p.items, items.slice(0, p.items.length)); assert.equal(p.total, 25);
   assert.equal(decodeCursor(p.next_cursor!, 'scope')?.offset, p.items.length);
   assert.throws(() => decodeCursor(p.next_cursor!, 'other'));
   assert.throws(() => budget({ huge: 'x'.repeat(RESULT_BUDGET) }), /24 KiB/);

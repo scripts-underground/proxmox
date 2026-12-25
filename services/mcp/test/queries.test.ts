@@ -15,14 +15,15 @@ async function fixture(site_url?: string, change: (detail: Detail) => void = () 
     source: { path: 'scripts/lxc/fixture.sh', artifact_path: 'source/lxc/fixture.sh', sha256: await sha256(new TextEncoder().encode(source)) } } as Detail;
   change(detail);
   const index = JSON.stringify({ schema_version: 1, scripts: [{ ...entry, title: detail.title, description: detail.description }, { ...entry, slug: 'second', id: 'lxc/second' }], tag_aliases: { ebooks: 'ebook', eBook: 'ebook' } });
-  const files = new Map([['index.json', index], ['scripts/lxc/fixture.json', JSON.stringify(detail)], ['source/lxc/fixture.sh', source]]);
+  const files = new Map([['index.json', index], ['tags.json', JSON.stringify({ ebook: 2, editing: 1, video: 1 })],
+    ['scripts/lxc/fixture.json', JSON.stringify(detail)], ['source/lxc/fixture.sh', source]]);
   const hashes = await Promise.all([...files].map(async ([path, text]) => ({ path, sha256: await sha256(new TextEncoder().encode(text)) })));
   let indexCalls = 0;
   const data = new Artifacts('http://private.example', async input => {
     const path = new URL(String(input)).pathname;
     if (path.endsWith('/manifest.json')) return Response.json({ schema_version: 1, revision, site_url,
       artifacts: hashes.map(a => ({ ...a, path: `agent/v1/${revision}/${a.path}` })), mirrors: { github: { url: 'https://example/main' } },
-      generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 2, lxc: 2, tags: 1 } });
+      generated_at: '2026-11-14T00:00:00Z', counts: { scripts: 2, lxc: 2, tags: 3 } });
     const relative = path.slice(`/agent/v1/${revision}/`.length);
     if (relative === 'index.json') indexCalls++;
     return new Response(files.get(relative), { status: files.has(relative) ? 200 : 404 });
@@ -60,17 +61,44 @@ test('search resolves a cursor pin before reading that revision\'s alias index',
   assert.equal(older.indexCalls(), 1);
 });
 test('rule references are shared once; evidence remains available without changing meaning', async () => {
-  const { queries } = await fixture();
+  const domain = { kind: 'integer' as const, min: 1, max: 8, bounds_scope: { max: 'framework policy' } };
+  const facts = { declared_target: { os: 'debian', version: '13' },
+    package_managers: [{ manager: 'apt', command: 'apt', hook: 'install_script', evidence: [{ file: 'fixture.sh', line: 1 }] }],
+    requirements: [{ kind: 'libc', message: 'Requires glibc', evidence: [{ file: 'fixture.sh', line: 2 }] }] };
+  const { queries } = await fixture(undefined, detail => {
+    detail.variables[0].default.value = '2';
+    detail.variables[0].domain = domain;
+    detail.compatibility = facts;
+  });
   const args = { slug: 'fixture', limit: 100, include_dynamic: false };
   const normal = await queries.variables(args), evidence = await queries.variables({ ...args, include_evidence: true });
   assert.equal(normal.rules.length, 1); assert.equal(evidence.rules.length, 1);
   assert.deepEqual(normal.items.map(v => v.rules), [['rule-1'], ['rule-1']]);
+  assert.equal(normal.compatibility, undefined);
+  assert.deepEqual(evidence.compatibility, facts);
+  assert.deepEqual(evidence.items[0].domain, domain);
   for (let i = 0; i < normal.items.length; i++) {
     assert.equal(normal.items[i].origin, undefined);
     assert.deepEqual(normal.items[i].default, evidence.items[i].default);
-    assert.deepEqual(normal.items[i].domain, evidence.items[i].domain);
+    const { bounds_scope, ...compact } = evidence.items[i].domain;
+    assert.deepEqual(normal.items[i].domain, compact);
     assert.equal(evidence.items[i].origin, 'script'); assert.ok(evidence.items[i].evidence!.length);
   }
+  const metadata = await queries.script({ slug: 'fixture' });
+  assert.ok('compatibility' in metadata);
+  assert.deepEqual(metadata.compatibility, { declared_target: facts.declared_target,
+    package_managers: [{ manager: 'apt', command: 'apt', hook: 'install_script' }],
+    requirements: [{ kind: 'libc', message: 'Requires glibc' }] });
+});
+test('tag maps preserve canonical ordering and prefix-bound pagination', async () => {
+  const { queries } = await fixture();
+  const first = await queries.tags({ prefix: ' E ', limit: 1 });
+  assert.deepEqual(first.tags, { ebook: 2 }); assert.equal(first.total, 2);
+  assert.ok(first.next_cursor);
+  const last = await queries.tags({ prefix: 'e', limit: 1, cursor: first.next_cursor });
+  assert.deepEqual(last, { tags: { editing: 1 }, total: 2, next_cursor: null, revision: first.revision });
+  await assert.rejects(queries.tags({ prefix: 'v', limit: 1, cursor: first.next_cursor }), { code: 'invalid_value' });
+  assert.deepEqual((await queries.tags({ prefix: 'no match', limit: 1 })).tags, {});
 });
 test('public source provenance is separate from private fetch origin', async () => {
   for (const site of [undefined, 'https://public.example/catalogue/']) {
@@ -85,11 +113,18 @@ test('scope and names select exact descriptors; rules are the returned page clos
     detail.variables[0].rules = [{ kind: 'first', message: 'First rule' }];
     detail.variables[1].rules = [{ kind: 'second', message: 'Second rule' }];
     detail.variables.push({ ...detail.variables[0], name: 'var_framework', origin: 'framework', rules: [{ kind: 'third', message: 'Third rule' }] });
+    detail.flags = { enabled: true, disabled: false };
   });
   const args = { slug: 'fixture', limit: 100, include_dynamic: false };
   const normal = await queries.variables(args);
   assert.deepEqual(normal.items.map(v => v.name), ['var_first', 'var_second']);
   assert.deepEqual(normal.framework_names, ['var_framework']); assert.equal(normal.framework_total, 1);
+  const metadata = await queries.script({ slug: 'fixture' });
+  assert.ok('script_variable_names' in metadata);
+  assert.deepEqual(metadata.script_variable_names, ['var_first', 'var_second']);
+  assert.equal(metadata.framework_variable_total, 1);
+  assert.deepEqual(metadata.flags, { enabled: true });
+  assert.equal(Object.hasOwn(metadata, 'variable_names'), false);
   assert.deepEqual(normal.rules.map(r => r.kind), ['first', 'second']);
   const all = await queries.variables({ ...args, scope: 'all' });
   assert.deepEqual(all.items.map(v => v.name), ['var_first', 'var_second', 'var_framework']); assert.equal(all.framework_names, undefined);
@@ -123,16 +158,15 @@ test('framework name discovery is bounded, complete and cursor-paged', async () 
 });
 test('snippets are marked and recoverable without changing full-description search', async () => {
   const description = 'DNS ' + 'long '.repeat(100) + 'needle';
-  const { queries } = await fixture(undefined, detail => { detail.description = description; });
+  const { queries } = await fixture(undefined, detail => { detail.description = description; detail.flags = { disabled: false }; });
   const found = await queries.search({ query: 'needle', limit: 10 });
   assert.equal(found.total, 1); const item = found.items[0];
   assert.ok(Array.from(item.snippet).length <= 160); assert.match(item.snippet, / \[truncated\]$/);
-  assert.equal('url' in item, false); assert.equal('description' in item, false);
-  const handle = item.truncated![0].follow_up;
-  assert.equal(handle.tool, 'get_script');
-  const full = await queries.script(handle.args as { slug: string; revision: string });
+  assert.deepEqual(Object.keys(item).sort(), ['matched', 'slug', 'snippet', 'tags', 'title']);
+  const full = await queries.script({ slug: item.slug, revision: found.revision });
   assert.ok('description' in full);
   assert.equal(full.description, description);
+  assert.equal('flags' in full, false);
 });
 test('single oversized prose entries recover losslessly; constraints and defaults never truncate', async () => {
   const long = '\u00e9\ud83d\ude80"\\\n'.repeat(5000), fallback = 'critical-default';
@@ -142,7 +176,7 @@ test('single oversized prose entries recover losslessly; constraints and default
     detail.title = long;
   });
   const metadata = await queries.script({ slug: 'fixture' });
-  assert.ok('variable_names' in metadata);
+  assert.ok('script_variable_names' in metadata);
   assert.ok(resultSize(metadata) <= RESULT_BUDGET);
   assert.ok(metadata.truncated?.some(t => t.field === 'notes_markdown'));
   const variable = await queries.variables({ slug: 'fixture', names: ['var_first'], include_dynamic: false, limit: 100 });
