@@ -2968,7 +2968,7 @@ setup_deb822_repo() {
 
   # Import GPG key (auto-detect binary vs ASCII-armored format). A working source
   # from before stays in place until the new key is ready.
-  local tmp_gpg
+  local tmp_gpg tmp_key
   tmp_gpg=$(mktemp) || return 252
   curl -fsSL "$gpg_url" -o "$tmp_gpg" || {
     msg_error "Failed to download GPG key for ${name} from: ${gpg_url}"
@@ -2979,9 +2979,13 @@ setup_deb822_repo() {
 
   if grep -q "BEGIN PGP" "$tmp_gpg" 2> /dev/null; then
     # ASCII-armored — dearmor to binary
-    gpg --dearmor --yes -o "$tmp_gpg.bin" < "$tmp_gpg" && mv -f "$tmp_gpg.bin" "$tmp_gpg" || {
+    tmp_key=$(mktemp) || {
+      rm -f "$tmp_gpg"
+      return 252
+    }
+    gpg --dearmor --yes -o "$tmp_key" < "$tmp_gpg" && mv -f "$tmp_key" "$tmp_gpg" || {
       msg_error "Failed to read GPG key for ${name}"
-      rm -f "$tmp_gpg" "$tmp_gpg.bin"
+      rm -f "$tmp_gpg" "$tmp_key"
       return 251
     }
   fi

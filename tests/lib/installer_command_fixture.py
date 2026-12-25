@@ -57,7 +57,7 @@ mktemp() {
 }
 printf() {
   case "$EMIT_FAULT:$1" in
-    header:'#!/usr/bin/env bash\n'|printer:'%s\n'|body:'run_downloaded_script %q %q\nexit "$?"\n')
+    header:'#!/usr/bin/env bash\n'*|printer:'%s\n'|body:'run_downloaded_script %q %q\nexit "$?"\n')
       if [[ "$EMIT_FAULT" != printer || "${2:-}" == 'msg_error() {'* ]]; then
         builtin printf '# incomplete\n'
         return 61

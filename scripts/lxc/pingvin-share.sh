@@ -113,7 +113,7 @@ pingvin_has_backend_unit() {
   local unit=/etc/systemd/system/pingvin-share.service text
   ! pingvin_has_old_unit || return 1
   text=$(cat "$unit" "$unit.d"/*.conf 2> /dev/null) || true
-  [[ "$text" != */opt/pingvin-share/frontend* ]] || return 1
+  [[ "$text" != *frontend* ]] || return 1
   grep -qE '^(WorkingDirectory=/opt/pingvin-share(/backend)?/?$|ExecStart=.*/opt/pingvin-share/backend/)' <<< "$text"
 }
 

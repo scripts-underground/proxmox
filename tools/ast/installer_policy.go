@@ -247,6 +247,11 @@ func installerTransfers(args []*syntax.Word, options downloaderOptions) download
 	var transfers downloaderTransfers
 	for i := 0; i < len(args); i++ {
 		arg, literal := shellLiteralWord(args[i])
+		if option := installerOptionPrefix(args[i]); !literal && option != "" {
+			// The value of an option such as --header="$value" is no transfer. The mark
+			// stands for it, and as an output it counts as a file.
+			arg, literal = option+"?", true
+		}
 		if !literal || len(arg) < 2 || arg[0] != '-' {
 			transfers.urls++
 			continue
@@ -287,6 +292,18 @@ func installerTransfers(args []*syntax.Word, options downloaderOptions) download
 		}
 	}
 	return transfers
+}
+
+// installerOptionPrefix returns the literal start of a word that is an option.
+func installerOptionPrefix(word *syntax.Word) string {
+	if len(word.Parts) == 0 {
+		return ""
+	}
+	start, ok := word.Parts[0].(*syntax.Lit)
+	if !ok || len(start.Value) < 2 || start.Value[0] != '-' {
+		return ""
+	}
+	return start.Value
 }
 
 func installerStdoutPath(path string) bool {
