@@ -280,14 +280,18 @@ def clean_cases(work):
     tentative = {'out': '    inet6 2001:db8::5/64 scope global tentative\n'}
     none = {'rc': 0}
     exec_key = 'pct:exec:101'
+    manual = network.replace('ip=dhcp', 'ip=manual')
+    route = ['ip', '-4', 'route', 'show', 'default']
     for label, state, faults, status, expected in [
+        ('guest-managed', 'stopped', {exec_key + '#1': none, exec_key + '#2': none, exec_key + '#3': {'out': 'default via 192.0.2.1 dev br0\n'}},
+         0, [*probes, route]),
         ('late-ipv4', 'stopped', {exec_key + '#1': none, exec_key + '#2': none, exec_key + '#3': ipv4}, 0, [*probes, probes[0]]),
         ('late-ipv6', 'stopped', {exec_key + '#1': none, exec_key + '#2': tentative, exec_key + '#3': none, exec_key + '#4': ipv6}, 0, probes * 2),
         ('never', 'stopped', {exec_key: {'rc': 1}}, 69, probes * 20),
         ('already-running', 'running', {}, 0, []),
     ]:
         case = fixture(work, 'clean-network-' + label, 'clean-lxcs', faults=faults,
-                       extra=dict(containers={'101': dict(state=state, net=network)}))
+                       extra=dict(containers={'101': dict(state=state, net=manual if label == 'guest-managed' else network)}))
         write(case / 'bin/sleep', '#!/bin/sh\n', 0o755)
         result = outcome(case, status, success='Finished,')
         commands = [r['argv'][r['argv'].index('--') + 1:] for r in events(case) if r['argv'][0] == 'exec']

@@ -75,8 +75,16 @@ function restore_clean_start() {
   fi
 }
 
+# With an empty interface name, a default route counts.
 function clean_interface_ready() {
   local addresses line
+  if [[ -z "$2" ]]; then
+    for line in -4 -6; do
+      addresses=$(pct exec "$1" -- ip "$line" route show default 2> /dev/null) || addresses=''
+      [[ -z "$addresses" ]] || return 0
+    done
+    return 1
+  fi
   addresses=$(pct exec "$1" -- ip -4 addr show dev "$2" 2> /dev/null) || addresses=''
   if [[ "$addresses" == *'inet '* ]]; then return 0; fi
   addresses=$(pct exec "$1" -- ip -6 addr show dev "$2" scope global 2> /dev/null) || addresses=''
@@ -114,7 +122,11 @@ function run_lxc_clean() {
     case "$key" in
       ostype:) os=$value ;;
       template:) template=$value ;;
-      net[0-9]*:) if [[ ",$value" =~ ,name=([^,]+) ]]; then interfaces+=("${BASH_REMATCH[1]}"); fi ;;
+      net[0-9]*:)
+        if [[ ",$value" =~ ,name=([^,]+) ]]; then interfaces+=("${BASH_REMATCH[1]}"); fi
+        # The guest sets this one up itself, maybe as part of a bridge or VLAN.
+        if [[ ! ",$value" =~ ,ip6?=[0-9a-f] ]]; then interfaces+=(''); fi
+        ;;
     esac
   done <<< "$config"
   if [[ "$template" == 1 || ! "$os" =~ ^(debian|ubuntu|alpine)$ ]]; then
