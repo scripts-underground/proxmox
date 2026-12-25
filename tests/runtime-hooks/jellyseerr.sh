@@ -58,7 +58,7 @@ runtime_hooks_publication_assert() {
   check "$resolved" "$c/local/sbin/update" "$app/$variant 'update' resolves to the first PATH entry"
   check "$(head -n 1 "$resolved")" '#!/usr/bin/env bash' "$app/$variant Bash updater published"
   check "$(grep -c 'community-scripts/ProxmoxVE/main/ct/seerr.sh' "$resolved")" 1 "$app/$variant 'update' now runs the Seerr script"
-  check "$(grep -E '^declare -- (NSAPP|LXC_SCRIPT_ID)=' "$resolved" || true)" $'declare -- NSAPP=seerr\ndeclare -- LXC_SCRIPT_ID=seerr' "$app/$variant identifies itself as Seerr alone"
+  check "$(grep -E '^declare -- (NSAPP|LXC_SCRIPT_ID)=' "$resolved" || true)" 'declare -- NSAPP=seerr' "$app/$variant names Seerr alone, without a script of ours"
   check "$(stat -c %a "$resolved")" 755 "$app/$variant mode precedes publication"
   check "$(grep -c '^run_downloaded_script ' "$resolved")" 2 "$app/$variant helper plus terminal invocation"
   check "$(readlink "$c/usr-bin/update" || true)" /usr/local/sbin/update "$app/$variant /usr/bin/update links to the same command"
