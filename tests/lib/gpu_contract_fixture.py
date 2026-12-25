@@ -1,6 +1,7 @@
 """Actual manual GPU providers; only lower-level hardware/CT/package effects modeled."""
 import os
 from pathlib import Path
+import re
 import shlex
 import stat
 import subprocess
@@ -12,7 +13,11 @@ def exercise_usb_contract(source, work, run, check, base, sections):
     mounts = ['/dev/serial/by-id dev/serial/by-id none bind,optional,create=dir'] + [
         f'/dev/{node} dev/{node} none bind,optional,create=file' for node in ('ttyUSB0', 'ttyUSB1', 'ttyACM0', 'ttyACM1')]
     active = lambda facts: facts['after'].split('[pve:pending]')[0]
-    added = lambda facts, before: sorted(set(active(facts).splitlines()) - set(before.split('[pve:pending]')[0].splitlines()))
+    # Proxmox VE itself gives a container without an identity one with the first write.
+    identity = re.compile(r'meta: rtime=[0-9]{1,15},uid=[a-z2-7]{20}')
+    added = lambda facts, before: sorted(
+        line for line in set(active(facts).splitlines()) - set(before.split('[pve:pending]')[0].splitlines())
+        if not identity.fullmatch(line))
     expected = sorted(['lxc.cgroup2.devices.allow: c 166:* rwm', 'lxc.cgroup2.devices.allow: c 188:* rwm'] +
                       ['lxc.mount.entry: ' + mount for mount in mounts])
 
