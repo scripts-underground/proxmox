@@ -84,7 +84,7 @@ scrutiny_install_influxdb() {
   local version status
   setup_deb822_repo \
     "influxdb" \
-    "https://repos.influxdata.com/influxdb2.key" \
+    "https://repos.influxdata.com/influxdata-archive.key" \
     "https://repos.influxdata.com/debian" \
     "stable" \
     "main" || return $?
