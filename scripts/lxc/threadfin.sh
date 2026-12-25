@@ -77,13 +77,16 @@ function update_script() {
     ARCH=$(uname -m)
     [[ "$ARCH" == "x86_64" ]] && ARCH="amd64"
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
-    fetch_and_deploy_gh_release "threadfin-app" "threadfin/threadfin" "singlefile" "latest" "/opt/threadfin" "Threadfin_linux_${ARCH}"
+    fetch_and_deploy_gh_release "threadfin-app" "threadfin/threadfin" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/threadfin" "Threadfin_linux_${ARCH}"
     mv /opt/threadfin/threadfin-app /opt/threadfin/threadfin
 
     msg_info "Starting Service"
     systemctl start threadfin
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

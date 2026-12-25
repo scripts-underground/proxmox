@@ -98,7 +98,7 @@ function update_script() {
     systemctl stop trip
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "trip" "itskovacs/TRIP" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "trip" "itskovacs/TRIP" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Frontend"
     cd /opt/trip/src || exit
@@ -117,6 +117,9 @@ function update_script() {
     systemctl start trip
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

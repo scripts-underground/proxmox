@@ -94,7 +94,7 @@ function update_script() {
     systemctl stop nightscout
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "nightscout" "nightscout/cgm-remote-monitor" "tarball"
+    fetch_and_deploy_gh_release "nightscout" "nightscout/cgm-remote-monitor" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Nightscout"
     cd /opt/nightscout || exit
@@ -105,6 +105,9 @@ function update_script() {
     systemctl start nightscout
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

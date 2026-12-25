@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "nexterm",
   "type": "lxc",
-  "total_lines": 115,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Mathias Wagner (gnmyt)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://nexterm.dev/\n\n# shellcheck disable=SC2034\nAPP=\"Nexterm\"\nvar_tags=\"${var_tags:-server-management}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-6}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  NEXTERM_ARCH=$(uname -m)\n  [[ \"$NEXTERM_ARCH\" == \"x86_64\" ]] \u0026\u0026 NEXTERM_ARCH=\"x64\"\n  [[ \"$NEXTERM_ARCH\" == \"aarch64\" ]] \u0026\u0026 NEXTERM_ARCH=\"arm64\"\n\n  fetch_and_deploy_gh_release \"nexterm-engine\" \"gnmyt/Nexterm\" \"prebuild\" \"latest\" \"/opt/nexterm/engine\" \"nexterm-engine-linux-${NEXTERM_ARCH}.tar.gz\"\n  fetch_and_deploy_gh_release \"nexterm-server\" \"gnmyt/Nexterm\" \"singlefile\" \"latest\" \"/opt/nexterm/server\" \"nexterm-server-linux-${NEXTERM_ARCH}\"\n\n  msg_info \"Creating Services\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/nexterm-engine.service\n[Unit]\nDescription=Nexterm Engine\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nExecStart=/opt/nexterm/engine/nexterm-engine\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/nexterm-server.service\n[Unit]\nDescription=Nexterm Server\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nExecStart=/opt/nexterm/server/nexterm-server\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  systemctl enable -q --now nexterm-engine\n  systemctl enable -q --now nexterm-server\n  msg_ok \"Created Services\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:6989${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /opt/nexterm/server/nexterm-server ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  NEXTERM_ARCH=$(uname -m)\n  [[ \"$NEXTERM_ARCH\" == \"x86_64\" ]] \u0026\u0026 NEXTERM_ARCH=\"x64\"\n  [[ \"$NEXTERM_ARCH\" == \"aarch64\" ]] \u0026\u0026 NEXTERM_ARCH=\"arm64\"\n\n  if check_for_gh_release \"nexterm-engine\" \"gnmyt/Nexterm\"; then\n    msg_info \"Stopping nexterm-engine\"\n    systemctl stop nexterm-engine\n    msg_ok \"Stopped nexterm-engine\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"nexterm-engine\" \"gnmyt/Nexterm\" \"prebuild\" \"latest\" \"/opt/nexterm/engine\" \"nexterm-engine-linux-${NEXTERM_ARCH}.tar.gz\"\n\n    msg_info \"Starting nexterm-engine\"\n    systemctl start nexterm-engine\n    msg_ok \"Started nexterm-engine\"\n  fi\n\n  if check_for_gh_release \"nexterm-server\" \"gnmyt/Nexterm\"; then\n    msg_info \"Stopping nexterm-server\"\n    systemctl stop nexterm-server\n    msg_ok \"Stopped nexterm-server\"\n\n    fetch_and_deploy_gh_release \"nexterm-server\" \"gnmyt/Nexterm\" \"singlefile\" \"latest\" \"/opt/nexterm/server\" \"nexterm-server-linux-${NEXTERM_ARCH}\"\n\n    msg_info \"Starting nexterm-server\"\n    systemctl start nexterm-server\n    msg_ok \"Started nexterm-server\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"nexterm\" -- \"$@\"\n",
+  "total_lines": 121,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Mathias Wagner (gnmyt)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://nexterm.dev/\n\n# shellcheck disable=SC2034\nAPP=\"Nexterm\"\nvar_tags=\"${var_tags:-server-management}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-6}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  NEXTERM_ARCH=$(uname -m)\n  [[ \"$NEXTERM_ARCH\" == \"x86_64\" ]] \u0026\u0026 NEXTERM_ARCH=\"x64\"\n  [[ \"$NEXTERM_ARCH\" == \"aarch64\" ]] \u0026\u0026 NEXTERM_ARCH=\"arm64\"\n\n  fetch_and_deploy_gh_release \"nexterm-engine\" \"gnmyt/Nexterm\" \"prebuild\" \"latest\" \"/opt/nexterm/engine\" \"nexterm-engine-linux-${NEXTERM_ARCH}.tar.gz\"\n  fetch_and_deploy_gh_release \"nexterm-server\" \"gnmyt/Nexterm\" \"singlefile\" \"latest\" \"/opt/nexterm/server\" \"nexterm-server-linux-${NEXTERM_ARCH}\"\n\n  msg_info \"Creating Services\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/nexterm-engine.service\n[Unit]\nDescription=Nexterm Engine\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nExecStart=/opt/nexterm/engine/nexterm-engine\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/nexterm-server.service\n[Unit]\nDescription=Nexterm Server\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nExecStart=/opt/nexterm/server/nexterm-server\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  systemctl enable -q --now nexterm-engine\n  systemctl enable -q --now nexterm-server\n  msg_ok \"Created Services\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:6989${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /opt/nexterm/server/nexterm-server ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  NEXTERM_ARCH=$(uname -m)\n  [[ \"$NEXTERM_ARCH\" == \"x86_64\" ]] \u0026\u0026 NEXTERM_ARCH=\"x64\"\n  [[ \"$NEXTERM_ARCH\" == \"aarch64\" ]] \u0026\u0026 NEXTERM_ARCH=\"arm64\"\n\n  if check_for_gh_release \"nexterm-engine\" \"gnmyt/Nexterm\"; then\n    msg_info \"Stopping nexterm-engine\"\n    systemctl stop nexterm-engine\n    msg_ok \"Stopped nexterm-engine\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"nexterm-engine\" \"gnmyt/Nexterm\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/nexterm/engine\" \"nexterm-engine-linux-${NEXTERM_ARCH}.tar.gz\"\n\n    msg_info \"Starting nexterm-engine\"\n    systemctl start nexterm-engine\n    msg_ok \"Started nexterm-engine\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n\n  if check_for_gh_release \"nexterm-server\" \"gnmyt/Nexterm\"; then\n    msg_info \"Stopping nexterm-server\"\n    systemctl stop nexterm-server\n    msg_ok \"Stopped nexterm-server\"\n\n    fetch_and_deploy_gh_release \"nexterm-server\" \"gnmyt/Nexterm\" \"singlefile\" \"$CHECK_UPDATE_RELEASE\" \"/opt/nexterm/server\" \"nexterm-server-linux-${NEXTERM_ARCH}\"\n\n    msg_info \"Starting nexterm-server\"\n    systemctl start nexterm-server\n    msg_ok \"Started nexterm-server\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"nexterm\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -95,11 +95,14 @@
     "    systemctl stop nexterm-engine",
     "    msg_ok \"Stopped nexterm-engine\"",
     "",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"nexterm-engine\" \"gnmyt/Nexterm\" \"prebuild\" \"latest\" \"/opt/nexterm/engine\" \"nexterm-engine-linux-${NEXTERM_ARCH}.tar.gz\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"nexterm-engine\" \"gnmyt/Nexterm\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/nexterm/engine\" \"nexterm-engine-linux-${NEXTERM_ARCH}.tar.gz\"",
     "",
     "    msg_info \"Starting nexterm-engine\"",
     "    systemctl start nexterm-engine",
     "    msg_ok \"Started nexterm-engine\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "",
     "  if check_for_gh_release \"nexterm-server\" \"gnmyt/Nexterm\"; then",
@@ -107,11 +110,14 @@
     "    systemctl stop nexterm-server",
     "    msg_ok \"Stopped nexterm-server\"",
     "",
-    "    fetch_and_deploy_gh_release \"nexterm-server\" \"gnmyt/Nexterm\" \"singlefile\" \"latest\" \"/opt/nexterm/server\" \"nexterm-server-linux-${NEXTERM_ARCH}\"",
+    "    fetch_and_deploy_gh_release \"nexterm-server\" \"gnmyt/Nexterm\" \"singlefile\" \"$CHECK_UPDATE_RELEASE\" \"/opt/nexterm/server\" \"nexterm-server-linux-${NEXTERM_ARCH}\"",
     "",
     "    msg_info \"Starting nexterm-server\"",
     "    systemctl start nexterm-server",
     "    msg_ok \"Started nexterm-server\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -149,7 +155,7 @@
     {
       "name": "update_script",
       "start_line": 72,
-      "end_line": 110,
+      "end_line": 116,
       "name_span": {
         "start_line": 72,
         "start_col": 10,
@@ -399,7 +405,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -1746,28 +1752,35 @@
       "start_line": 91,
       "start_col": 93,
       "end_line": 91,
-      "end_col": 101
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 91,
-      "start_col": 102,
-      "end_line": 91,
-      "end_col": 123
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 91,
-      "start_col": 124,
-      "end_line": 91,
-      "end_col": 169
+      "end_col": 116
     },
     {
       "kind": "param-exp",
       "start_line": 91,
-      "start_col": 146,
+      "start_col": 94,
       "end_line": 91,
-      "end_col": 161
+      "end_col": 115
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 91,
+      "start_col": 117,
+      "end_line": 91,
+      "end_col": 138
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 91,
+      "start_col": 139,
+      "end_line": 91,
+      "end_col": 184
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 91,
+      "start_col": 161,
+      "end_line": 91,
+      "end_col": 176
     },
     {
       "kind": "command",
@@ -1806,31 +1819,92 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 96,
       "start_col": 3,
       "end_line": 96,
-      "end_col": 5
+      "end_col": 7
     },
     {
       "kind": "keyword",
-      "op": "if",
-      "start_line": 98,
-      "start_col": 3,
-      "end_line": 98,
-      "end_col": 5
+      "op": "local",
+      "start_line": 97,
+      "start_col": 5,
+      "end_line": 97,
+      "end_col": 10
     },
     {
-      "kind": "command",
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 97,
+      "start_col": 11,
+      "end_line": 97,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 97,
+      "start_col": 11,
+      "end_line": 97,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 97,
+      "start_col": 26,
+      "end_line": 97,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
       "start_line": 98,
-      "start_col": 6,
+      "start_col": 5,
       "end_line": 98,
-      "end_col": 26
+      "end_col": 7
     },
     {
       "kind": "string-dq",
       "start_line": 98,
-      "start_col": 27,
+      "start_col": 8,
+      "end_line": 98,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 98,
+      "start_col": 9,
+      "end_line": 98,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 98,
+      "start_col": 26,
+      "end_line": 98,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 98,
+      "start_col": 31,
+      "end_line": 98,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 98,
+      "start_col": 34,
+      "end_line": 98,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 98,
+      "start_col": 37,
       "end_line": 98,
       "end_col": 43
     },
@@ -1839,245 +1913,401 @@
       "start_line": 98,
       "start_col": 44,
       "end_line": 98,
-      "end_col": 59
+      "end_col": 61
     },
     {
-      "kind": "operator",
-      "op": ";",
+      "kind": "param-exp",
       "start_line": 98,
-      "start_col": 59,
+      "start_col": 45,
       "end_line": 98,
       "end_col": 60
     },
     {
       "kind": "keyword",
+      "op": "fi",
+      "start_line": 99,
+      "start_col": 3,
+      "end_line": 99,
+      "end_col": 5
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 101,
+      "start_col": 3,
+      "end_line": 101,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 101,
+      "start_col": 6,
+      "end_line": 101,
+      "end_col": 26
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 101,
+      "start_col": 27,
+      "end_line": 101,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 101,
+      "start_col": 44,
+      "end_line": 101,
+      "end_col": 59
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 101,
+      "start_col": 59,
+      "end_line": 101,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
       "op": "then",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 61,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 65
     },
     {
       "kind": "command",
-      "start_line": 99,
+      "start_line": 102,
       "start_col": 5,
-      "end_line": 99,
+      "end_line": 102,
       "end_col": 13
     },
     {
       "kind": "string-dq",
-      "start_line": 99,
+      "start_line": 102,
       "start_col": 14,
-      "end_line": 99,
+      "end_line": 102,
       "end_col": 39
     },
     {
       "kind": "command",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 5,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 14
     },
     {
       "kind": "command",
-      "start_line": 101,
+      "start_line": 104,
       "start_col": 5,
-      "end_line": 101,
+      "end_line": 104,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 101,
+      "start_line": 104,
       "start_col": 12,
-      "end_line": 101,
+      "end_line": 104,
       "end_col": 36
-    },
-    {
-      "kind": "command",
-      "start_line": 103,
-      "start_col": 5,
-      "end_line": 103,
-      "end_col": 32
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 103,
-      "start_col": 33,
-      "end_line": 103,
-      "end_col": 49
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 103,
-      "start_col": 50,
-      "end_line": 103,
-      "end_col": 65
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 103,
-      "start_col": 66,
-      "end_line": 103,
-      "end_col": 78
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 103,
-      "start_col": 79,
-      "end_line": 103,
-      "end_col": 87
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 103,
-      "start_col": 88,
-      "end_line": 103,
-      "end_col": 109
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 103,
-      "start_col": 110,
-      "end_line": 103,
-      "end_col": 148
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 103,
-      "start_col": 132,
-      "end_line": 103,
-      "end_col": 147
-    },
-    {
-      "kind": "command",
-      "start_line": 105,
-      "start_col": 5,
-      "end_line": 105,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 105,
-      "start_col": 14,
-      "end_line": 105,
-      "end_col": 39
     },
     {
       "kind": "command",
       "start_line": 106,
       "start_col": 5,
       "end_line": 106,
-      "end_col": 14
-    },
-    {
-      "kind": "command",
-      "start_line": 107,
-      "start_col": 5,
-      "end_line": 107,
-      "end_col": 11
+      "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 107,
-      "start_col": 12,
-      "end_line": 107,
-      "end_col": 36
+      "start_line": 106,
+      "start_col": 33,
+      "end_line": 106,
+      "end_col": 49
     },
     {
-      "kind": "keyword",
-      "op": "fi",
+      "kind": "string-dq",
+      "start_line": 106,
+      "start_col": 50,
+      "end_line": 106,
+      "end_col": 65
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 106,
+      "start_col": 66,
+      "end_line": 106,
+      "end_col": 78
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 106,
+      "start_col": 79,
+      "end_line": 106,
+      "end_col": 102
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 106,
+      "start_col": 80,
+      "end_line": 106,
+      "end_col": 101
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 106,
+      "start_col": 103,
+      "end_line": 106,
+      "end_col": 124
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 106,
+      "start_col": 125,
+      "end_line": 106,
+      "end_col": 163
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 106,
+      "start_col": 147,
+      "end_line": 106,
+      "end_col": 162
+    },
+    {
+      "kind": "command",
       "start_line": 108,
-      "start_col": 3,
+      "start_col": 5,
       "end_line": 108,
-      "end_col": 5
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 108,
+      "start_col": 14,
+      "end_line": 108,
+      "end_col": 39
     },
     {
       "kind": "command",
       "start_line": 109,
-      "start_col": 3,
+      "start_col": 5,
       "end_line": 109,
+      "end_col": 14
+    },
+    {
+      "kind": "command",
+      "start_line": 110,
+      "start_col": 5,
+      "end_line": 110,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 110,
+      "start_col": 12,
+      "end_line": 110,
+      "end_col": 36
+    },
+    {
+      "kind": "keyword",
+      "op": "else",
+      "start_line": 111,
+      "start_col": 3,
+      "end_line": 111,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 112,
+      "start_col": 5,
+      "end_line": 112,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 112,
+      "start_col": 11,
+      "end_line": 112,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 112,
+      "start_col": 11,
+      "end_line": 112,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 112,
+      "start_col": 26,
+      "end_line": 112,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 113,
+      "start_col": 5,
+      "end_line": 113,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 113,
+      "start_col": 8,
+      "end_line": 113,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 113,
+      "start_col": 9,
+      "end_line": 113,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 113,
+      "start_col": 26,
+      "end_line": 113,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 113,
+      "start_col": 31,
+      "end_line": 113,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 113,
+      "start_col": 34,
+      "end_line": 113,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 113,
+      "start_col": 37,
+      "end_line": 113,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 113,
+      "start_col": 44,
+      "end_line": 113,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 113,
+      "start_col": 45,
+      "end_line": 113,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 114,
+      "start_col": 3,
+      "end_line": 114,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 115,
+      "start_col": 3,
+      "end_line": 115,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 110,
+      "start_line": 116,
       "start_col": 1,
-      "end_line": 110,
+      "end_line": 116,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 112,
+      "start_line": 118,
       "start_col": 1,
-      "end_line": 112,
+      "end_line": 118,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 113,
+      "start_line": 119,
       "start_col": 1,
-      "end_line": 113,
+      "end_line": 119,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 114,
+      "start_line": 120,
       "start_col": 1,
-      "end_line": 114,
+      "end_line": 120,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 114,
+      "start_line": 120,
       "start_col": 8,
-      "end_line": 114,
+      "end_line": 120,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 114,
+      "start_line": 120,
       "start_col": 10,
-      "end_line": 114,
+      "end_line": 120,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 114,
+      "start_line": 120,
       "start_col": 21,
-      "end_line": 114,
+      "end_line": 120,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 114,
+      "start_line": 120,
       "start_col": 22,
-      "end_line": 114,
+      "end_line": 120,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 114,
+      "start_line": 120,
       "start_col": 66,
-      "end_line": 114,
+      "end_line": 120,
       "end_col": 75
     },
     {
       "kind": "string-dq",
-      "start_line": 114,
+      "start_line": 120,
       "start_col": 79,
-      "end_line": 114,
+      "end_line": 120,
       "end_col": 83
     },
     {
       "kind": "param-exp",
-      "start_line": 114,
+      "start_line": 120,
       "start_col": 80,
-      "end_line": 114,
+      "end_line": 120,
       "end_col": 82
     }
   ],
-  "bootstrap_line": 114,
+  "bootstrap_line": 120,
   "hooks": {
     "header_info": false,
     "install_script": true,

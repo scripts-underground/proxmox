@@ -78,12 +78,15 @@ function update_script() {
     ARCH=$(uname -m)
     [[ "$ARCH" == "x86_64" ]] && ARCH="x64"
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
-    fetch_and_deploy_gh_release "duplicati" "duplicati/duplicati" "binary" "latest" "/opt/duplicati" "duplicati-*-linux-${ARCH}-gui.deb"
+    fetch_and_deploy_gh_release "duplicati" "duplicati/duplicati" "binary" "$CHECK_UPDATE_RELEASE" "/opt/duplicati" "duplicati-*-linux-${ARCH}-gui.deb"
 
     msg_info "Starting Service"
     systemctl start duplicati
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

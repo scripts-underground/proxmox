@@ -65,12 +65,15 @@ function update_script() {
     systemctl stop silverbullet
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "silverbullet" "silverbulletmd/silverbullet" "prebuild" "latest" "/opt/silverbullet/bin" "silverbullet-server-linux-$(uname -m).zip"
+    fetch_and_deploy_gh_release "silverbullet" "silverbulletmd/silverbullet" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/silverbullet/bin" "silverbullet-server-linux-$(uname -m).zip"
 
     msg_info "Starting Service"
     systemctl start silverbullet
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

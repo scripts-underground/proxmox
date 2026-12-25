@@ -72,7 +72,7 @@ function update_script() {
     cp -R /opt/homer/assets/. assets-backup
     msg_ok "Backed up assets directory"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "homer" "bastienwirtz/homer" "prebuild" "latest" "/opt/homer" "homer.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "homer" "bastienwirtz/homer" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/homer" "homer.zip"
 
     msg_info "Restoring assets directory"
     cd ~ || exit
@@ -84,6 +84,9 @@ function update_script() {
     systemctl start homer
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

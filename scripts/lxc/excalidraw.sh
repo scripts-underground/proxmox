@@ -75,7 +75,7 @@ function update_script() {
     systemctl stop excalidraw
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "excalidraw" "excalidraw/excalidraw" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "excalidraw" "excalidraw/excalidraw" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Excalidraw"
     cd /opt/excalidraw || exit
@@ -87,6 +87,9 @@ function update_script() {
     systemctl start excalidraw
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -1,5 +1,8 @@
 # Plan: VM Fix — Align Code with Migration Doc Spec
 
+> Historical plan. The VM bootstrap it describes was replaced: see
+> `docs/architecture.md` sections 3.4, 4.4 and 5.4 for the current steps and settings.
+
 ## Goal
 
 Bring framework and VM scripts in line with the VM migration doc

@@ -34,7 +34,7 @@ function install_script() {
   mkdir -p "$(dirname "$DOCKER_CONFIG_PATH")"
   [[ ! -f "$DOCKER_CONFIG_PATH" ]] && echo -e '{\n  "log-driver": "journald"\n}' > "$DOCKER_CONFIG_PATH"
   cd /opt || exit
-  $STD bash <(curl -fsSL https://raw.githubusercontent.com/runtipi/runtipi/master/scripts/install.sh)
+  $STD run_downloaded_script https://raw.githubusercontent.com/runtipi/runtipi/master/scripts/install.sh bash
   chmod 660 /opt/runtipi/state/settings.json 2> /dev/null || true
   rm -f /opt/install.sh
   msg_ok "Installed ${APP}"

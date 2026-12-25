@@ -210,7 +210,7 @@ function update_script() {
     cp /var/lib/mosquitto/dynamic-security.json /opt/bunkerm.dynsec.bak 2> /dev/null || true
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "bunkerm" "bunkeriot/BunkerM" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "bunkerm" "bunkeriot/BunkerM" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Rebuilding Frontend"
     cd /opt/bunkerm/frontend || exit
@@ -240,6 +240,9 @@ function update_script() {
     systemctl start bunkerm
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

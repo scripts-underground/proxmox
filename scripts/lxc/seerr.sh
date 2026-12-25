@@ -186,7 +186,7 @@ EOF
     cp -a /opt/seerr/config /opt/seerr_backup
     msg_ok "Created Backup"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "seerr" "seerr-team/seerr" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "seerr" "seerr-team/seerr" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Installing Dependencies"
     $STD apt install -y \
@@ -217,6 +217,9 @@ EOF
     systemctl start seerr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

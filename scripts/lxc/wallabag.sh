@@ -176,7 +176,7 @@ function update_script() {
 
     create_backup /opt/wallabag/app/config/parameters.yml
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "wallabag" "wallabag/wallabag" "prebuild" "latest" "/opt/wallabag" "wallabag-*.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "wallabag" "wallabag/wallabag" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/wallabag" "wallabag-*.tar.gz"
 
     restore_backup
 
@@ -192,6 +192,9 @@ function update_script() {
     systemctl start php8.3-fpm nginx
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

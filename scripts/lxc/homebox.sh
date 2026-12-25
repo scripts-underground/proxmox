@@ -63,11 +63,14 @@ function update_script() {
     msg_ok "Stopped Service"
     ARCH=$(uname -m)
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "homebox" "sysadminsmedia/homebox" "prebuild" "latest" "/opt/homebox" "homebox_Linux_${ARCH}.tar.gz"
+    _gh_deploy_archive_binary "homebox" "sysadminsmedia/homebox" "$CHECK_UPDATE_RELEASE" "/opt/homebox/homebox" "homebox_Linux_${ARCH}.tar.gz" "homebox"
     msg_info "Starting Service"
     systemctl start homebox
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

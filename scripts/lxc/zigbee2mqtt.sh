@@ -98,7 +98,7 @@ function update_script() {
     msg_ok "Backup Created (${BACKUP_VERSION})"
 
     local -a CLEAN_INSTALL_KEEP_PATHS=("${CLEAN_INSTALL_KEEP_PATHS[@]}" data)
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Zigbee2MQTT" "Koenkk/zigbee2mqtt" "tarball" "latest" "/opt/zigbee2mqtt"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Zigbee2MQTT" "Koenkk/zigbee2mqtt" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/zigbee2mqtt"
 
     msg_info "Updating Zigbee2MQTT"
     cd /opt/zigbee2mqtt || exit
@@ -112,8 +112,8 @@ function update_script() {
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
   else
-    local checker_rc=$?
-    [[ "$checker_rc" == 1 ]] || exit "$checker_rc"
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

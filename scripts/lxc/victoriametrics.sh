@@ -72,16 +72,13 @@ function update_script() {
   fi
 
   if check_for_gh_release "victoriametrics" "VictoriaMetrics/VictoriaMetrics"; then
+    local victoriametrics_release="$CHECK_UPDATE_RELEASE"
     msg_info "Stopping Service"
     systemctl stop victoriametrics
     [[ -f /etc/systemd/system/victoriametrics-logs.service ]] && systemctl stop victoriametrics-logs
     [[ -f /etc/systemd/system/vmagent.service ]] && systemctl stop vmagent
     [[ -f /etc/systemd/system/vmalert.service ]] && systemctl stop vmalert
     msg_ok "Stopped Service"
-
-    victoriametrics_release=$(curl -fsSL "https://api.github.com/repos/VictoriaMetrics/VictoriaMetrics/releases" |
-      jq -r --arg a "$(get_system_arch)" '.[] | select(.assets[].name | match("^victoria-metrics-linux-" + $a + "-v[0-9.]+.tar.gz$")) | .tag_name' |
-      head -n 1)
 
     msg_debug "Using release $victoriametrics_release"
 
@@ -111,6 +108,9 @@ function update_script() {
     [[ -f /etc/systemd/system/vmalert.service ]] && systemctl start vmalert
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

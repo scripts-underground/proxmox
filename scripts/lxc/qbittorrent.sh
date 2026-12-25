@@ -92,13 +92,16 @@ function update_script() {
     local arch
     arch=$(uname -m)
     rm -f /opt/qbittorrent/qbittorrent-nox
-    fetch_and_deploy_gh_release "qbittorrent" "userdocs/qbittorrent-nox-static" "singlefile" "latest" "/opt/qbittorrent" "${arch}-qbittorrent-nox"
+    fetch_and_deploy_gh_release "qbittorrent" "userdocs/qbittorrent-nox-static" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/qbittorrent" "${arch}-qbittorrent-nox"
     mv /opt/qbittorrent/qbittorrent /opt/qbittorrent/qbittorrent-nox
 
     msg_info "Starting Service"
     systemctl start qbittorrent-nox
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

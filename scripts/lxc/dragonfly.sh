@@ -179,12 +179,15 @@ function update_script() {
     msg_info "Stopping Dragonfly"
     systemctl stop dragonfly
     msg_ok "Stopped Dragonfly"
-    DPKG_FORCE_CONFOLD=1 fetch_and_deploy_gh_release "dragonfly" "dragonflydb/dragonfly" "binary" "latest" "" "dragonfly_$(get_system_arch).deb"
+    DPKG_FORCE_CONFOLD=1 fetch_and_deploy_gh_release "dragonfly" "dragonflydb/dragonfly" "binary" "$CHECK_UPDATE_RELEASE" "" "dragonfly_$(get_system_arch).deb"
     msg_info "Starting Dragonfly"
     $STD systemctl daemon-reload
     systemctl start dragonfly
     msg_ok "Started Dragonfly"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

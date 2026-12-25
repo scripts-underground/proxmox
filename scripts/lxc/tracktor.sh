@@ -124,7 +124,7 @@ EOF
     msg_ok "Corrected Services"
 
     NODE_VERSION="24" setup_nodejs
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "tracktor" "javedh-dev/tracktor" "tarball" "latest" "/opt/tracktor"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "tracktor" "javedh-dev/tracktor" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/tracktor"
 
     msg_info "Updating tracktor"
     cd /opt/tracktor || exit
@@ -136,6 +136,9 @@ EOF
     systemctl start tracktor
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

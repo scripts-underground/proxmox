@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "zitadel",
   "type": "lxc",
-  "total_lines": 189,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: dave-yap (dave-yap)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://zitadel.com/ | Github: https://github.com/zitadel/zitadel\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Zitadel\"\nvar_tags=\"${var_tags:-identity-provider}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies (Patience)\"\n  $STD apt install -y ca-certificates lsof\n  msg_ok \"Installed Dependencies\"\n\n  PG_VERSION=\"17\" setup_postgresql\n\n  msg_info \"Installing PostgreSQL\"\n  DB_NAME=\"zitadel\"\n  DB_USER=\"zitadel\"\n  DB_PASS=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | cut -c1-13)\n  DB_ADMIN_USER=\"root\"\n  DB_ADMIN_PASS=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | cut -c1-13)\n  systemctl start postgresql\n  $STD sudo -u postgres psql -c \"CREATE USER $DB_USER WITH PASSWORD '$DB_PASS';\"\n  $STD sudo -u postgres psql -c \"CREATE USER $DB_ADMIN_USER WITH PASSWORD '$DB_ADMIN_PASS' SUPERUSER;\"\n  $STD sudo -u postgres psql -c \"CREATE DATABASE $DB_NAME OWNER $DB_ADMIN_USER;\"\n  cat \u003c\u003c EOF \u003e ~/zitadel.creds\nApplication Credentials\nDB_NAME: $DB_NAME\nDB_USER: $DB_USER\nDB_PASS: $DB_PASS\nDB_ADMIN_USER: $DB_ADMIN_USER\nDB_ADMIN_PASS: $DB_ADMIN_PASS\nEOF\n  msg_ok \"Installed PostgreSQL\"\n\n  fetch_and_deploy_gh_release \"zitadel\" \"zitadel/zitadel\" \"prebuild\" \"latest\" \"/usr/local/bin\" \"zitadel-linux-$(get_system_arch).tar.gz\"\n\n  msg_info \"Setting up Zitadel Environments\"\n  mkdir -p /opt/zitadel\n  echo \"/opt/zitadel/config.yaml\" \u003e \"/opt/zitadel/.config\"\n  head -c 32 \u003c \u003c(openssl rand -base64 48 | tr -dc 'a-zA-Z0-9') \u003e \"/opt/zitadel/.masterkey\"\n  cat \u003c\u003c EOF \u003e ~/zitadel.creds\nConfig location: $(cat \"/opt/zitadel/.config\")\nMasterkey: $(cat \"/opt/zitadel/.masterkey\")\nEOF\n  cat \u003c\u003c EOF \u003e /opt/zitadel/config.yaml\nPort: 8080\nExternalPort: 8080\nExternalDomain: localhost\nExternalSecure: false\nTLS:\n  Enabled: false\n  KeyPath: \"\"\n  Key: \"\"\n  CertPath: \"\"\n  Cert: \"\"\n\nDatabase:\n  postgres:\n    Host: localhost\n    Port: 5432\n    Database: ${DB_NAME}\n    User:\n      Username: ${DB_USER}\n      Password: ${DB_PASS}\n      SSL:\n        Mode: disable\n        RootCert: \"\"\n        Cert: \"\"\n        Key: \"\"\n    Admin:\n      Username: ${DB_ADMIN_USER}\n      Password: ${DB_ADMIN_PASS}\n      SSL:\n        Mode: disable\n        RootCert: \"\"\n        Cert: \"\"\n        Key: \"\"\nDefaultInstance:\n  Features:\n    LoginV2:\n      Required: false\nEOF\n  msg_ok \"Installed Zitadel Environments\"\n\n  msg_info \"Creating Services\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/zitadel.service\n[Unit]\nDescription=ZITADEL Identity Server\nAfter=network.target postgresql.service\nWants=postgresql.service\n\n[Service]\nType=simple\nUser=zitadel\nGroup=zitadel\nExecStart=/usr/local/bin/zitadel start --masterkeyFile \"/opt/zitadel/.masterkey\" --config \"/opt/zitadel/config.yaml\"\nRestart=always\nRestartSec=5\nTimeoutStartSec=0\n\n# Security Hardening options\nProtectSystem=full\nProtectHome=true\nPrivateTmp=true\nNoNewPrivileges=true\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now zitadel\n  msg_ok \"Created Services\"\n\n  msg_info \"Zitadel initial setup\"\n  zitadel start-from-init --masterkeyFile /opt/zitadel/.masterkey --config /opt/zitadel/config.yaml \u0026\u003e /dev/null \u0026\n  sleep 60\n  kill \"$(lsof -i | awk '/zitadel/ {print $2}' | head -n1)\"\n  useradd zitadel\n  msg_ok \"Zitadel initialized\"\n\n  msg_info \"Set ExternalDomain to current IP and restart Zitadel\"\n  sed -i \"0,/localhost/s/localhost/${LOCAL_IP}/\" /opt/zitadel/config.yaml\n  systemctl stop -q zitadel\n  $STD zitadel setup --masterkeyFile /opt/zitadel/.masterkey --config /opt/zitadel/config.yaml\n  systemctl restart -q zitadel\n  msg_ok \"Zitadel restarted with ExternalDomain set to current IP\"\n\n  msg_info \"Create zitadel-rerun.sh\"\n  cat \u003c\u003c EOF \u003e ~/zitadel-rerun.sh\nsystemctl stop zitadel\ntimeout --kill-after=5s 15s zitadel setup --masterkeyFile /opt/zitadel/.masterkey --config /opt/zitadel/config.yaml\nsystemctl restart zitadel\nEOF\n  msg_ok \"Bash script for rerunning Zitadel after changing Zitadel config.yaml\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8080/ui/console${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -f /etc/systemd/system/zitadel.service ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"zitadel\" \"zitadel/zitadel\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop zitadel\n    msg_ok \"Stopped Service\"\n\n    rm -f /usr/local/bin/zitadel\n    fetch_and_deploy_gh_release \"zitadel\" \"zitadel/zitadel\" \"prebuild\" \"latest\" \"/usr/local/bin\" \"zitadel-linux-$(get_system_arch).tar.gz\"\n\n    msg_info \"Updating Zitadel\"\n    $STD zitadel setup --masterkeyFile /opt/zitadel/.masterkey --config /opt/zitadel/config.yaml --init-projections=true\n    msg_ok \"Updated Zitadel\"\n\n    msg_info \"Starting Service\"\n    systemctl start zitadel\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"zitadel\" -- \"$@\"\n",
+  "total_lines": 192,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: dave-yap (dave-yap)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://zitadel.com/ | Github: https://github.com/zitadel/zitadel\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Zitadel\"\nvar_tags=\"${var_tags:-identity-provider}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies (Patience)\"\n  $STD apt install -y ca-certificates lsof\n  msg_ok \"Installed Dependencies\"\n\n  PG_VERSION=\"17\" setup_postgresql\n\n  msg_info \"Installing PostgreSQL\"\n  DB_NAME=\"zitadel\"\n  DB_USER=\"zitadel\"\n  DB_PASS=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | cut -c1-13)\n  DB_ADMIN_USER=\"root\"\n  DB_ADMIN_PASS=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | cut -c1-13)\n  systemctl start postgresql\n  $STD sudo -u postgres psql -c \"CREATE USER $DB_USER WITH PASSWORD '$DB_PASS';\"\n  $STD sudo -u postgres psql -c \"CREATE USER $DB_ADMIN_USER WITH PASSWORD '$DB_ADMIN_PASS' SUPERUSER;\"\n  $STD sudo -u postgres psql -c \"CREATE DATABASE $DB_NAME OWNER $DB_ADMIN_USER;\"\n  cat \u003c\u003c EOF \u003e ~/zitadel.creds\nApplication Credentials\nDB_NAME: $DB_NAME\nDB_USER: $DB_USER\nDB_PASS: $DB_PASS\nDB_ADMIN_USER: $DB_ADMIN_USER\nDB_ADMIN_PASS: $DB_ADMIN_PASS\nEOF\n  msg_ok \"Installed PostgreSQL\"\n\n  fetch_and_deploy_gh_release \"zitadel\" \"zitadel/zitadel\" \"prebuild\" \"latest\" \"/usr/local/bin\" \"zitadel-linux-$(get_system_arch).tar.gz\"\n\n  msg_info \"Setting up Zitadel Environments\"\n  mkdir -p /opt/zitadel\n  echo \"/opt/zitadel/config.yaml\" \u003e \"/opt/zitadel/.config\"\n  head -c 32 \u003c \u003c(openssl rand -base64 48 | tr -dc 'a-zA-Z0-9') \u003e \"/opt/zitadel/.masterkey\"\n  cat \u003c\u003c EOF \u003e ~/zitadel.creds\nConfig location: $(cat \"/opt/zitadel/.config\")\nMasterkey: $(cat \"/opt/zitadel/.masterkey\")\nEOF\n  cat \u003c\u003c EOF \u003e /opt/zitadel/config.yaml\nPort: 8080\nExternalPort: 8080\nExternalDomain: localhost\nExternalSecure: false\nTLS:\n  Enabled: false\n  KeyPath: \"\"\n  Key: \"\"\n  CertPath: \"\"\n  Cert: \"\"\n\nDatabase:\n  postgres:\n    Host: localhost\n    Port: 5432\n    Database: ${DB_NAME}\n    User:\n      Username: ${DB_USER}\n      Password: ${DB_PASS}\n      SSL:\n        Mode: disable\n        RootCert: \"\"\n        Cert: \"\"\n        Key: \"\"\n    Admin:\n      Username: ${DB_ADMIN_USER}\n      Password: ${DB_ADMIN_PASS}\n      SSL:\n        Mode: disable\n        RootCert: \"\"\n        Cert: \"\"\n        Key: \"\"\nDefaultInstance:\n  Features:\n    LoginV2:\n      Required: false\nEOF\n  msg_ok \"Installed Zitadel Environments\"\n\n  msg_info \"Creating Services\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/zitadel.service\n[Unit]\nDescription=ZITADEL Identity Server\nAfter=network.target postgresql.service\nWants=postgresql.service\n\n[Service]\nType=simple\nUser=zitadel\nGroup=zitadel\nExecStart=/usr/local/bin/zitadel start --masterkeyFile \"/opt/zitadel/.masterkey\" --config \"/opt/zitadel/config.yaml\"\nRestart=always\nRestartSec=5\nTimeoutStartSec=0\n\n# Security Hardening options\nProtectSystem=full\nProtectHome=true\nPrivateTmp=true\nNoNewPrivileges=true\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now zitadel\n  msg_ok \"Created Services\"\n\n  msg_info \"Zitadel initial setup\"\n  zitadel start-from-init --masterkeyFile /opt/zitadel/.masterkey --config /opt/zitadel/config.yaml \u0026\u003e /dev/null \u0026\n  sleep 60\n  kill \"$(lsof -i | awk '/zitadel/ {print $2}' | head -n1)\"\n  useradd zitadel\n  msg_ok \"Zitadel initialized\"\n\n  msg_info \"Set ExternalDomain to current IP and restart Zitadel\"\n  sed -i \"0,/localhost/s/localhost/${LOCAL_IP}/\" /opt/zitadel/config.yaml\n  systemctl stop -q zitadel\n  $STD zitadel setup --masterkeyFile /opt/zitadel/.masterkey --config /opt/zitadel/config.yaml\n  systemctl restart -q zitadel\n  msg_ok \"Zitadel restarted with ExternalDomain set to current IP\"\n\n  msg_info \"Create zitadel-rerun.sh\"\n  cat \u003c\u003c EOF \u003e ~/zitadel-rerun.sh\nsystemctl stop zitadel\ntimeout --kill-after=5s 15s zitadel setup --masterkeyFile /opt/zitadel/.masterkey --config /opt/zitadel/config.yaml\nsystemctl restart zitadel\nEOF\n  msg_ok \"Bash script for rerunning Zitadel after changing Zitadel config.yaml\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8080/ui/console${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -f /etc/systemd/system/zitadel.service ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"zitadel\" \"zitadel/zitadel\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop zitadel\n    msg_ok \"Stopped Service\"\n\n    rm -f /usr/local/bin/zitadel\n    fetch_and_deploy_gh_release \"zitadel\" \"zitadel/zitadel\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/usr/local/bin\" \"zitadel-linux-$(get_system_arch).tar.gz\"\n\n    msg_info \"Updating Zitadel\"\n    $STD zitadel setup --masterkeyFile /opt/zitadel/.masterkey --config /opt/zitadel/config.yaml --init-projections=true\n    msg_ok \"Updated Zitadel\"\n\n    msg_info \"Starting Service\"\n    systemctl start zitadel\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"zitadel\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -176,7 +176,7 @@
     "    msg_ok \"Stopped Service\"",
     "",
     "    rm -f /usr/local/bin/zitadel",
-    "    fetch_and_deploy_gh_release \"zitadel\" \"zitadel/zitadel\" \"prebuild\" \"latest\" \"/usr/local/bin\" \"zitadel-linux-$(get_system_arch).tar.gz\"",
+    "    fetch_and_deploy_gh_release \"zitadel\" \"zitadel/zitadel\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/usr/local/bin\" \"zitadel-linux-$(get_system_arch).tar.gz\"",
     "",
     "    msg_info \"Updating Zitadel\"",
     "    $STD zitadel setup --masterkeyFile /opt/zitadel/.masterkey --config /opt/zitadel/config.yaml --init-projections=true",
@@ -186,6 +186,9 @@
     "    systemctl start zitadel",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -223,7 +226,7 @@
     {
       "name": "update_script",
       "start_line": 157,
-      "end_line": 184,
+      "end_line": 187,
       "name_span": {
         "start_line": 157,
         "start_col": 10,
@@ -548,7 +551,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -2476,35 +2479,42 @@
       "start_line": 172,
       "start_col": 72,
       "end_line": 172,
-      "end_col": 80
+      "end_col": 95
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 172,
+      "start_col": 73,
+      "end_line": 172,
+      "end_col": 94
     },
     {
       "kind": "string-dq",
       "start_line": 172,
-      "start_col": 81,
+      "start_col": 96,
       "end_line": 172,
-      "end_col": 97
+      "end_col": 112
     },
     {
       "kind": "string-dq",
       "start_line": 172,
-      "start_col": 98,
+      "start_col": 113,
       "end_line": 172,
-      "end_col": 139
+      "end_col": 154
     },
     {
       "kind": "cmd-subst",
       "start_line": 172,
-      "start_col": 113,
+      "start_col": 128,
       "end_line": 172,
-      "end_col": 131
+      "end_col": 146
     },
     {
       "kind": "command",
       "start_line": 172,
-      "start_col": 115,
+      "start_col": 130,
       "end_line": 172,
-      "end_col": 130
+      "end_col": 145
     },
     {
       "kind": "command",
@@ -2599,99 +2609,204 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 182,
       "start_col": 3,
       "end_line": 182,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 183,
+      "start_col": 5,
+      "end_line": 183,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 183,
+      "start_col": 11,
+      "end_line": 183,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 183,
+      "start_col": 11,
+      "end_line": 183,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 183,
+      "start_col": 26,
+      "end_line": 183,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 184,
+      "start_col": 5,
+      "end_line": 184,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 184,
+      "start_col": 8,
+      "end_line": 184,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 184,
+      "start_col": 9,
+      "end_line": 184,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 184,
+      "start_col": 26,
+      "end_line": 184,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 184,
+      "start_col": 31,
+      "end_line": 184,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 184,
+      "start_col": 34,
+      "end_line": 184,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 184,
+      "start_col": 37,
+      "end_line": 184,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 184,
+      "start_col": 44,
+      "end_line": 184,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 184,
+      "start_col": 45,
+      "end_line": 184,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 185,
+      "start_col": 3,
+      "end_line": 185,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 183,
+      "start_line": 186,
       "start_col": 3,
-      "end_line": 183,
+      "end_line": 186,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 184,
+      "start_line": 187,
       "start_col": 1,
-      "end_line": 184,
+      "end_line": 187,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 186,
+      "start_line": 189,
       "start_col": 1,
-      "end_line": 186,
+      "end_line": 189,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 187,
+      "start_line": 190,
       "start_col": 1,
-      "end_line": 187,
+      "end_line": 190,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 188,
+      "start_line": 191,
       "start_col": 1,
-      "end_line": 188,
+      "end_line": 191,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 188,
+      "start_line": 191,
       "start_col": 8,
-      "end_line": 188,
+      "end_line": 191,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 188,
+      "start_line": 191,
       "start_col": 10,
-      "end_line": 188,
+      "end_line": 191,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 188,
+      "start_line": 191,
       "start_col": 21,
-      "end_line": 188,
+      "end_line": 191,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 188,
+      "start_line": 191,
       "start_col": 22,
-      "end_line": 188,
+      "end_line": 191,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 188,
+      "start_line": 191,
       "start_col": 66,
-      "end_line": 188,
+      "end_line": 191,
       "end_col": 75
     },
     {
       "kind": "string-dq",
-      "start_line": 188,
+      "start_line": 191,
       "start_col": 79,
-      "end_line": 188,
+      "end_line": 191,
       "end_col": 83
     },
     {
       "kind": "param-exp",
-      "start_line": 188,
+      "start_line": 191,
       "start_col": 80,
-      "end_line": 188,
+      "end_line": 191,
       "end_col": 82
     }
   ],
-  "bootstrap_line": 188,
+  "bootstrap_line": 191,
   "hooks": {
     "header_info": false,
     "install_script": true,

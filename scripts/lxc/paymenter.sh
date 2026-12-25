@@ -157,6 +157,9 @@ function update_script() {
     $STD php artisan app:upgrade --no-interaction
     echo "${CHECK_UPDATE_RELEASE}" > ~/.paymenter
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

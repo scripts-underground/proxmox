@@ -100,7 +100,7 @@ function update_script() {
     create_backup /opt/domain-monitor/.env
 
     setup_composer
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "domain-monitor" "Hosteroid/domain-monitor" "prebuild" "latest" "/opt/domain-monitor" "domain-monitor-v*.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "domain-monitor" "Hosteroid/domain-monitor" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/domain-monitor" "domain-monitor-v*.zip"
 
     msg_info "Updating Domain Monitor"
     cd /opt/domain-monitor || exit
@@ -114,6 +114,9 @@ function update_script() {
     systemctl start apache2
     msg_ok "Restarted Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

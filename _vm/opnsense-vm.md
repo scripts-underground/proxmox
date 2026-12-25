@@ -18,9 +18,11 @@ Creates an OPNsense firewall/router virtual machine on Proxmox VE with dual NIC 
 ## Notes
 
 - Requires a WAN bridge (default: vmbr1) and LAN bridge (default: vmbr0)
-- Installation takes 20-30 minutes (bootstraps OPNsense from FreeBSD)
-- Supports static IP or DHCP for both WAN and LAN interfaces
-- Default credentials: `root` / `opnsense`
+- OPNsense runs a DHCP server on LAN (192.168.1.1) from its first boot, even before it is installed. The VM is therefore not started by default; start it only when no other DHCP server serves the LAN bridge
+- The image is the official installer. Start the VM, open its Console, log in as `installer` / `opnsense` and install to the first, empty disk; the second disk is the installer
+- After the installation, remove the installer disk on the Proxmox VE host, or the installer starts again: `qm stop <vmid> && qm disk unlink <vmid> --idlist scsi1 --force && qm start <vmid>`
+- Then log in as `root` / `opnsense`, or with the password you set in the installer. The web interface is `https://192.168.1.1` on LAN; WAN uses DHCP until you change it
+- The VM does not start with the host until you turn that on: `qm set <vmid> --onboot 1`
 
 ## Links
 

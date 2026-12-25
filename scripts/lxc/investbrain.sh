@@ -223,7 +223,7 @@ function update_script() {
     cp -r /opt/investbrain/storage /opt/investbrain_backup
     msg_ok "Created Backup"
 
-    fetch_and_deploy_gh_release "Investbrain" "investbrainapp/investbrain" "tarball" "latest" "/opt/investbrain"
+    fetch_and_deploy_gh_release "Investbrain" "investbrainapp/investbrain" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/investbrain"
 
     msg_info "Updating Investbrain"
     cd /opt/investbrain || exit
@@ -252,6 +252,9 @@ function update_script() {
     $STD supervisorctl start all
     msg_ok "Services Started"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

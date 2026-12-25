@@ -93,6 +93,7 @@ function update_script() {
   fi
 
   if check_for_gh_release "wishlist" "cmintey/wishlist"; then
+    local wishlist_release="$CHECK_UPDATE_RELEASE"
     msg_info "Setting up Node.js"
     NODE_VERSION="24" NODE_MODULE="pnpm@11" setup_nodejs
     msg_ok "Set up Node.js"
@@ -103,8 +104,8 @@ function update_script() {
 
     create_backup /opt/wishlist/.env /opt/wishlist/uploads /opt/wishlist/data
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "wishlist" "cmintey/wishlist" "tarball"
-    LATEST_APP_VERSION=$(get_latest_github_release "cmintey/wishlist")
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "wishlist" "cmintey/wishlist" "tarball" "$wishlist_release"
+    LATEST_APP_VERSION=$(_gh_version_from_tag "$wishlist_release")
 
     restore_backup
 
@@ -128,6 +129,9 @@ function update_script() {
     systemctl start wishlist
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

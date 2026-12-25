@@ -3,6 +3,7 @@ require 'fileutils'
 require_relative '../tools/catalogue-tags'
 require_relative '../tools/agent-artifacts'
 require_relative '../tools/install-command'
+require_relative 'catalogue_entries'
 
 module InstallCommandFilter
   def install_command(path, base)
@@ -26,40 +27,25 @@ Jekyll::Hooks.register :site, :post_read do |site|
 
   data = JSON.parse(File.read(scripts_path))
   site.data['scripts_index'] = data
+  # _config.dev.yml can point the pages at a local server instead.
+  site.config['scripts_base_url'] ||= AgentArtifacts.scripts_base(site.source)
 
   # Server-rendered cards and details use the same display tags as scripts.json.
   registry = CatalogueTags.new(site.data.fetch('tags'))
+  entries = CatalogueEntries.index(data['scripts'])
   site.collections.each_value do |collection|
     next unless %w[lxc addon pve vm].include?(collection.label)
 
     collection.docs.each do |doc|
       doc.data['tags'] = registry.normalize(doc.data.fetch('tags', []), doc.relative_path)
+      page_data = CatalogueEntries.page_data(entries, collection.label, doc.data['slug'])
+      if page_data
+        doc.data.merge!(page_data)
+      else
+        Jekyll.logger.error 'Catalogue:', "#{doc.relative_path} is not in scripts.json; run tools/regen-scripts-json.rb"
+      end
     end
   end
-end
-
-# Expose pinned_commit as document-level data so templates use
-# the same path as cpu/ram/disk (page.pinned_commit).
-Jekyll::Hooks.register :documents, :pre_render do |doc|
-  scripts_path = File.join(doc.site.source, 'scripts.json')
-  next unless File.exist?(scripts_path)
-
-  scripts = JSON.parse(File.read(scripts_path))
-  entry = scripts['scripts'].find { |s| s['slug'] == doc.data['slug'] }
-  next unless entry
-
-  doc.data['pinned_commit'] = entry['pinned_commit']
-  doc.data['has_pinned_commit'] = entry['has_pinned_commit']
-  doc.data['git_repo'] = entry['git_repo']
-  doc.data['has_git_repo'] = entry['has_git_repo']
-  doc.data['git_branch'] = entry['git_branch']
-  doc.data['has_git_branch'] = entry['has_git_branch']
-  doc.data['git_tag'] = entry['git_tag']
-  doc.data['has_git_tag'] = entry['has_git_tag']
-  # Date fields — needed so server-rendered index cards sort the same way
-  # the hydrated JS grid does (updated_at desc).
-  doc.data['updated_at'] = entry['updated_at']
-  doc.data['created_at'] = entry['created_at']
 end
 
 def artifact_site_url(site)

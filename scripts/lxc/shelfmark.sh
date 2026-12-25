@@ -244,17 +244,28 @@ function update_script() {
   PYTHON_VERSION="3.14" setup_uv
 
   if check_for_gh_release "shelfmark" "calibrain/shelfmark"; then
+    local shelfmark_release="$CHECK_UPDATE_RELEASE" flaresolverr_release=''
+    # Every check comes before the stop, so a failed one leaves the services running.
+    if [[ -f /etc/systemd/system/flaresolverr.service ]]; then
+      if check_for_gh_release "flaresolverr" "FlareSolverr/FlareSolverr"; then
+        flaresolverr_release="$CHECK_UPDATE_RELEASE"
+      else
+        local release_status=$?
+        [[ "$release_status" == 1 ]] || return "$release_status"
+      fi
+    fi
+
     msg_info "Stopping Service(s)"
     systemctl stop shelfmark
     [[ -f /etc/systemd/system/chromium.service ]] && systemctl stop chromium
     msg_ok "Stopped Service(s)"
 
-    [[ -f /etc/systemd/system/flaresolverr.service ]] && if check_for_gh_release "flaresolverr" "FlareSolverr/FlareSolverr"; then
+    if [[ -n "$flaresolverr_release" ]]; then
       msg_info "Stopping FlareSolverr service"
       systemctl stop flaresolverr
       msg_ok "Stopped FlareSolverr service"
 
-      CLEAN_INSTALL=1 fetch_and_deploy_gh_release "flaresolverr" "FlareSolverr/FlareSolverr" "prebuild" "latest" "/opt/flaresolverr" "flaresolverr_linux_x64.tar.gz"
+      CLEAN_INSTALL=1 fetch_and_deploy_gh_release "flaresolverr" "FlareSolverr/FlareSolverr" "prebuild" "$flaresolverr_release" "/opt/flaresolverr" "flaresolverr_linux_x64.tar.gz"
 
       msg_info "Starting FlareSolverr Service"
       systemctl start flaresolverr
@@ -266,7 +277,7 @@ function update_script() {
     if command -v chromedriver &> /dev/null; then
       $STD apt remove -y chromium-driver
     fi
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "shelfmark" "calibrain/shelfmark" "tarball" "latest" "/opt/shelfmark"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "shelfmark" "calibrain/shelfmark" "tarball" "$shelfmark_release" "/opt/shelfmark"
     RELEASE_VERSION=$(cat "$HOME/.shelfmark")
 
     msg_info "Updating Shelfmark"
@@ -292,6 +303,9 @@ function update_script() {
     [[ -f /etc/systemd/system/chromium.service ]] && systemctl start chromium
     msg_ok "Started Service(s)"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

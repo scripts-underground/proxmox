@@ -99,7 +99,7 @@ function update_script() {
     else
       ISBTV_BINARY="iSponsorBlockTV-x86_64-linux-v1"
     fi
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "isponsorblocktv" "dmunozv04/iSponsorBlockTV" "singlefile" "latest" "/opt/isponsorblocktv" "${ISBTV_BINARY}"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "isponsorblocktv" "dmunozv04/iSponsorBlockTV" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/isponsorblocktv" "${ISBTV_BINARY}"
     chmod +x "/opt/isponsorblocktv/${ISBTV_BINARY}"
     ln -sf "/opt/isponsorblocktv/${ISBTV_BINARY}" /opt/isponsorblocktv/isponsorblocktv
 
@@ -107,6 +107,9 @@ function update_script() {
     systemctl start isponsorblocktv
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

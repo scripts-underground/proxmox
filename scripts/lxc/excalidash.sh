@@ -169,7 +169,7 @@ function update_script() {
     systemctl stop excalidash
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "excalidash" "ZimengXiong/ExcaliDash" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "excalidash" "ZimengXiong/ExcaliDash" "tarball" "$CHECK_UPDATE_RELEASE"
 
     ln -sf /opt/excalidash_data/.env /opt/excalidash/backend/.env
     # Read only DATABASE_PROVIDER — sourcing the whole .env would export
@@ -204,6 +204,9 @@ function update_script() {
     systemctl start excalidash
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

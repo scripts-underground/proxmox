@@ -98,6 +98,8 @@ source {q(owner / 'misc/bundle.func')}
 {function(build, '_finish_container_build')}
 {function(build, '_apply_lxc_ssh_access')}
 {function(build, '_wait_for_container_network')}
+{function(build, 'validate_onboot')}
+{function(build, 'validate_bridge')}
 {finalization}
 {prefix}
   CONTAINER_INSTALLING=true
@@ -116,6 +118,14 @@ catch_errors() {{ set -Eeuo pipefail; trap error_handler ERR; }}
 error_handler() {{ local status=$?; record "error:$status"; exit "$status"; }}
 _lxc_setup() {{ :; }}
 {postinstall}
+# The host has exactly the selected Linux bridge.
+ip() {{
+  case "$*" in
+    'link show dev vmbr0') ;;
+    '-o link show dev vmbr0 type bridge') printf '4: vmbr0: <BROADCAST,MULTICAST,UP> mtu 1500\\n' ;;
+    *) return 97 ;;
+  esac
+}}
 sleep() {{ record "sleep:$1"; }}
 msg_info() {{ :; }}; msg_debug() {{ :; }}; msg_warn() {{ :; }}; msg_dev() {{ :; }}
 msg_error() {{ printf '%s\\n' "$*"; }}
@@ -230,7 +240,7 @@ DEV_MODE_KEEP=false
 case "$CASE_NAME" in install-failure) DEV_MODE_KEEP=true ;; esac
 DEV_MODE_BREAKPOINT=false DEV_MODE_MOTD=false
 GN='' CL='' BL='' TAB='' YW='' RD='' YWB='' HOLD='' DGN='' BFR='' CM='' INFO='' CREATING='' GATEWAY='' BGN=''
-IP=198.51.100.99 BRG=vmbr0
+IP=198.51.100.99 BRG=vmbr0 ONBOOT=1
 set_std_mode
 _lxc_bootstrap --script-id probe --
 record SUCCESS

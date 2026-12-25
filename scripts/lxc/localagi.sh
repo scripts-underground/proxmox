@@ -28,7 +28,7 @@ function install_script() {
 
   msg_info "Installing Bun"
   export BUN_INSTALL="/root/.bun"
-  curl -fsSL https://bun.sh/install | $STD bash
+  $STD run_downloaded_script https://bun.sh/install bash
   ln -sf /root/.bun/bin/bun /usr/local/bin/bun
   ln -sf /root/.bun/bin/bunx /usr/local/bin/bunx
   msg_ok "Installed Bun"
@@ -98,7 +98,7 @@ function update_script() {
     msg_ok "Stopped Service"
 
     create_backup /opt/localagi/.env
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "localagi" "mudler/LocalAGI" "tarball" "latest" "/opt/localagi"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "localagi" "mudler/LocalAGI" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/localagi"
     restore_backup
 
     msg_info "Building LocalAGI"
@@ -114,6 +114,9 @@ function update_script() {
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
     exit
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

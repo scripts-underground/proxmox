@@ -68,12 +68,15 @@ function update_script() {
     ARCH=$(uname -m)
     [[ "$ARCH" == "x86_64" ]] && ARCH="64bit"
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
-    fetch_and_deploy_gh_release "owncast" "owncast/owncast" "prebuild" "latest" "/opt/owncast" "owncast*linux-${ARCH}.zip"
+    fetch_and_deploy_gh_release "owncast" "owncast/owncast" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/owncast" "owncast*linux-${ARCH}.zip"
 
     msg_info "Starting Service"
     systemctl start owncast
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }
