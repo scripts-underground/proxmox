@@ -19,7 +19,10 @@ runtime_hooks_model() {
     local url='' out=''
     while (($#)); do
       case "$1" in
-        -o) out=$2; shift ;;
+        -o)
+          out=$2
+          shift
+          ;;
         https:*) url=$1 ;;
       esac
       shift

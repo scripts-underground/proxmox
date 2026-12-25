@@ -107,10 +107,16 @@ function update_script() {
       load=$(kopia_service_property Unit LoadState s) || return $?
       active=$(kopia_service_property Unit ActiveState s) || return $?
       commands=$(kopia_service_property Service ExecStart 'a(sasbttttuii)') || return $?
-      [[ "$load" == '"loaded"' ]] || { msg_error 'kopia.service is not loaded' >&2; return 65; }
+      [[ "$load" == '"loaded"' ]] || {
+        msg_error 'kopia.service is not loaded' >&2
+        return 65
+      }
       case "$active" in
         '"active"' | '"inactive"' | '"failed"' | '"activating"' | '"deactivating"' | '"reloading"' | '"maintenance"' | '"refreshing"') ;;
-        *) msg_error 'Invalid kopia.service ActiveState' >&2; return 65 ;;
+        *)
+          msg_error 'Invalid kopia.service ActiveState' >&2
+          return 65
+          ;;
       esac
     }
     kopia_service_matches() {
@@ -128,7 +134,10 @@ function update_script() {
       LC_ALL=C sed "s|^ExecStart=${old//./\\.}$|ExecStart=$corrected|" "$stage/original" > "$stage/new" || return $?
       [[ -f "$unit" && ! -L "$unit" ]] || return 65
       current_identity=$(stat -c '%d:%i:%f:%u:%g:%s:%y:%z' -- "$unit") || return $?
-      [[ "$current_identity" == "$identity" ]] || { msg_error 'kopia.service changed before publication' >&2; return 65; }
+      [[ "$current_identity" == "$identity" ]] || {
+        msg_error 'kopia.service changed before publication' >&2
+        return 65
+      }
       cmp -s -- "$unit" "$stage/original" || return $?
       mv -T -- "$stage/new" "$unit" || return $?
     }
@@ -145,11 +154,17 @@ function update_script() {
     kopia_service_read || return $?
     [[ "$active" != '"active"' ]] || kopia_was_active=1
     if [[ "$fragment" == "\"$unit\"" && "$dropins" == '[]' ]]; then
-      [[ -f "$unit" && ! -L "$unit" ]] || { msg_error 'Unsafe kopia.service fragment' >&2; return 65; }
+      [[ -f "$unit" && ! -L "$unit" ]] || {
+        msg_error 'Unsafe kopia.service fragment' >&2
+        return 65
+      }
       identity=$(stat -c '%d:%i:%f:%u:%g:%s:%y:%z' -- "$unit") || return $?
       count=$(jq -Rs --arg old "ExecStart=$old" 'split("\n") | map(select(. == $old)) | length' "$unit") || return $?
       corrected_count=$(jq -Rs --arg line "ExecStart=$corrected" 'split("\n") | map(select(. == $line)) | length' "$unit") || return $?
-      [[ "$((count + corrected_count))" -le 1 ]] || { msg_error 'Repeated stock ExecStart in kopia.service' >&2; return 65; }
+      [[ "$((count + corrected_count))" -le 1 ]] || {
+        msg_error 'Repeated stock ExecStart in kopia.service' >&2
+        return 65
+      }
       # Finish a prior failed reload without rewriting corrected source again.
       if [[ "$corrected_count" == 1 ]] && kopia_service_matches "$old"; then
         kopia_service_reload

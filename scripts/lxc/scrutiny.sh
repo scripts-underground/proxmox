@@ -23,6 +23,7 @@ function install_script() {
   # runtime bytes enter this projection; live configuration/data never do.
   scrutiny_prepare_runtime() {
     local stage=$1 requested_release=$2 architecture raw_tag
+    # shellcheck disable=SC2034  # read by the deploy helpers called below
     local CLEAN_INSTALL=0
     architecture=$(get_system_arch) || return $?
     [[ "$architecture" == amd64 || "$architecture" == arm64 ]] || return 65

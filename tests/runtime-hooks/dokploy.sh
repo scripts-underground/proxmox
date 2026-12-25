@@ -29,7 +29,10 @@ runtime_hooks_model() {
     [[ $# == 4 && "$1" == -fsSL && "$2" == -o && "$4" == https://fixture.invalid/install.sh ]] || return 91
     printf 'requested\n' >> "$c/requests"
     case "$APP_FAULT" in checker | transfer) return 17 ;; esac
-    if [[ "$APP_FAULT" == empty ]]; then : > "$3"; return 0; fi
+    if [[ "$APP_FAULT" == empty ]]; then
+      : > "$3"
+      return 0
+    fi
     command cp -- "$c/installer" "$3" || return $?
     [[ "$APP_FAULT" != partial ]] || return 17
   }

@@ -30,7 +30,10 @@ runtime_hooks_model() {
   }
   uv() {
     printf 'uv %s|%s\n' "$*" "$(cat /opt/shelfmark/source-tag)" >> "$c/builds"
-    if [[ "$1" == venv ]]; then mkdir -p venv/bin; printf ':\n' > venv/bin/activate; fi
+    if [[ "$1" == venv ]]; then
+      mkdir -p venv/bin
+      printf ':\n' > venv/bin/activate
+    fi
     return 0
   }
   systemctl() {

@@ -38,7 +38,10 @@ restic_auth_model() {
     [[ "$*" == 'rand -hex 24' ]] || return 97
     printf 'entropy\n' >> "$c/auth-events"
     case "$APP_FAULT" in
-      auth-entropy) cat "$c/entropy"; return 40 ;;
+      auth-entropy)
+        cat "$c/entropy"
+        return 40
+        ;;
       auth-entropy-malformed) printf 'invalid\n' ;;
       *) cat "$c/entropy" ;;
     esac
@@ -88,7 +91,10 @@ restic_auth_model() {
   }
   [[ "$APP_FAULT" != auth-trace ]] || set -x
 }
-runtime_hooks_model() { release_executable_model; restic_auth_model; }
+runtime_hooks_model() {
+  release_executable_model
+  restic_auth_model
+}
 
 restic_auth_collision_setup() {
   local kind=$1 shape=$2 destination
@@ -207,7 +213,10 @@ restic_auth_failure_assert() {
     auth-hash) events=$'entropy\nhash' ;;
     auth-hash-mismatch | auth-verify) events=$'entropy\nhash\nverify' ;;
     auth-publish-creds | auth-race-creds) events=$'entropy\nhash\nverify\npublish-creds' ;;
-    auth-publish-account | auth-race-account) events=$'entropy\nhash\nverify\npublish-creds\npublish-account'; credentials=present ;;
+    auth-publish-account | auth-race-account)
+      events=$'entropy\nhash\nverify\npublish-creds\npublish-account'
+      credentials=present
+      ;;
   esac
   case "$release_scenario" in
     auth-existing-*)

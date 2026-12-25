@@ -42,7 +42,10 @@ runtime_hooks_model() {
 }
 booklore_copy_yq() {
   local executable
-  executable=$(type -P yq) || { printf 'Booklore fixture requires native Mike Farah yq in the guest\n' >&2; return 69; }
+  executable=$(type -P yq) || {
+    printf 'Booklore fixture requires native Mike Farah yq in the guest\n' >&2
+    return 69
+  }
   "$executable" --version | grep -q 'mikefarah/yq/' || return 69
   # /usr/local is isolated by the cold harness; retain this actual executable there.
   command cp -p "$executable" "$c/local/bin/yq"

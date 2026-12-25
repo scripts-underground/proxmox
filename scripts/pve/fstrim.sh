@@ -26,7 +26,10 @@ function read_trim_state() {
   case "$state" in
     'status: running') printf running ;;
     'status: stopped') printf stopped ;;
-    *) printf 'Unknown state for container %s: %s\n' "$1" "$state" >&2; return 69 ;;
+    *)
+      printf 'Unknown state for container %s: %s\n' "$1" "$state" >&2
+      return 69
+      ;;
   esac
 }
 
@@ -74,8 +77,14 @@ function restore_trim_start() {
     return 0
   fi
   printf 'Stopping temporarily started container %s.\n' "$container"
-  if pct stop "$container"; then :; else status=$?; return "$status"; fi
-  if state=$(read_trim_state "$container"); then :; else status=$?; return "$status"; fi
+  if pct stop "$container"; then :; else
+    status=$?
+    return "$status"
+  fi
+  if state=$(read_trim_state "$container"); then :; else
+    status=$?
+    return "$status"
+  fi
   if [[ "$state" != stopped ]]; then
     printf 'Container %s did not reach stopped state after trim.\n' "$container" >&2
     return 69
@@ -97,7 +106,10 @@ function trim_selected_container() {
     printf 'Skipping container %s (template).\n' "$container"
     return 0
   fi
-  if state=$(read_trim_state "$container"); then :; else status=$?; return "$status"; fi
+  if state=$(read_trim_state "$container"); then :; else
+    status=$?
+    return "$status"
+  fi
   if [[ "$state" == stopped ]]; then
     if [[ "$start_selected" != 1 ]]; then
       printf 'Skipping container %s (not running, not selected to start).\n' "$container"
@@ -160,7 +172,6 @@ function trim_selected_containers() {
 }
 
 BL="\033[36m"
-RD="\033[01;31m"
 GN="\033[1;92m"
 CL="\033[m"
 

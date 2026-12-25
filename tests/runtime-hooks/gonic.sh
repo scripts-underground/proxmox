@@ -114,7 +114,10 @@ gonic_fixture_model() {
   }
   sed() {
     if [[ "$1" == 's|^ExecStart='* ]]; then
-      if [[ "$APP_FAULT" == compat-write ]]; then printf partial; return 53; fi
+      if [[ "$APP_FAULT" == compat-write ]]; then
+        printf partial
+        return 53
+      fi
       command sed "$@" || return $?
       if [[ "$APP_FAULT" == compat-race ]]; then
         printf '\n# concurrent operator edit\n' >> "$c/etc/systemd/system/gonic.service"
@@ -123,7 +126,7 @@ gonic_fixture_model() {
     else command sed "$@"; fi
   }
   mv() {
-    if [[ "$APP_FAULT" == compat-rename && "${@: -2:1}" == */.gonic-compat.*/new ]]; then return 54; fi
+    if [[ "$APP_FAULT" == compat-rename && "${*: -2:1}" == */.gonic-compat.*/new ]]; then return 54; fi
     gonic_base_mv "$@"
   }
   systemctl() {
@@ -140,7 +143,10 @@ gonic_fixture_model() {
     else gonic_base_systemctl "$@"; fi
   }
 }
-runtime_hooks_model() { release_executable_model; gonic_fixture_model; }
+runtime_hooks_model() {
+  release_executable_model
+  gonic_fixture_model
+}
 
 gonic_fixture_setup() {
   local unit="$c/etc/systemd/system/gonic.service" old intermediate corrected command installed=2.0.0
@@ -178,7 +184,10 @@ gonic_fixture_setup() {
         cp -p "$c/dropin" "$c/dropin-before"
         ;;
       compat-fragment) cp -p "$unit" "$c/foreign-fragment" ;;
-      compat-symlink) mv "$unit" "$c/unit-target"; ln -s "$c/unit-target" "$unit" ;;
+      compat-symlink)
+        mv "$unit" "$c/unit-target"
+        ln -s "$c/unit-target" "$unit"
+        ;;
       compat-effective-custom) : > "$c/effective-custom" ;;
     esac
     cp -p "$unit" "$c/unit-before"
@@ -194,7 +203,10 @@ gonic_fixture_setup() {
   fi
   gonic_fixture_snapshot
 }
-runtime_hooks_setup() { gonic_base_runtime_hooks_setup; gonic_fixture_setup; }
+runtime_hooks_setup() {
+  gonic_base_runtime_hooks_setup
+  gonic_fixture_setup
+}
 
 runtime_hooks_expected() {
   gonic_base_runtime_hooks_expected
@@ -211,7 +223,8 @@ runtime_hooks_expected() {
 
 gonic_fixture_argv_assert() {
   local result
-  result=$(python3 - "$c" << 'PY'
+  result=$(
+    python3 - "$c" << 'PY'
 from pathlib import Path
 import shlex
 import sys
@@ -256,14 +269,26 @@ gonic_fixture_prepare_retry() {
 }
 
 runtime_hooks_assert() {
-  if [[ "$release_scenario" != compat-* ]]; then gonic_base_runtime_hooks_assert; return; fi
+  if [[ "$release_scenario" != compat-* ]]; then
+    gonic_base_runtime_hooks_assert
+    return
+  fi
   local expected_unit="$c/unit-before" services='' path
   case "$release_scenario" in
-    compat-old-active | compat-intermediate) expected_unit="$c/unit-expected"; services=$'daemon-reload\nrestart gonic' ;;
-    compat-old-inactive | compat-reload | compat-readback | compat-restart) expected_unit="$c/unit-expected"; services=daemon-reload ;;
+    compat-old-active | compat-intermediate)
+      expected_unit="$c/unit-expected"
+      services=$'daemon-reload\nrestart gonic'
+      ;;
+    compat-old-inactive | compat-reload | compat-readback | compat-restart)
+      expected_unit="$c/unit-expected"
+      services=daemon-reload
+      ;;
     compat-race) expected_unit="$c/raced-unit" ;;
     compat-custom-due) services=$'stop gonic\nstart gonic' ;;
-    compat-old-due) expected_unit="$c/unit-expected"; services=$'daemon-reload\nstop gonic\nstart gonic' ;;
+    compat-old-due)
+      expected_unit="$c/unit-expected"
+      services=$'daemon-reload\nstop gonic\nstart gonic'
+      ;;
   esac
   check "$(cmp -s "$expected_unit" "$c/etc/systemd/system/gonic.service" && printf same || printf changed)" same "$app/$variant exact unit outcome"
   check "$(cat "$c/services")" "$services" "$app/$variant service lifecycle"
@@ -288,7 +313,10 @@ runtime_hooks_assert() {
 }
 
 runtime_hooks_retry_assert() {
-  if [[ "$release_scenario" != compat-* ]]; then gonic_base_runtime_hooks_retry_assert; return; fi
+  if [[ "$release_scenario" != compat-* ]]; then
+    gonic_base_runtime_hooks_retry_assert
+    return
+  fi
   gonic_fixture_state_assert
   release_executable_selected_assert
   gonic_fixture_argv_assert

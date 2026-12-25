@@ -91,8 +91,14 @@ binary_persistence_model() {
     local out='' format='' url='' tag=v2.0.0 body asset
     while (($#)); do
       case "$1" in
-        -o) out=$2; shift ;;
-        -w) format=$2; shift ;;
+        -o)
+          out=$2
+          shift
+          ;;
+        -w)
+          format=$2
+          shift
+          ;;
         https:*) url=$1 ;;
       esac
       shift
@@ -141,7 +147,7 @@ binary_persistence_model() {
   # Inject only the handled native rename failure, keeping the real publisher and
   # its marker-failure recovery. Every other filesystem operation remains native.
   mv() {
-    local source=${@: -2:1} destination=${!#}
+    local source=${*: -2:1} destination=${!#}
     if [[ ("$APP_FAULT" == publish-binary && "$source" == */.gh-binary.*/new && "$destination" == "$binary_root/$binary_member") ||
       ("$APP_FAULT" == publish-marker && "$source" == "$c/home/.gh-marker."* && "$destination" == "$c/home/.$app") ]]; then
       printf '%s\n' "$APP_FAULT" >> "$c/publication-faults"

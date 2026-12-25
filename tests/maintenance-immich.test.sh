@@ -186,7 +186,10 @@ PY
       printf '%s\n' "$*" >> "$c/vectorchord"
     else native_fetch "$@"; fi; }
   else
-    getent() { [[ "$*" == 'hosts api.github.com' ]] || return 97; printf '127.0.0.1 api.github.com\n'; }
+    getent() {
+      [[ "$*" == 'hosts api.github.com' ]] || return 97
+      printf '127.0.0.1 api.github.com\n'
+    }
     msg_info() {
       if [[ "$1" == 'Checking for update: '* ]]; then
         printf '%s|%s|%s\n' "${1#Checking for update: }" "${var_appversion:-}" "${UPDATE_FORCE:-}" >> "$c/selected"
@@ -194,7 +197,8 @@ PY
     }
     msg_ok() {
       case "$1" in 'Update available: '* | 'No update available: '*)
-        printf '%s|%s|%s\n' "${CHECK_UPDATE_RELEASE:-}" "${var_appversion:-}" "${UPDATE_FORCE:-}" >> "$c/selections" ;;
+        printf '%s|%s|%s\n' "${CHECK_UPDATE_RELEASE:-}" "${var_appversion:-}" "${UPDATE_FORCE:-}" >> "$c/selections"
+        ;;
       esac
     }
     msg_warn() { :; }
@@ -317,7 +321,10 @@ PY
     fi
   }
   curl() {
-    if [[ "$CASE" == release-* ]]; then immich_release_curl "$@"; return $?; fi
+    if [[ "$CASE" == release-* ]]; then
+      immich_release_curl "$@"
+      return $?
+    fi
     local out='' format='' url=''
     while (($#)); do
       case "$1" in -o)
@@ -376,13 +383,23 @@ PY
   immich_release_curl() {
     local out='' url=${!#} component tag
     while (($#)); do
-      case "$1" in -o) out=$2; shift ;; esac
+      case "$1" in -o)
+        out=$2
+        shift
+        ;;
+      esac
       shift
     done
     [[ -n "$out" ]] || return 97
     case "$url" in
-      https://api.github.com/repos/immich-app/immich/releases/*) component=main; tag=v3.3.1 ;;
-      https://api.github.com/repos/tensorchord/VectorChord/releases/*) component=vector; tag=v1.1.1 ;;
+      https://api.github.com/repos/immich-app/immich/releases/*)
+        component=main
+        tag=v3.3.1
+        ;;
+      https://api.github.com/repos/tensorchord/VectorChord/releases/*)
+        component=vector
+        tag=v1.1.1
+        ;;
       *) return 97 ;;
     esac
     printf 'metadata %s pin=%s force=%s\n' "$url" "${var_appversion:-}" "${UPDATE_FORCE:-}" >> "$c/events"
@@ -428,7 +445,10 @@ prepare_release_case() {
   # owns missing-geodata repair. A stale dependency must not bypass main's no-op.
   printf 'US\tUSA\t840\tUS\tUnited States\n' > "$c/opt/immich/geodata/countryInfo.txt"
   case "$variant" in
-    release-current) printf '3.3.1\n' > "$c/home/.immich"; printf '1.0.0\n' > "$c/home/.vectorchord" ;;
+    release-current)
+      printf '3.3.1\n' > "$c/home/.immich"
+      printf '1.0.0\n' > "$c/home/.vectorchord"
+      ;;
     release-both-due | release-pinned) printf '1.0.0\n' > "$c/home/.vectorchord" ;;
   esac
   cp "$c/home/.immich" "$c/main-marker-before"
@@ -650,9 +670,18 @@ PY
     if [[ "$variant" == release-* ]]; then
       release_default=v3.3.1
       case "$variant" in
-        release-pinned | release-pinned-vector-current) pin=v3.3.1; release_default=v9.9.9 ;;
-        release-main-error-*) fault="main-${variant##*-}"; pin=v3.3.1 ;;
-        release-vector-error-*) fault="vector-${variant##*-}"; pin=v3.3.1 ;;
+        release-pinned | release-pinned-vector-current)
+          pin=v3.3.1
+          release_default=v9.9.9
+          ;;
+        release-main-error-*)
+          fault="main-${variant##*-}"
+          pin=v3.3.1
+          ;;
+        release-vector-error-*)
+          fault="vector-${variant##*-}"
+          pin=v3.3.1
+          ;;
       esac
       write_release_bundle
       run_release_case

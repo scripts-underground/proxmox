@@ -84,7 +84,8 @@ VALUE
 runtime_hooks_assert() {
   local result status=0
   check "$(cat "$c/helper-before-hook" 2> /dev/null || true)" absent "$app/$mode no parent-shell SQL helper crosses exec"
-  result=$(python3 - "$c" << 'PY'
+  result=$(
+    python3 - "$c" << 'PY'
 import pathlib, sqlite3, sys
 c = pathlib.Path(sys.argv[1])
 db = sqlite3.connect(f'file:{c}/opt/poweradmin/powerdns.db?mode=ro', uri=True)

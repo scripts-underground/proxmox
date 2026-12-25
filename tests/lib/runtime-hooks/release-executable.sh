@@ -107,8 +107,14 @@ release_executable_model() {
     local output='' format='' url='' tag=v2.0.0 body asset architecture separator=''
     while (($#)); do
       case "$1" in
-        -o) output=$2; shift ;;
-        -w) format=$2; shift ;;
+        -o)
+          output=$2
+          shift
+          ;;
+        -w)
+          format=$2
+          shift
+          ;;
         https:*) url=$1 ;;
       esac
       shift
@@ -116,8 +122,14 @@ release_executable_model() {
     printf '%s\n' "$url" >> "$c/requests"
     printf '%s\n' "$url" >> "$c/attempt-requests"
     case "$APP_FAULT" in
-      checker-one) printf 200; return 1 ;;
-      checker22) printf 200; return 22 ;;
+      checker-one)
+        printf 200
+        return 1
+        ;;
+      checker22)
+        printf 200
+        return 22
+        ;;
     esac
     case "$url" in
       "https://api.github.com/repos/$release_repo/releases/latest")
@@ -153,7 +165,10 @@ release_executable_model() {
       command cp -- "$c/payload/$tag/$architecture/executable" "$destination"
       return $?
     fi
-    if [[ "$APP_FAULT" == corrupt ]]; then printf 'not an archive\n' > "$destination"; return; fi
+    if [[ "$APP_FAULT" == corrupt ]]; then
+      printf 'not an archive\n' > "$destination"
+      return
+    fi
     wrapper=${asset%.tar.gz}
     tree="$c/payload/$tag/$architecture"
     case "$APP_FAULT" in
@@ -162,7 +177,7 @@ release_executable_model() {
     tar -czf "$destination" -C "$tree" "$wrapper"
   }
   mv() {
-    local source=${@: -2:1} destination=${!#}
+    local source=${*: -2:1} destination=${!#}
     if [[ "$APP_FAULT" == publish-binary && "$destination" == "$release_root/$release_member" &&
       ("$source" == */.gh-binary.*/new || "$source" == */.asset-file.*) ]] ||
       [[ "$APP_FAULT" == publish-marker && "$source" == "$c/home/.gh-marker."* && "$destination" == "$c/home/.$release_component" ]]; then

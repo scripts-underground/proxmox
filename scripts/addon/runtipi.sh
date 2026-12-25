@@ -466,10 +466,16 @@ function uninstall_script() {
       }
     done
     root=$(realpath -e -- "$original") || return $?
-    [[ "$root" != / ]] || { _runtipi_refuse "installation cannot be root"; return 69; }
+    [[ "$root" != / ]] || {
+      _runtipi_refuse "installation cannot be root"
+      return 69
+    }
     cd -- "$root" || return $?
     if [[ -e ./runtipi-cli || -L ./runtipi-cli ]]; then
-      [[ -f ./runtipi-cli && -x ./runtipi-cli ]] || { _runtipi_refuse "unusable runtipi-cli in $root"; return 69; }
+      [[ -f ./runtipi-cli && -x ./runtipi-cli ]] || {
+        _runtipi_refuse "unusable runtipi-cli in $root"
+        return 69
+      }
       has_cli=yes
     fi
     # A sibling stage cannot be deleted with the deployment, even with in-tree TMPDIR.

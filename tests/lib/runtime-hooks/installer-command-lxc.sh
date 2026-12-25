@@ -21,7 +21,10 @@ runtime_hooks_model() {
     printf '%s\n' "$4" >> "$c/requests"
     printf '%s\n' "$3" >> "$c/downloads"
     [[ "$APP_FAULT" != transfer ]] || return 17
-    if [[ "$APP_FAULT" == empty ]]; then : > "$3"; return 0; fi
+    if [[ "$APP_FAULT" == empty ]]; then
+      : > "$3"
+      return 0
+    fi
     command cp -- "$c/installer" "$3" || return $?
     [[ "$APP_FAULT" != partial ]] || return 17
     printf complete > "$c/transfer-complete"

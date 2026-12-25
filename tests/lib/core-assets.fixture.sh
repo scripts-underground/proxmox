@@ -199,7 +199,10 @@ apt() {
   return "$apt_rc"
 }
 dpkg() {
-  if [[ "$1" == --print-architecture ]]; then printf 'amd64\n'; return 0; fi
+  if [[ "$1" == --print-architecture ]]; then
+    printf 'amd64\n'
+    return 0
+  fi
   printf 'dpkg %s offline=%s\n' "$*" "${SYSTEMD_OFFLINE:-}" >> "$work/package-calls"
   return "$dpkg_rc"
 }

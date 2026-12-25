@@ -108,8 +108,14 @@ scrutiny_fresh_model() {
     local output='' format='' url='' body
     while (($#)); do
       case "$1" in
-        -o) output=$2; shift ;;
-        -w) format=$2; shift ;;
+        -o)
+          output=$2
+          shift
+          ;;
+        -w)
+          format=$2
+          shift
+          ;;
         https:*) url=$1 ;;
       esac
       shift
@@ -149,14 +155,17 @@ scrutiny_fresh_model() {
         stat -c 'partial-bytes=%s' "$destination" >> "$c/partial-writes"
         return 22
         ;;
-      frontend-corrupt) printf 'corrupt archive\n' > "$destination"; return ;;
+      frontend-corrupt)
+        printf 'corrupt archive\n' > "$destination"
+        return
+        ;;
     esac
     tail=${url#https://fixture.invalid/}
     IFS=/ read -r tag component asset <<< "$tail"
     command cp -- "$c/frontend/$tag.tar.gz" "$destination"
   }
   cp() {
-    local source=${@: -2:1} destination=${!#}
+    local source=${*: -2:1} destination=${!#}
     if [[ "$destination" == /opt/scrutiny/ && "$*" == *'/deploy-source.'*'/payload/'* ]]; then
       if [[ "$scrutiny_runtime_copy_seen" == 0 ]]; then printf 'runtime\n' >> "$c/fresh-events"; fi
       scrutiny_runtime_copy_seen=1
@@ -164,12 +173,15 @@ scrutiny_fresh_model() {
     fi
     if [[ "$source" == */home/.scrutiny-web && "$destination" == "$c/home/.scrutiny-marker."* ]]; then
       [[ "$APP_FAULT" != marker-copy ]] || return 59
-      if [[ "$APP_FAULT" == marker-empty ]]; then : > "$destination"; return; fi
+      if [[ "$APP_FAULT" == marker-empty ]]; then
+        : > "$destination"
+        return
+      fi
     fi
     command cp "$@"
   }
   mv() {
-    local source=${@: -2:1} destination=${!#}
+    local source=${*: -2:1} destination=${!#}
     if [[ "$APP_FAULT" == publish-binary && "$source" == */.asset-file.* && "$destination" == */runtime/"$release_member" ]]; then
       printf 'publish-binary\n' >> "$c/publication-faults"
       return 43
@@ -273,7 +285,10 @@ runtime_hooks_setup() {
     case "$release_scenario" in
       frontend-missing) rm "$tree/index.html" ;;
       frontend-empty) : > "$tree/index.html" ;;
-      frontend-link) rm "$tree/index.html"; ln -s app.js "$tree/index.html" ;;
+      frontend-link)
+        rm "$tree/index.html"
+        ln -s app.js "$tree/index.html"
+        ;;
     esac
     tar -czf "$c/frontend/$tag.tar.gz" -C "$c/frontend/$tag" dist
     for architecture in amd64 arm64; do
@@ -428,7 +443,10 @@ scrutiny_fresh_assert() {
   else
     check "$(test -e "$c/opt/scrutiny/config/scrutiny.yaml" && printf present || printf absent)" absent "$app/$variant failed path never publishes configuration"
   fi
-  [[ "$release_scenario" != pinned ]] || { latest=0; tags=2; }
+  [[ "$release_scenario" != pinned ]] || {
+    latest=0
+    tags=2
+  }
   case "$fault" in
     repository | package | version-* | arch-failure | unsupported) latest=0 tags=0 ;;
     transport | partial | publish-binary | raw-empty | cleanup-transport) tags=0 ;;

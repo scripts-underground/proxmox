@@ -25,7 +25,10 @@ function backup_normalize_path() {
 
 function backup_join_path() {
   local parent status
-  if parent=$(backup_normalize_path "$1"); then :; else status=$?; return "$status"; fi
+  if parent=$(backup_normalize_path "$1"); then :; else
+    status=$?
+    return "$status"
+  fi
   printf '%s/%s' "${parent%/}" "$2"
 }
 
@@ -50,18 +53,27 @@ function perform_backup() (
   local candidates=() CTID_MENU=() selected_directories=()
   local -A candidate_tokens=()
   if BACKUP_PATH=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "\nDefaults to /root/\ne.g. /mnt/backups/" 11 68 --title "Directory to backup to:" 3>&1 1>&2 2>&3); then :; else return 0; fi
-  if BACKUP_PATH=$(backup_normalize_path "${BACKUP_PATH:-/root/}"); then :; else status=$?; return "$status"; fi
+  if BACKUP_PATH=$(backup_normalize_path "${BACKUP_PATH:-/root/}"); then :; else
+    status=$?
+    return "$status"
+  fi
   if [[ ! -d "$BACKUP_PATH" || ! -w "$BACKUP_PATH" ]]; then
     printf 'Backup destination must be an existing writable directory: %s\n' "$BACKUP_PATH" >&2
     return 69
   fi
   if DIR=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "\nDefaults to /etc/\ne.g. /root/, /var/lib/pve-cluster/ etc." 11 68 --title "Directory to work in:" 3>&1 1>&2 2>&3); then :; else return 0; fi
-  if DIR=$(backup_normalize_path "${DIR:-/etc/}"); then :; else status=$?; return "$status"; fi
+  if DIR=$(backup_normalize_path "${DIR:-/etc/}"); then :; else
+    status=$?
+    return "$status"
+  fi
   if [[ ! -d "$DIR" || ! -r "$DIR" || ! -x "$DIR" ]]; then
     printf 'Backup source must be an accessible directory: %s\n' "$DIR" >&2
     return 69
   fi
-  if prefix=$(backup_join_path "$DIR" ''); then :; else status=$?; return "$status"; fi
+  if prefix=$(backup_join_path "$DIR" ''); then :; else
+    status=$?
+    return "$status"
+  fi
   shopt -s nullglob dotglob
   candidates=("$prefix"*)
   if [[ "${#candidates[@]}" == 0 ]]; then
@@ -93,11 +105,20 @@ function perform_backup() (
   printf 'This will create a backup in %s for:\n' "$BACKUP_PATH"
   printf '  %s\n' "${selected_directories[@]}"
   if read -rp "Press ENTER to continue..."; then :; else return 0; fi
-  if host=$(hostname); then :; else status=$?; return "$status"; fi
-  if stamp=$(date +%Y_%m_%d); then :; else status=$?; return "$status"; fi
+  if host=$(hostname); then :; else
+    status=$?
+    return "$status"
+  fi
+  if stamp=$(date +%Y_%m_%d); then :; else
+    status=$?
+    return "$status"
+  fi
   DIR_DASH=${DIR//\//-}
   BACKUP_FILE="${host}${DIR_DASH}backup-${stamp}.tar.gz.XXXXXXXX.partial"
-  if prefix=$(backup_join_path "$BACKUP_PATH" "$BACKUP_FILE"); then :; else status=$?; return "$status"; fi
+  if prefix=$(backup_join_path "$BACKUP_PATH" "$BACKUP_FILE"); then :; else
+    status=$?
+    return "$status"
+  fi
   if partial=$(mktemp -- "$prefix"); then :; else
     status=$?
     printf 'Unable to allocate backup archive (status %s).\n' "$status" >&2
@@ -110,7 +131,10 @@ function perform_backup() (
     printf 'Backup creation failed (status %s); partial retained at: %s\n' "$status" "$partial" >&2
     return "$status"
   fi
-  if publish_host_backup "$partial"; then :; else status=$?; return "$status"; fi
+  if publish_host_backup "$partial"; then :; else
+    status=$?
+    return "$status"
+  fi
   printf '\nFinished\n'
   printf '\nA backup is rendered ineffective when it remains stored on the host.\n'
 )

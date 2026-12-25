@@ -164,10 +164,16 @@ function update_script() {
     local unit="$1" require_active="$2" state
     pha_unit_name "$unit" || return $?
     state=$(systemctl show --property=LoadState --value -- "$unit") || return $?
-    [[ "$state" == loaded ]] || { pha_error "unit $unit is not loaded"; return 69; }
+    [[ "$state" == loaded ]] || {
+      pha_error "unit $unit is not loaded"
+      return 69
+    }
     if [[ "$require_active" == true ]]; then
       state=$(systemctl show --property=ActiveState --value -- "$unit") || return $?
-      [[ "$state" == active ]] || { pha_error "unit $unit is not active"; return 69; }
+      [[ "$state" == active ]] || {
+        pha_error "unit $unit is not active"
+        return 69
+      }
     fi
   }
 
@@ -185,7 +191,10 @@ function update_script() {
          (.reference | text and length > 0 and (startswith("-") | not)) and
          (.image | type == "string" and test("^(sha256:)?[a-f0-9]{64}$"))
       then . else error("invalid container projection") end
-    ' <<< "$output" || { pha_error "invalid inspection for $1"; return 69; }
+    ' <<< "$output" || {
+      pha_error "invalid inspection for $1"
+      return 69
+    }
   }
 
   pha_workload() {
@@ -306,7 +315,10 @@ function update_script() {
     else
       status=$?
       [[ "$status" == 1 ]] || return "$status"
-      if [[ "$allow_missing" == true ]]; then printf 'null\n'; return 0; fi
+      if [[ "$allow_missing" == true ]]; then
+        printf 'null\n'
+        return 0
+      fi
       pha_error "selected container $name is missing"
       return 69
     fi
@@ -354,7 +366,10 @@ function update_script() {
         require_active=true
         [[ ${pha_saved[$name]:-false} != true ]] || require_active=false
         pha_service_ready "$member" "$require_active" || return $?
-        if [[ -z ${seen_members[$member]+present} ]]; then members+=("$member"); seen_members[$member]=1; fi
+        if [[ -z ${seen_members[$member]+present} ]]; then
+          members+=("$member")
+          seen_members[$member]=1
+        fi
       fi
       current=$(pha_current_workload "$row" "${pha_saved[$name]:-false}") || return $?
       if [[ ${pha_saved[$name]:-false} != true ]]; then
@@ -362,7 +377,10 @@ function update_script() {
       fi
       reference=$(jq -r '.reference' <<< "$row") || return $?
       name_references[$name]="$reference"
-      if [[ -z ${targets[$reference]+present} ]]; then references+=("$reference"); targets[$reference]=''; fi
+      if [[ -z ${targets[$reference]+present} ]]; then
+        references+=("$reference")
+        targets[$reference]=''
+      fi
     done
     candidate=$(jq -c --argjson group "$group" --argjson order "$pha_order" '
       reduce $group[] as $row (.;
@@ -446,7 +464,8 @@ function update_script() {
     done <<< "$selection"
     for id in "${ids[@]}"; do
       if observation=$(pha_inspect "$id"); then :; else
-        result=$?; pha_error "selection $id inspection failed (status $result)"
+        result=$?
+        pha_error "selection $id inspection failed (status $result)"
         ((pha_admission_status != 0)) || pha_admission_status=$result
         unclassifiable=true
         continue
@@ -475,7 +494,8 @@ function update_script() {
       fi
       name=$(jq -r '.name' <<< "$observation") || return $?
       if row=$(pha_workload "$observation"); then :; else
-        result=$?; pha_error "container $name owner resolution failed (status $result)"
+        result=$?
+        pha_error "container $name owner resolution failed (status $result)"
         ((pha_admission_status != 0)) || pha_admission_status=$result
         if [[ -n "$pod" ]]; then unresolved_pods[$pod]=1; else unclassifiable=true; fi
         continue
@@ -499,7 +519,10 @@ function update_script() {
         continue
       fi
       pha_names+=("$name") pha_rows[$name]="$row"
-      if [[ -z ${pha_seen_owners[$owner]+present} ]]; then pha_owners+=("$owner"); pha_seen_owners[$owner]=1; fi
+      if [[ -z ${pha_seen_owners[$owner]+present} ]]; then
+        pha_owners+=("$owner")
+        pha_seen_owners[$owner]=1
+      fi
     done
     for pod in "${!unresolved_pods[@]}"; do
       if [[ -n ${pha_pod_owners[$pod]+present} ]]; then
@@ -525,9 +548,16 @@ function update_script() {
     local -a pha_names=() pha_owners=()
     local -A pha_rows=() pha_saved=() pha_seen_owners=() pha_blocked=()
     for tool in podman systemctl jq stat mkdir mktemp chmod chown mv rm; do
-      command -v "$tool" > /dev/null || { pha_error "required command $tool is unavailable"; return 69; }
+      command -v "$tool" > /dev/null || {
+        pha_error "required command $tool is unavailable"
+        return 69
+      }
     done
-    pha_intent=$(pha_read_intent) || { result=$?; pha_error "cannot read private intent $pha_intent_path (status $result)"; return "$result"; }
+    pha_intent=$(pha_read_intent) || {
+      result=$?
+      pha_error "cannot read private intent $pha_intent_path (status $result)"
+      return "$result"
+    }
     msg_info "Updating ${APP} LXC"
     $STD apt update || return $?
     $STD apt upgrade -y || return $?
@@ -538,7 +568,10 @@ function update_script() {
         name=$(jq -r '.name' <<< "$row") || return $?
         owner=$(jq -r '.owner' <<< "$row") || return $?
         pha_names+=("$name") pha_rows[$name]="$row" pha_saved[$name]=true
-        if [[ -z ${pha_seen_owners[$owner]+present} ]]; then pha_owners+=("$owner"); pha_seen_owners[$owner]=1; fi
+        if [[ -z ${pha_seen_owners[$owner]+present} ]]; then
+          pha_owners+=("$owner")
+          pha_seen_owners[$owner]=1
+        fi
       done <<< "$saved_rows"
     fi
     if [[ -n "${1:-}" ]]; then selection="$1"; else selection=$(podman ps -q) || return $?; fi

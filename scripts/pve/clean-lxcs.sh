@@ -21,11 +21,23 @@ EOF
 function clean_lxc_payload() {
   local status
   if [[ -e /etc/alpine-release ]]; then
-    if apk cache clean; then :; else status=$?; return "$status"; fi
-    if apk update; then :; else status=$?; return "$status"; fi
+    if apk cache clean; then :; else
+      status=$?
+      return "$status"
+    fi
+    if apk update; then :; else
+      status=$?
+      return "$status"
+    fi
   else
-    if apt -y autoclean; then :; else status=$?; return "$status"; fi
-    if apt update; then :; else status=$?; return "$status"; fi
+    if apt -y autoclean; then :; else
+      status=$?
+      return "$status"
+    fi
+    if apt update; then :; else
+      status=$?
+      return "$status"
+    fi
   fi
 }
 
@@ -39,15 +51,24 @@ function read_clean_state() {
   case "$state" in
     'status: running') printf running ;;
     'status: stopped') printf stopped ;;
-    *) printf 'Unknown state for container %s: %s\n' "$1" "$state" >&2; return 69 ;;
+    *)
+      printf 'Unknown state for container %s: %s\n' "$1" "$state" >&2
+      return 69
+      ;;
   esac
 }
 
 function restore_clean_start() {
   local state status
   printf 'Restoring temporarily started container %s.\n' "$1"
-  if pct shutdown "$1" --timeout 60; then :; else status=$?; return "$status"; fi
-  if state=$(read_clean_state "$1"); then :; else status=$?; return "$status"; fi
+  if pct shutdown "$1" --timeout 60; then :; else
+    status=$?
+    return "$status"
+  fi
+  if state=$(read_clean_state "$1"); then :; else
+    status=$?
+    return "$status"
+  fi
   if [[ "$state" != stopped ]]; then
     printf 'Container %s did not reach stopped state after shutdown.\n' "$1" >&2
     return 69
@@ -69,7 +90,10 @@ function run_lxc_clean() {
     printf 'Skipping container %s (template or unsupported OS).\n' "$container"
     return 0
   fi
-  if state=$(read_clean_state "$container"); then :; else status=$?; return "$status"; fi
+  if state=$(read_clean_state "$container"); then :; else
+    status=$?
+    return "$status"
+  fi
   if [[ "$state" == stopped ]]; then
     if pct start "$container"; then owned_start=1; else
       status=$?

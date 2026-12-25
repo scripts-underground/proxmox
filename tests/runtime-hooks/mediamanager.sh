@@ -75,7 +75,8 @@ runtime_hooks_assert() {
   local email parsed completion status=0
   email=$(cat "$c/expected-email")
   check "$(grep -c '\$var_admin_email' "$c/hooks.sh" || true)" 0 "$app/$variant cold hook never reads untransported public input"
-  parsed=$(python3 - "$c/opt/mm/config/config.toml" << 'PY'
+  parsed=$(
+    python3 - "$c/opt/mm/config/config.toml" << 'PY'
 import pathlib, sys, tomllib
 config = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())
 assert len(config['auth']['admin_emails']) == 1

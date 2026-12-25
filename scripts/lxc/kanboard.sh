@@ -120,7 +120,10 @@ function update_script() {
     ((${#restore_services[@]})) || return 0
     kanboard_recovery_namespace || return $?
     [[ ! -e "$recovery_path" && ! -L "$recovery_path" ]] || return 69
-    stage=$(umask 077; mktemp "$recovery_dir/.services.XXXXXXXX") || return $?
+    stage=$(
+      umask 077
+      mktemp "$recovery_dir/.services.XXXXXXXX"
+    ) || return $?
     if chmod 600 -- "$stage" && kanboard_recovery_file "$stage"; then
       printf '%s\n' kanboard-service-recovery-v1 "${restore_services[@]}" > "$stage" || status=$?
     else

@@ -21,14 +21,23 @@ victoriametrics_curl() {
   local out='' format='' url='' repo component tag first second body status=0 arch
   while (($#)); do
     case "$1" in
-      -o) out=$2; shift ;;
-      -w) format=$2; shift ;;
+      -o)
+        out=$2
+        shift
+        ;;
+      -w)
+        format=$2
+        shift
+        ;;
       https:*) url=$1 ;;
     esac
     shift
   done
   case "$url" in
-    https://fixture.invalid/*) release_outcomes_download "$out" "$url"; return ;;
+    https://fixture.invalid/*)
+      release_outcomes_download "$out" "$url"
+      return
+      ;;
     https://api.github.com/repos/VictoriaMetrics/VictoriaMetrics/releases*)
       repo=VictoriaMetrics component=victoriametrics tag=${release_tags[0]}
       first=victoria-metrics second=vmutils
@@ -37,7 +46,10 @@ victoriametrics_curl() {
       repo=VictoriaLogs component=victorialogs tag=${release_tags[2]}
       first=victoria-logs second=vlutils
       ;;
-    *) printf 'Unexpected Victoria metadata URL: %s\n' "$url" >&2; return 65 ;;
+    *)
+      printf 'Unexpected Victoria metadata URL: %s\n' "$url" >&2
+      return 65
+      ;;
   esac
   printf '%s\n' "$url" >> "$c/requests"
   printf 'request %s\n' "$component" >> "$c/events"

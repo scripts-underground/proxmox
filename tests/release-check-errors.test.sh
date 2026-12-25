@@ -32,7 +32,10 @@ curl() {
   local out='' url='' body
   while (($#)); do
     case "$1" in
-      -o) out="$2"; shift ;;
+      -o)
+        out="$2"
+        shift
+        ;;
       https:*) url="$1" ;;
     esac
     shift
@@ -51,7 +54,10 @@ curl() {
     */releases/latest | */releases/tags/* | *gitlab.com*/releases/*)
       body=$(command jq -cn --arg tag "$RAW_TAG" '{tag_name:$tag,draft:false,prerelease:false}')
       ;;
-    *) printf 'Unexpected fixture URL: %s\n' "$url" >&2; return 65 ;;
+    *)
+      printf 'Unexpected fixture URL: %s\n' "$url" >&2
+      return 65
+      ;;
   esac
   [[ "${MALFORMED:-0}" != 1 ]] || body='{"tag_name":null}'
   printf '%s\n' "$body" > "$out"
@@ -98,7 +104,7 @@ assert_equal() {
   fi
 }
 reset_case() {
-  rm -rf -- "$work/home" "$work/opt"/*
+  rm -rf -- "${work:?}/home" "${work:?}/opt"/*
   mkdir -p "$work/home"
   : > "$work/requests"
   : > "$work/dependencies"
@@ -140,7 +146,10 @@ for selection in default explicit ambient dependency; do
     expected_version=latest
     case "$selection" in
       default) unset var_appversion ;;
-      explicit) request_args=(version/7.1); expected_version=version/7.1 ;;
+      explicit)
+        request_args=(version/7.1)
+        expected_version=version/7.1
+        ;;
       ambient) expected_version=version/4.2 ;;
       dependency) selected_app=dependency ;;
     esac
@@ -196,6 +205,7 @@ release_shape_cases() (
     fi
   }
   shape_direct() (
+    # shellcheck disable=SC2064  # the trap body is selected now
     trap "$SHAPE_TRAP" EXIT
     if check_for_gh_release app owner/repo; then
       printf '%s\n' "$CHECK_UPDATE_RELEASE" >> "$work/shape-selected"
@@ -208,6 +218,7 @@ release_shape_cases() (
   )
   shape_sole() {
     (
+      # shellcheck disable=SC2064  # the trap body is selected now
       trap "$SHAPE_TRAP" EXIT
       if check_for_gh_release app owner/repo; then
         printf '%s\n' "$CHECK_UPDATE_RELEASE" >> "$work/shape-selected"
@@ -221,6 +232,7 @@ release_shape_cases() (
   }
   shape_nonterminal() {
     (
+      # shellcheck disable=SC2064  # the trap body is selected now
       trap "$SHAPE_TRAP" EXIT
       if check_for_gh_release app owner/repo; then
         printf '%s\n' "$CHECK_UPDATE_RELEASE" >> "$work/shape-selected"
@@ -396,7 +408,10 @@ for checker in check_for_gh_release check_for_codeberg_release check_for_gl_rele
     case "$checker" in
       check_for_gh_release) expected=250 ;;
       check_for_gl_release) expected=22 ;;
-      *) expected=$status; [[ "$status" != 1 ]] || expected=22 ;;
+      *)
+        expected=$status
+        [[ "$status" != 1 ]] || expected=22
+        ;;
     esac
     check_outcome "$checker" "$expected" '' MyApp owner/app
     [[ -s "$work/faults" ]]

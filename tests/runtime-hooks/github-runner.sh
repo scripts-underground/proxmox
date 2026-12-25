@@ -10,7 +10,7 @@ hook_paths=()
 
 runtime_hooks_variant() {
   case "$variant" in install-*) role=install ;; esac
-  case "$variant" in *-arch-error) fault=arch-error ;; esac
+  case "$variant" in *-arch-error) fault='arch-error' ;; esac
 }
 runtime_hooks_model() {
   apt() { printf '%s\n' "$*" >> "$c/packages"; }
@@ -24,7 +24,10 @@ runtime_hooks_model() {
     cat "$c/receiver-arch"
   }
   uname() {
-    [[ "$1" == -m ]] || { command uname "$@"; return; }
+    [[ "$1" == -m ]] || {
+      command uname "$@"
+      return
+    }
     printf 'uname\n' >> "$c/architecture-calls"
     [[ "$APP_FAULT" != arch-error ]] || return 43
     case "$(cat "$c/receiver-arch")" in amd64) printf 'x86_64\n' ;; arm64) printf 'aarch64\n' ;; esac
@@ -33,8 +36,14 @@ runtime_hooks_model() {
     local out='' format='' url='' body
     while (($#)); do
       case "$1" in
-        -o) out=$2; shift ;;
-        -w) format=$2; shift ;;
+        -o)
+          out=$2
+          shift
+          ;;
+        -w)
+          format=$2
+          shift
+          ;;
         https:*) url=$1 ;;
       esac
       shift

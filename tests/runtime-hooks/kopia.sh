@@ -118,7 +118,10 @@ kopia_fixture_model() {
   }
   sed() {
     if [[ "$1" == 's|^ExecStart='* ]]; then
-      if [[ "$APP_FAULT" == compat-write ]]; then printf partial; return 53; fi
+      if [[ "$APP_FAULT" == compat-write ]]; then
+        printf partial
+        return 53
+      fi
       command sed "$@" || return $?
       if [[ "$APP_FAULT" == compat-race ]]; then
         printf '\n# concurrent operator edit\n' >> "$c/etc/systemd/system/kopia.service"
@@ -127,7 +130,7 @@ kopia_fixture_model() {
     else command sed "$@"; fi
   }
   mv() {
-    if [[ "$APP_FAULT" == compat-rename && "${@: -2:1}" == */.kopia-compat.*/new ]]; then return 54; fi
+    if [[ "$APP_FAULT" == compat-rename && "${*: -2:1}" == */.kopia-compat.*/new ]]; then return 54; fi
     kopia_base_mv "$@"
   }
   systemctl() {
@@ -143,7 +146,10 @@ kopia_fixture_model() {
     else kopia_base_systemctl "$@"; fi
   }
 }
-runtime_hooks_model() { release_executable_model; kopia_fixture_model; }
+runtime_hooks_model() {
+  release_executable_model
+  kopia_fixture_model
+}
 
 kopia_fixture_setup() {
   local unit="$c/etc/systemd/system/kopia.service" old corrected command installed=2.0.0
@@ -179,7 +185,10 @@ kopia_fixture_setup() {
         cp -p "$c/dropin" "$c/dropin-before"
         ;;
       compat-fragment) cp -p "$unit" "$c/foreign-fragment" ;;
-      compat-symlink) mv "$unit" "$c/unit-target"; ln -s "$c/unit-target" "$unit" ;;
+      compat-symlink)
+        mv "$unit" "$c/unit-target"
+        ln -s "$c/unit-target" "$unit"
+        ;;
       compat-effective-custom) : > "$c/effective-custom" ;;
     esac
     cp -p "$unit" "$c/unit-before"
@@ -194,7 +203,10 @@ kopia_fixture_setup() {
   fi
   kopia_fixture_snapshot
 }
-runtime_hooks_setup() { kopia_base_runtime_hooks_setup; kopia_fixture_setup; }
+runtime_hooks_setup() {
+  kopia_base_runtime_hooks_setup
+  kopia_fixture_setup
+}
 
 runtime_hooks_expected() {
   kopia_base_runtime_hooks_expected
@@ -211,7 +223,8 @@ runtime_hooks_expected() {
 
 kopia_fixture_argv_assert() {
   local result
-  result=$(python3 - "$c" << 'PY'
+  result=$(
+    python3 - "$c" << 'PY'
 from pathlib import Path
 import shlex
 import sys
@@ -255,14 +268,26 @@ kopia_fixture_prepare_retry() {
 }
 
 runtime_hooks_assert() {
-  if [[ "$release_scenario" != compat-* ]]; then kopia_base_runtime_hooks_assert; return; fi
+  if [[ "$release_scenario" != compat-* ]]; then
+    kopia_base_runtime_hooks_assert
+    return
+  fi
   local expected_unit="$c/unit-before" services=''
   case "$release_scenario" in
-    compat-old-active) expected_unit="$c/unit-expected"; services=$'daemon-reload\nrestart kopia' ;;
-    compat-old-inactive | compat-reload | compat-readback | compat-restart) expected_unit="$c/unit-expected"; services=daemon-reload ;;
+    compat-old-active)
+      expected_unit="$c/unit-expected"
+      services=$'daemon-reload\nrestart kopia'
+      ;;
+    compat-old-inactive | compat-reload | compat-readback | compat-restart)
+      expected_unit="$c/unit-expected"
+      services=daemon-reload
+      ;;
     compat-race) expected_unit="$c/raced-unit" ;;
     compat-custom-due) services=$'stop kopia\nstart kopia' ;;
-    compat-old-due) expected_unit="$c/unit-expected"; services=$'daemon-reload\nstop kopia\nstart kopia' ;;
+    compat-old-due)
+      expected_unit="$c/unit-expected"
+      services=$'daemon-reload\nstop kopia\nstart kopia'
+      ;;
   esac
   check "$(cmp -s "$expected_unit" "$c/etc/systemd/system/kopia.service" && printf same || printf changed)" same "$app/$variant exact unit outcome"
   check "$(cat "$c/services")" "$services" "$app/$variant service lifecycle"
@@ -288,7 +313,10 @@ runtime_hooks_assert() {
 }
 
 runtime_hooks_retry_assert() {
-  if [[ "$release_scenario" != compat-* ]]; then kopia_base_runtime_hooks_retry_assert; return; fi
+  if [[ "$release_scenario" != compat-* ]]; then
+    kopia_base_runtime_hooks_retry_assert
+    return
+  fi
   kopia_fixture_state_assert
   release_executable_selected_assert
   kopia_fixture_argv_assert

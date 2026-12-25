@@ -25,7 +25,10 @@ runtime_hooks_model() {
     printf '%s\n' "$*" >> "$c/services"
     if [[ "$*" == 'start garmin-grafana' || "$*" == 'restart garmin-grafana' ]]; then
       # Read only the controlled fixture config after the actual hook's edits.
-      (source /opt/garmin-grafana/.env; printf '%s|%s\n' "$(cat /opt/garmin-grafana/source-tag)" "$GARMINCONNECT_IS_CN") >> "$c/start-consumers"
+      (
+        source /opt/garmin-grafana/.env
+        printf '%s|%s\n' "$(cat /opt/garmin-grafana/source-tag)" "$GARMINCONNECT_IS_CN"
+      ) >> "$c/start-consumers"
     fi
     return 0
   }

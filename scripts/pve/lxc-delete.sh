@@ -35,7 +35,10 @@ function wait_lxc_delete_child() {
   local pid=$1 status
   # Animation is cosmetic; only wait owns the child's result.
   lxc_delete_spinner "$pid" || true
-  if wait "$pid"; then return 0; else status=$?; return "$status"; fi
+  if wait "$pid"; then return 0; else
+    status=$?
+    return "$status"
+  fi
 }
 
 function read_delete_state() {
@@ -48,13 +51,19 @@ function read_delete_state() {
   case "$state" in
     'status: running') printf running ;;
     'status: stopped') printf stopped ;;
-    *) printf 'Unknown state for container %s: %s\n' "$1" "$state" >&2; return 69 ;;
+    *)
+      printf 'Unknown state for container %s: %s\n' "$1" "$state" >&2
+      return 69
+      ;;
   esac
 }
 
 function delete_container() {
   local container=$1 mode=$2 state config key value protected=0 answer='' pid status listing id rest
-  if state=$(read_delete_state "$container"); then :; else status=$?; return "$status"; fi
+  if state=$(read_delete_state "$container"); then :; else
+    status=$?
+    return "$status"
+  fi
   if config=$(pct config "$container"); then :; else
     status=$?
     printf 'Container %s config query failed (status %s).\n' "$container" "$status" >&2
@@ -88,7 +97,10 @@ function delete_container() {
       printf 'Container %s stop failed (status %s).\n' "$container" "$status" >&2
       return "$status"
     fi
-    if state=$(read_delete_state "$container"); then :; else status=$?; return "$status"; fi
+    if state=$(read_delete_state "$container"); then :; else
+      status=$?
+      return "$status"
+    fi
     if [[ "$state" != stopped ]]; then
       printf 'Container %s did not reach stopped state; deletion refused.\n' "$container" >&2
       return 69

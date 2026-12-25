@@ -8,6 +8,7 @@ REPO_BASE="${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/pr
 
 set -euo pipefail
 
+# shellcheck disable=SC2034  # read by the framework
 APP="Scrutiny-Collector"
 var_collector_api_endpoint="${var_collector_api_endpoint:-}"
 var_collector_host_id="${var_collector_host_id:-}"
@@ -49,8 +50,14 @@ function collector_install_traps() {
 }
 
 function collector_require_pve() {
-  [[ "$EUID" == 0 ]] || { collector_error 'Run as root on the PVE machine that owns the disks.'; return $?; }
-  command -v pveversion > /dev/null || { collector_error 'Proxmox VE is required.'; return $?; }
+  [[ "$EUID" == 0 ]] || {
+    collector_error 'Run as root on the PVE machine that owns the disks.'
+    return $?
+  }
+  command -v pveversion > /dev/null || {
+    collector_error 'Proxmox VE is required.'
+    return $?
+  }
   pveversion > /dev/null || return $?
 }
 
@@ -126,7 +133,10 @@ function collector_select_action() {
   local action="${SCRUTINY_COLLECTOR_ACTION:-}"
   case "$action" in
     '' | update | uninstall | abort) ;;
-    *) collector_error 'SCRUTINY_COLLECTOR_ACTION must be update, uninstall or abort.'; return $? ;;
+    *)
+      collector_error 'SCRUTINY_COLLECTOR_ACTION must be update, uninstall or abort.'
+      return $?
+      ;;
   esac
   if [[ "$action" == abort ]]; then
     printf '%s\n' abort
@@ -138,7 +148,10 @@ function collector_select_action() {
       fi
       case "$action" in
         update | uninstall | abort) printf '%s\n' "$action" ;;
-        *) collector_error 'Choose update, uninstall or abort.'; return $? ;;
+        *)
+          collector_error 'Choose update, uninstall or abort.'
+          return $?
+          ;;
       esac
     elif [[ "$action" == uninstall ]]; then
       printf '%s\n' uninstall
@@ -169,7 +182,10 @@ function collector_select_config() {
   COLLECTOR_CONFIG="$COLLECTOR_ROOT/config/collector.yaml"
   for path in "$COLLECTOR_ROOT/config/collector.yaml" "$COLLECTOR_ROOT/config/collector.yml"; do
     if [[ -e "$path" || -L "$path" ]]; then
-      [[ -f "$path" ]] || { collector_error "Expected regular native config: $path"; return $?; }
+      [[ -f "$path" ]] || {
+        collector_error "Expected regular native config: $path"
+        return $?
+      }
       # An existing regular referent is input only; do not change its link,
       # bytes or mode. YAML takes precedence over YML just as upstream does.
       COLLECTOR_CONFIG="$path"
@@ -218,7 +234,10 @@ function collector_prepare_config() {
   fi
   endpoint=$(collector_normalize_endpoint "$endpoint") || return $?
   if [[ -z "$host_id" ]]; then host_id=$(hostname -s) || return $?; fi
-  [[ -n "$host_id" ]] || { collector_error 'The collector host label is empty.'; return $?; }
+  [[ -n "$host_id" ]] || {
+    collector_error 'The collector host label is empty.'
+    return $?
+  }
   mkdir -p -- "$COLLECTOR_ROOT/config" || return $?
   COLLECTOR_FILE_STAGE=$(mktemp "$COLLECTOR_ROOT/config/.collector.yaml.XXXXXXXX") || return $?
   jq -n --arg endpoint "$endpoint" --arg host_id "$host_id" \
@@ -231,7 +250,10 @@ function collector_deploy() {
   architecture=$(get_system_arch) || return $?
   case "$architecture" in
     amd64 | arm64) ;;
-    *) collector_error "Unsupported collector architecture: $architecture"; return $? ;;
+    *)
+      collector_error "Unsupported collector architecture: $architecture"
+      return $?
+      ;;
   esac
   HOME="$COLLECTOR_STATE/home" USE_ORIGINAL_FILENAME=false fetch_and_deploy_gh_release \
     scrutiny-collector AnalogJ/scrutiny singlefile "$version" "$COLLECTOR_ROOT" \
@@ -288,8 +310,14 @@ function collector_unit_state() {
   output=$(systemctl show -p LoadState -p ActiveState "$unit") || return $?
   while IFS= read -r line; do
     case "$line" in
-      LoadState=*) [[ -z "$load" ]] || return 65; load=${line#*=} ;;
-      ActiveState=*) [[ -z "$active" ]] || return 65; active=${line#*=} ;;
+      LoadState=*)
+        [[ -z "$load" ]] || return 65
+        load=${line#*=}
+        ;;
+      ActiveState=*)
+        [[ -z "$active" ]] || return 65
+        active=${line#*=}
+        ;;
       *) return 65 ;;
     esac
   done <<< "$output"
@@ -316,7 +344,10 @@ function collector_stop_unit() {
   state=$(collector_unit_state "$unit") || return $?
   case "$state" in
     *' inactive' | *' failed') return 0 ;;
-    *) collector_error "Unit has not stopped: $unit ($state)"; return $? ;;
+    *)
+      collector_error "Unit has not stopped: $unit ($state)"
+      return $?
+      ;;
   esac
 }
 
@@ -381,8 +412,14 @@ function collector_main() {
   # Reject invalid/abort requests before even bootstrap transport effects.
   case "${SCRUTINY_COLLECTOR_ACTION:-}" in
     '' | update | uninstall) ;;
-    abort) printf 'Aborted.\n'; return 0 ;;
-    *) collector_error 'SCRUTINY_COLLECTOR_ACTION must be update, uninstall or abort.'; return $? ;;
+    abort)
+      printf 'Aborted.\n'
+      return 0
+      ;;
+    *)
+      collector_error 'SCRUTINY_COLLECTOR_ACTION must be update, uninstall or abort.'
+      return $?
+      ;;
   esac
   collector_install_traps
   collector_load_framework || return $?
@@ -390,7 +427,10 @@ function collector_main() {
   collector_check_paths || return $?
   action=$(collector_select_action) || return $?
   case "$action" in
-    install) install_script || return $?; post_install_script ;;
+    install)
+      install_script || return $?
+      post_install_script
+      ;;
     update) update_script ;;
     uninstall) uninstall_script ;;
     abort) printf 'Aborted.\n' ;;

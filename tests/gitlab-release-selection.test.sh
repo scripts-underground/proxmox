@@ -54,7 +54,10 @@ release() { command jq -cn --arg tag "$1" '{tag_name:$tag,assets:{links:[]}}'; }
 asset_release() {
   command jq -cn --arg tag "$1" --arg url "$2" '{tag_name:$tag,assets:{links:[{direct_asset_url:$url,url:"https://wrong.invalid/unused"}]}}'
 }
-dpkg() { [[ "$*" == --print-architecture ]] || return 86; printf 'amd64\n'; }
+dpkg() {
+  [[ "$*" == --print-architecture ]] || return 86
+  printf 'amd64\n'
+}
 dpkg-query() { :; }
 systemctl() { return 86; }
 apt() {
@@ -84,9 +87,15 @@ curl() {
   local out='' url='' private=no redirects=no body code="$HTTP_CODE" transport="$CURL_STATUS"
   while (($#)); do
     case "$1" in
-      -o) out="$2"; shift ;;
-      -H) [[ "$2" != PRIVATE-TOKEN:* ]] || private=yes; shift ;;
-      -L | --location | *sSL* | *fsSL*) redirects=yes ;;
+      -o)
+        out="$2"
+        shift
+        ;;
+      -H)
+        [[ "$2" != PRIVATE-TOKEN:* ]] || private=yes
+        shift
+        ;;
+      -L | --location | *sSL*) redirects=yes ;;
       https:*) url="$1" ;;
     esac
     shift
@@ -94,7 +103,10 @@ curl() {
   printf '%s|%s|%s|%s\n' "$url" "$out" "$private" "$redirects" >> "$work/requests"
   if [[ "$url" != https://gitlab.com/api/v4/* && "$url" != https://assets.invalid/api/* ]]; then
     printf '%s\n' "$url" >> "$work/downloads"
-    [[ "$download_failure" == 0 ]] || { printf partial > "$out"; return "$download_failure"; }
+    [[ "$download_failure" == 0 ]] || {
+      printf partial > "$out"
+      return "$download_failure"
+    }
     case "${url%%[?#]*}" in
       *.tar.gz)
         printf '%s\n' "$url" > "$work/archive/source/origin"
@@ -106,7 +118,10 @@ curl() {
     return 0
   fi
   case "$url" in
-    *releases\?per_page=15*) body="$OLDER"; transport="$older_failure" ;;
+    *releases\?per_page=15*)
+      body="$OLDER"
+      transport="$older_failure"
+      ;;
     *releases\?*page=2*) body="$PAGE2" ;;
     *releases\?*) body="$PAGE1" ;;
     *) body="$PIN" ;;
@@ -118,12 +133,11 @@ curl() {
   fi
   if [[ "$scenario" == concurrent ]]; then
     printf '%s\n' "$out" >&"$sync_fd"
-    local go=''
     if [[ "$url" == *owner%2Fone/* ]]; then
-      IFS= read -rt 20 -u "$gate_one_fd" go || return 124
+      IFS= read -rt 20 -u "$gate_one_fd" _ || return 124
       body='[{"tag_name":"version/one"}]'
     else
-      IFS= read -rt 20 -u "$gate_two_fd" go || return 124
+      IFS= read -rt 20 -u "$gate_two_fd" _ || return 124
       body='[{"tag_name":"version/two"}]'
     fi
   fi
@@ -418,9 +432,19 @@ deployment_cases() {
     '0/web-v2.7/https://gitlab.com/owner/probe/-/archive/web-v2.7/prerequisite-web-v2.7.tar.gz' 'independent prerequisite selects its own latest prefix rather than app pin'
 
   for mode in binary prebuild singlefile; do
-    case "$mode" in binary) pattern='probe_*.deb'; selected='https://fixture.invalid/older/probe_amd64.deb' ;;
-      prebuild) pattern='probe-*.tar.gz'; selected='https://fixture.invalid/older/probe-amd64.tar.gz?signature=raw' ;;
-      singlefile) pattern='probe*.bin'; selected='https://fixture.invalid/older/probe file.bin?signature=raw' ;; esac
+    case "$mode" in binary)
+      pattern='probe_*.deb'
+      selected='https://fixture.invalid/older/probe_amd64.deb'
+      ;;
+    prebuild)
+      pattern='probe-*.tar.gz'
+      selected='https://fixture.invalid/older/probe-amd64.tar.gz?signature=raw'
+      ;;
+    singlefile)
+      pattern='probe*.bin'
+      selected='https://fixture.invalid/older/probe file.bin?signature=raw'
+      ;;
+    esac
     for request in explicit ambient; do
       for scenario_name in non-tty tty; do
         reset
@@ -465,13 +489,20 @@ deployment_cases() {
       expected_status=22
       case "$scenario_name" in
         malformed) OLDER='[{"tag_name":"web-v2.8","assets":{"links":null}}]' ;;
-        partial) older_failure=18; expected_status=18 ;;
+        partial)
+          older_failure=18
+          expected_status=18
+          ;;
         auth) scenario=older-auth ;;
         ambiguous)
           [[ "$mode" == binary ]] || continue
           OLDER='[{"tag_name":"web-v2.8","assets":{"links":[{"url":"https://fixture.invalid/probe_amd64.deb"},{"url":"https://fixture.invalid/probe_all.deb"}]}}]'
-          expected_status=65 ;;
-        producer) scenario=older-producer; expected_status=47 ;;
+          expected_status=65
+          ;;
+        producer)
+          scenario=older-producer
+          expected_status=47
+          ;;
       esac
       deploy "$mode" latest "$pattern" web-v2.
       check "$status/$(cat "$work/downloads")" "$expected_status/" "$mode older $scenario_name failure propagates instead of becoming absence"
@@ -483,11 +514,23 @@ deployment_cases() {
     PIN=$(release v2.1) expected_status=22
     case "$scenario_name" in
       malformed) PIN='not-json' ;;
-      partial) CURL_STATUS=18; expected_status=18 ;;
+      partial)
+        CURL_STATUS=18
+        expected_status=18
+        ;;
       auth) HTTP_CODE=401 ;;
-      mismatch) PIN=$(release v9); expected_status=250 ;;
-      producer) jq_failure=47; expected_status=47 ;;
-      download) download_failure=18; expected_status=250 ;;
+      mismatch)
+        PIN=$(release v9)
+        expected_status=250
+        ;;
+      producer)
+        jq_failure=47
+        expected_status=47
+        ;;
+      download)
+        download_failure=18
+        expected_status=250
+        ;;
     esac
     deploy tarball v2.1 '' ''
     check "$status" "$expected_status" "deployer $scenario_name returns failure"

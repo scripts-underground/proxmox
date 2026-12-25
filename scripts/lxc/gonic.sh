@@ -111,10 +111,16 @@ function update_script() {
       load=$(gonic_service_property Unit LoadState s) || return $?
       active=$(gonic_service_property Unit ActiveState s) || return $?
       commands=$(gonic_service_property Service ExecStart 'a(sasbttttuii)') || return $?
-      [[ "$load" == '"loaded"' ]] || { msg_error 'gonic.service is not loaded' >&2; return 65; }
+      [[ "$load" == '"loaded"' ]] || {
+        msg_error 'gonic.service is not loaded' >&2
+        return 65
+      }
       case "$active" in
         '"active"' | '"inactive"' | '"failed"' | '"activating"' | '"deactivating"' | '"reloading"' | '"maintenance"' | '"refreshing"') ;;
-        *) msg_error 'Invalid gonic.service ActiveState' >&2; return 65 ;;
+        *)
+          msg_error 'Invalid gonic.service ActiveState' >&2
+          return 65
+          ;;
       esac
     }
     gonic_service_matches() {
@@ -133,7 +139,10 @@ function update_script() {
       LC_ALL=C sed "s|^ExecStart=${selected//./\\.}$|ExecStart=$corrected|" "$stage/original" > "$stage/new" || return $?
       [[ -f "$unit" && ! -L "$unit" ]] || return 65
       current_identity=$(stat -c '%d:%i:%f:%u:%g:%s:%y:%z' -- "$unit") || return $?
-      [[ "$current_identity" == "$identity" ]] || { msg_error 'gonic.service changed before publication' >&2; return 65; }
+      [[ "$current_identity" == "$identity" ]] || {
+        msg_error 'gonic.service changed before publication' >&2
+        return 65
+      }
       cmp -s -- "$unit" "$stage/original" || return $?
       mv -T -- "$stage/new" "$unit" || return $?
     }
@@ -150,12 +159,18 @@ function update_script() {
     gonic_service_read || return $?
     [[ "$active" != '"active"' ]] || gonic_was_active=1
     if [[ "$fragment" == "\"$unit\"" && "$dropins" == '[]' ]]; then
-      [[ -f "$unit" && ! -L "$unit" ]] || { msg_error 'Unsafe gonic.service fragment' >&2; return 65; }
+      [[ -f "$unit" && ! -L "$unit" ]] || {
+        msg_error 'Unsafe gonic.service fragment' >&2
+        return 65
+      }
       identity=$(stat -c '%d:%i:%f:%u:%g:%s:%y:%z' -- "$unit") || return $?
       count=$(jq -Rs --arg old "ExecStart=$old" --arg intermediate "ExecStart=$intermediate" '
         split("\n") | map(select(. == $old or . == $intermediate)) | length' "$unit") || return $?
       corrected_count=$(jq -Rs --arg line "ExecStart=$corrected" 'split("\n") | map(select(. == $line)) | length' "$unit") || return $?
-      [[ "$((count + corrected_count))" -le 1 ]] || { msg_error 'Repeated stock ExecStart in gonic.service' >&2; return 65; }
+      [[ "$((count + corrected_count))" -le 1 ]] || {
+        msg_error 'Repeated stock ExecStart in gonic.service' >&2
+        return 65
+      }
       # A failed reload leaves corrected source with the previous loaded command.
       # Retry that required reload without rewriting already-corrected bytes.
       if [[ "$corrected_count" == 1 ]] && { gonic_service_matches "$old" || gonic_service_matches "$intermediate"; }; then
@@ -163,7 +178,8 @@ function update_script() {
         return $?
       fi
       if [[ "$count" == 1 ]]; then
-        if gonic_service_matches "$old"; then selected=$old
+        if gonic_service_matches "$old"; then
+          selected=$old
         elif gonic_service_matches "$intermediate"; then selected=$intermediate; fi
         if [[ -n "$selected" ]]; then
           # The matching effective command must also be the exact source line.

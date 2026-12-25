@@ -24,7 +24,10 @@ if [[ "${1:-}" == --child ]]; then
   setup_nodejs() { :; }
   systemctl() { printf '%s\n' "$*" >> "$c/services"; }
   # Keep the real checker/request/selection owner; faults enter at HTTP transport.
-  getent() { [[ "$*" == 'hosts api.github.com' ]] || return 97; printf '127.0.0.1 api.github.com\n'; }
+  getent() {
+    [[ "$*" == 'hosts api.github.com' ]] || return 97
+    printf '127.0.0.1 api.github.com\n'
+  }
   sleep() { :; }
   pnpm() { [[ "$FAULT" != build ]] || return 52; }
   curl() {

@@ -1379,7 +1379,10 @@ _backup_parse_mountinfo() {
   local -a _backup_fields=()
   local -n _backup_inventory_out="$2"
   _backup_inventory_out=()
-  [[ -n "$_backup_text" ]] || { msg_error "Empty backup mount inventory"; return 252; }
+  [[ -n "$_backup_text" ]] || {
+    msg_error "Empty backup mount inventory"
+    return 252
+  }
   while IFS= read -r _backup_line; do
     IFS=' ' read -r -a _backup_fields <<< "$_backup_line"
     _backup_separator=0
@@ -1769,10 +1772,19 @@ _backup_has_unmanifested_objects() (
   shopt -u failglob
   shopt -s dotglob nullglob globstar
   for object in "$store"/*; do
-    [[ "$object" == "$store/.manifest" || "$object" == "$store/files" ]] || { printf '1\n'; return $?; }
+    [[ "$object" == "$store/.manifest" || "$object" == "$store/files" ]] || {
+      printf '1\n'
+      return $?
+    }
   done
-  [[ ! -e "$store/files" && ! -L "$store/files" ]] && { printf '0\n'; return $?; }
-  [[ -d "$store/files" && ! -L "$store/files" ]] || { printf '1\n'; return $?; }
+  [[ ! -e "$store/files" && ! -L "$store/files" ]] && {
+    printf '0\n'
+    return $?
+  }
+  [[ -d "$store/files" && ! -L "$store/files" ]] || {
+    printf '1\n'
+    return $?
+  }
   _backup_guard_tree "$store" || return $?
   for object in "$store"/files/**; do
     [[ "$object" == "$store/files/" ]] && continue
@@ -1786,7 +1798,10 @@ _backup_has_unmanifested_objects() (
         break
       fi
     done <<< "$backup_rows"
-    [[ "$certified" == 1 ]] || { printf '1\n'; return $?; }
+    [[ "$certified" == 1 ]] || {
+      printf '1\n'
+      return $?
+    }
   done
   printf '0\n'
 )
@@ -1801,7 +1816,10 @@ _backup_mount_paths() {
     _backup_validate_path "$_backup_mount" || return $?
     _backup_covered=0
     for _backup_other in "${!_backup_protected_out[@]}"; do
-      if [[ "$_backup_mount" == "$_backup_other/"* ]]; then _backup_covered=1; break; fi
+      if [[ "$_backup_mount" == "$_backup_other/"* ]]; then
+        _backup_covered=1
+        break
+      fi
       [[ "$_backup_other" != "$_backup_mount/"* ]] || unset '_backup_protected_out[$_backup_other]'
     done
     [[ $_backup_covered == 0 ]] || continue
@@ -1840,7 +1858,10 @@ _backup_check_spines() {
   local -n _backup_spine_input="$3"
   for _backup_spine in "${!_backup_spine_input[@]}"; do
     _backup_check_directory "$_backup_spine" || return $?
-    [[ -d "$_backup_spine" ]] || { msg_error "Missing live mount ancestor: $_backup_spine"; return 252; }
+    [[ -d "$_backup_spine" ]] || {
+      msg_error "Missing live mount ancestor: $_backup_spine"
+      return 252
+    }
     _backup_saved="$_backup_source${_backup_spine#"$_backup_root"}"
     _backup_check_parents / "${_backup_saved#/}" || return $?
     if [[ -L "$_backup_saved" || (-e "$_backup_saved" && ! -d "$_backup_saved") ]]; then
@@ -11261,7 +11282,11 @@ _gl_asset_select() {
     name="${path##*/}"
     _deploy_asset_name "$name" || return 65
     # shellcheck disable=SC2254  # caller-supplied whole-basename Bash glob
-    case "$name" in $pattern) printf '%s\n' "$url" || return 252; return 0 ;; esac
+    case "$name" in $pattern)
+      printf '%s\n' "$url" || return 252
+      return 0
+      ;;
+    esac
   done <<< "$urls"
   return 250
 }

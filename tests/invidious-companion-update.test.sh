@@ -31,6 +31,7 @@ make() { :; }
 # Original narrow hook cases retain their controlled release subsystem. The
 # cold cases below do not import these functions and use the actual owners.
 # Invidious is current unless MAIN_DUE=1; the companion is due only when forced.
+# shellcheck disable=SC2034  # the extracted hook reads CHECK_UPDATE_RELEASE
 check_for_gh_release() {
   CHECK_UPDATE_RELEASE=''
   printf '%s:%s\n' "$1" "${UPDATE_FORCE:-}" >> "$work/checks.log"
@@ -217,8 +218,14 @@ for mode in no yes; do
     c="$work/$mode-$variant" label="invidious/$mode/$variant" fault=none pin=''
     expected=0 main_due=0 companion_due=0 companion_force=0
     case "$variant" in
-      main-error-*) fault="main-${variant##*-}"; expected=${variant##*-} ;;
-      companion-error-* | later-error-*) fault="companion-${variant##*-}"; expected=${variant##*-} ;;
+      main-error-*)
+        fault="main-${variant##*-}"
+        expected=${variant##*-}
+        ;;
+      companion-error-* | later-error-*)
+        fault="companion-${variant##*-}"
+        expected=${variant##*-}
+        ;;
     esac
     case "$variant" in main-due | both-due | later-error-*) main_due=1 ;; esac
     case "$variant" in missing | pinned-missing | companion-error-*) companion_force=1 ;; esac

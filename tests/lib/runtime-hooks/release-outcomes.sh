@@ -63,8 +63,14 @@ release_outcomes_curl() {
   local out='' format='' url='' index component repo provider tag body endpoint selected='' asset
   while (($#)); do
     case "$1" in
-      -o) out=$2; shift ;;
-      -w) format=$2; shift ;;
+      -o)
+        out=$2
+        shift
+        ;;
+      -w)
+        format=$2
+        shift
+        ;;
       https:*) url=$1 ;;
     esac
     shift

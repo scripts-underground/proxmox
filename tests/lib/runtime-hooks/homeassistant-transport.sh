@@ -33,7 +33,10 @@ runtime_hooks_model() {
         [[ $# == 4 && "$1" == -fsSL && "$2" == -o ]] || return 91
         printf '%s\n' "$url" >> "$c/requests"
         [[ "$APP_FAULT" != transfer ]] || return 17
-        if [[ "$APP_FAULT" == empty ]]; then : > "$3"; return 0; fi
+        if [[ "$APP_FAULT" == empty ]]; then
+          : > "$3"
+          return 0
+        fi
         command cp -- "$c/installer" "$3" || return $?
         [[ "$APP_FAULT" != partial ]] || return 17
         ;;
@@ -44,7 +47,15 @@ runtime_hooks_model() {
       https://api.github.com/repos/filebrowser/filebrowser/releases/tags/v2.23.0)
         printf '%s\n' "$url" >> "$c/metadata-requests"
         while (($#)); do
-          case "$1" in -o) out=$2; shift ;; -w) format=$2; shift ;; esac
+          case "$1" in -o)
+            out=$2
+            shift
+            ;;
+          -w)
+            format=$2
+            shift
+            ;;
+          esac
           shift
         done
         [[ -n "$out" && "$format" == '%{http_code}' ]] || return 92

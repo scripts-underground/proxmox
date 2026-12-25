@@ -15,8 +15,11 @@ runtime_hooks_model() {
   msg_ok() { printf 'ok %s\n' "$*"; }
   msg_warn() { printf 'warn %s\n' "$*"; }
   msg_error() { printf 'error %s\n' "$*"; }
-  curl() { printf 'unexpected HTTP\n' >> "$c/http"; return 91; }
-  declare() {
+  curl() {
+    printf 'unexpected HTTP\n' >> "$c/http"
+    return 91
+  }
+  function declare {
     if [[ "$APP_FAULT" == definition && "$*" == '-f run_downloaded_script _tools_stage_dir' ]]; then
       builtin printf '# partial definition\n'
       return 62

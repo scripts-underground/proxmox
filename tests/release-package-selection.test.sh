@@ -53,7 +53,10 @@ dpkg() {
   fi
 }
 dpkg-query() { printf 'inventory\n' >> "$CASE_ROOT/effects"; }
-systemctl() { printf 'service %s\n' "$*" >> "$CASE_ROOT/effects"; return 86; }
+systemctl() {
+  printf 'service %s\n' "$*" >> "$CASE_ROOT/effects"
+  return 86
+}
 apt() {
   printf 'apt %s\n' "$*" >> "$CASE_ROOT/effects"
   # Read the actual selected payload at the package consumer, without installing
@@ -229,13 +232,22 @@ curl() {
   local out='' format='' url='' body
   while (($#)); do
     case "$1" in
-      -o) out="$2"; shift ;;
-      -w) format="$2"; shift ;;
+      -o)
+        out="$2"
+        shift
+        ;;
+      -w)
+        format="$2"
+        shift
+        ;;
       https:*) url="$1" ;;
     esac
     shift
   done
-  if [[ "$url" == https://fixture.invalid/* ]]; then curl_download "$out" "$url"; return $?; fi
+  if [[ "$url" == https://fixture.invalid/* ]]; then
+    curl_download "$out" "$url"
+    return $?
+  fi
   printf '%s\n' "$url" >> "$CASE_ROOT/requests"
   if [[ "$url" == *per_page=15* ]]; then
     body="$OLDER_JSON"
@@ -311,10 +323,20 @@ provider_cases() {
         expected=250
         case "$scenario" in
           miss) urls=$(url_array "https://fixture.invalid/sibling_${NATIVE}.deb") ;;
-          ambiguous) expected=65; urls=$(url_array "https://fixture.invalid/probe_${NATIVE}.deb" 'https://fixture.invalid/probe_all.deb') ;;
+          ambiguous)
+            expected=65
+            urls=$(url_array "https://fixture.invalid/probe_${NATIVE}.deb" 'https://fixture.invalid/probe_all.deb')
+            ;;
           foreign) urls=$(url_array "https://fixture.invalid/probe_${foreign}.deb") ;;
-          malformed) expected=65; urls='["https://fixture.invalid/probe_amd64.deb","https://fixture.invalid/bad\nname.deb"]' ;;
-          native-failure) expected=46; native_status=46; urls=$(url_array "https://fixture.invalid/probe_${NATIVE}.deb") ;;
+          malformed)
+            expected=65
+            urls='["https://fixture.invalid/probe_amd64.deb","https://fixture.invalid/bad\nname.deb"]'
+            ;;
+          native-failure)
+            expected=46
+            native_status=46
+            urls=$(url_array "https://fixture.invalid/probe_${NATIVE}.deb")
+            ;;
         esac
         RELEASE_JSON=$(release_object "$provider" v2.0.0 "$urls")
         provider_invoke "$provider" v2.0.0 "$pattern"
@@ -367,9 +389,19 @@ provider_cases() {
         provider_reset "$provider" "older-$scenario"
         RELEASE_JSON=$(release_object "$provider" v2.0.0 '[]')
         case "$scenario" in
-          ambiguous) mid=$(release_object "$provider" v1.9.0 "$(url_array "$selected" 'https://fixture.invalid/probe_all.deb')"); expected=65 ;;
-          malformed) mid=$(release_object "$provider" v1.9.0 '["bad\nname.deb"]'); expected=65 ;;
-          transport) mid="$old"; transport_status=18; expected=18 ;;
+          ambiguous)
+            mid=$(release_object "$provider" v1.9.0 "$(url_array "$selected" 'https://fixture.invalid/probe_all.deb')")
+            expected=65
+            ;;
+          malformed)
+            mid=$(release_object "$provider" v1.9.0 '["bad\nname.deb"]')
+            expected=65
+            ;;
+          transport)
+            mid="$old"
+            transport_status=18
+            expected=18
+            ;;
         esac
         OLDER_JSON="[$mid,$old]"
         provider_invoke "$provider" latest 'probe_*.deb'
