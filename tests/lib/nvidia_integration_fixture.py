@@ -100,7 +100,10 @@ no warnings 'redefine';
 *PVE::Tools::file_set_contents = sub {
     record('publish', $_[0]);
     die "modeled publication failure\n" if ($ENV{NVIDIA_CASE} // '') eq 'write-fail';
-    return $original_write->(@_);
+    my ($path, $data, @rest) = @_;
+    $data =~ s/uid=[a-z]{20}/uid=bbbbbbbbbbbbbbbbbbbb/ if ($ENV{NVIDIA_CASE} // '') eq 'identity-replaced';
+    $data =~ s/ctime=1/ctime=2/ if ($ENV{NVIDIA_CASE} // '') eq 'meta-changed';
+    return $original_write->($path, $data, @rest);
 };
 1;
 ''')
@@ -297,6 +300,8 @@ for name, text, scenario in [
     ('unused-loss', base + 'unused0: owned:vm-987654-disk-0\n' + sections, 'ok'),
     ('conflict', base + 'lxc.mount.entry: /dev/other dev/nvidia7 none bind\n' + sections, 'ok'),
     ('absolute-conflict', base + 'lxc.mount.entry: /dev/other /dev/nvidia7 none bind\n' + sections, 'ok'),
+    ('identity-replaced', base + 'meta: ctime=1,rtime=1,uid=aaaaaaaaaaaaaaaaaaaa\n' + sections, 'identity-replaced'),
+    ('meta-changed', base + 'meta: ctime=1\n' + sections, 'meta-changed'),
     ('refresh', base + sections, 'refresh-fail'),
     ('digest', base + sections, 'digest-mismatch'),
     ('write', base + sections, 'write-fail'),
@@ -338,7 +343,7 @@ for name, text, scenario in [
               '/dev/nvidia2 dev/nvidia2 ' in second['after'] and '/dev/nvidia7 dev/nvidia7 ' in second['after'])
     else:
         check(name + ' refuses', True, facts['status'] != 0)
-        if name not in ('readback', 'readback-refresh'):
+        if name not in ('readback', 'readback-refresh', 'identity-replaced', 'meta-changed'):
             check(name + ' preserves original bytes', text, facts['after'])
         check(name + ' no false success', False, 'configured' in facts['stdout'].lower())
         if name == 'unused-loss':
