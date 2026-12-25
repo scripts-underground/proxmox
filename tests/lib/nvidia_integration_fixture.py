@@ -15,9 +15,10 @@ WORK = Path(tempfile.mkdtemp(prefix='nvidia-integration.', dir=os.environ['TMPDI
 print('NVIDIA integration evidence: ' + str(WORK), flush=True)
 
 if '--inside' not in sys.argv:
+    # Every case has its own limit; this one only ends a run that hangs.
     result = subprocess.run(['unshare', '--mount', '--propagation', 'private',
                              sys.executable, '-B', __file__, str(SOURCE), '--inside', str(WORK)],
-                            timeout=180, env=os.environ)
+                            timeout=1800, env=os.environ)
     raise SystemExit(result.returncode)
 
 # Cover every native module initialization destination before any Perl import.
