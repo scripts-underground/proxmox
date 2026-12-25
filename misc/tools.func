@@ -1975,6 +1975,23 @@ _backup_restore_projected() {
   done
 }
 
+_backup_backing_path() {
+  # Where a path really is: its filesystem and the path inside that, which a bind
+  # mount does not change.
+  local _backup_found _backup_device _backup_root _backup_target
+  _backup_found=$(findmnt -rn -T "$1" -o MAJ:MIN,FSROOT,TARGET) || return $?
+  read -r _backup_device _backup_root _backup_target <<< "$_backup_found"
+  printf -v _backup_root %b "$_backup_root"
+  printf -v _backup_target %b "$_backup_target"
+  printf '%s:%s%s' "$_backup_device" "${_backup_root%/}" "${1#"${_backup_target%/}"}"
+}
+
+_backup_backed_inside() {
+  local _backup_inner _backup_outer
+  _backup_inner=$(_backup_backing_path "$1") && _backup_outer=$(_backup_backing_path "$2") || return 1
+  [[ "$_backup_inner" == "$_backup_outer" || "$_backup_inner" == "$_backup_outer/"* ]]
+}
+
 _backup_safe_stage_roots() {
   # Keep the staging roots outside the restored tree ($2) and the store ($3).
   # An explicit TMPDIR stays the only candidate, as in _tools_stage_dir.
@@ -1987,7 +2004,8 @@ _backup_safe_stage_roots() {
     _backup_candidate=${_backup_candidate%/}
     _backup_check_directory "$_backup_candidate" || continue
     if [[ "$_backup_candidate" != "$2" && "$_backup_candidate" != "$2/"* &&
-      "$_backup_candidate" != "$3" && "$_backup_candidate" != "$3/"* ]]; then
+      "$_backup_candidate" != "$3" && "$_backup_candidate" != "$3/"* ]] &&
+      ! _backup_backed_inside "$_backup_candidate" "$2" && ! _backup_backed_inside "$_backup_candidate" "$3"; then
       _backup_safe_roots_out+=("$_backup_candidate")
     fi
   done
@@ -2943,16 +2961,13 @@ setup_deb822_repo() {
     return 65
   fi
 
-  # Cleanup
-  cleanup_old_repo_files "$name"
-  cleanup_orphaned_sources
-
   mkdir -p /etc/apt/keyrings || {
     msg_error "Failed to create /etc/apt/keyrings"
     return 252
   }
 
-  # Import GPG key (auto-detect binary vs ASCII-armored format)
+  # Import GPG key (auto-detect binary vs ASCII-armored format). A working source
+  # from before stays in place until the new key is ready.
   local tmp_gpg
   tmp_gpg=$(mktemp) || return 252
   curl -fsSL "$gpg_url" -o "$tmp_gpg" || {
@@ -2964,19 +2979,19 @@ setup_deb822_repo() {
 
   if grep -q "BEGIN PGP" "$tmp_gpg" 2> /dev/null; then
     # ASCII-armored — dearmor to binary
-    gpg --dearmor --yes -o "/etc/apt/keyrings/${name}.gpg" < "$tmp_gpg" || {
-      msg_error "Failed to install GPG key for ${name}"
-      rm -f "$tmp_gpg"
+    gpg --dearmor --yes -o "$tmp_gpg.bin" < "$tmp_gpg" && mv -f "$tmp_gpg.bin" "$tmp_gpg" || {
+      msg_error "Failed to read GPG key for ${name}"
+      rm -f "$tmp_gpg" "$tmp_gpg.bin"
       return 251
     }
-  else
-    # Already binary — copy directly
-    cp -f "$tmp_gpg" "/etc/apt/keyrings/${name}.gpg" || {
-      msg_error "Failed to install GPG key for ${name}"
-      rm -f "$tmp_gpg"
-      return 252
-    }
   fi
+  cleanup_old_repo_files "$name"
+  cleanup_orphaned_sources
+  cp -f "$tmp_gpg" "/etc/apt/keyrings/${name}.gpg" || {
+    msg_error "Failed to install GPG key for ${name}"
+    rm -f "$tmp_gpg"
+    return 252
+  }
   rm -f "$tmp_gpg"
   chmod 644 "/etc/apt/keyrings/${name}.gpg"
 
