@@ -11,6 +11,23 @@ guest and `tests/run`.
 
 New tests that need no guest context go in `tests/standalone/`.
 
+## Real installs
+
+`.github/workflows/app-installs.yml` installs HedgeDoc, Pingvin Share, Storyteller and
+Scrutiny for real, on pull requests that touch them or `misc/`, or when started by hand.
+For each app `tests/installs/run.sh` runs the normal install command from the checkout,
+uses the app over HTTP, runs `update` and `update --clean`, restarts the container, and
+checks after each step that the app answers and the stored data is still there.
+
+The container is unprivileged LXC made from Proxmox's own Debian 13 template. The whole
+framework runs unchanged; only the Proxmox VE commands (`pct`, `pvesm`, `pveam`, ...)
+are modeled, in `run.sh`. It does not prove anything about Proxmox VE itself or its
+AppArmor profile. The script changes the machine it runs on, so use it only on a
+throwaway one.
+
+To add an app, add `tests/installs/<slug>.sh` with `UNITS`, `app_serves`, `app_create`
+and `app_kept`, and list it in the workflow.
+
 ## Per-app runtime hooks
 
 `maintenance-runtime-hooks` remains one registered suite with the same public
