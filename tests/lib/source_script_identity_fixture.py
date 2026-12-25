@@ -81,7 +81,19 @@ def module(c):
 {bootstrap}
 {preparation}
 {build_sections}
+{function(build, 'validate_onboot')}
+{function(build, 'validate_bridge')}
+# The host has exactly the selected Linux bridge.
+ip() {{
+  case "$*" in
+    'link show dev vmbr0') ;;
+    '-o link show dev vmbr0 type bridge') printf '4: vmbr0: <BROADCAST,MULTICAST,UP> mtu 1500\\n' ;;
+    *) return 97 ;;
+  esac
+}}
+log_msg() {{ :; }}
 variables() {{
+  ONBOOT=1 BRG=vmbr0
 {normalization}
   var_lxc_tmpdir={q(c / 'received')}
   LXC_SCRIPT_ID=mutated-default var_lxc_script_id=mutated-default
