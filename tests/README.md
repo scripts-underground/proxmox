@@ -28,6 +28,27 @@ throwaway one.
 To add an app, add `tests/installs/<slug>.sh` with `UNITS`, `app_serves`, `app_create`
 and `app_kept`, and list it in the workflow.
 
+## Real VM installs
+
+`.github/workflows/vm-installs.yml` runs every installer in `scripts/vm/` on a real
+Proxmox VE 9, on pull requests that touch them or their framework files, or when started
+by hand. `tests/vm-installs/proxmox.sh` installs Proxmox VE in a QEMU guest on the runner;
+the disk is cached for a week. `tests/vm-installs/installers.sh` runs in that guest, one
+group of installers per job, on LVM-thin and on directory storage. Only the menus are
+answered by a stand-in. `qm`, `pvesm`, `pvesh` and the downloads are real.
+
+Each VM is checked through `qm` and `pvesm`: disks, firmware, cloud-init, network and
+status. Four are also used: Debian accepts the printed root password, the OPNsense and
+TurnKey images start from the second disk, and Home Assistant answers on port 8123. The
+other VMs are not proven to boot, and no appliance is installed to its disk. The `debian`
+group also runs the body of `tests/nvidia-integration.test.sh`.
+
+A runner may offer no working KVM to VMs inside the guest. The job then says so, adds
+`--kvm 0` to `qm create`, uses the CPU model `max` in place of `host`, and skips the Home
+Assistant answer.
+
+A new script in `scripts/vm/` needs a line in `DEFAULTS` and a place in one of the groups.
+
 ## Per-app runtime hooks
 
 `maintenance-runtime-hooks` remains one registered suite with the same public
