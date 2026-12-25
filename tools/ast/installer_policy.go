@@ -187,19 +187,40 @@ func installerHasDownloadOutput(stmts []*syntax.Stmt) bool {
 // The options that decide where a downloader writes the body, and the short
 // options whose operand must not be read as further options.
 type downloaderOptions struct {
-	output   byte
-	long     string
-	remote   byte // saves under the remote name, without an operand
-	operands string
+	output       byte
+	long         string
+	remote       byte // saves under the remote name, without an operand
+	operands     string
+	longOperands []string
 }
 
+// Long options whose operand is a word of its own. An option missing here only
+// makes a saved download look like one more transfer, which is reported.
 var (
-	curlOptions = downloaderOptions{'o', "--output", 'O', "AbcCdDeEFHKmoPQrtTuUwxXyYz"}
-	wgetOptions = downloaderOptions{'O', "--output-document", 0, "aABDeiIloOPQRtTUwX"}
+	curlOptions = downloaderOptions{'o', "--output", 'O', "AbcCdDeEFHKmoPQrtTuUwxXyYz", strings.Fields(`
+		--cacert --capath --cert --ciphers --config --connect-timeout --connect-to --continue-at --cookie
+		--cookie-jar --data --data-ascii --data-binary --data-raw --data-urlencode --dns-servers --dump-header
+		--form --form-string --header --interface --json --key --limit-rate --max-filesize --max-redirs
+		--max-time --netrc-file --noproxy --oauth2-bearer --output-dir --pinnedpubkey --proto --proto-default
+		--proto-redir --proxy --proxy-header --proxy-user --range --referer --request --resolve --retry
+		--retry-delay --retry-max-time --speed-limit --speed-time --stderr --tls-max --trace --trace-ascii
+		--unix-socket --upload-file --user --user-agent --write-out`)}
+	wgetOptions = downloaderOptions{'O', "--output-document", 0, "aABDeiIloOPQRtTUwX", strings.Fields(`
+		--append-output --body-data --body-file --ca-certificate --connect-timeout --directory-prefix
+		--dns-timeout --execute --header --input-file --limit-rate --load-cookies --max-redirect --method
+		--output-file --password --post-data --post-file --read-timeout --referer --save-cookies --timeout
+		--tries --user --user-agent --wait --waitretry`)}
 )
 
-// curl writes to stdout unless told otherwise, and its first output option
-// belongs to its first URL. wget writes a file unless its last one says stdout.
+// What a downloader's arguments say about its transfers.
+type downloaderTransfers struct {
+	outputs   []bool // the output options in order: true for stdout, false for a file
+	urls      int
+	remoteAll bool // every transfer without an output option saves under its remote name
+}
+
+// curl writes each URL to stdout unless an output option is left for it. wget
+// writes one file for all of them unless its last output option says stdout.
 func installerDownloadsToStdout(args []*syntax.Word) bool {
 	if len(args) == 0 {
 		return false
@@ -210,39 +231,45 @@ func installerDownloadsToStdout(args []*syntax.Word) bool {
 	}
 	switch name {
 	case "curl":
-		outputs := installerOutputs(args[1:], curlOptions)
-		return len(outputs) == 0 || outputs[0]
+		transfers := installerTransfers(args[1:], curlOptions)
+		unsaved := len(transfers.outputs) == 0 || transfers.urls > len(transfers.outputs)
+		return slices.Contains(transfers.outputs, true) || unsaved && !transfers.remoteAll
 	case "wget":
-		outputs := installerOutputs(args[1:], wgetOptions)
+		outputs := installerTransfers(args[1:], wgetOptions).outputs
 		return len(outputs) > 0 && outputs[len(outputs)-1]
 	}
 	return false
 }
 
-// installerOutputs lists the literal output options in order: true for stdout,
-// false for a file. An operand that is not literal counts as a file.
-func installerOutputs(args []*syntax.Word, options downloaderOptions) []bool {
-	var outputs []bool
+// installerTransfers reads a downloader's arguments. An output operand that is not
+// literal counts as a file, any other word that is not an option as a URL.
+func installerTransfers(args []*syntax.Word, options downloaderOptions) downloaderTransfers {
+	var transfers downloaderTransfers
 	for i := 0; i < len(args); i++ {
 		arg, literal := shellLiteralWord(args[i])
 		if !literal || len(arg) < 2 || arg[0] != '-' {
+			transfers.urls++
 			continue
 		}
 		if strings.HasPrefix(arg, "--") {
 			if value, joined := strings.CutPrefix(arg, options.long+"="); joined {
-				outputs = append(outputs, installerStdoutPath(value))
+				transfers.outputs = append(transfers.outputs, installerStdoutPath(value))
 			} else if arg == options.long && i+1 < len(args) {
 				i++
 				value, _ := shellLiteralWord(args[i])
-				outputs = append(outputs, installerStdoutPath(value))
-			} else if options.remote != 0 && (arg == "--remote-name" || arg == "--remote-name-all") {
-				outputs = append(outputs, false)
+				transfers.outputs = append(transfers.outputs, installerStdoutPath(value))
+			} else if options.remote != 0 && arg == "--remote-name" {
+				transfers.outputs = append(transfers.outputs, false)
+			} else if options.remote != 0 && arg == "--remote-name-all" {
+				transfers.remoteAll = true
+			} else if slices.Contains(options.longOperands, arg) {
+				i++
 			}
 			continue
 		}
 		for j := 1; j < len(arg); j++ {
 			if arg[j] == options.remote {
-				outputs = append(outputs, false)
+				transfers.outputs = append(transfers.outputs, false)
 				continue
 			}
 			if strings.IndexByte(options.operands, arg[j]) < 0 {
@@ -254,12 +281,12 @@ func installerOutputs(args []*syntax.Word, options downloaderOptions) []bool {
 				value, _ = shellLiteralWord(args[i])
 			}
 			if arg[j] == options.output {
-				outputs = append(outputs, installerStdoutPath(value))
+				transfers.outputs = append(transfers.outputs, installerStdoutPath(value))
 			}
 			break
 		}
 	}
-	return outputs
+	return transfers
 }
 
 func installerStdoutPath(path string) bool {
