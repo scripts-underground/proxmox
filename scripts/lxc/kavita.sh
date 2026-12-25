@@ -61,7 +61,10 @@ function update_script() {
     ARCH=$(uname -m)
     [[ "$ARCH" == "x86_64" ]] && ARCH="x64"
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Kavita" "Kareadita/Kavita" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/Kavita" "kavita-linux-${ARCH}.tar.gz"
+    # Copy the release over the install instead of wiping it, so books and other
+    # files the release does not ship stay in place. config holds the database.
+    local -a CLEAN_INSTALL_KEEP_PATHS=("${CLEAN_INSTALL_KEEP_PATHS[@]}" config)
+    CLEAN_INSTALL=0 fetch_and_deploy_gh_release "Kavita" "Kareadita/Kavita" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/Kavita" "kavita-linux-${ARCH}.tar.gz"
     chmod +x /opt/Kavita/Kavita && chown root:root /opt/Kavita/Kavita
     msg_info "Starting Service"
     systemctl start kavita

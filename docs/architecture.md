@@ -1829,6 +1829,16 @@ applications' configuration/startup contracts; those still need guest qualificat
 Gotify's v2 YAML and v3 environment configuration remain byte-identical; this does
 not establish cross-major compatibility or perform a configuration migration.
 
+Kavita and Cleanuparr releases have many files, so their updates copy the release
+over the install without `CLEAN_INSTALL` and keep `config` whole. Nothing the
+release does not ship is removed: libraries or custom data paths inside the install
+survive, and files dropped by a newer release stay behind unused. Their cold cases
+share `tests/lib/runtime-hooks/kept-state.sh`.
+
+Kanboard updates its Git checkout with `git merge --ff-only --no-overwrite-ignore`
+on the revision it just fetched and compared. Git refuses the update when it would
+replace an untracked or ignored file, or when local commits diverge.
+
 Scrutiny's fresh hook resolves the main application request before fetching its
 web executable into a private disk stage. The provider's completed metadata
 selects the exact raw tag for the frontend archive; that archive's normalized
