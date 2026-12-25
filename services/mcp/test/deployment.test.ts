@@ -99,7 +99,7 @@ test('plan and command share all validation; no secret value can enter any plan 
   assert.deepEqual(deploymentPlan(detail, manifest, 'enabled_fixture', {}, true).deployment, { authored: { status: 'not_authored' } });
   assert.throws(() => deploymentPlan(detail, manifest, 'codeberg', {}), { code: 'invalid_value', message: /enabled_fixture/ });
 });
-test('host facts preserve IDs and targets, with full requirements on request', async () => {
+test('default and detailed plans preserve the same host facts with full requirements', async () => {
   const { detail, manifest } = await fixture(detail => {
     detail.compatibility!.requirements.push(
       { kind: 'arch', architecture: 'amd64', message: 'Requires an AMD64 host.', evidence: [] },
@@ -108,19 +108,7 @@ test('host facts preserve IDs and targets, with full requirements on request', a
   });
   const normal = deploymentPlan(detail, manifest, 'enabled_fixture', {});
   const detailed = deploymentPlan(detail, manifest, 'enabled_fixture', {}, true);
-  const compact = {
-    bridge_exists: undefined,
-    rootdir_storage: undefined,
-    template_storage: 'Fallback can change placement.',
-    ctid_available: 'Not reserved; an occupied ID may be replaced.',
-    template_available: undefined,
-    free_resources: undefined,
-    onboot_effect: 'Install starts the CT either way.',
-    arch: 'Requires an AMD64 host.',
-    libc: 'Requires glibc.',
-  };
   const full = {
-    ...compact,
     bridge_exists: 'Must exist and be a Linux/OVS bridge.',
     rootdir_storage: 'Active node storage supporting rootdir.',
     template_storage: 'Active node storage supporting vztmpl; fallback can change placement.',
@@ -128,14 +116,15 @@ test('host facts preserve IDs and targets, with full requirements on request', a
     template_available: 'OS/version/host-architecture template usable or downloadable to template storage; record archive.',
     free_resources: 'Free CPU/RAM/root disk plus template download/staging space.',
     onboot_effect: '1 autostarts on host boot; 0 does not. Install starts CT either way.',
+    arch: 'Requires an AMD64 host.',
+    libc: 'Requires glibc.',
   };
-  for (const [plan, expected] of [[normal, compact], [detailed, full]] as const) {
-    assert.deepEqual(Object.fromEntries(plan.host_facts.items.map(({ id, requirement }) => [id, requirement])), expected);
-    for (const item of plan.host_facts.items) assert.equal(Object.hasOwn(item, 'requirement'), item.requirement !== undefined);
+  for (const plan of [normal, detailed]) {
+    assert.deepEqual(plan.host_facts.items.map(({ id, requirement }) => [id, requirement]), Object.entries(full));
+    for (const item of plan.host_facts.items) assert.ok(Object.hasOwn(item, 'requirement'));
     assert.deepEqual(plan.warnings, ['Requires an AMD64 host.', 'Requires glibc.']);
   }
-  const targets = (plan: typeof normal) => plan.host_facts.items.map(({ id, target }) => ({ id, target }));
-  assert.deepEqual(targets(normal), targets(detailed));
+  assert.deepEqual(normal.host_facts, detailed.host_facts);
 });
 
 test('compact plans keep Git selections when present', async () => {

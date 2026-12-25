@@ -167,7 +167,7 @@ try {
     assert.deepEqual(actual, { ...expected, deployment: compactDeployment(deployment),
       ...(trueFlags.length ? { flags: Object.fromEntries(trueFlags) } : {}),
       script_variable_names: variables.filter(v => v.origin === 'script').map(v => v.name),
-      framework_variable_total: variables.filter(v => v.origin === 'framework').length,
+      framework_variable_names: variables.filter(v => v.origin === 'framework').map(v => v.name),
       ...(compatibility ? { compatibility: compactCompatibility(compatibility) } : {}), revision: manifest.revision });
     if (source.deployment?.framework) await artifact(source.deployment.framework.artifact_path);
     return actual;
@@ -209,7 +209,7 @@ try {
   const matchingTags = Object.keys(tagCounts).sort().filter(tag => tag.startsWith(prefix.toLowerCase()));
   for (const page of prefixed) assert.equal(page.total, matchingTags.length);
   assert.deepEqual(prefixed.flatMap(page => Object.entries(page.tags)), matchingTags.map(tag => [tag, tagCounts[tag]]));
-  await metadata(identity.slug);
+  const script = await metadata(identity.slug);
   const descriptors = (await variables(identity)).items;
   for (const name of ['var_lxc_git_repo', 'var_lxc_git_tag', 'var_lxc_pinned_commit', 'var_cpu']) assert.ok(descriptors.some(v => v.name === name), name);
   assert.equal(descriptors.length, published.variables.filter(v => v.origin === 'script').length);
@@ -225,7 +225,10 @@ try {
   assert.equal(all.items.length, published.variables.length);
   const framework = await variables({ ...identity, scope: 'framework' });
   assert.equal(framework.items.length, published.variables.filter(v => v.origin === 'framework').length);
-  const targeted = await variables({ ...identity, names: ['var_brg', 'var_cpu'] });
+  const targeted = await variables({ ...identity, names: [
+    script.framework_variable_names.find(name => name === 'var_brg'),
+    script.script_variable_names.find(name => name === 'var_cpu'),
+  ] });
   assert.deepEqual(targeted.items.map(v => v.name), ['var_brg', 'var_cpu']);
   assert.equal((await variables({ ...identity, names: [] })).items.length, 0);
   const onboot = published.variables.find(v => v.name === 'var_onboot');
@@ -344,6 +347,7 @@ try {
   for (const slug of ['globnotes', 'cops', 'jellyfin']) {
     const original = await detail(slug);
     const inputs = { type: 'lxc', slug, mirror, values: { var_brg: 'backbone', var_onboot: '0' }, revision: manifest.revision };
+    let defaultHostFacts;
     for (const include_details of [false, true]) {
       const plan = await ok('plan_deployment', { ...inputs, include_details });
       const command = await ok('build_install_command', { ...inputs, include_details });
@@ -360,8 +364,15 @@ try {
         }
       }
       assert.equal(plan.host_facts.status, 'unchecked');
-      assert.deepEqual(plan.host_facts.items.find(f => f.id === 'bridge_exists').target, { var_brg: 'backbone' });
-      assert.deepEqual(plan.host_facts.items.find(f => f.id === 'onboot_effect').target, { var_onboot: '0' });
+      assert.deepEqual(plan.host_facts.items.find(f => f.id === 'bridge_exists'), {
+        id: 'bridge_exists', target: { var_brg: 'backbone' }, requirement: 'Must exist and be a Linux/OVS bridge.',
+      });
+      assert.deepEqual(plan.host_facts.items.find(f => f.id === 'onboot_effect'), {
+        id: 'onboot_effect', target: { var_onboot: '0' }, requirement: '1 autostarts on host boot; 0 does not. Install starts CT either way.',
+      });
+      for (const fact of plan.host_facts.items) assert.match(fact.requirement, /\S/, fact.id);
+      if (include_details) assert.deepEqual(plan.host_facts, defaultHostFacts);
+      else defaultHostFacts = plan.host_facts;
       const descriptorNames = [...plan.variables.items.map(v => v.name)];
       if (plan.variables.follow_up) {
         const follow = plan.variables.follow_up;

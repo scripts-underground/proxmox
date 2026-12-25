@@ -122,15 +122,16 @@ test('scope and names select exact descriptors; rules are the returned page clos
   const metadata = await queries.script({ slug: 'fixture' });
   assert.ok('script_variable_names' in metadata);
   assert.deepEqual(metadata.script_variable_names, ['var_first', 'var_second']);
-  assert.equal(metadata.framework_variable_total, 1);
+  assert.deepEqual(metadata.framework_variable_names, ['var_framework']);
   assert.deepEqual(metadata.flags, { enabled: true });
   assert.equal(Object.hasOwn(metadata, 'variable_names'), false);
+  assert.equal(Object.hasOwn(metadata, 'framework_variable_total'), false);
   assert.deepEqual(normal.rules.map(r => r.kind), ['first', 'second']);
   const all = await queries.variables({ ...args, scope: 'all' });
   assert.deepEqual(all.items.map(v => v.name), ['var_first', 'var_second', 'var_framework']); assert.equal(all.framework_names, undefined);
   const framework = await queries.variables({ ...args, scope: 'framework' });
   assert.deepEqual(framework.items.map(v => v.name), ['var_framework']); assert.equal(framework.rules[0].kind, 'third');
-  const named = await queries.variables({ ...args, names: ['var_framework', 'var_first'] });
+  const named = await queries.variables({ ...args, names: [metadata.framework_variable_names[0], metadata.script_variable_names[0]] });
   assert.deepEqual(named.items.map(v => v.name), ['var_framework', 'var_first']);
   assert.deepEqual(named.rules.map(r => r.kind), ['third', 'first']);
   assert.equal((await queries.variables({ ...args, names: [] })).items.length, 0);

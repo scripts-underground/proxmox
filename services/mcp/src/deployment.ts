@@ -18,23 +18,22 @@ export function deploymentSummary(detail: Detail, includeDetails = false) {
     ...(detail.deployment.conflicts?.length ? { conflicts: detail.deployment.conflicts } : {}) };
 }
 
-function planHostFacts(detail: Detail, effective: Record<string, string | null>, includeDetails: boolean) {
-  function fact(id: string, names: string[], full: string, compact?: string) {
+function planHostFacts(detail: Detail, effective: Record<string, string | null>) {
+  function fact(id: string, names: string[], requirement: string) {
     const target = Object.fromEntries(names.map(name => [name, effective[name] ?? null]));
-    const requirement = includeDetails ? full : compact;
-    return { id, target, ...(requirement !== undefined ? { requirement } : {}) };
+    return { id, target, requirement };
   }
   const items = [
     fact('bridge_exists', ['var_brg'], 'Must exist and be a Linux/OVS bridge.'),
     fact('rootdir_storage', ['var_container_storage'], 'Active node storage supporting rootdir.'),
-    fact('template_storage', ['var_template_storage'], 'Active node storage supporting vztmpl; fallback can change placement.', 'Fallback can change placement.'),
-    fact('ctid_available', ['var_ctid'], 'ID/configs/volumes free just before install; not reserved; occupied ID may be replaced.', 'Not reserved; an occupied ID may be replaced.'),
+    fact('template_storage', ['var_template_storage'], 'Active node storage supporting vztmpl; fallback can change placement.'),
+    fact('ctid_available', ['var_ctid'], 'ID/configs/volumes free just before install; not reserved; occupied ID may be replaced.'),
     fact('template_available', ['var_os', 'var_version'], 'OS/version/host-architecture template usable or downloadable to template storage; record archive.'),
     fact('free_resources', ['var_cpu', 'var_ram', 'var_disk'], 'Free CPU/RAM/root disk plus template download/staging space.'),
-    fact('onboot_effect', ['var_onboot'], '1 autostarts on host boot; 0 does not. Install starts CT either way.', 'Install starts the CT either way.')
+    fact('onboot_effect', ['var_onboot'], '1 autostarts on host boot; 0 does not. Install starts CT either way.')
   ];
   for (const requirement of detail.compatibility?.requirements ?? []) {
-    if (requirement.architecture || requirement.kind === 'libc') items.push(fact(requirement.kind, [], requirement.message, requirement.message));
+    if (requirement.architecture || requirement.kind === 'libc') items.push(fact(requirement.kind, [], requirement.message));
   }
   return { status: 'unchecked' as const, items };
 }
@@ -59,7 +58,7 @@ export function deploymentPlan(detail: Detail, manifest: Manifest, mirror: strin
     const kind = effective[v.name] === '' ? 'host_derived' : v.default.kind;
     (unresolved[kind] ??= []).push(v.name);
   }
-  const host_facts = planHostFacts(detail, effective, includeDetails);
+  const host_facts = planHostFacts(detail, effective);
   const details = includeDetails ? planDetails(detail, manifest.revision) : undefined;
   const valueRows = selected.map(v => ({ name: v.name, ...(Object.hasOwn(values, v.name) ? { requested: values[v.name] } : {}),
     effective: effective[v.name], emitted: Object.hasOwn(prepared.emitted, v.name) }));

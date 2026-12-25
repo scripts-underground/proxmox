@@ -75,9 +75,10 @@ export class Queries {
     if (args.offset !== undefined || args.length !== undefined) throw new ToolError('invalid_value', 'offset and length require field.');
     const { variables, source, flags, compatibility, ...metadata } = detail;
     const scriptVariableNames = variables.filter(v => v.origin === 'script').map(v => v.name);
+    const frameworkVariableNames = variables.filter(v => v.origin === 'framework').map(v => v.name);
     const compactCompatibility = projectCompatibility(compatibility);
     const output = { ...metadata, ...projectFlags(flags), deployment: deploymentSummary(detail),
-      script_variable_names: scriptVariableNames, framework_variable_total: variables.length - scriptVariableNames.length,
+      script_variable_names: scriptVariableNames, framework_variable_names: frameworkVariableNames,
       ...(compactCompatibility ? { compatibility: compactCompatibility } : {}), revision: manifest.revision };
     return fitProse(output, ['description', 'title', 'notes_markdown'].map(key => ({ object: output, key, field: key,
       follow_up: { tool: 'get_script', args: { type: 'lxc', slug: args.slug, revision: manifest.revision, field: `/${key}` } } })));

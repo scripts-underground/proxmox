@@ -35,11 +35,11 @@ This server has no authentication, rate limiting or approval workflow.
 |---|---|---|
 | 1 | `search_scripts` | All words AND canonicalized tags; default 10, max 25; items contain `slug`, `title`, `tags`, `snippet` and `matched` |
 | 2 | `list_tags` | `tags` maps canonical tags to counts; case-insensitive prefix; default 30, max 100 |
-| 3 | `get_script` | Metadata/notes, true flags, script variable names, framework variable count and compact deployment summary; `section` pages guidance, `field` recovers prose |
-| 4 | `get_script_variables` | Script-declared descriptors and other framework names by default; `scope`/`names` select descriptors; `include_evidence` adds compatibility, bounds scope and sources; dynamic refs opt-in |
-| 5 | `build_install_command` | Validate every accepted input and return a quoted command; `include_details: true` adds effective values, provenance, notices and execution context |
+| 3 | `get_script` | Metadata/notes, true flags, script and framework variable names and compact deployment summary; `section` pages guidance, `field` recovers prose |
+| 4 | `get_script_variables` | Pass `names` from `get_script` for targeted descriptors; defaults to script-declared descriptors and other framework names; `include_evidence` adds source audit data |
+| 5 | `build_install_command` | Validate every accepted input and return a quoted command; `include_details: true` adds an audit of effective values, provenance, notices and execution context |
 | 6 | `get_script_source` | Source chunks, max 8000 Unicode characters; follow `next_offset` |
-| 7 | `plan_deployment` | Shared command validation plus static input audit, supplied override descriptors and unchecked host facts; `include_details: true` adds summaries, compatibility, full descriptors, requirement text and notices |
+| 7 | `plan_deployment` | Shared command validation, supplied override descriptors and unchecked host facts with full requirements; `include_details: true` adds an audit of all descriptors and sources, notices and script metadata |
 
 Only `type: "lxc"` is accepted (optional on search/tags). Unknown input
 properties are rejected. Every tool offers an optional `revision`; pin the
@@ -101,10 +101,10 @@ with accepted text-token matches, in that order; it is not a confidence score.
 Empty text queries return `matched: []`, even with tag filters. Ranking and
 provenance use the same matching pass; full matched paragraphs are not repeated.
 
-`get_script` reports `script_variable_names`, `framework_variable_total` and
+`get_script` reports `script_variable_names`, `framework_variable_names` and
 only true `flags` (omitted if none). It includes compatibility without source
-evidence. Read the script and every page in the selected scope before building a command;
-read descriptors for every override, not every inherited input. Variable reads
+evidence. Use names from either array to read the descriptors for each override
+before building a command. Variable reads
 default to `scope: "script"`: only descriptors whose origin is script-declared
 (including sizing/OS defaults) are returned in `items`. Other accepted names
 appear in `framework_names`, with `framework_total`. `scope: "framework"`
@@ -208,14 +208,14 @@ rejected secret values never enter the audit or descriptor output.
 `host_facts: {status: "unchecked", items: [...]}` for the selected Linux/OVS bridge,
 active rootdir and vztmpl storage roles, free CTID/configs/backing volumes,
 OS/version/host-architecture template availability, free CPU/RAM/disk plus
-template staging space, and the selected onboot effect. Each fact has an `id`
-and `target`. By default, `requirement` adds information about ID reservation,
-storage fallback and install-time startup, or gives the full script-specific
-architecture/libc requirement when present.
+template staging space, and the selected onboot effect. Each fact has an `id`,
+`target` and full `requirement` by default, including script-specific
+architecture/libc requirements when present.
 The MCP never queries the host or runs these checks.
 
 Host-check targets expose the relevant effective defaults without repeating them
-as value rows. `include_details: true` adds full requirement text, `summary`,
+as value rows. The default contains the planning checklist. For an audit,
+`include_details: true` adds `summary`,
 `script_variable_names`, `compatibility`, `deployment` and `values_semantics`.
 It also adds the detailed command fields and all non-sensitive descriptors
 with evidence. Descriptor lists shrink to fit the

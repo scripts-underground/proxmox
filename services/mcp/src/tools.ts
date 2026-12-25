@@ -57,7 +57,7 @@ const variableItemOutput = z.looseObject({
   origin: z.enum(['script', 'framework']).optional(), evidence: z.array(jsonObject).optional(),
 });
 const planValueOutput = z.strictObject({ name: z.string(), requested: z.string().optional(), effective: z.string().nullable(), emitted: z.boolean() });
-const hostFactOutput = z.strictObject({ id: z.string(), target: z.record(z.string(), z.string().nullable()), requirement: z.string().optional() });
+const hostFactOutput = z.strictObject({ id: z.string(), target: z.record(z.string(), z.string().nullable()), requirement: z.string() });
 const commandErrorsOutput = z.array(z.looseObject({ code: z.string(), variable: z.string(), message: z.string(),
   reason: z.string().optional(), expected: jsonObject.optional(), example: z.string().optional(), guidance: z.string(),
 })).optional();
@@ -109,23 +109,23 @@ export async function createServer(data: Artifacts, git = new GitRefs()) {
     z.strictObject({ type: z.literal('lxc').optional(), prefix: z.string().max(LIMITS.prefix).optional(), limit: z.number().int().min(1).max(100).default(30), ...cursorInput, ...revisionInput }),
     z.strictObject({ tags: z.record(z.string(), z.number()).optional(), ...paginationOutput }),
     args => queries.tags(args));
-  register('get_script', 'Read metadata/notes, true flags, script variable names and compact deployment summary. section pages reviewed/observed guidance, never executes probes; follow next_cursor. Evidence opt-in. field recovers exact prose via next_offset; cannot combine with section.',
+  register('get_script', 'Read metadata/notes, true flags, script and framework variable names and compact deployment summary. section pages reviewed/observed guidance, never executes probes; follow next_cursor. Evidence opt-in. field recovers exact prose via next_offset; cannot combine with section.',
     z.strictObject({ ...identity, section: z.enum(['effects', 'verification', 'persistence', 'framework']).optional(), include_evidence: z.boolean().optional(), limit: z.number().int().min(1).optional(), ...cursorInput,
       field: z.string().max(LIMITS.field).optional().describe('Prose JSON pointer from a truncation handle.'), offset: z.number().int().min(0).optional(), length: z.number().int().min(1).max(8000).optional(), ...revisionInput }),
     z.object({ ...pageOutput, flags: z.record(z.string(), z.literal(true)).optional(),
-      script_variable_names: z.array(z.string()).optional(), framework_variable_total: z.number().optional(),
+      script_variable_names: z.array(z.string()).optional(), framework_variable_names: z.array(z.string()).optional(),
       section: z.enum(['effects', 'verification', 'persistence', 'framework']).optional(), context: jsonObject.optional(), evidence: jsonObject.optional(), ...truncationOutput }).catchall(z.unknown()),
     args => queries.script(args));
-  register('get_script_variables', 'Default: script-declared descriptors plus other framework_names. scope selects script/framework/all; names selects exact descriptors regardless of scope. Page-local rules; follow next_cursor for descriptors and names. include_evidence adds compatibility, bounds scope and sources; advisory GitHub refs are opt-in.',
+  register('get_script_variables', 'Read variable descriptors. Pass names from get_script to read only those you need. Default: script-declared descriptors plus other framework_names; scope framework/all is large. Page-local rules; follow next_cursor for descriptors and names. include_evidence is for source audits (source lines, bounds scope, compatibility); advisory GitHub refs are opt-in.',
     z.strictObject({ ...identity, scope: z.enum(['script', 'framework', 'all']).default('script'), names: z.array(z.string().max(LIMITS.name)).max(LIMITS.names).optional(), include_dynamic: z.boolean().default(false), include_evidence: z.boolean().default(false), limit: z.number().int().min(1).default(100), ...cursorInput, ...revisionInput }),
     z.strictObject({ items: z.array(variableItemOutput).optional(), ...paginationOutput, ...truncationOutput,
       framework_names: z.array(z.string()).optional(), framework_total: z.number().optional(), rules: z.array(jsonObject).optional(), compatibility: jsonObject.optional(), dynamic: jsonObject.optional() }),
     args => queries.variables(args));
-  register('build_install_command', 'Validate all accepted inputs, independent of variable scope. Return a POSIX-quoted command; never execute. valid is syntax only; the command downloads current mirror main, not the revision. Explicit inputs are emitted even when equal to defaults; omitted ones follow script/host defaults. Secrets refused. Git: commit > tag > branch. include_details adds effective values, provenance and notices.',
+  register('build_install_command', 'Validate all accepted inputs, independent of variable scope. Return a POSIX-quoted command; never execute. valid is syntax only; the command downloads current mirror main, not the revision. Explicit inputs are emitted even when equal to defaults; omitted ones follow script/host defaults. Secrets refused. Git: commit > tag > branch. include_details adds an audit of effective values, provenance and notices.',
     z.strictObject(deploymentInput),
     z.object({ valid: z.boolean().optional(), command: z.string().nullable().optional(), effective_values: z.record(z.string(), z.string().nullable()).optional(), errors: commandErrorsOutput, warnings: z.array(warningOutput).optional(), notices: z.array(z.string()).optional(), requested_selection: jsonObject.nullable().optional(), effective_selection: jsonObject.nullable().optional(), installer_tracking_ref: z.literal('main').optional(), installer_pinned: z.literal(false).optional(), execution_context: z.string().optional(), revision: z.string().optional(), ...errorOutput }).strict(),
     args => queries.command(args));
-  register('plan_deployment', 'Prepare, never execute: shared command validation, requested/effective inputs (null is unresolved), supplied-override descriptors and unchecked host-facts checklist. include_details adds script/deployment summary, compatibility, full descriptors, requirement text and notices. valid is not host approval.',
+  register('plan_deployment', 'Prepare, never execute: shared command validation, requested/effective inputs (null is unresolved), supplied-override descriptors and unchecked host-facts checklist with requirements. The default is complete for planning; include_details is a large audit of every descriptor and its sources, plus notices and get_script data. valid is not host approval.',
     z.strictObject(deploymentInput),
     z.object({ valid: z.boolean().optional(), command: z.string().nullable().optional(), summary: jsonObject.optional(), values: z.array(planValueOutput).optional(), script_variable_names: z.array(z.string()).optional(),
       variables: jsonObject.optional(), compatibility: jsonObject.nullable().optional(), deployment: jsonObject.optional(), unresolved: z.record(z.string(), z.array(z.string())).optional(), host_facts: z.object({ status: z.literal('unchecked'), items: z.array(hostFactOutput) }).optional(),
