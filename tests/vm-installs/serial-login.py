@@ -8,7 +8,7 @@ import sys
 import time
 
 LOGIN = r'\S+ login: '
-PROMPT = r'root@\S+:~# '
+PROMPT = r'root@\S+(?::| )~\]?# '
 
 
 class Console:

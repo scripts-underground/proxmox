@@ -273,7 +273,7 @@ check_vm() {
   expect 'qm status' "status: $status" "$(qm status "$VMID")"
 
   if [[ "$media" == installer ]]; then
-    drives='scsi0 scsi1' boot='scsi0;scsi1'
+    drives='scsi0 scsi1' boot='scsi1;scsi0'
     check_volume scsi1 "$storage"
     expect 'the boot signature of scsi1' 55aa "$(boot_signature "$(volume scsi1)")"
     expect 'the boot signature of the empty scsi0' 0000 "$(boot_signature "$(volume scsi0)")"
@@ -348,10 +348,11 @@ screen_text() {
   rm -f "$screen.ppm"
 }
 
-# A cloud image: it starts, has an address and the whole disk, and the password the
-# installer printed opens it.
+# check_login <script>. A cloud image: it starts, has its name, an address and the whole
+# disk, and the password the installer printed opens it.
 check_login() {
-  local password facts
+  local password facts name disk
+  IFS='|' read -r name _ _ _ _ _ disk _ <<< "${DEFAULTS[$1]}"
   password=$(sed -nE 's/.*Console login: root, password: ([^ ]+)$/\1/p' <<< "$OUTPUT")
   [[ -n "$password" ]] || fail 'The installer did not print the root password'
   facts=$(python3 "$ROOT/tests/vm-installs/serial-login.py" "/var/run/qemu-server/$VMID.serial0" "$password" \
@@ -359,8 +360,21 @@ check_login() {
     fail 'root cannot log in with the printed password'
   printf 'Inside the VM:\n%s\n' "$facts"
   grep -qE ' src 10\.0\.2\.[0-9]+' <<< "$facts" || fail 'The VM has no address from DHCP'
-  grep -qx "$1" <<< "$facts" || fail "The VM does not see a disk of $1 bytes"
-  grep -qx "$2" <<< "$facts" || fail "The VM is not called $2"
+  grep -qx $((disk * 1024 * MIB)) <<< "$facts" || fail "The VM does not see a disk of ${disk}G"
+  grep -qx "$name" <<< "$facts" || fail "The VM is not called $name"
+  printf 'ok: root logged in to %s with the printed password\n' "$name"
+}
+
+# Runs the command the installer printed for the end of the installation.
+check_installer_removal() {
+  local command
+  command=$(grep -oE 'qm stop [0-9]+ && qm disk unlink .*' <<< "$OUTPUT") ||
+    fail 'The installer did not say how to remove its disk'
+  PATH="$STUBS:$PATH" bash -c "$command"
+  CONFIG=$(qm config "$VMID")
+  expect 'boot after the installation' order=scsi0 "$(setting boot)"
+  expect 'the installer disk after the installation' '' "$(grep -E '^(scsi1|unused[0-9]+):' <<< "$CONFIG")"
+  expect 'qm status after the installation' 'status: running' "$(qm status "$VMID")"
 }
 
 read_from_installer_disk() {
@@ -453,23 +467,21 @@ check_nvidia() {
 group_debian() {
   check_small_disk
   install_default debian-vm local-lvm
-  check_login $((8 * 1024 * MIB)) debian
+  check_login debian-vm
   remove_vm
   check_advanced_settings
   check_nvidia
 }
 
 group_linux() {
-  install_default archlinux-vm local-lvm
-  remove_vm
-  install_default ubuntu2204-vm local
-  remove_vm
-  install_default ubuntu2404-vm local-lvm
-  remove_vm
-  install_default docker-vm local
-  remove_vm
-  install_default proxmox-ve-vm local-lvm
-  remove_vm
+  local script storage=local
+  for script in archlinux-vm ubuntu2204-vm ubuntu2404-vm docker-vm proxmox-ve-vm; do
+    # By turns, so that both kinds of storage are used.
+    if [[ "$storage" == local ]]; then storage=local-lvm; else storage=local; fi
+    install_default "$script" "$storage"
+    check_login "$script"
+    remove_vm
+  done
 }
 
 group_appliances() {
@@ -485,6 +497,7 @@ group_appliances() {
   ip address add 192.168.1.2/24 dev vmbr0
   qm start "$VMID"
   wait_for 'the OPNsense installer image runs from scsi1' "$(boot_limit)" opnsense_answers
+  check_installer_removal
   remove_vm
 }
 
@@ -497,6 +510,7 @@ group_turnkey() {
   install_default turnkey local 'TURNKEY APPLIANCE=core'
   qm start "$VMID"
   wait_for 'the TurnKey installer runs from scsi1' "$(boot_limit)" turnkey_installer_shown
+  check_installer_removal
   remove_vm
 }
 

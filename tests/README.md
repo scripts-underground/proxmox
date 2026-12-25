@@ -38,9 +38,9 @@ group of installers per job, on LVM-thin and on directory storage. Only the menu
 answered by a stand-in. `qm`, `pvesm`, `pvesh` and the downloads are real.
 
 Each VM is checked through `qm` and `pvesm`: disks, firmware, cloud-init, network and
-status. Four are also used: Debian accepts the printed root password, the OPNsense and
-TurnKey images start from the second disk, and Home Assistant answers on port 8123. The
-other VMs are not proven to boot, and no appliance is installed to its disk. The `debian`
+status. Every VM that prints a root password is logged in to with it, Home Assistant
+answers on port 8123, and the OPNsense and TurnKey images start from the second disk, which
+the printed command then removes. No appliance is installed to its disk. The `debian`
 group also runs the body of `tests/nvidia-integration.test.sh`.
 
 A runner may offer no working KVM to VMs inside the guest. The job then says so, adds
