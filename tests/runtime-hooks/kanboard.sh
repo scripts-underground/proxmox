@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Actual frozen hook and real local Git; external service/filesystem faults only.
-# These state manifests do not qualify general ignored-file protection or PHP.
+# These state manifests do not qualify PHP or the running application.
 # shellcheck disable=SC2034,SC2154
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/runtime-hooks/harness.sh"
@@ -176,7 +176,7 @@ runtime_hooks_model() {
         kanboard_journal_observe start "$service" || return $?
         : > "$c/restoring-$service"
         case "$APP_FAULT:$service" in
-          start:php8.4-fpm | start-inactive:php8.4-fpm | start-both:php8.4-fpm | stop-and-start:php8.4-fpm | pull-and-start:php8.4-fpm) return 45 ;;
+          start:php8.4-fpm | start-inactive:php8.4-fpm | start-both:php8.4-fpm | stop-and-start:php8.4-fpm | merge-and-start:php8.4-fpm) return 45 ;;
           start-second:nginx | start-both:nginx) return 47 ;;
           start-partial:php8.4-fpm)
             printf 'active\n' > "$c/service-$service"
@@ -214,6 +214,7 @@ data/files
 data/cache
 data/config.php
 /config.php
+/ignored-collision.txt
 IGNORE
   printf 'tracked old application\n' > "$c/seed/index.php"
   printf 'tracked data directory\n' > "$c/seed/data/.gitkeep"
@@ -268,6 +269,10 @@ IGNORE
   if [[ "$fault" != no-update && "$fault" != dirty-no-update ]]; then
     printf 'tracked new application\n' > "$c/seed/index.php"
     if [[ "$fault" == untracked-conflict ]]; then printf 'incoming tracked bytes\n' > "$c/seed/collision.txt"; fi
+    if [[ "$fault" == ignored-conflict ]]; then
+      printf 'incoming tracked bytes\n' > "$c/seed/ignored-collision.txt"
+      kanboard_fixture_git -C "$c/seed" add -f ignored-collision.txt >> "$c/setup.log" 2>&1
+    fi
     kanboard_fixture_git -C "$c/seed" add . >> "$c/setup.log" 2>&1
     kanboard_fixture_git -C "$c/seed" commit -m 'Fixture update' >> "$c/setup.log" 2>&1
     kanboard_fixture_git -C "$c/seed" push origin main >> "$c/setup.log" 2>&1
@@ -275,8 +280,9 @@ IGNORE
   case "$fault" in
     fetch) mv "$c/remote.git" "$c/remote.offline" ;;
     diff) kanboard_fixture_git -C "$c/application" symbolic-ref HEAD refs/heads/unborn ;;
-    tracked-conflict | pull-and-start | dirty-no-update) printf 'operator tracked change\n' > "$c/application/index.php" ;;
+    tracked-conflict | merge-and-start | dirty-no-update) printf 'operator tracked change\n' > "$c/application/index.php" ;;
     untracked-conflict) printf 'operator untracked bytes\n' > "$c/application/collision.txt" ;;
+    ignored-conflict) printf 'operator ignored bytes\n' > "$c/application/ignored-collision.txt" ;;
   esac
 }
 
@@ -293,10 +299,13 @@ kanboard_outcome_assert() {
     none | inactive | failed | stopped | start | start-inactive | start-second | start-both | start-partial | readback-query | readback-inactive | readback-transient | retire-unlink | retire-sync) changed=yes ;;
   esac
   [[ "$changed" != yes ]] || expected_code='tracked new application'
-  case "$fault" in tracked-conflict | pull-and-start | dirty-no-update) expected_code='operator tracked change' ;; esac
+  case "$fault" in tracked-conflict | merge-and-start | dirty-no-update) expected_code='operator tracked change' ;; esac
   check "$(cat "$c/application/index.php")" "$expected_code" "$label actual tracked application bytes"
   if [[ "$fault" == untracked-conflict ]]; then
     check "$(cat "$c/application/collision.txt")" 'operator untracked bytes' "$label Git refuses untracked overwrite"
+  fi
+  if [[ "$fault" == ignored-conflict ]]; then
+    check "$(cat "$c/application/ignored-collision.txt")" 'operator ignored bytes' "$label Git refuses ignored overwrite"
   fi
   if [[ "$fault" != diff ]]; then
     local head
@@ -310,7 +319,7 @@ kanboard_outcome_assert() {
   for service in php8.4-fpm nginx; do
     desired=$(cat "$c/initial-$service")
     case "$fault:$service" in
-      start:php8.4-fpm | start-inactive:php8.4-fpm | start-both:* | stop-and-start:php8.4-fpm | pull-and-start:php8.4-fpm | readback-inactive:php8.4-fpm | start-second:nginx | abrupt-stop:php8.4-fpm) desired=inactive ;;
+      start:php8.4-fpm | start-inactive:php8.4-fpm | start-both:* | stop-and-start:php8.4-fpm | merge-and-start:php8.4-fpm | readback-inactive:php8.4-fpm | start-second:nginx | abrupt-stop:php8.4-fpm) desired=inactive ;;
       readback-transient:php8.4-fpm) desired=activating ;;
     esac
     check "$(cat "$c/service-$service")" "$desired" "$label final $service state"
@@ -321,7 +330,7 @@ kanboard_outcome_assert() {
   else
     check "$(grep -Ec '^ok (Updated successfully!|Kanboard is up to date)$' "$c/output" || true)" 1 "$label one success"
   fi
-  if [[ "$fault" == stop-and-start || "$fault" == pull-and-start ]]; then
+  if [[ "$fault" == stop-and-start || "$fault" == merge-and-start ]]; then
     check "$(grep -c 'failed (status 45)' "$c/output" || true)" 1 "$label restoration failure diagnosed alongside primary"
     check "$(grep -c 'failed (status ' "$c/output" || true)" 2 "$label both failure statuses diagnosed"
   fi
@@ -346,7 +355,7 @@ def main():
                 if fault in ('stop-first', 'stop-and-start', 'abrupt-stop') or fault == 'stop-second' and name == 'nginx':
                     break
             if fault not in ('stop-first', 'stop-second', 'stop-and-start', 'abrupt-stop'):
-                expected.append('git pull origin main')
+                expected.append('git merge --ff-only --no-overwrite-ignore origin/main')
             if fault != 'abrupt-stop':
                 for name in active:
                     expected += ['start ' + name, 'show after ' + name]
@@ -361,7 +370,7 @@ PY
 kanboard_journal_assert() {
   local retained=absent file
   case "$fault" in
-    start | start-inactive | start-second | start-both | start-partial | stop-and-start | pull-and-start | readback-* | abrupt-stop | publish-directory | retire-unlink) retained=present ;;
+    start | start-inactive | start-second | start-both | start-partial | stop-and-start | merge-and-start | readback-* | abrupt-stop | publish-directory | retire-unlink) retained=present ;;
   esac
   file="$c/recovery-root/kanboard-recovery/services"
   check "$(test -e "$file" && printf present || printf absent)" "$retained" "$variant journal retention matches outcome"
@@ -448,11 +457,12 @@ kanboard_retry() {
   case "$original" in
     fetch) mv "$c/remote.offline" "$c/remote.git" ;;
     diff) kanboard_fixture_git -C "$c/application" symbolic-ref HEAD refs/heads/main ;;
-    tracked-conflict | pull-and-start)
+    tracked-conflict | merge-and-start)
       mv "$c/application/index.php" "$c/operator-index.saved"
       kanboard_fixture_git -C "$c/application" show HEAD:index.php > "$c/application/index.php"
       ;;
     untracked-conflict) mv "$c/application/collision.txt" "$c/operator-collision.saved" ;;
+    ignored-conflict) mv "$c/application/ignored-collision.txt" "$c/operator-ignored.saved" ;;
     transient-* | unknown | empty | multiline) printf 'active\n' > "$c/service-nginx" ;;
   esac
   if [[ -f "$c/recovery-root/kanboard-recovery/services" ]]; then
@@ -474,8 +484,9 @@ kanboard_retry() {
   check "$(cat "$c/application/index.php")" 'tracked new application' "$variant retry consumes new tracked bytes"
   check "$(grep -c 'redoing it' "$c/retry-output" || true)" 1 "$variant framework admits pending retry"
   case "$original" in
-    tracked-conflict | pull-and-start) check "$(cat "$c/operator-index.saved")" 'operator tracked change' "$variant conflict withdrawal retains operator bytes" ;;
+    tracked-conflict | merge-and-start) check "$(cat "$c/operator-index.saved")" 'operator tracked change' "$variant conflict withdrawal retains operator bytes" ;;
     untracked-conflict) check "$(cat "$c/operator-collision.saved")" 'operator untracked bytes' "$variant conflict withdrawal retains untracked bytes" ;;
+    ignored-conflict) check "$(cat "$c/operator-ignored.saved")" 'operator ignored bytes' "$variant conflict withdrawal retains ignored bytes" ;;
   esac
   local service desired
   for service in php8.4-fpm nginx; do
@@ -624,7 +635,7 @@ kanboard_saved_singleton_case() {
   check "$(cat "$c/application/index.php")" 'tracked new application' "$variant continues to Git after recovery"
   check "$(test -e "$c/recovery-root/kanboard-recovery/services" && printf present || printf absent)" absent "$variant retires both recovery and new-update obligations"
   check "$(test -e "$c/state/$pending_key" && printf present || printf absent)" absent "$variant clears pending"
-  check "$(cat "$c/order")" $'start nginx\nshow after nginx\ngit fetch origin main\ngit diff --quiet HEAD origin/main\nshow before php8.4-fpm\nshow after nginx\nstop nginx\ngit pull origin main\nstart nginx\nshow after nginx' "$variant recovery precedes code check and fresh update"
+  check "$(cat "$c/order")" $'start nginx\nshow after nginx\ngit fetch origin main\ngit diff --quiet HEAD origin/main\nshow before php8.4-fpm\nshow after nginx\nstop nginx\ngit merge --ff-only --no-overwrite-ignore origin/main\nstart nginx\nshow after nginx' "$variant recovery precedes code check and fresh update"
   check "$(grep -c '^sync-retired$' "$c/journal-order" || true)" 2 "$variant both journal retirements synced"
   kanboard_preservation_assert
 }
@@ -632,7 +643,7 @@ kanboard_saved_singleton_case() {
 runtime_hooks_more_cases() {
   local case_fault
   for mode in no yes; do
-    for case_fault in none no-update dirty-no-update inactive failed stopped fetch diff tracked-conflict untracked-conflict stop-first stop-second start start-inactive start-second start-both start-partial stop-and-start pull-and-start query transient-activating transient-deactivating transient-reloading transient-refreshing transient-maintenance unknown empty multiline readback-query readback-inactive readback-transient abrupt-stop publish-temp publish-mode publish-write publish-sync publish-rename publish-directory retire-unlink retire-sync; do
+    for case_fault in none no-update dirty-no-update inactive failed stopped fetch diff tracked-conflict untracked-conflict ignored-conflict stop-first stop-second start start-inactive start-second start-both start-partial stop-and-start merge-and-start query transient-activating transient-deactivating transient-reloading transient-refreshing transient-maintenance unknown empty multiline readback-query readback-inactive readback-transient abrupt-stop publish-temp publish-mode publish-write publish-sync publish-rename publish-directory retire-unlink retire-sync; do
       fault=$case_fault variant=$case_fault role=update
       c="$work/$mode-$case_fault"
       kanboard_fixture_setup
@@ -640,7 +651,7 @@ runtime_hooks_more_cases() {
       rc=0 expected=0
       case "$fault" in
         fetch | diff) expected=128 ;;
-        tracked-conflict | untracked-conflict | pull-and-start) expected=1 ;;
+        tracked-conflict | untracked-conflict | ignored-conflict | merge-and-start) expected=1 ;;
         stop-first | stop-second | stop-and-start) expected=44 ;;
         start | start-inactive | start-both | start-partial) expected=45 ;; start-second) expected=47 ;;
         query) expected=43 ;; readback-query) expected=46 ;;

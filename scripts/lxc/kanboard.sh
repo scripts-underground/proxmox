@@ -259,12 +259,13 @@ function update_script() {
       fi
     done
     if [[ "$primary_status" == 0 ]]; then
-      # Retain the existing in-place Git operation and report its native status.
-      if $STD git pull origin main; then
+      # Apply exactly the revision compared above. A fast-forward that may not
+      # overwrite ignored files leaves config.php, uploads and databases alone.
+      if $STD git merge --ff-only --no-overwrite-ignore origin/main; then
         :
       else
         primary_status=$?
-        msg_error "${APP} pull failed (status $primary_status)"
+        msg_error "${APP} merge failed (status $primary_status)"
       fi
     fi
 
