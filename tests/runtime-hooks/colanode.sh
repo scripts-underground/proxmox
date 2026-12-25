@@ -6,11 +6,15 @@ ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
 if [[ "${1:-}" == --child ]]; then
   c="$CASE_ROOT"
   # Provide private mount targets without creating directories on the VM.
-  # Keep the disk-backed workspace visible after replacing /var.
-  mount --rbind /var/lib/scripts-underground "$c/opt/workspace-anchor"
+  # Keep the checkout and the scratch workspace visible after replacing /var.
+  mount --rbind /var "$c/opt/var-anchor"
   mount --rbind "$c/opt" /opt
   mount --bind "$c/var" /var
-  mount --rbind /opt/workspace-anchor /var/lib/scripts-underground
+  for path in "$ROOT" "${c%/*}"; do
+    [[ "$path" == /var/* ]] || continue
+    mkdir -p "$path"
+    mount --rbind "/opt/var-anchor/${path#/var/}" "$path"
+  done
   mount --bind "$c/etc" /etc
   mount --bind "$c/www" /var/www
   mount --bind "$c/nginx" /etc/nginx
@@ -149,7 +153,7 @@ fi
 for fault in "${faults[@]}"; do
   c="$work/$fault"
   mkdir -p "$c/"{opt/colanode/data,opt/colanode/packages/core/dist,opt/colanode/custom,home,www/colanode,nginx/sites-available,nginx/sites-enabled,old/payload,new/payload,state}
-  mkdir -p "$c/"{opt/workspace-anchor,var/lib/scripts-underground,var/www,etc/nginx,tmp}
+  mkdir -p "$c/"{opt/var-anchor,var/lib/scripts-underground/update-pending,var/www,etc/nginx,tmp}
   mkdir -p "$c/etc/alternatives"
   printf 'ID=debian\nVERSION_ID=13\n' > "$c/etc/os-release"
   ln -s "$awk_bin" "$c/etc/alternatives/awk"

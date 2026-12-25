@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "kometa",
   "type": "lxc",
-  "total_lines": 140,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Slaviša Arežina (tremor021)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/Kometa-Team/Kometa\n\n# shellcheck disable=SC2034\nAPP=\"Kometa\"\nvar_tags=\"${var_tags:-media;streaming}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y git build-essential\n  msg_ok \"Installed Dependencies\"\n\n  PYTHON_VERSION=\"3.13\" setup_uv\n\n  msg_info \"Installing Kometa\"\n  fetch_and_deploy_gh_release \"kometa\" \"Kometa-Team/Kometa\" \"tarball\"\n  cd /opt/kometa || exit\n  $STD uv venv /opt/kometa/.venv\n  $STD uv pip install -r requirements.txt -p /opt/kometa/.venv/bin/python\n  mkdir -p config/assets\n  msg_ok \"Installed Kometa\"\n\n  msg_info \"Installing Kometa Quickstart\"\n  fetch_and_deploy_gh_release \"kometa-quickstart\" \"Kometa-Team/Quickstart\" \"tarball\"\n  cd /opt/kometa-quickstart || exit\n  $STD uv venv /opt/kometa-quickstart/.venv\n  $STD uv pip install -r requirements.txt -p /opt/kometa-quickstart/.venv/bin/python\n  mkdir -p config\n  msg_ok \"Installed Kometa Quickstart\"\n\n  msg_info \"Creating Services\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/kometa.service\n[Unit]\nDescription=Kometa Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/kometa\nExecStart=/opt/kometa/.venv/bin/python /opt/kometa/kometa.py --config /opt/kometa/config/config.yml\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/kometa-quickstart.service\n[Unit]\nDescription=Kometa Quickstart Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/kometa-quickstart\nExecStart=/opt/kometa-quickstart/.venv/bin/python /opt/kometa-quickstart/quickstart.py\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now kometa-quickstart\n  msg_ok \"Created Services\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access Kometa Quickstart:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:7171${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/kometa ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"kometa\" \"Kometa-Team/Kometa\"; then\n    msg_info \"Stopping Kometa Service\"\n    systemctl stop kometa\n    [[ -d /opt/kometa-quickstart ]] \u0026\u0026 systemctl stop kometa-quickstart\n    msg_ok \"Stopped Kometa Service\"\n\n    msg_info \"Backing up config\"\n    cp /opt/kometa/config/config.yml /opt\n    msg_ok \"Backed up config\"\n\n    PYTHON_VERSION=\"3.13\" setup_uv\n    fetch_and_deploy_gh_release \"kometa\" \"Kometa-Team/Kometa\" \"tarball\"\n\n    msg_info \"Updating Kometa\"\n    cd /opt/kometa || exit\n    [[ -d /opt/kometa/.venv ]] || $STD uv venv /opt/kometa/.venv\n    $STD uv pip install -r requirements.txt -p /opt/kometa/.venv/bin/python\n    mkdir -p config/assets\n    cp /opt/config.yml config/config.yml\n    msg_ok \"Updated Kometa\"\n\n    msg_info \"Starting Kometa Service\"\n    systemctl start kometa\n    msg_ok \"Started Kometa Service\"\n  fi\n\n  if [[ -d /opt/kometa-quickstart ]] \u0026\u0026 check_for_gh_release \"kometa-quickstart\" \"Kometa-Team/Quickstart\"; then\n    msg_info \"Updating Kometa Quickstart\"\n    systemctl stop kometa-quickstart\n    fetch_and_deploy_gh_release \"kometa-quickstart\" \"Kometa-Team/Quickstart\" \"tarball\"\n    cd /opt/kometa-quickstart || exit\n    $STD uv pip install -r requirements.txt -p /opt/kometa-quickstart/.venv/bin/python\n    systemctl start kometa-quickstart\n    msg_ok \"Updated Kometa Quickstart\"\n  fi\n\n  msg_ok \"Updated Successfully!\"\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"kometa\" -- \"$@\"\n",
+  "total_lines": 148,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Slaviša Arežina (tremor021)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/Kometa-Team/Kometa\n\n# shellcheck disable=SC2034\nAPP=\"Kometa\"\nvar_tags=\"${var_tags:-media;streaming}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y git build-essential\n  msg_ok \"Installed Dependencies\"\n\n  PYTHON_VERSION=\"3.13\" setup_uv\n\n  msg_info \"Installing Kometa\"\n  fetch_and_deploy_gh_release \"kometa\" \"Kometa-Team/Kometa\" \"tarball\"\n  cd /opt/kometa || exit\n  $STD uv venv /opt/kometa/.venv\n  $STD uv pip install -r requirements.txt -p /opt/kometa/.venv/bin/python\n  mkdir -p config/assets\n  msg_ok \"Installed Kometa\"\n\n  msg_info \"Installing Kometa Quickstart\"\n  fetch_and_deploy_gh_release \"kometa-quickstart\" \"Kometa-Team/Quickstart\" \"tarball\"\n  cd /opt/kometa-quickstart || exit\n  $STD uv venv /opt/kometa-quickstart/.venv\n  $STD uv pip install -r requirements.txt -p /opt/kometa-quickstart/.venv/bin/python\n  mkdir -p config\n  msg_ok \"Installed Kometa Quickstart\"\n\n  msg_info \"Creating Services\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/kometa.service\n[Unit]\nDescription=Kometa Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/kometa\nExecStart=/opt/kometa/.venv/bin/python /opt/kometa/kometa.py --config /opt/kometa/config/config.yml\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\nEOF\n\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/kometa-quickstart.service\n[Unit]\nDescription=Kometa Quickstart Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/kometa-quickstart\nExecStart=/opt/kometa-quickstart/.venv/bin/python /opt/kometa-quickstart/quickstart.py\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now kometa-quickstart\n  msg_ok \"Created Services\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access Kometa Quickstart:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:7171${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/kometa ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"kometa\" \"Kometa-Team/Kometa\"; then\n    msg_info \"Stopping Kometa Service\"\n    systemctl stop kometa\n    [[ -d /opt/kometa-quickstart ]] \u0026\u0026 systemctl stop kometa-quickstart\n    msg_ok \"Stopped Kometa Service\"\n\n    msg_info \"Backing up config\"\n    cp /opt/kometa/config/config.yml /opt\n    msg_ok \"Backed up config\"\n\n    PYTHON_VERSION=\"3.13\" setup_uv\n    fetch_and_deploy_gh_release \"kometa\" \"Kometa-Team/Kometa\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n\n    msg_info \"Updating Kometa\"\n    cd /opt/kometa || exit\n    [[ -d /opt/kometa/.venv ]] || $STD uv venv /opt/kometa/.venv\n    $STD uv pip install -r requirements.txt -p /opt/kometa/.venv/bin/python\n    mkdir -p config/assets\n    cp /opt/config.yml config/config.yml\n    msg_ok \"Updated Kometa\"\n\n    msg_info \"Starting Kometa Service\"\n    systemctl start kometa\n    msg_ok \"Started Kometa Service\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n\n  if [[ -d /opt/kometa-quickstart ]]; then\n    if check_for_gh_release \"kometa-quickstart\" \"Kometa-Team/Quickstart\"; then\n      msg_info \"Updating Kometa Quickstart\"\n      systemctl stop kometa-quickstart\n      fetch_and_deploy_gh_release \"kometa-quickstart\" \"Kometa-Team/Quickstart\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n      cd /opt/kometa-quickstart || exit\n      $STD uv pip install -r requirements.txt -p /opt/kometa-quickstart/.venv/bin/python\n      systemctl start kometa-quickstart\n      msg_ok \"Updated Kometa Quickstart\"\n    else\n      local release_status=$?\n      [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n    fi\n  fi\n\n  msg_ok \"Updated Successfully!\"\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"kometa\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -112,7 +112,7 @@
     "    msg_ok \"Backed up config\"",
     "",
     "    PYTHON_VERSION=\"3.13\" setup_uv",
-    "    fetch_and_deploy_gh_release \"kometa\" \"Kometa-Team/Kometa\" \"tarball\"",
+    "    fetch_and_deploy_gh_release \"kometa\" \"Kometa-Team/Kometa\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "",
     "    msg_info \"Updating Kometa\"",
     "    cd /opt/kometa || exit",
@@ -125,16 +125,24 @@
     "    msg_info \"Starting Kometa Service\"",
     "    systemctl start kometa",
     "    msg_ok \"Started Kometa Service\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "",
-    "  if [[ -d /opt/kometa-quickstart ]] \u0026\u0026 check_for_gh_release \"kometa-quickstart\" \"Kometa-Team/Quickstart\"; then",
-    "    msg_info \"Updating Kometa Quickstart\"",
-    "    systemctl stop kometa-quickstart",
-    "    fetch_and_deploy_gh_release \"kometa-quickstart\" \"Kometa-Team/Quickstart\" \"tarball\"",
-    "    cd /opt/kometa-quickstart || exit",
-    "    $STD uv pip install -r requirements.txt -p /opt/kometa-quickstart/.venv/bin/python",
-    "    systemctl start kometa-quickstart",
-    "    msg_ok \"Updated Kometa Quickstart\"",
+    "  if [[ -d /opt/kometa-quickstart ]]; then",
+    "    if check_for_gh_release \"kometa-quickstart\" \"Kometa-Team/Quickstart\"; then",
+    "      msg_info \"Updating Kometa Quickstart\"",
+    "      systemctl stop kometa-quickstart",
+    "      fetch_and_deploy_gh_release \"kometa-quickstart\" \"Kometa-Team/Quickstart\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
+    "      cd /opt/kometa-quickstart || exit",
+    "      $STD uv pip install -r requirements.txt -p /opt/kometa-quickstart/.venv/bin/python",
+    "      systemctl start kometa-quickstart",
+    "      msg_ok \"Updated Kometa Quickstart\"",
+    "    else",
+    "      local release_status=$?",
+    "      [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
+    "    fi",
     "  fi",
     "",
     "  msg_ok \"Updated Successfully!\"",
@@ -174,7 +182,7 @@
     {
       "name": "update_script",
       "start_line": 87,
-      "end_line": 135,
+      "end_line": 143,
       "name_span": {
         "start_line": 87,
         "start_col": 10,
@@ -424,7 +432,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -438,7 +446,7 @@
       "start_line": 6,
       "start_col": 1,
       "end_line": 6,
-      "end_col": 38
+      "end_col": 40
     },
     {
       "kind": "comment",
@@ -1668,6 +1676,20 @@
       "end_col": 72
     },
     {
+      "kind": "string-dq",
+      "start_line": 108,
+      "start_col": 73,
+      "end_line": 108,
+      "end_col": 96
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 108,
+      "start_col": 74,
+      "end_line": 108,
+      "end_col": 95
+    },
+    {
       "kind": "command",
       "start_line": 110,
       "start_col": 5,
@@ -1828,304 +1850,552 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 121,
       "start_col": 3,
       "end_line": 121,
-      "end_col": 5
+      "end_col": 7
     },
     {
       "kind": "keyword",
-      "op": "if",
-      "start_line": 123,
-      "start_col": 3,
-      "end_line": 123,
-      "end_col": 5
+      "op": "local",
+      "start_line": 122,
+      "start_col": 5,
+      "end_line": 122,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 122,
+      "start_col": 11,
+      "end_line": 122,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 122,
+      "start_col": 11,
+      "end_line": 122,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 122,
+      "start_col": 26,
+      "end_line": 122,
+      "end_col": 28
     },
     {
       "kind": "operator",
       "op": "[[",
       "start_line": 123,
-      "start_col": 6,
+      "start_col": 5,
       "end_line": 123,
-      "end_col": 8
+      "end_col": 7
     },
     {
-      "kind": "test-operator",
-      "op": "-d",
+      "kind": "string-dq",
+      "start_line": 123,
+      "start_col": 8,
+      "end_line": 123,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
       "start_line": 123,
       "start_col": 9,
       "end_line": 123,
-      "end_col": 11
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 123,
+      "start_col": 26,
+      "end_line": 123,
+      "end_col": 28
     },
     {
       "kind": "operator",
       "op": "]]",
       "start_line": 123,
-      "start_col": 35,
+      "start_col": 31,
       "end_line": 123,
-      "end_col": 37
+      "end_col": 33
     },
     {
       "kind": "operator",
-      "op": "\u0026\u0026",
+      "op": "||",
       "start_line": 123,
-      "start_col": 38,
+      "start_col": 34,
       "end_line": 123,
-      "end_col": 40
+      "end_col": 36
     },
     {
       "kind": "command",
       "start_line": 123,
-      "start_col": 41,
+      "start_col": 37,
+      "end_line": 123,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 123,
+      "start_col": 44,
       "end_line": 123,
       "end_col": 61
     },
     {
-      "kind": "string-dq",
+      "kind": "param-exp",
       "start_line": 123,
-      "start_col": 62,
+      "start_col": 45,
       "end_line": 123,
-      "end_col": 81
+      "end_col": 60
     },
     {
-      "kind": "string-dq",
-      "start_line": 123,
-      "start_col": 82,
-      "end_line": 123,
-      "end_col": 106
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 124,
+      "start_col": 3,
+      "end_line": 124,
+      "end_col": 5
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 126,
+      "start_col": 3,
+      "end_line": 126,
+      "end_col": 5
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 126,
+      "start_col": 6,
+      "end_line": 126,
+      "end_col": 8
+    },
+    {
+      "kind": "test-operator",
+      "op": "-d",
+      "start_line": 126,
+      "start_col": 9,
+      "end_line": 126,
+      "end_col": 11
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 126,
+      "start_col": 35,
+      "end_line": 126,
+      "end_col": 37
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 123,
-      "start_col": 106,
-      "end_line": 123,
-      "end_col": 107
+      "start_line": 126,
+      "start_col": 37,
+      "end_line": 126,
+      "end_col": 38
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 123,
-      "start_col": 108,
-      "end_line": 123,
-      "end_col": 112
-    },
-    {
-      "kind": "command",
-      "start_line": 124,
-      "start_col": 5,
-      "end_line": 124,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 124,
-      "start_col": 14,
-      "end_line": 124,
-      "end_col": 42
-    },
-    {
-      "kind": "command",
-      "start_line": 125,
-      "start_col": 5,
-      "end_line": 125,
-      "end_col": 14
-    },
-    {
-      "kind": "command",
       "start_line": 126,
-      "start_col": 5,
+      "start_col": 39,
       "end_line": 126,
-      "end_col": 32
+      "end_col": 43
     },
     {
-      "kind": "string-dq",
-      "start_line": 126,
-      "start_col": 33,
-      "end_line": 126,
-      "end_col": 52
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 126,
-      "start_col": 53,
-      "end_line": 126,
-      "end_col": 77
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 126,
-      "start_col": 78,
-      "end_line": 126,
-      "end_col": 87
-    },
-    {
-      "kind": "command",
+      "kind": "keyword",
+      "op": "if",
       "start_line": 127,
       "start_col": 5,
       "end_line": 127,
       "end_col": 7
     },
     {
+      "kind": "command",
+      "start_line": 127,
+      "start_col": 8,
+      "end_line": 127,
+      "end_col": 28
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 127,
+      "start_col": 29,
+      "end_line": 127,
+      "end_col": 48
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 127,
+      "start_col": 49,
+      "end_line": 127,
+      "end_col": 73
+    },
+    {
       "kind": "operator",
-      "op": "||",
+      "op": ";",
       "start_line": 127,
-      "start_col": 31,
+      "start_col": 73,
       "end_line": 127,
-      "end_col": 33
+      "end_col": 74
     },
     {
-      "kind": "command",
+      "kind": "keyword",
+      "op": "then",
       "start_line": 127,
-      "start_col": 34,
+      "start_col": 75,
       "end_line": 127,
-      "end_col": 38
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 128,
-      "start_col": 5,
-      "end_line": 128,
-      "end_col": 9
+      "end_col": 79
     },
     {
       "kind": "command",
       "start_line": 128,
-      "start_col": 10,
+      "start_col": 7,
       "end_line": 128,
-      "end_col": 12
+      "end_col": 15
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 128,
+      "start_col": 16,
+      "end_line": 128,
+      "end_col": 44
     },
     {
       "kind": "command",
       "start_line": 129,
-      "start_col": 5,
+      "start_col": 7,
       "end_line": 129,
+      "end_col": 16
+    },
+    {
+      "kind": "command",
+      "start_line": 130,
+      "start_col": 7,
+      "end_line": 130,
+      "end_col": 34
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 130,
+      "start_col": 35,
+      "end_line": 130,
+      "end_col": 54
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 130,
+      "start_col": 55,
+      "end_line": 130,
+      "end_col": 79
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 130,
+      "start_col": 80,
+      "end_line": 130,
+      "end_col": 89
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 130,
+      "start_col": 90,
+      "end_line": 130,
+      "end_col": 113
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 130,
+      "start_col": 91,
+      "end_line": 130,
+      "end_col": 112
+    },
+    {
+      "kind": "command",
+      "start_line": 131,
+      "start_col": 7,
+      "end_line": 131,
+      "end_col": 9
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 131,
+      "start_col": 33,
+      "end_line": 131,
+      "end_col": 35
+    },
+    {
+      "kind": "command",
+      "start_line": 131,
+      "start_col": 36,
+      "end_line": 131,
+      "end_col": 40
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 132,
+      "start_col": 7,
+      "end_line": 132,
+      "end_col": 11
+    },
+    {
+      "kind": "command",
+      "start_line": 132,
+      "start_col": 12,
+      "end_line": 132,
       "end_col": 14
     },
     {
       "kind": "command",
-      "start_line": 130,
-      "start_col": 5,
-      "end_line": 130,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 130,
-      "start_col": 12,
-      "end_line": 130,
-      "end_col": 39
-    },
-    {
-      "kind": "keyword",
-      "op": "fi",
-      "start_line": 131,
-      "start_col": 3,
-      "end_line": 131,
-      "end_col": 5
-    },
-    {
-      "kind": "command",
       "start_line": 133,
-      "start_col": 3,
+      "start_col": 7,
       "end_line": 133,
-      "end_col": 9
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 133,
-      "start_col": 10,
-      "end_line": 133,
-      "end_col": 33
+      "end_col": 16
     },
     {
       "kind": "command",
       "start_line": 134,
-      "start_col": 3,
+      "start_col": 7,
       "end_line": 134,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 134,
+      "start_col": 14,
+      "end_line": 134,
+      "end_col": 41
+    },
+    {
+      "kind": "keyword",
+      "op": "else",
+      "start_line": 135,
+      "start_col": 5,
+      "end_line": 135,
+      "end_col": 9
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 136,
+      "start_col": 7,
+      "end_line": 136,
+      "end_col": 12
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 136,
+      "start_col": 13,
+      "end_line": 136,
+      "end_col": 30
+    },
+    {
+      "kind": "var-name",
+      "start_line": 136,
+      "start_col": 13,
+      "end_line": 136,
+      "end_col": 27
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 136,
+      "start_col": 28,
+      "end_line": 136,
+      "end_col": 30
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 137,
+      "start_col": 7,
+      "end_line": 137,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 137,
+      "start_col": 10,
+      "end_line": 137,
+      "end_col": 27
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 137,
+      "start_col": 11,
+      "end_line": 137,
+      "end_col": 26
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 137,
+      "start_col": 28,
+      "end_line": 137,
+      "end_col": 30
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 137,
+      "start_col": 33,
+      "end_line": 137,
+      "end_col": 35
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 137,
+      "start_col": 36,
+      "end_line": 137,
+      "end_col": 38
+    },
+    {
+      "kind": "command",
+      "start_line": 137,
+      "start_col": 39,
+      "end_line": 137,
+      "end_col": 45
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 137,
+      "start_col": 46,
+      "end_line": 137,
+      "end_col": 63
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 137,
+      "start_col": 47,
+      "end_line": 137,
+      "end_col": 62
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 138,
+      "start_col": 5,
+      "end_line": 138,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 139,
+      "start_col": 3,
+      "end_line": 139,
+      "end_col": 5
+    },
+    {
+      "kind": "command",
+      "start_line": 141,
+      "start_col": 3,
+      "end_line": 141,
+      "end_col": 9
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 141,
+      "start_col": 10,
+      "end_line": 141,
+      "end_col": 33
+    },
+    {
+      "kind": "command",
+      "start_line": 142,
+      "start_col": 3,
+      "end_line": 142,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 135,
+      "start_line": 143,
       "start_col": 1,
-      "end_line": 135,
+      "end_line": 143,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 137,
+      "start_line": 145,
       "start_col": 1,
-      "end_line": 137,
+      "end_line": 145,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 138,
+      "start_line": 146,
       "start_col": 1,
-      "end_line": 138,
+      "end_line": 146,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 139,
+      "start_line": 147,
       "start_col": 1,
-      "end_line": 139,
+      "end_line": 147,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 139,
+      "start_line": 147,
       "start_col": 8,
-      "end_line": 139,
+      "end_line": 147,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 139,
+      "start_line": 147,
       "start_col": 10,
-      "end_line": 139,
+      "end_line": 147,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 139,
+      "start_line": 147,
       "start_col": 21,
-      "end_line": 139,
+      "end_line": 147,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 139,
+      "start_line": 147,
       "start_col": 22,
-      "end_line": 139,
+      "end_line": 147,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 139,
+      "start_line": 147,
       "start_col": 66,
-      "end_line": 139,
+      "end_line": 147,
       "end_col": 74
     },
     {
       "kind": "string-dq",
-      "start_line": 139,
+      "start_line": 147,
       "start_col": 78,
-      "end_line": 139,
+      "end_line": 147,
       "end_col": 82
     },
     {
       "kind": "param-exp",
-      "start_line": 139,
+      "start_line": 147,
       "start_col": 79,
-      "end_line": 139,
+      "end_line": 147,
       "end_col": 81
     }
   ],
-  "bootstrap_line": 139,
+  "bootstrap_line": 147,
   "hooks": {
     "header_info": false,
     "install_script": true,

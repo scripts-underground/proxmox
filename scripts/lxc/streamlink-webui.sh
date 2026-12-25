@@ -84,7 +84,7 @@ function update_script() {
 
     NODE_VERSION="22" NODE_MODULE="yarn" setup_nodejs
     setup_uv
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "streamlink-webui" "CrazyWolf13/streamlink-webui" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "streamlink-webui" "CrazyWolf13/streamlink-webui" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating streamlink-webui"
     $STD uv venv --clear /opt/streamlink-webui/backend/src/.venv
@@ -100,6 +100,9 @@ function update_script() {
     systemctl start streamlink-webui
     msg_ok "Started Service"
     msg_ok "Updated Successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

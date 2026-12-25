@@ -63,7 +63,7 @@ function update_script() {
     systemctl stop gokapi
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "gokapi" "Forceu/Gokapi" "prebuild" "latest" "/opt/gokapi" "*linux*$(get_system_arch).zip"
+    fetch_and_deploy_gh_release "gokapi" "Forceu/Gokapi" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/gokapi" "*linux*$(get_system_arch).zip"
 
     if [[ -f /opt/gokapi/gokapi-linux_amd64 ]]; then
       rm -f /opt/gokapi/gokapi-linux_amd64
@@ -77,6 +77,9 @@ function update_script() {
     systemctl start gokapi
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

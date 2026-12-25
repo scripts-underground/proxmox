@@ -356,7 +356,10 @@ function update_script() {
   XMLSEC_VERSION="1.3.11"
 
   if check_for_gh_release "geoipupdate" "maxmind/geoipupdate"; then
-    fetch_and_deploy_gh_release "geoipupdate" "maxmind/geoipupdate" "binary"
+    fetch_and_deploy_gh_release "geoipupdate" "maxmind/geoipupdate" "binary" "$CHECK_UPDATE_RELEASE"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if check_for_gh_release "xmlsec" "lsh123/xmlsec" "${XMLSEC_VERSION}"; then
@@ -370,6 +373,9 @@ function update_script() {
     $STD make install
     $STD ldconfig
     msg_ok "Updated xmlsec"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if check_for_gh_release "authentik" "$var_lxc_git_repo" "${AUTHENTIK_VERSION}"; then
@@ -528,6 +534,9 @@ EOF
       systemctl daemon-reload
       msg_ok "Updated services"
     fi
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   msg_info "Starting Services"

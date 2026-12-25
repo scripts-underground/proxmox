@@ -90,7 +90,7 @@ function update_script() {
     PYTHON_VERSION="3.13" setup_uv
     systemctl stop sabnzbd
     cp -r /opt/sabnzbd "/opt/sabnzbd_backup_$(date +%s)"
-    fetch_and_deploy_gh_release "sabnzbd-org" "sabnzbd/sabnzbd" "prebuild" "latest" "/opt/sabnzbd" "SABnzbd-*-src.tar.gz"
+    fetch_and_deploy_gh_release "sabnzbd-org" "sabnzbd/sabnzbd" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/sabnzbd" "SABnzbd-*-src.tar.gz"
 
     if [[ ! -d /opt/sabnzbd/venv ]]; then
       msg_info "Migrating SABnzbd to uv virtual environment"
@@ -108,6 +108,9 @@ function update_script() {
 
     systemctl start sabnzbd
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

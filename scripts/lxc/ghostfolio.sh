@@ -145,7 +145,7 @@ function update_script() {
     mv /opt/ghostfolio/.env /opt/env.backup
     msg_ok "Backup Created"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "ghostfolio" "$var_lxc_git_repo" "tarball" "latest" "/opt/ghostfolio"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "ghostfolio" "$var_lxc_git_repo" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/ghostfolio"
 
     msg_info "Updating Ghostfolio"
     mv /opt/env.backup /opt/ghostfolio/.env
@@ -160,6 +160,9 @@ function update_script() {
     systemctl start ghostfolio
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

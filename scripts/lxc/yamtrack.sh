@@ -132,7 +132,7 @@ function update_script() {
     cp /opt/yamtrack/src/.env /opt/yamtrack_env.bak
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "yamtrack" "FuzzyGrim/Yamtrack" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "yamtrack" "FuzzyGrim/Yamtrack" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Installing Python Dependencies"
     cd /opt/yamtrack || exit
@@ -164,6 +164,9 @@ function update_script() {
     systemctl start yamtrack yamtrack-celery
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -43,12 +43,15 @@ function update_script() {
     systemctl stop ebusd
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "ebusd" "john30/ebusd" "binary" "latest" "" "ebusd-*_$(get_system_arch)-trixie_mqtt1.deb"
+    fetch_and_deploy_gh_release "ebusd" "john30/ebusd" "binary" "$CHECK_UPDATE_RELEASE" "" "ebusd-*_$(get_system_arch)-trixie_mqtt1.deb"
 
     msg_info "Starting Service"
     systemctl start ebusd
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

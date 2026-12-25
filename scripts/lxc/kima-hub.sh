@@ -274,7 +274,7 @@ function update_script() {
 
     [[ -f /opt/kima-hub/backend/.env && -f /opt/kima-hub/frontend/.env ]] || exit 65
     local -a CLEAN_INSTALL_KEEP_PATHS=("${CLEAN_INSTALL_KEEP_PATHS[@]}" backend/.env frontend/.env models cache venv services/audio-analyzer-clap/models)
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "kima-hub" "Chevron7Locked/kima-hub" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "kima-hub" "Chevron7Locked/kima-hub" "tarball" "$CHECK_UPDATE_RELEASE"
     cd /opt/kima-hub || exit
     if [[ ! -x venv/bin/python ]]; then $STD uv venv --python 3.11 /opt/kima-hub/venv; fi
     $STD /opt/kima-hub/venv/bin/python -c 'import sys; assert sys.version_info[:2] == (3, 11), "Kima source wheels require a Python3.11 environment"'
@@ -370,6 +370,9 @@ MODELS
     systemctl start kima-backend kima-frontend kima-analyzer kima-analyzer-clap
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -97,7 +97,7 @@ function update_script() {
     msg_ok "Stopped Service"
 
     cp /opt/fluid-calendar/.env /opt/fluid.env
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "fluid-calendar" "dotnetfactory/fluid-calendar" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "fluid-calendar" "dotnetfactory/fluid-calendar" "tarball" "$CHECK_UPDATE_RELEASE"
     mv /opt/fluid.env /opt/fluid-calendar/.env
 
     msg_info "Updating Fluid Calendar"
@@ -113,6 +113,9 @@ function update_script() {
     systemctl start fluid-calendar
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -82,7 +82,7 @@ function update_script() {
     rm -rf /opt/mafl
     msg_ok "Backup complete"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "mafl" "hywax/mafl" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "mafl" "hywax/mafl" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Mafl"
     cd /opt/mafl || exit
@@ -95,6 +95,9 @@ function update_script() {
     systemctl start mafl
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

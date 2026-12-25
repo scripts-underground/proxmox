@@ -116,7 +116,7 @@ def consume(source,projection,site,expected,card_output=None):
             require(public_file(site,item['script']).read_bytes()==script.read_bytes(),'contribution published script bytes differ: '+key);ast_count+=1
         file=public_file(site,item['page'])/'index.html';text=file.read_text();page=HTML(text)
         require(page.text('h1')==[' '.join(meta['title'].split())] and any(v.startswith(' '.join(meta['title'].split())+' | ') for v in page.text('title')),'contribution HTML title differs: '+key)
-        require('var slug = '+json.dumps(slug)+';' in text and 'fetch("/scripts.json")' in text and "var astUrl = '/ast/' + s.type + '/' + s.slug + '.json';" in text,'contribution HTML catalogue/AST reference differs: '+key)
+        require('var type = '+json.dumps(kind)+';' in text and 'var slug = '+json.dumps(slug)+';' in text and 'siteURL("/scripts.json")' in text and 'siteURL("/ast/" + type + "/" + slug + ".json")' in text,'contribution HTML catalogue/AST reference differs: '+key)
         require(any(item['script'] in v['text'] for v in page.nodes if v['tag']=='code' and 'install-code' in v['attrs'].get('class','').split()),'contribution HTML script reference differs: '+key)
         assets_for(page);pages[key]=file
     for kind in ('lxc','addon','pve','vm'):
@@ -130,8 +130,8 @@ def consume(source,projection,site,expected,card_output=None):
     require(len(flags)==1,'contribution actual flag renderer missing')
     # Execute the emitted real card renderer against the emitted catalogue. The
     # only modeled browser capability is the dark-theme predicate (false).
-    body='''const fs=require("fs"),vm=require("vm");const d=JSON.parse(fs.readFileSync(0,"utf8"));const s={window:{},document:{documentElement:{classList:{contains:()=>false}}}};vm.createContext(s);vm.runInContext(d.flags,s,{timeout:1000});vm.runInContext(fs.readFileSync(d.cards,"utf8"),s,{timeout:1000});s.rows=d.rows;process.stdout.write(JSON.stringify(vm.runInContext("rows.map((r,i)=>cardHTML(r,i))",s,{timeout:10000})));'''
-    result=subprocess.run(['/usr/bin/node','-e',body],input=json.dumps(dict(flags=flags[0],cards=str(site/'assets/js/cards.js'),rows=rows)),capture_output=True,text=True,timeout=25)
+    body='''const fs=require("fs"),vm=require("vm");const d=JSON.parse(fs.readFileSync(0,"utf8"));const s={window:{},document:{documentElement:{classList:{contains:()=>false}}}};vm.createContext(s);vm.runInContext(d.flags,s,{timeout:1000});for(const f of d.scripts)vm.runInContext(fs.readFileSync(f,"utf8"),s,{timeout:1000});s.rows=d.rows;process.stdout.write(JSON.stringify(vm.runInContext("rows.map((r,i)=>cardHTML(r,i))",s,{timeout:10000})));'''
+    result=subprocess.run(['/usr/bin/node','-e',body],input=json.dumps(dict(flags=flags[0],scripts=[str(site/'assets/js'/name) for name in ('site-url.js','cards.js')],rows=rows)),capture_output=True,text=True,timeout=25)
     require(result.returncode==0,'contribution actual card renderer failed: '+result.stderr)
     cards=json.loads(result.stdout);require(len(cards)==len(expected),'contribution runtime card count differs')
     for item,text in zip(rows,cards):
@@ -149,7 +149,7 @@ def output_negatives(run,source,projection,site,expected):
     changed=read_json(catalogue);changed['scripts'][0]['script']='/scripts/lxc/owned-corrupt-link.sh'
     ast_bad=read_json(ast);ast_bad['source']+='\n# owned corruption control\n'
     card_js=site/'assets/js/cards.js'
-    controls=[('invalid-json',catalogue,b'{'),('wrong-script-link',catalogue,json.dumps(changed).encode()),('wrong-ast-source',ast,json.dumps(ast_bad).encode()),('wrong-html-reference',html,html.read_bytes().replace(b'fetch("/scripts.json")',b'fetch("/owned-corrupt.json")',1)),('wrong-required-asset',card_js,card_js.read_bytes()+b'\n// owned corruption control\n')]
+    controls=[('invalid-json',catalogue,b'{'),('wrong-script-link',catalogue,json.dumps(changed).encode()),('wrong-ast-source',ast,json.dumps(ast_bad).encode()),('wrong-html-reference',html,html.read_bytes().replace(b'siteURL("/scripts.json")',b'siteURL("/owned-corrupt.json")',1)),('wrong-required-asset',card_js,card_js.read_bytes()+b'\n// owned corruption control\n')]
     missing=next((v for v in rows if v.get('logo','') and v['logo'].startswith('/assets/') and not public_file(source,v['logo']).is_file()),None)
     if missing:
         page=public_file(site,missing['page'])/'index.html';raw=page.read_bytes();controls.append(('broken-declared-logo-fallback',page,re.sub(b'onerror="[^"]*"',b'onerror="this.onerror=null"',raw,count=1)))

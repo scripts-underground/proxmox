@@ -34,7 +34,7 @@ function install_script() {
   NODE_VERSION="24" setup_nodejs
 
   msg_info "Installing ioBroker (Patience)"
-  $STD bash <(curl -fsSL https://iobroker.net/install.sh)
+  $STD run_downloaded_script https://iobroker.net/install.sh bash
   msg_ok "Installed ioBroker"
 }
 

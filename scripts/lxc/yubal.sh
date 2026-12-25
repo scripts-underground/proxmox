@@ -32,7 +32,7 @@ function install_script() {
 
   msg_info "Installing Bun"
   export BUN_INSTALL=/opt/bun
-  curl -fsSL https://bun.sh/install | $STD bash
+  $STD run_downloaded_script https://bun.sh/install bash
   ln -sf /opt/bun/bin/bun /usr/local/bin/bun
   ln -sf /opt/bun/bin/bunx /usr/local/bin/bunx
   msg_ok "Installed Bun"
@@ -40,7 +40,7 @@ function install_script() {
   UV_VERSION="0.7.19" PYTHON_VERSION="3.12" setup_uv
 
   msg_info "Installing Deno"
-  $STD sh -c "curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh -s -- -y"
+  DENO_INSTALL=/usr/local $STD run_downloaded_script https://deno.land/install.sh sh -y
   msg_ok "Installed Deno"
 
   msg_info "Creating directories"
@@ -115,16 +115,17 @@ function update_script() {
   ensure_dependencies git
 
   if check_for_gh_release "yubal" "guillevc/yubal"; then
+    local yubal_release="$CHECK_UPDATE_RELEASE"
     msg_info "Stopping Services"
     systemctl stop yubal
     msg_ok "Stopped Services"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "yubal" "guillevc/yubal" "tarball" "latest" "/opt/yubal"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "yubal" "guillevc/yubal" "tarball" "$yubal_release" "/opt/yubal"
 
     msg_info "Building Frontend"
     cd /opt/yubal/web || exit
     $STD bun install --frozen-lockfile
-    VERSION=$(get_latest_github_release "guillevc/yubal")
+    VERSION=$(_gh_version_from_tag "$yubal_release")
     VITE_VERSION=$VERSION VITE_COMMIT_SHA=$VERSION VITE_IS_RELEASE=true $STD bun run build
     msg_ok "Built Frontend"
 
@@ -137,6 +138,9 @@ function update_script() {
     systemctl start yubal
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

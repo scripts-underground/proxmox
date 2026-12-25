@@ -71,11 +71,14 @@ function update_script() {
   if check_for_gh_release "phpmyadmin" "$var_lxc_git_repo"; then
     msg_info "Updating ${APP}"
     systemctl stop php8.4-fpm nginx
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "phpmyadmin" "$var_lxc_git_repo" "tarball" "latest" "/opt/phpmyadmin"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "phpmyadmin" "$var_lxc_git_repo" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/phpmyadmin"
     cp /opt/phpmyadmin/config.sample.inc.php /opt/phpmyadmin/config.inc.php
     chown -R www-data:www-data /opt/phpmyadmin
     systemctl start php8.4-fpm nginx
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -310,7 +310,7 @@ curl() {{ case "${{!#}}" in */misc/bootstrap/lxc) /bin/cat {q(S / 'misc/bootstra
 msg_info() { :; }; msg_ok() { :; }; msg_warn() { :; }
 setup_nodejs() { printf package >> "$HOME/software"; }
 get_latest_github_release() { printf release >> "$HOME/software"; printf fixture; }
-check_for_gh_release() { return 0; }
+check_for_gh_release() { CHECK_UPDATE_RELEASE=fixture; }
 systemctl() { printf service >> "$HOME/software"; }; npm() { printf npm >> "$HOME/software"; }
 apk() { printf apk >> "$HOME/software"; }; rc-service() { printf service >> "$HOME/software"; }
 printf '%s\\n%s' "${LXC_REQUIRED_CPU-absent}" "${LXC_REQUIRED_RAM-absent}" > "$HOME/captured"

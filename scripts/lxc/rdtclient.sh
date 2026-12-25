@@ -79,7 +79,7 @@ function update_script() {
     cp -R /opt/rdtc/appsettings.json /opt/rdtc-backup/
     msg_ok "Backup created"
 
-    fetch_and_deploy_gh_release "rdt-client" "rogerfar/rdt-client" "prebuild" "latest" "/opt/rdtc" "RealDebridClient.zip"
+    fetch_and_deploy_gh_release "rdt-client" "rogerfar/rdt-client" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/rdtc" "RealDebridClient.zip"
     cp -R /opt/rdtc-backup/appsettings.json /opt/rdtc/
     if dpkg-query -W aspnetcore-runtime-9.0 > /dev/null 2>&1; then
       $STD apt remove --purge -y aspnetcore-runtime-9.0
@@ -91,6 +91,9 @@ function update_script() {
     systemctl start rdtc
     msg_ok "Started Service"
     msg_ok "Updated Successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

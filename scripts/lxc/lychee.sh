@@ -91,7 +91,7 @@ function update_script() {
 
     create_backup /opt/lychee/.env /opt/lychee/storage /opt/lychee/public/uploads /opt/lychee/public/dist
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "lychee" "LycheeOrg/Lychee" "prebuild" "latest" "/opt/lychee" "Lychee.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "lychee" "LycheeOrg/Lychee" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/lychee" "Lychee.zip"
 
     restore_backup
 
@@ -112,6 +112,9 @@ function update_script() {
     systemctl start caddy
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

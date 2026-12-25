@@ -195,7 +195,7 @@ function update_script() {
     fi
 
     ARCH=$(get_system_arch)
-    fetch_and_deploy_gh_release "photoprism" "photoprism/photoprism" "prebuild" "latest" "/opt/photoprism" "*linux-${ARCH}.tar.gz"
+    fetch_and_deploy_gh_release "photoprism" "photoprism/photoprism" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/photoprism" "*linux-${ARCH}.tar.gz"
 
     LIBHEIF_URL=$(curl -fsSL "https://dl.photoprism.app/dist/libheif/" | grep -oP "libheif-bookworm-${ARCH}-v[0-9\.]+\.tar\.gz" | sort -V | tail -n 1)
     if [[ "${LIBHEIF_URL}" != "$(cat ~/.photoprism_libheif 2> /dev/null)" ]] || [[ ! -f ~/.photoprism_libheif ]]; then
@@ -212,6 +212,9 @@ function update_script() {
     systemctl start photoprism
     msg_ok "Started PhotoPrism"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

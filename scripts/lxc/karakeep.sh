@@ -239,7 +239,7 @@ EOF
       fetch_and_deploy_gh_release "deno" "denoland/deno" "prebuild" "latest" "/usr/local/bin" "deno-$(uname -m)-unknown-linux-gnu.zip"
     fi
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "karakeep" "karakeep-app/karakeep" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "karakeep" "karakeep-app/karakeep" "tarball" "$CHECK_UPDATE_RELEASE"
     if command -v corepack > /dev/null; then
       $STD corepack disable
     fi
@@ -274,6 +274,9 @@ EOF
     systemctl start karakeep-browser karakeep-workers karakeep-web
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   exit

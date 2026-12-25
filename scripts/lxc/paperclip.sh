@@ -225,7 +225,7 @@ JS
     systemctl stop paperclip
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "paperclip-ai" "paperclipai/paperclip" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "paperclip-ai" "paperclipai/paperclip" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Rebuilding Paperclip"
     cd /opt/paperclip-ai || exit
@@ -264,6 +264,9 @@ JS
     systemctl start paperclip
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

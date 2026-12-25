@@ -122,7 +122,7 @@ function update_script() {
       NODE_VERSION="24" setup_nodejs
     fi
 
-    fetch_and_deploy_gh_release "paperless-gpt" "icereed/paperless-gpt" "tarball"
+    fetch_and_deploy_gh_release "paperless-gpt" "icereed/paperless-gpt" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Paperless-GPT"
     cd /opt/paperless-gpt/web-app || exit
@@ -139,6 +139,9 @@ function update_script() {
     systemctl start paperless-gpt
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

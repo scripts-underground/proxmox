@@ -89,7 +89,7 @@ function update_script() {
     cp /opt/writefreely/config.ini /tmp/writefreely_backup/ 2> /dev/null
     msg_ok "Created Backup"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "writefreely" "writefreely/writefreely" "prebuild" "latest" "/opt/writefreely" "writefreely_*_linux_$(get_system_arch).tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "writefreely" "writefreely/writefreely" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/writefreely" "writefreely_*_linux_$(get_system_arch).tar.gz"
 
     msg_info "Restoring Data"
     cp /tmp/writefreely_backup/config.ini /opt/writefreely/ 2> /dev/null
@@ -107,6 +107,9 @@ function update_script() {
     systemctl start writefreely
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -7,8 +7,7 @@ ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
 work=$(mktemp -d "$TMPDIR/core-assets.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/home" "$work/payload" "$work/live"
-sed -e "s|/tmp/gl_rel.json|$work/gl_rel.json|g" \
-  -e "s|/var/lib/scripts-underground/release-services|$work/release-services|g" "$ROOT/misc/tools.func" > "$work/subject.func"
+sed -e "s|/var/lib/scripts-underground/release-services|$work/release-services|g" "$ROOT/misc/tools.func" > "$work/subject.func"
 source "$work/subject.func"
 source "$ROOT/misc/github.func"
 export HOME="$work/home" STD=''
@@ -175,13 +174,12 @@ CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP='config data' git_update_checkout "$work/chec
 check "$rc/$(cat "$work/checkout/code")/$(cat "$work/checkout/config")/$(cat "$work/checkout/data/value")" '0/branch-update/operator/durable' 'F2 clean branch update uses a staged checkout without git clean'
 
 # The package lifecycle owner must enclose BOTH primary and fallback before init.
-dpkg-deb() {
-  if [[ "$1" == -f ]]; then printf su-fixture; else
-    tar -cf - -C "$work/package" etc
-  fi
-}
-mkdir -p "$work/package/etc/systemd/system"
+# Native metadata and file inventory replace the old dpkg-deb output model;
+# only installation/database/service effects below remain modeled.
+mkdir -p "$work/package/DEBIAN" "$work/package/etc/systemd/system"
+printf 'Package: su-fixture\nVersion: 1.0\nArchitecture: amd64\nMaintainer: Fixture <fixture@example.invalid>\nDescription: lifecycle fixture\n' > "$work/package/DEBIAN/control"
 printf unit > "$work/package/etc/systemd/system/probe.service"
+dpkg-deb --build "$work/package" "$work/package.deb" > "$work/package-build.log"
 dpkg-query() { printf 'su-fixture\t%s\n' "$fixture_installed"; }
 _diagnose_deb_failure() { :; }
 systemctl() {
@@ -201,6 +199,10 @@ apt() {
   return "$apt_rc"
 }
 dpkg() {
+  if [[ "$1" == --print-architecture ]]; then
+    printf 'amd64\n'
+    return 0
+  fi
   printf 'dpkg %s offline=%s\n' "$*" "${SYSTEMD_OFFLINE:-}" >> "$work/package-calls"
   return "$dpkg_rc"
 }

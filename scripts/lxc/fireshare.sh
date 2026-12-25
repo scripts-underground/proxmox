@@ -198,7 +198,7 @@ function update_script() {
     msg_ok "Stopped Service"
 
     create_backup /opt/fireshare/fireshare.env
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "fireshare" "ShaneIsrael/fireshare" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "fireshare" "ShaneIsrael/fireshare" "tarball" "$CHECK_UPDATE_RELEASE"
     restore_backup
     rm -f /usr/local/bin/fireshare
 
@@ -234,6 +234,9 @@ function update_script() {
     systemctl start fireshare
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   cleanup_lxc
 

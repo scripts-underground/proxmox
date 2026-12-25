@@ -74,13 +74,16 @@ function update_script() {
     systemctl stop prowlarr
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "prowlarr" "Prowlarr/Prowlarr" "prebuild" "latest" "/opt/Prowlarr" "Prowlarr.master.*.linux-core-$(get_system_arch both x64 arm64).tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "prowlarr" "Prowlarr/Prowlarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/Prowlarr" "Prowlarr.master.*.linux-core-$(get_system_arch both x64 arm64).tar.gz"
     chmod 775 /opt/Prowlarr
 
     msg_info "Starting Service"
     systemctl start prowlarr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

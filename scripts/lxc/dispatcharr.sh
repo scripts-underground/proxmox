@@ -403,7 +403,7 @@ EOF
     $STD tar -czf "$BACKUP_FILE" -C /opt dispatcharr /tmp/dispatcharr_db_*.sql
     msg_ok "Backup created: $BACKUP_FILE"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "dispatcharr" "Dispatcharr/Dispatcharr" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "dispatcharr" "Dispatcharr/Dispatcharr" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Dispatcharr Backend"
     if [[ -f /tmp/dispatcharr.env.backup ]]; then
@@ -486,6 +486,9 @@ EOF
     systemctl start dispatcharr-daphne
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }
