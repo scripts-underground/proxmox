@@ -211,6 +211,12 @@ test('SDK client validates all schemas on compact/detail/error/truncation paths'
       ['plan_deployment', { host_facts: { status: 'unchecked', items: [{ id: 'ctid_available', target: { var_ctid: null } }] } }],
       ['build_install_command', { errors: [{ code: 'invalid_value', variable: 'var_cpu', message: false, guidance: 'Read the descriptor.' }] }],
     ] as const) assert.equal(validators.get(name)!(wrong).valid, false, name);
+    for (const name of ['build_install_command', 'plan_deployment']) {
+      const validate = validators.get(name)!;
+      assert.equal(validate({ installer_tracking_ref: 'main', installer_pinned: false }).valid, true, name);
+      assert.equal(validate({ installer_tracking_ref: 'release' }).valid, false, name);
+      assert.equal(validate({ installer_pinned: true }).valid, false, name);
+    }
     assert.equal(validators.get('search_scripts')!({ next_cursor: null }).valid, true);
     assert.equal(validators.get('plan_deployment')!({ values: [{ name: 'var_ctid', effective: null, emitted: false }] }).valid, true);
     const identity = { type: 'lxc', slug: 'fixture' };

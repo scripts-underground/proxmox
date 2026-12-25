@@ -72,7 +72,9 @@ test('plan and command share all validation; no secret value can enter any plan 
     for (const include of [false, true]) {
       const plan = deploymentPlan(detail, manifest, 'enabled_fixture', values, include);
       const command = buildCommand(detail, manifest, 'enabled_fixture', values, include);
-      for (const key of ['command', 'valid', 'errors', 'warnings', 'revision', 'notices', 'execution_context'] as const) assert.deepEqual(plan[key], command[key]);
+      for (const key of ['command', 'valid', 'errors', 'warnings', 'revision', 'installer_tracking_ref', 'installer_pinned', 'notices', 'execution_context'] as const) assert.deepEqual(plan[key], command[key]);
+      assert.equal(plan.installer_tracking_ref, 'main');
+      assert.equal(plan.installer_pinned, false);
       assert.ok(!JSON.stringify(plan).includes('NEVER_ECHO_THIS'));
       assert.ok(resultSize(plan) <= RESULT_BUDGET);
     }

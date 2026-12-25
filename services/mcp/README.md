@@ -37,9 +37,9 @@ This server has no authentication, rate limiting or approval workflow.
 | 2 | `list_tags` | `tags` maps canonical tags to counts; case-insensitive prefix; default 30, max 100 |
 | 3 | `get_script` | Metadata/notes, true flags, script and framework variable names and compact deployment summary; `section` pages guidance, `field` recovers prose |
 | 4 | `get_script_variables` | Pass `names` from `get_script` for targeted descriptors; defaults to script-declared descriptors and other framework names; `include_evidence` adds source audit data |
-| 5 | `build_install_command` | Validate every accepted input and return a quoted command; `include_details: true` adds an audit of effective values, provenance, notices and execution context |
+| 5 | `build_install_command` | Validate every accepted input and return a quoted command with installer tracking and pin status; `include_details: true` adds an audit of effective values, Git selections, notices and execution context |
 | 6 | `get_script_source` | Source chunks, max 8000 Unicode characters; follow `next_offset` |
-| 7 | `plan_deployment` | Shared command validation, supplied override descriptors and unchecked host facts with full requirements; `include_details: true` adds an audit of all descriptors and sources, notices and script metadata |
+| 7 | `plan_deployment` | Shared command validation and installer tracking and pin status, supplied override descriptors and unchecked host facts with full requirements; `include_details: true` adds an audit of all descriptors and sources, notices and script metadata |
 
 Only `type: "lxc"` is accepted (optional on search/tags). Unknown input
 properties are rejected. Every tool offers an optional `revision`; pin the
@@ -167,16 +167,16 @@ lists. Conflicting package-manager families or cited source guards return
 A default target still is not an independently tested installation.
 
 Command results default to `valid`, `command`, `errors`, concise `warnings`,
-and `revision`. `include_details: true` additionally returns
+`installer_tracking_ref: "main"`, `installer_pinned: false` and `revision`,
+including on validation failures. `include_details: true` additionally returns
 `effective_values`, `requested_selection`, `effective_selection`,
-`installer_tracking_ref: "main"`, `installer_pinned: false`, `execution_context`
-and `notices`, including on validation failures. Shadowing, empty-default and compatibility diagnostics
+`execution_context` and `notices`. Shadowing, empty-default and compatibility diagnostics
 remain in the compact result. Errors direct callers to the appropriate
 `get_script_variables` names/scope, without relaxing validation.
 
-Revision pins catalogue and validation only. The command downloads the
-mirror's current main when run,
-which may differ from inspected bytes. Installed updater code/libraries are
+Revision pins catalogue and validation only. Both command and plan results
+report that the installer tracks the mirror's current `main` without pinning,
+so the command can download different bytes than those inspected. Installed updater code/libraries are
 frozen in bundles; later base-relative fetches use the baked main REPO_BASE.
 Detailed results put this moving-main notice, the syntax-only validation
 notice and any unresolved host/expression-default notice in `notices`.

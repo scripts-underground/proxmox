@@ -84,6 +84,11 @@ try {
     validators.set(tool.name, new AjvJsonSchemaValidator().getValidator(tool.outputSchema));
   }
   const commandSchema = list.tools.find(t => t.name === 'build_install_command').outputSchema;
+  const planSchema = list.tools.find(t => t.name === 'plan_deployment').outputSchema;
+  for (const field of ['installer_tracking_ref', 'installer_pinned']) {
+    assert.ok(Object.hasOwn(commandSchema.properties, field), field);
+    assert.deepEqual(planSchema.properties[field], commandSchema.properties[field]);
+  }
   assert.equal(list.tools.find(t => t.name === 'search_scripts').inputSchema.properties.limit.default, 10);
   assert.equal(list.tools.find(t => t.name === 'list_tags').inputSchema.properties.limit.default, 30);
   assert.equal(list.tools.find(t => t.name === 'get_script_variables').inputSchema.properties.scope.default, 'script');
@@ -257,7 +262,8 @@ try {
   const tagOverride = `${published.variables.find(v => v.name === 'var_lxc_git_tag').default.value || 'v3.6.0'}-integration`;
   const command = await ok('build_install_command', { ...identity, mirror, values: { var_lxc_git_tag: tagOverride, var_cpu: cpuOverride } });
   assert.equal(command.valid, true); assert.ok(command.command.includes(`var_cpu='${cpuOverride}'`)); assert.ok(command.command.includes(`var_lxc_git_tag='${tagOverride}'`));
-  assert.equal(command.effective_values, undefined); assert.equal(command.installer_pinned, undefined);
+  assert.equal(command.effective_values, undefined);
+  assert.equal(command.installer_tracking_ref, 'main'); assert.equal(command.installer_pinned, false);
   assert.equal(command.notices, undefined);
   assert.ok(command.warnings.some(w => typeof w === 'string' && /Git checkout:/.test(w)));
   const detailedCommand = await ok('build_install_command', { ...identity, mirror, values: {}, include_details: true });
@@ -287,6 +293,8 @@ try {
   for (const [values, code] of [[{ not_a_variable: 'x' }, 'unknown_variable'], [{ [sensitiveName]: 'NEVER_ECHO_THIS' }, 'sensitive_variable'], [{ var_cpu: String(BigInt(cpu.domain.min) - 1n) }, 'invalid_value']]) {
     const invalid = await ok('build_install_command', { ...identity, mirror, values });
     assert.equal(invalid.valid, false); assert.equal(invalid.command, null); assert.ok(invalid.errors.some(e => e.code === code));
+    assert.equal(invalid.installer_tracking_ref, 'main'); assert.equal(invalid.installer_pinned, false);
+    assert.equal(invalid.notices, undefined);
     assert.ok(invalid.errors.every(e => e.guidance.includes('get_script_variables')));
     assert.ok(!JSON.stringify(invalid).includes('NEVER_ECHO_THIS'));
   }
@@ -318,6 +326,11 @@ try {
   const incompatible = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror, values: { var_os: 'alpine', var_version: '3.22' } });
   assert.equal(incompatible.command, null);
   assert.ok(incompatible.errors.some(e => e.code === 'incompatible_os' && e.evidence.length));
+  const incompatiblePlan = await ok('plan_deployment', { type: 'lxc', slug: 'jellyfin', mirror, values: { var_os: 'alpine', var_version: '3.22' } });
+  assert.equal(incompatiblePlan.valid, false); assert.equal(incompatiblePlan.command, null);
+  assert.deepEqual(incompatiblePlan.errors, incompatible.errors);
+  assert.equal(incompatiblePlan.installer_tracking_ref, 'main'); assert.equal(incompatiblePlan.installer_pinned, false);
+  assert.equal(incompatiblePlan.notices, undefined);
   for (const variable of ['var_ram', 'var_disk']) {
     const domain = (await detail('jellyfin')).variables.find(v => v.name === variable).domain;
     const invalid = await ok('build_install_command', { type: 'lxc', slug: 'jellyfin', mirror, values: { [variable]: String(BigInt(domain.max) + 1n) }, include_details: true });
@@ -351,7 +364,8 @@ try {
     for (const include_details of [false, true]) {
       const plan = await ok('plan_deployment', { ...inputs, include_details });
       const command = await ok('build_install_command', { ...inputs, include_details });
-      for (const key of ['valid', 'command', 'errors', 'warnings', 'revision', 'execution_context', 'notices']) assert.deepEqual(plan[key], command[key]);
+      for (const key of ['valid', 'command', 'errors', 'warnings', 'revision', 'installer_tracking_ref', 'installer_pinned', 'execution_context', 'notices']) assert.deepEqual(plan[key], command[key]);
+      assert.equal(plan.installer_tracking_ref, 'main'); assert.equal(plan.installer_pinned, false);
       if (include_details) {
         assert.deepEqual(plan.deployment, original.deployment ?? compactDeployment());
         assert.equal(plan.summary.slug, slug);

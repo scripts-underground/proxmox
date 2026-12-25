@@ -61,6 +61,7 @@ const hostFactOutput = z.strictObject({ id: z.string(), target: z.record(z.strin
 const commandErrorsOutput = z.array(z.looseObject({ code: z.string(), variable: z.string(), message: z.string(),
   reason: z.string().optional(), expected: jsonObject.optional(), example: z.string().optional(), guidance: z.string(),
 })).optional();
+const installerProvenanceOutput = { installer_tracking_ref: z.literal('main').optional(), installer_pinned: z.literal(false).optional() };
 const warningOutput = z.union([
   z.string(),
   z.object({ code: z.string(), message: z.string(), variable: z.string().optional(), default_value: z.string().nullable().optional() }).catchall(z.unknown())
@@ -123,14 +124,14 @@ export async function createServer(data: Artifacts, git = new GitRefs()) {
     args => queries.variables(args));
   register('build_install_command', 'Validate all accepted inputs, independent of variable scope. Return a POSIX-quoted command; never execute. valid is syntax only; the command downloads current mirror main, not the revision. Explicit inputs are emitted even when equal to defaults; omitted ones follow script/host defaults. Secrets refused. Git: commit > tag > branch. include_details adds an audit of effective values, provenance and notices.',
     z.strictObject(deploymentInput),
-    z.object({ valid: z.boolean().optional(), command: z.string().nullable().optional(), effective_values: z.record(z.string(), z.string().nullable()).optional(), errors: commandErrorsOutput, warnings: z.array(warningOutput).optional(), notices: z.array(z.string()).optional(), requested_selection: jsonObject.nullable().optional(), effective_selection: jsonObject.nullable().optional(), installer_tracking_ref: z.literal('main').optional(), installer_pinned: z.literal(false).optional(), execution_context: z.string().optional(), revision: z.string().optional(), ...errorOutput }).strict(),
+    z.object({ valid: z.boolean().optional(), command: z.string().nullable().optional(), effective_values: z.record(z.string(), z.string().nullable()).optional(), errors: commandErrorsOutput, warnings: z.array(warningOutput).optional(), notices: z.array(z.string()).optional(), requested_selection: jsonObject.nullable().optional(), effective_selection: jsonObject.nullable().optional(), ...installerProvenanceOutput, execution_context: z.string().optional(), revision: z.string().optional(), ...errorOutput }).strict(),
     args => queries.command(args));
   register('plan_deployment', 'Prepare, never execute: shared command validation, requested/effective inputs (null is unresolved), supplied-override descriptors and unchecked host-facts checklist with requirements. The default is complete for planning; include_details is a large audit of every descriptor and its sources, plus notices and get_script data. valid is not host approval.',
     z.strictObject(deploymentInput),
     z.object({ valid: z.boolean().optional(), command: z.string().nullable().optional(), summary: jsonObject.optional(), values: z.array(planValueOutput).optional(), script_variable_names: z.array(z.string()).optional(),
       variables: jsonObject.optional(), compatibility: jsonObject.nullable().optional(), deployment: jsonObject.optional(), unresolved: z.record(z.string(), z.array(z.string())).optional(), host_facts: z.object({ status: z.literal('unchecked'), items: z.array(hostFactOutput) }).optional(),
       errors: commandErrorsOutput, warnings: z.array(warningOutput).optional(), notices: z.array(z.string()).optional(), values_semantics: z.string().optional(),
-      execution_context: z.string().optional(), revision: z.string().optional(), ...errorOutput, ...truncationOutput }).catchall(z.unknown()),
+      ...installerProvenanceOutput, execution_context: z.string().optional(), revision: z.string().optional(), ...errorOutput, ...truncationOutput }).catchall(z.unknown()),
     args => queries.plan(args));
   register('get_script_source', 'Read exact published source in character chunks. Follow next_offset to null and verify sha256 against the reconstructed UTF-8 bytes. Never execute source.',
     z.strictObject({ ...identity, offset: z.number().int().min(0).default(0), length: z.number().int().min(1).max(8000).default(8000), ...revisionInput }),

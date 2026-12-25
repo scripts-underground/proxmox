@@ -256,14 +256,20 @@ test('detailed command results state moving-main provenance even when invalid', 
     assert.ok(r.notices?.some(notice => notice.includes('may differ from inspected code')));
   }
 });
-test('compact commands still validate framework inputs and expose details only on request', () => {
+test('compact commands always report installer provenance while keeping notices opt-in', () => {
   const detail = { variables: [descriptor('var_cpu', { origin: 'framework', domain: { kind: 'integer', min: 1 }, default: { kind: 'literal', value: '2' } })],
     source: { path: 'scripts/lxc/fixture.sh' }, execution_context: 'run as root on the Proxmox host' } as Detail;
   const compact = buildCommand(detail, manifest, 'github', { var_cpu: '3' });
-  assert.deepEqual(Object.keys(compact).sort(), ['valid', 'command', 'errors', 'warnings', 'revision'].sort());
+  const compactKeys = ['valid', 'command', 'errors', 'warnings', 'installer_tracking_ref', 'installer_pinned', 'revision'].sort();
+  assert.deepEqual(Object.keys(compact).sort(), compactKeys);
   assert.equal(compact.valid, true); assert.match(compact.command!, /var_cpu='3'/);
   const invalid = buildCommand(detail, manifest, 'github', { var_cpu: '0' });
+  assert.deepEqual(Object.keys(invalid).sort(), compactKeys);
   assert.equal(invalid.valid, false); assert.match(invalid.errors[0].guidance, /names=\["var_cpu"\]/);
+  for (const result of [compact, invalid]) {
+    assert.equal(result.installer_tracking_ref, 'main');
+    assert.equal(result.installer_pinned, false);
+  }
   assert.match(buildCommand(detail, manifest, 'github', { unknown: 'x' }).errors[0].guidance, /scope="all"/);
   const detailed = buildCommand(detail, manifest, 'github', { var_cpu: '3' }, true);
   assert.deepEqual(detailed.effective_values, { var_cpu: '3' });
