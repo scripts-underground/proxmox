@@ -12,11 +12,10 @@ APP="Docker"
 var_cpu="${var_cpu:-2}"
 var_ram="${var_ram:-4096}"
 var_disk="${var_disk:-10}"
-VM_URL="${VM_URL:-https://cloud.debian.org/images/cloud/trixie/latest/debian-13-nocloud-amd64.qcow2}"
+# Empty: the OS menu picks the image
+VM_URL="${VM_URL:-}"
 VM_OSTYPE="${VM_OSTYPE:-l26}"
 VM_BIOS="${VM_BIOS:-ovmf}"
-VM_MACHINE="${VM_MACHINE:-q35}"
-VM_CPU="${VM_CPU:-host}"
 
 function header_info {
   terminal_clear
@@ -31,6 +30,14 @@ EOF
 }
 
 function select_os() {
+  # An image given in VM_URL leaves no OS to choose
+  if [ -n "$VM_URL" ]; then
+    OS_TYPE="custom"
+    OS_DISPLAY="$VM_URL"
+    echo -e "${OS}${BOLD}${DGN}Operating System: ${BGN}${OS_DISPLAY}${CL}"
+    return
+  fi
+
   if OS_CHOICE=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "SELECT OS" --radiolist \
     "Choose Operating System for Docker VM" 14 68 4 \
     "debian13" "Debian 13 (Trixie) - Latest" ON \
@@ -38,7 +45,7 @@ function select_os() {
     "ubuntu2404" "Ubuntu 24.04 LTS (Noble)" OFF \
     "ubuntu2204" "Ubuntu 22.04 LTS (Jammy)" OFF \
     3>&1 1>&2 2>&3); then
-    case $OS_CHOICE in
+    case "$OS_CHOICE" in
       debian13)
         OS_TYPE="debian"
         OS_VERSION="13"
@@ -78,7 +85,7 @@ function select_cloud_init() {
   fi
 
   if (whiptail --backtitle "Proxmox VE Helper Scripts" --title "CLOUD-INIT" \
-    --yesno "Enable Cloud-Init for VM configuration?\n\nCloud-Init allows automatic configuration of:\n- User accounts and passwords\n- SSH keys\n- Network settings (DHCP/Static)\n- DNS configuration\n\nYou can also configure these settings later in Proxmox UI.\n\nNote: Debian without Cloud-Init will use nocloud image with console auto-login." 18 68); then
+    --yesno "Enable Cloud-Init for VM configuration?\n\nCloud-Init allows automatic configuration of:\n- User accounts and passwords\n- SSH keys\n- Network settings (DHCP/Static)\n- DNS configuration\n\nYou can also configure these settings later in Proxmox UI.\n\nNote: Debian without Cloud-Init will use the nocloud image, where root can log in on the console without a password." 18 68); then
     USE_CLOUD_INIT="yes"
     echo -e "${CLOUD:-${TAB}☁️${TAB}${CL}}${BOLD}${DGN}Cloud-Init: ${BGN}yes${CL}"
   else
@@ -89,8 +96,8 @@ function select_cloud_init() {
 
 function get_image_url() {
   local arch
-  arch=$(dpkg --print-architecture)
-  case $OS_TYPE in
+  arch=$(dpkg --print-architecture) || return $?
+  case "$OS_TYPE" in
     debian)
       if [ "$USE_CLOUD_INIT" = "yes" ]; then
         echo "https://cloud.debian.org/images/cloud/${OS_CODENAME}/latest/debian-${OS_VERSION}-generic-${arch}.qcow2"
@@ -104,17 +111,13 @@ function get_image_url() {
   esac
 }
 
-function vm_default_settings() {
-  select_os
-  select_cloud_init
-
-  VM_VMID=$(get_valid_nextid)
-  VM_DISK_FORMAT=""
-  VM_MACHINE=" -machine q35"
-  VM_DISK_CACHE=""
+# Default and advanced settings both start from these values.
+function vm_starting_settings() {
+  VM_MACHINE="q35"
+  VM_DISK_CACHE="none"
   VM_DISK_SIZE="${var_disk:-10}G"
   VM_HN="docker"
-  VM_CPU=" -cpu host"
+  VM_CPU="host"
   VM_CORE_COUNT="${var_cpu:-2}"
   VM_RAM_SIZE="${var_ram:-4096}"
   VM_BRG="vmbr0"
@@ -122,6 +125,13 @@ function vm_default_settings() {
   VM_VLAN=""
   VM_MTU=""
   VM_START="yes"
+}
+
+function vm_default_settings() {
+  select_os
+  select_cloud_init
+
+  VM_VMID=$(get_valid_nextid) || return $?
 
   echo -e "${CONTAINERID}${BOLD}${DGN}Virtual Machine ID: ${BGN}${VM_VMID}${CL}"
   echo -e "${CONTAINERTYPE}${BOLD}${DGN}Machine Type: ${BGN}Q35 (Modern)${CL}"
@@ -143,17 +153,22 @@ function vm_advanced_settings() {
   select_os
   select_cloud_init
 
-  [ -z "${VM_VMID:-}" ] && VM_VMID=$(get_valid_nextid)
+  local id_status
+  [ -n "${VM_VMID:-}" ] || VM_VMID=$(get_valid_nextid) || return $?
 
   while true; do
-    if VM_VMID=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set Virtual Machine ID" 8 58 $VM_VMID --title "VIRTUAL VM_MACHINE ID" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
+    if VM_VMID=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set Virtual Machine ID" 8 58 "$VM_VMID" --title "VIRTUAL VM_MACHINE ID" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
       if [ -z "$VM_VMID" ]; then
-        VM_VMID=$(get_valid_nextid)
+        VM_VMID=$(get_valid_nextid) || return $?
       fi
-      if pct status "$VM_VMID" &> /dev/null || qm status "$VM_VMID" &> /dev/null; then
+      id_status=0
+      vm_id_available "$VM_VMID" || id_status=$?
+      if [ "$id_status" -eq 1 ]; then
         echo -e "${CROSS}${RD} ID $VM_VMID is already in use${CL}"
         sleep 2
         continue
+      elif [ "$id_status" -ne 0 ]; then
+        return "$id_status"
       fi
       echo -e "${CONTAINERID}${BOLD}${DGN}Virtual Machine ID: ${BGN}$VM_VMID${CL}"
       break
@@ -166,14 +181,12 @@ function vm_advanced_settings() {
     "q35" "Q35 (Modern, PCIe)" ON \
     "i440fx" "i440fx (Legacy, PCI)" OFF \
     3>&1 1>&2 2>&3); then
-    if [ $MACH = q35 ]; then
+    if [ "$MACH" = q35 ]; then
       echo -e "${CONTAINERTYPE}${BOLD}${DGN}Machine Type: ${BGN}Q35 (Modern)${CL}"
-      VM_DISK_FORMAT=""
-      VM_MACHINE=" -machine q35"
+      VM_MACHINE="q35"
     else
       echo -e "${CONTAINERTYPE}${BOLD}${DGN}Machine Type: ${BGN}i440fx (Legacy)${CL}"
-      VM_DISK_FORMAT=",efitype=4m"
-      VM_MACHINE=""
+      VM_MACHINE="pc"
     fi
   else
     exit_script
@@ -198,19 +211,19 @@ function vm_advanced_settings() {
     "0" "None (Default)" ON \
     "1" "Write Through" OFF \
     3>&1 1>&2 2>&3); then
-    if [ $VM_DISK_CACHE = "1" ]; then
+    if [ "$VM_DISK_CACHE" = "1" ]; then
       echo -e "${DISKSIZE}${BOLD}${DGN}Disk Cache: ${BGN}Write Through${CL}"
-      VM_DISK_CACHE="cache=writethrough,"
+      VM_DISK_CACHE="writethrough"
     else
       echo -e "${DISKSIZE}${BOLD}${DGN}Disk Cache: ${BGN}None${CL}"
-      VM_DISK_CACHE=""
+      VM_DISK_CACHE="none"
     fi
   else
     exit_script
   fi
 
   if VM_NAME=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set Hostname" 8 58 docker --title "HOSTNAME" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
-    if [ -z $VM_NAME ]; then
+    if [ -z "$VM_NAME" ]; then
       VM_HN="docker"
     else
       VM_HN=$(echo "${VM_NAME,,}" | tr -cs 'a-z0-9-' '-' | sed 's/^-//;s/-$//')
@@ -227,20 +240,20 @@ function vm_advanced_settings() {
     "1" "Host (Recommended)" ON \
     "0" "KVM64" OFF \
     3>&1 1>&2 2>&3); then
-    if [ $CPU_TYPE1 = "1" ]; then
+    if [ "$CPU_TYPE1" = "1" ]; then
       echo -e "${OS}${BOLD}${DGN}CPU Model: ${BGN}Host${CL}"
-      VM_CPU=" -cpu host"
+      VM_CPU="host"
     else
       echo -e "${OS}${BOLD}${DGN}CPU Model: ${BGN}KVM64${CL}"
-      VM_CPU=""
+      VM_CPU="kvm64"
     fi
   else
     exit_script
   fi
 
   while true; do
-    if VM_CORE_COUNT=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Allocate CPU Cores" 8 58 2 --title "CORE COUNT" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
-      if [ -z "$VM_CORE_COUNT" ]; then VM_CORE_COUNT="2"; fi
+    if VM_CORE_COUNT=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Allocate CPU Cores" 8 58 "$var_cpu" --title "CORE COUNT" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
+      if [ -z "$VM_CORE_COUNT" ]; then VM_CORE_COUNT="$var_cpu"; fi
       if [[ "$VM_CORE_COUNT" =~ ^[1-9][0-9]*$ ]]; then
         echo -e "${CPUCORE}${BOLD}${DGN}CPU Cores: ${BGN}$VM_CORE_COUNT${CL}"
         break
@@ -252,8 +265,8 @@ function vm_advanced_settings() {
   done
 
   while true; do
-    if VM_RAM_SIZE=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Allocate RAM in MiB" 8 58 4096 --title "RAM" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
-      if [ -z "$VM_RAM_SIZE" ]; then VM_RAM_SIZE="4096"; fi
+    if VM_RAM_SIZE=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Allocate RAM in MiB" 8 58 "$var_ram" --title "RAM" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
+      if [ -z "$VM_RAM_SIZE" ]; then VM_RAM_SIZE="$var_ram"; fi
       if [[ "$VM_RAM_SIZE" =~ ^[1-9][0-9]*$ ]]; then
         echo -e "${RAMSIZE}${BOLD}${DGN}RAM Size: ${BGN}$VM_RAM_SIZE${CL}"
         break
@@ -265,7 +278,7 @@ function vm_advanced_settings() {
   done
 
   if VM_BRG=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox "Set a Bridge" 8 58 vmbr0 --title "BRIDGE" --cancel-button Exit-Script 3>&1 1>&2 2>&3); then
-    if [ -z $VM_BRG ]; then
+    if [ -z "$VM_BRG" ]; then
       VM_BRG="vmbr0"
     fi
     echo -e "${BRIDGE}${BOLD}${DGN}Bridge: ${BGN}$VM_BRG${CL}"
@@ -300,7 +313,7 @@ function vm_advanced_settings() {
         break
       fi
       if [[ "$VLAN1" =~ ^[0-9]+$ ]] && [ "$VLAN1" -ge 1 ] && [ "$VLAN1" -le 4094 ]; then
-        VM_VLAN=",tag=$VLAN1"
+        VM_VLAN="$VLAN1"
         echo -e "${VLANTAG}${BOLD}${DGN}VM_VLAN: ${BGN}$VLAN1${CL}"
         break
       fi
@@ -319,7 +332,7 @@ function vm_advanced_settings() {
         break
       fi
       if [[ "$MTU1" =~ ^[0-9]+$ ]] && [ "$MTU1" -ge 576 ] && [ "$MTU1" -le 65520 ]; then
-        VM_MTU=",mtu=$MTU1"
+        VM_MTU="$MTU1"
         echo -e "${DEFAULT}${BOLD}${DGN}Interface VM_MTU Size: ${BGN}$MTU1${CL}"
         break
       fi
@@ -368,11 +381,11 @@ function pre_build_script() {
     header_info && exit_script
   fi
 
-  vm_start_script
+  vm_starting_settings
+  vm_start_script || return $?
 
-  VM_URL="$(get_image_url)"
+  [ -n "$VM_URL" ] || VM_URL=$(get_image_url) || return $?
   VM_CLOUD_INIT="${USE_CLOUD_INIT:-no}"
-  VM_DISK_SIZE="${VM_DISK_SIZE:-10G}"
 }
 
 function post_install_script() {
@@ -380,12 +393,14 @@ function post_install_script() {
   msg_ok "OS: ${OS_DISPLAY:-Debian 13}"
   if [ "${USE_CLOUD_INIT:-no}" = "yes" ]; then
     msg_ok "Cloud-Init: enabled"
+  elif [ "${OS_TYPE:-}" = "debian" ]; then
+    msg_ok "Cloud-Init: disabled (log in on the console as root, no password)"
   else
-    msg_ok "Cloud-Init: disabled (console auto-login)"
+    msg_ok "Cloud-Init: disabled"
   fi
   msg_ok "Completed successfully!\n"
-  msg_info "Docker must be installed manually after first boot:"
-  msg_info "  curl -fsSL https://get.docker.com | sh"
+  echo -e "${INFO}${YW}Docker must be installed manually after first boot:${CL}"
+  echo -e "${TAB}curl -fsSL https://get.docker.com | sh"
 }
 
 # framework bootstrap

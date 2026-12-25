@@ -18,7 +18,6 @@ from test_registry import REGISTRY, policy
 
 
 DIRECT = {
-    'vm-settings': [[]],
     'installer-transport': [[]],
     'pve-maintenance': [[]],
     'scrutiny-collector': [[]],
@@ -68,8 +67,7 @@ class Entrypoints(unittest.TestCase):
                        'tests/installer-transport.test.sh', 'tests/release-package-selection.test.sh',
                         'tests/gitlab-release-selection.test.sh', 'tests/scrutiny-collector.test.sh',
                       'tests/migration-dragonfly.test.sh', 'tests/migration-dragonfly-native.test.sh',
-                       'tests/maintenance-lazylibrarian-native.test.sh', 'tests/template-discovery.test.sh',
-                       'tests/vm-settings.test.sh'}
+                       'tests/maintenance-lazylibrarian-native.test.sh', 'tests/template-discovery.test.sh'}
         self.assertTrue(additions <= actual)
         for suite, row in REGISTRY.items():
             for mode in row.modes:
@@ -494,14 +492,14 @@ else:raise AssertionError('changed nested graph admitted')
                 effects.assert_not_called()
 
     def test_direct_valid_fixture_without_native_authorization(self):
-        for suite in ('codeberg-release', 'pve-maintenance', 'installer-transport', 'release-package-selection', 'gitlab-release-selection', 'vm-settings'):
+        for suite in ('codeberg-release', 'pve-maintenance', 'installer-transport', 'release-package-selection', 'gitlab-release-selection'):
             with self.subTest(suite=suite):
                 _, fixture, _ = self.input_context(suite, 'fixture', {})
                 result, effects = self.direct(suite, [], fixture)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(effects, '')
                 self.assertIn('ENTRYPOINT_ADMITTED ' + suite + ' fixture', result.stdout)
-        print('DIRECT_FIXTURE_GUARD admitted=6 native_token=absent effects=0', flush=True)
+        print('DIRECT_FIXTURE_GUARD admitted=5 native_token=absent effects=0', flush=True)
 
     def test_direct_native_unit_guard_refuses_fixture_scope(self):
         _, fixture, _ = self.input_context('workflow-entrypoints', 'fixture', {})

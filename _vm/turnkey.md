@@ -12,12 +12,14 @@ disk: 8
 maintainer: tteck
 ---
 
-TurnKey LXC Appliances is an open-source project that provides a collection of free, ready-to-use virtual appliances and installation images for various software applications and services. These appliances are pre-configured and come with all the necessary software and settings to simplify deployment and management.
+Creates a virtual machine for a TurnKey GNU/Linux appliance. TurnKey is an open-source project with about 100 ready-to-use appliances, each pre-configured for one application or service.
 
 ## Notes
 
-- The script creates a `*.creds` file in the Proxmox root directory with the password of the newly created TurnKey LXC Appliance.
-- Retrieve Password: `cat turnkey-name.creds`
+- The script lists the appliances from the official TurnKey mirror, each at its newest version. Set `VM_URL` to use a specific ISO
+- Start VM when completed is disabled by default
+- The image is an installer. After the script completes, start the VM, open its Console and install to the first, empty disk; the second disk is the installer
+- After the reboot, set the passwords in the Console, then remove the installer disk: `qm disk unlink <vmid> --idlist scsi1 --force`
 
 ## Links
 

@@ -3,8 +3,8 @@
 > Audience: maintainers of `misc/build.func`, the bootstrap shims, and the
 > LXC framework.
 >
-> Scope: LXC scripts. Addon, PVE, and VM types are stubbed here and will be
-> detailed in a future pass.
+> Scope: LXC scripts in detail, addon and VM scripts in brief. The PVE type is
+> stubbed here and will be detailed in a future pass.
 
 ## 1. Overview
 
@@ -36,9 +36,10 @@ stages and invoke the appropriate user hooks as part of their work.
   Procedural scripts that use the framework as a utility library.
   No hook contract.
 
-- **VM** — creates a Proxmox VM, injects install logic via SSH.
-  Different boostrap, different orchestration.
-  No hook contract in the LXC sense.
+- **VM** - creates a Proxmox VM from a disk image or an installer ISO.
+  Own bootstrap (`misc/bootstrap/vm`) and framework module (`misc/vm.func`).
+  Nothing is installed from outside: the product comes with its image or
+  installer.
 
 ## 3. Bootstrap shims
 
@@ -562,7 +563,16 @@ already has the addon (menu dispatches via `exec` into the on-disk bundles).
 
 ### 3.4 VM — `misc/bootstrap/vm`
 
-**TBD** — see migration plan.
+The shim downloads `core.func`, `error_handler.func`, `tools.func` and `vm.func`
+completely and checks their syntax before it sources any of them, so a failed
+download cannot stop a run halfway through creating a VM. It does not load
+`build.func`, which belongs to LXC. Then it calls `_vm_bootstrap`.
+
+| Hook | Runs |
+|------|------|
+| `header_info` | Early, through `render_header` |
+| `pre_build_script` | Menus: sets the `VM_*` settings. A nonzero status ends the run |
+| `post_install_script` | Last, after PVE confirmed the VM's status |
 
 ## 4. Install path
 
@@ -1194,7 +1204,29 @@ atomic publication is retained, not promoted to a multi-command transaction.
 
 ### 4.4 VM install path
 
-**TBD** — see migration plan.
+Everything runs on the Proxmox host. `_vm_bootstrap` runs these steps in order:
+
+| # | Step | Effect |
+|---|------|--------|
+| 1 | `vm_validate` | Requires a PVE host, root and amd64 |
+| 2 | colors, `render_header`, `catch_errors` | Output and signal handling |
+| 3 | `vm_generate_mac` | Sets `GEN_MAC` |
+| 4 | `vm_setup` | Runs `pre_build_script`, then checks the settings and bridges |
+| 5 | `vm_select_storage` | Sets `VM_STORAGE` |
+| 6 | `vm_download_image` | Downloads and decompresses into a private directory |
+| 7 | `vm_create` | One `qm create` with all options, then `qm resize` if the disk has to grow |
+| 8 | `_vm_remove_image` | Deletes the download |
+| 9 | `vm_start` | Starts the VM unless `VM_START=no` |
+| 10 | `vm_complete` | Compares `qm status` with `VM_START`, runs `post_install_script` |
+
+The first step that fails ends the run with its status. If `qm create` had not
+succeeded by then, the download is deleted and no VM exists. Afterwards the VM is
+kept, and the run names its ID and the image directory if that still exists.
+
+With `VM_MEDIA=disk` the image becomes scsi0. With `VM_MEDIA=installer` scsi0 is
+an empty disk and the ISO is scsi1; the boot order is `scsi0;scsi1`. The empty
+disk is not bootable, so the first boot starts the installer and later boots use
+the installed system.
 
 ## 5. Variable propagation
 
@@ -1336,7 +1368,29 @@ new trap owner or multi-artifact transaction engine is involved.
 
 ### 5.4 VM
 
-**TBD**
+`pre_build_script` sets these variables. They are plain values, never pieces of
+`qm` options. `vm_check_settings` fills in the defaults and refuses other values.
+
+| Variable | Values | Default |
+|----------|--------|---------|
+| `VM_VMID` | VM ID | required |
+| `VM_URL` | Image URL, may be xz or bzip2 compressed | required |
+| `VM_MEDIA` | `disk` (installed system) or `installer` (ISO) | `disk` |
+| `VM_MACHINE` | `pc` (i440fx) or `q35` | `pc` |
+| `VM_CPU` | `kvm64` or `host` | `kvm64` |
+| `VM_BIOS` | `ovmf` or `seabios` | `ovmf` |
+| `VM_OSTYPE` | PVE OS type | `l26` |
+| `VM_CORE_COUNT`, `VM_RAM_SIZE` | Cores, MiB | `2`, `2048` |
+| `VM_DISK_SIZE` | `<n>G` | `10G` |
+| `VM_DISK_CACHE` | `none` or `writethrough` | `none` |
+| `VM_HN` | VM name | `vm` |
+| `VM_BRG` | Bridge of net0 | `vmbr0` |
+| `VM_MAC`, `VM_VLAN`, `VM_MTU` | net0 options, or empty | generated MAC |
+| `VM_WAN_BRG` | Bridge of a second network card, net1 | none |
+| `VM_CLOUD_INIT` | `yes` or `no` | `no` |
+| `VM_PASSWORD` | Root password for cloud-init | generated and shown |
+| `VM_START` | `yes` or `no` | `yes` |
+| `VM_STORAGE` | Storage for the disks | asked if there is a choice |
 
 ## 6. Extension points
 
@@ -1398,7 +1452,11 @@ membership, ordering, fetching and inlining belong only to `bundle.func`'s
 
 ### 6.4 VM
 
-**TBD**
+**Adding a setting.** Give it a default and a check in `vm_check_settings`, use it
+in `vm_create`, and add it to section 5.4.
+
+**Adding a step.** Add a function to `misc/vm.func` and call it from
+`_vm_lifecycle`. It must return nonzero on failure, because errexit is off there.
 
 ## 7. Shared runtime and release maintenance
 
@@ -1875,8 +1933,12 @@ the installer. Checked daemon reload, InfluxDB enable/start and Scrutiny enable/
 follow runtime/config publication. Cold fixtures use actual release/extraction/
 publication owners and a controlled configuration/frontend reader; service status
 does not prove native onboarding, HTTP, collector data or rendered dashboard state.
-Existing-install update compatibility, external database/token preservation
-and matched runtime recovery remain required work.
+Updates stage the matched executable/frontend pair before stopping the service and
+restart a previously running service after a failure only on its verified old files.
+An install with our own unit, no drop-in and either no configuration or the exact old
+stock one gets the fresh InfluxDB/configuration setup; exact old stock units are
+replaced. Every other configuration, including external database/token settings, is
+kept. These update paths have not yet run natively.
 
 The separately invoked `scripts/pve/scrutiny-collector.sh` owns its standalone
 PVE lifecycle, without extending the PVE bootstrap into an installer framework.
