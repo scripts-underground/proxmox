@@ -213,7 +213,7 @@ function update_script() {
   if command -v node &> /dev/null; then
     CURRENT_NODE_VERSION=$(node --version | cut -d'v' -f2 | cut -d'.' -f1)
     if [[ "$CURRENT_NODE_VERSION" != "22" ]]; then
-      systemctl stop openresty
+      # OpenResty does not use Node.js, so the proxy keeps running.
       $STD apt purge -y nodejs npm
       $STD apt autoremove -y
       rm -rf /usr/local/bin/node /usr/local/bin/npm

@@ -482,7 +482,13 @@ runtime_hooks_expected() {
 }
 
 runtime_hooks_failure_services_assert() {
-  if [[ "$role" == update ]]; then scrutiny_base_runtime_hooks_failure_services_assert; fi
+  if [[ "$role:$fault" == update:cleanup ]]; then
+    # The new release is complete; only its temporary files could not be removed.
+    check "$(cat "$c/recovery-state")" active "$app/$variant completed release runs despite the failed cleanup"
+    check "$(tail -n 1 "$c/started-consumer")" "INDEX $release_tag" "$app/$variant service runs the new release"
+  elif [[ "$role" == update ]]; then
+    scrutiny_base_runtime_hooks_failure_services_assert
+  fi
   # Fresh service failures may follow a completed InfluxDB start. The exact
   # permitted prefix is asserted below, rather than treating every start as wrong.
 }
@@ -664,8 +670,8 @@ scrutiny_update_events() {
     *) return 65 ;;
   esac
   sed "/^$last\$/q" <<< "$events"
-  # A service that was running comes back on its restored files.
-  if [[ "$fault" == runtime-publish && "$(cat "$c/recovery-initial")" == active ]]; then printf 'start\n'; fi
+  # A service that was running comes back on its restored files or the complete new ones.
+  if [[ "$fault" == runtime-publish || "$fault" == cleanup ]] && [[ "$(cat "$c/recovery-initial")" == active ]]; then printf 'start\n'; fi
 }
 
 # Files an update never owns, whatever its outcome.

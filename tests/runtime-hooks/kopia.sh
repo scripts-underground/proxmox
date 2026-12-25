@@ -28,7 +28,7 @@ release_executable_fresh_assert() {
 
 # Keep the representation callbacks intact. Only local test definitions are
 # renamed here; service files and command arguments never enter eval.
-for callback in runtime_hooks_setup runtime_hooks_expected runtime_hooks_assert runtime_hooks_retry_assert release_executable_write; do
+for callback in runtime_hooks_setup runtime_hooks_expected runtime_hooks_failure_services_assert runtime_hooks_assert runtime_hooks_retry_assert release_executable_write; do
   eval "$(declare -f "$callback" | sed "1s/$callback/kopia_base_$callback/")"
 done
 
@@ -149,6 +149,7 @@ kopia_fixture_model() {
 runtime_hooks_model() {
   release_executable_model
   kopia_fixture_model
+  [[ "$APP_FAULT" != compat-old-checker ]] || APP_FAULT=checker22
 }
 
 kopia_fixture_setup() {
@@ -216,6 +217,7 @@ runtime_hooks_expected() {
     compat-rename) expected=54 ;;
     compat-reload) expected=55 ;;
     compat-restart) expected=56 ;;
+    compat-old-checker) expected=22 ;;
     compat-old-active | compat-old-inactive | compat-old-due | compat-corrected | compat-custom | compat-custom-due | compat-dropin | compat-fragment | compat-effective-custom | compat-disabled | compat-insecure | compat-insecure-equals) expected=0 ;;
     compat-*) expected=65 ;;
   esac
@@ -267,6 +269,12 @@ kopia_fixture_prepare_retry() {
   esac
 }
 
+# The corrected unit is applied before the failed check is returned. Every other
+# failure starts nothing.
+runtime_hooks_failure_services_assert() {
+  if [[ "$release_scenario" != compat-old-checker ]]; then kopia_base_runtime_hooks_failure_services_assert; fi
+}
+
 runtime_hooks_assert() {
   if [[ "$release_scenario" != compat-* ]]; then
     kopia_base_runtime_hooks_assert
@@ -274,7 +282,7 @@ runtime_hooks_assert() {
   fi
   local expected_unit="$c/unit-before" services=''
   case "$release_scenario" in
-    compat-old-active)
+    compat-old-active | compat-old-checker)
       expected_unit="$c/unit-expected"
       services=$'daemon-reload\nrestart kopia'
       ;;
@@ -306,7 +314,8 @@ runtime_hooks_assert() {
   [[ "$release_scenario" != compat-old-inactive ]] || check "$(cat "$c/activity")" inactive "$app/$variant inactive service remains inactive"
   if [[ "$services" == *restart* ]]; then kopia_fixture_argv_assert; fi
   if [[ "$expected" != 0 ]]; then
-    check "$(grep -Ec '^(stop|start|restart) ' "$c/services" || true)" 0 "$app/$variant failure precedes service stop/deploy/start"
+    [[ "$release_scenario" == compat-old-checker ]] ||
+      check "$(grep -Ec '^(stop|start|restart) ' "$c/services" || true)" 0 "$app/$variant failure precedes service stop/deploy/start"
     kopia_fixture_prepare_retry
   fi
   sha256sum "$c/local/sbin/update" > "$c/updater-before-retry"
@@ -334,7 +343,7 @@ kopia_fixture_private_assert() {
 }
 
 release_executable_variants
-for scenario in old-active old-inactive old-due corrected custom custom-due dropin stock-dropin fragment effective-custom custom-bad custom-bad-equals disabled insecure insecure-equals duplicate race write rename reload readback restart symlink not-loaded bad-active tuple multi-json shape-path shape-boolean shape-timestamp shape-pid shape-status shape-argv; do
+for scenario in old-active old-checker old-inactive old-due corrected custom custom-due dropin stock-dropin fragment effective-custom custom-bad custom-bad-equals disabled insecure insecure-equals duplicate race write rename reload readback restart symlink not-loaded bad-active tuple multi-json shape-path shape-boolean shape-timestamp shape-pid shape-status shape-argv; do
   variants+=("amd64:update:compat-$scenario")
 done
 for property in GetUnit FragmentPath DropInPaths LoadState ActiveState ExecStart; do

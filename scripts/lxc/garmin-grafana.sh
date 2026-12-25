@@ -238,12 +238,13 @@ function update_script() {
     msg_ok "Updated successfully!"
   else
     local release_status=$?
-    [[ "$release_status" == 1 ]] || return "$release_status"
+    # The migrated setting applies even when the release check itself failed.
     if [[ "$region_migrated" == 1 ]]; then
       msg_info "Applying Environment Configuration"
       systemctl restart garmin-grafana
       msg_ok "Applied Environment Configuration"
     fi
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

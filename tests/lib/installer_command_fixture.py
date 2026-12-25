@@ -191,8 +191,9 @@ msg_warn() { :; }
 
     def emit(self, case, env, fault='none'):
         block = source_block(JELLYSEERR, case)
-        block = block.replace('/usr/bin/.update.', str(case / 'published/.update.'))
-        block = block.replace('/usr/bin/update', str(case / 'published/update'))
+        (case / 'usr-bin').mkdir(exist_ok=True)
+        block = block.replace('/usr/local/sbin/', str(case / 'published') + '/')
+        block = block.replace('/usr/bin/update', str(case / 'usr-bin/update'))
         model = EMISSION_FAULTS
         if fault.startswith('missing-'):
             name = 'run_downloaded_script' if fault == 'missing-transport' else '_tools_stage_dir'
@@ -223,6 +224,7 @@ msg_warn() { :; }
                 self.assertTrue(text.startswith('#!/usr/bin/env bash\n'))
                 self.assertIn((case / 'expected-functions').read_text(), text)
                 self.assertEqual(command.stat().st_mode & 0o777, 0o755)
+                self.assertEqual(os.readlink(case / 'usr-bin/update'), str(command))
                 self.assert_publication_namespace(case)
                 # No SOURCE, framework environment or exported shell function enters this process.
                 clean = {key: env[key] for key in ('PATH', 'HOME', 'TMPDIR', 'CASE', 'FAULT', 'EXPECTED_URL')}

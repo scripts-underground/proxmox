@@ -198,7 +198,7 @@ function update_script() {
     # This bounded check does not interpret variables or shell-wrapped commands.
     if jq -e 'any(.[][1][]; . == "-playlist-path" or . == "--playlist-path" or
       startswith("-playlist-path=") or startswith("--playlist-path="))' <<< "$commands" > /dev/null; then
-      msg_error 'Correct the unsupported -playlist-path option in gonic.service before updating' >&2
+      msg_error 'Correct the unsupported -playlist-path option in gonic.service and run systemctl daemon-reload before updating' >&2
       return 65
     fi
   }
@@ -224,10 +224,11 @@ function update_script() {
     msg_ok "Updated successfully!"
   else
     local release_status=$?
-    [[ "$release_status" == 1 ]] || return "$release_status"
+    # The corrected unit applies even when the release check itself failed.
     if [[ "$gonic_unit_changed:$gonic_was_active" == 1:1 ]]; then
       systemctl restart gonic || return $?
     fi
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

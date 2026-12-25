@@ -123,6 +123,7 @@ function post_install_script() {
   echo -e "${INFO}${YW}HTTP username: admin. Read PASSWORD from /root/rest-server.creds inside the container.${CL}"
   echo -e "${INFO}${YW}Client repository: rest:http://admin:PASSWORD@${IP}/REPOSITORY/${CL}"
   echo -e "${INFO}${YW}The restic repository encryption password is separate from this HTTP login.${CL}"
+  echo -e "${INFO}${YW}The login travels over plain HTTP, so use this server only on a trusted network or through an encrypted tunnel.${CL}"
 }
 
 function update_script() {

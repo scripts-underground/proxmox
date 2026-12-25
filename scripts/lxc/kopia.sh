@@ -52,7 +52,7 @@ function post_install_script() {
   echo -e "${CREATING}${GN}${APP} setup has been successfully initialized!${CL}"
   echo -e "${INFO}${YW}Access the web UI at:${CL}"
   echo -e "${GATEWAY}${BGN}https://${IP}:80${CL}"
-  echo -e "${INFO}${YW}Configure the UI login with --server-username and --server-password in kopia.service (defaults: kopia / kopia), then restart the service.${CL}"
+  echo -e "${INFO}${YW}Configure the UI login with --server-username and --server-password in kopia.service (defaults: kopia / kopia), then run: systemctl daemon-reload && systemctl restart kopia${CL}"
   echo -e "${INFO}${YW}Repository users and passwords are separate from the UI login.${CL}"
 }
 
@@ -187,7 +187,7 @@ function update_script() {
         . == ($name + "=true") or . == ($name + "=1") or . == ($name + "=t") or
         . == ($name + "=TRUE") or . == ($name + "=True") or . == ($name + "=T"));
       any(.[][1]; enabled("--without-password") and (enabled("--insecure") | not))' <<< "$commands" > /dev/null; then
-      msg_error 'Correct the conflicting --without-password option in kopia.service before updating' >&2
+      msg_error 'Correct the conflicting --without-password option in kopia.service and run systemctl daemon-reload before updating' >&2
       return 65
     fi
   }
@@ -214,10 +214,11 @@ function update_script() {
     msg_ok "Updated successfully!"
   else
     local release_status=$?
-    [[ "$release_status" == 1 ]] || return "$release_status"
+    # The corrected unit applies even when the release check itself failed.
     if [[ "$kopia_unit_changed:$kopia_was_active" == 1:1 ]]; then
       systemctl restart kopia || return $?
     fi
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

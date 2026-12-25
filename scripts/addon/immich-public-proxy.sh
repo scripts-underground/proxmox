@@ -118,11 +118,12 @@ function post_install_script() {
 
 function update_script() {
   if check_for_gh_release "Immich Public Proxy" "alangrainger/immich-public-proxy"; then
+    # First, because it can refuse: the installed version then keeps running.
+    BACKUP_DIR="$var_addon_backup_dir" create_backup "$var_addon_config_path/.env" "$var_addon_config_path/config.json"
+
     msg_info "Stopping service"
     systemctl stop immich-proxy.service &> /dev/null || true
     msg_ok "Stopped service"
-
-    BACKUP_DIR="$var_addon_backup_dir" create_backup "$var_addon_config_path/.env" "$var_addon_config_path/config.json"
 
     if command -v node &> /dev/null; then
       msg_ok "Node.js already installed ($(node -v))"

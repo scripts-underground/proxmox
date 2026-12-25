@@ -99,10 +99,7 @@ runtime_hooks_assert() {
     check "$(cmp -s "$c/config-before" "$c/etc/shelfmark/.env" && printf same || printf changed)" same "$app/$mode/$variant lookup failure/no-op preserves config"
     check "$(stat -c %s "$c/downloads")" 0 "$app/$mode/$variant no publication"
     check "$(stat -c %s "$c/builds")" 0 "$app/$mode/$variant no later build"
-    case "$variant" in
-      dependency17 | dependency22) check "$(cat "$c/services")" 'stop shelfmark' "$app/$mode/$variant preserves earlier stop but never starts after dependency failure" ;;
-      *) check "$(stat -c %s "$c/services")" 0 "$app/$mode/$variant no service effects" ;;
-    esac
+    check "$(stat -c %s "$c/services")" 0 "$app/$mode/$variant services keep running"
   fi
   sha256sum "$c/local/sbin/update" > "$c/updater-before-retry"
 }
