@@ -10,6 +10,7 @@ require 'open3'
 require 'time'
 require_relative 'catalogue-tags'
 require_relative 'install-command'
+require_relative 'publication-repository'
 
 COLLECTIONS = {
   'lxc'   => '_lxc',
@@ -17,21 +18,6 @@ COLLECTIONS = {
   'pve'   => '_pve',
   'vm'    => '_vm'
 }.freeze
-
-def repo_info
-  if ENV['GITHUB_REPOSITORY'] =~ /\A(.+)\/(.+)\z/
-    [$1, $2]
-  elsif begin
-    remote_url, status = Open3.capture2('git', 'remote', 'get-url', 'origin')
-    status.success? && remote_url.strip =~ %r{[:/](.+)/(.+)\.git\z}
-  rescue
-    nil
-  end
-    [$1, $2]
-  else
-    ['scripts-underground', 'proxmox']
-  end
-end
 
 def load_mirrors(root)
   defaults = {
@@ -83,7 +69,7 @@ Dir.chdir(root)
 
 first_touched, last_touched = build_git_index
 
-owner, repo = repo_info
+repository = PublicationRepository.resolve(root)
 mirrors = load_mirrors(root)
 tag_registry = CatalogueTags.load(root)
 scripts = []
@@ -235,7 +221,7 @@ COLLECTIONS.each do |type, dir|
 
     installs = {}
     mirrors.each do |name, mirror|
-      base = mirror['url'].gsub('{owner}', owner).gsub('{repo}', repo)
+      base = PublicationRepository.expand(mirror['url'], repository)
       installs[name] = InstallCommand.render(base, script_url.delete_prefix('/'))
     end
 

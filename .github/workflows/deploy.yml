@@ -49,11 +49,10 @@ jobs:
           cache-dependency-path: tools/ast/go.sum
       - name: Generate AST files
         run:           go run -C tools/ast .
-      - name: Regenerate scripts.json
-        # The generator validates canonical metadata and LXC var_tags parity.
-        run: ruby tools/regen-scripts-json.rb
       - name: Test catalogue tag source validation
         run: ruby tests/catalogue-tag-sources.test.rb
+      - name: Test publication helpers
+        run: ruby tests/publication.test.rb
       - name: Install image processor
         run: |
           sudo apt-get update && sudo apt-get install -y imagemagick librsvg2-bin
@@ -62,6 +61,10 @@ jobs:
         run: ruby .github/scripts/fetch-logos.rb
       - name: Validate logos
         run: ruby tools/validate-logos.rb
+      - name: Regenerate scripts.json
+        # After the logo steps, which can rename files the catalogue lists.
+        # The generator validates canonical metadata and LXC var_tags parity.
+        run: ruby tools/regen-scripts-json.rb
       - name: Build with Jekyll
         run: bundle exec jekyll build --baseurl "${{ steps.pages.outputs.base_path }}"
         env:

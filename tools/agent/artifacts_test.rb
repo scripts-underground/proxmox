@@ -8,6 +8,7 @@ require_relative '../catalogue-tags'
 class AgentArtifactsTest < Minitest::Test
   ROOT = File.expand_path('../..', __dir__)
   FIXTURES = File.join(__dir__, 'fixtures')
+  UPSTREAM = %w[scripts-underground proxmox].freeze
   GLOBNOTES_DOCUMENT = YAML.safe_load(File.read(File.join(FIXTURES, 'globnotes-deployment.yml'))).freeze
   INPUTS = AgentArtifacts::Loader.new(ROOT)
 
@@ -579,7 +580,7 @@ class AgentArtifactsTest < Minitest::Test
     config = YAML.safe_load(File.read(File.join(FIXTURES, 'mirrors.yml')))
     Dir.mktmpdir('agent-mirror-revision-', ENV.fetch('TMPDIR')) do |out|
       publish = lambda do |mirrors|
-        @loader.instance_variable_set(:@mirrors, AgentArtifacts.enabled_mirrors(mirrors))
+        @loader.instance_variable_set(:@mirrors, AgentArtifacts.enabled_mirrors(mirrors, UPSTREAM))
         AgentArtifacts::Writer.new(@loader, out, 'https://public.example').run.fetch('revision')
       end
       first = publish.call(config)
@@ -675,9 +676,9 @@ class AgentArtifactsTest < Minitest::Test
   def test_enabled_mirrors_filter_and_reenable_without_publishing_flag
     fixture_path = File.join(FIXTURES, 'mirrors.yml')
     mirrors = YAML.safe_load(File.read(fixture_path))
-    assert_equal ['github'], AgentArtifacts.enabled_mirrors(mirrors).keys
+    assert_equal ['github'], AgentArtifacts.enabled_mirrors(mirrors, UPSTREAM).keys
     mirrors['codeberg']['enabled'] = true
-    enabled = AgentArtifacts.enabled_mirrors(mirrors)
+    enabled = AgentArtifacts.enabled_mirrors(mirrors, UPSTREAM)
     assert_equal %w[github codeberg], enabled.keys
     assert_equal ['url'], enabled['codeberg'].keys
     assert_includes enabled['codeberg']['url'], 'scripts-underground/proxmox'
@@ -700,14 +701,16 @@ class AgentArtifactsTest < Minitest::Test
                 'https://user@example.test/main', 'https://example.test/./main', 'https://example.test/%2e%2e/main']
     bad_urls.each do |url|
       mirrors = {'bad' => {'url' => url, 'enabled' => false}}
-      assert_empty AgentArtifacts.enabled_mirrors(mirrors)
+      assert_empty AgentArtifacts.enabled_mirrors(mirrors, UPSTREAM)
       mirrors['bad']['enabled'] = true
-      error = assert_raises(AgentArtifacts::Error, url.inspect) { AgentArtifacts.enabled_mirrors(mirrors) }
+      error = assert_raises(AgentArtifacts::Error, url.inspect) { AgentArtifacts.enabled_mirrors(mirrors, UPSTREAM) }
       assert_match(/mirror.*bad/, error.message)
     end
     url = 'HTTPS://EXAMPLE.TEST:443/{owner}/{repo}/main///'
     assert_equal({'github' => {'url' => 'https://example.test/scripts-underground/proxmox/main'}},
-                 AgentArtifacts.enabled_mirrors({'github' => {'url' => url}}))
+                 AgentArtifacts.enabled_mirrors({'github' => {'url' => url}}, UPSTREAM))
+    assert_equal 'https://example.test/someone/fork/main',
+                 AgentArtifacts.enabled_mirrors({'github' => {'url' => url}}, %w[someone fork]).dig('github', 'url')
   end
 
   def test_fixture_authored_globnotes_schema_crosschecks_and_missing_metadata
