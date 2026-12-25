@@ -17,8 +17,18 @@ release_persistent_paths=(config/scrutiny.db config/scrutiny.db-wal config/scrut
 release_executable_asset() { printf 'scrutiny-web-linux-%s\n' "$1"; }
 release_executable_member() { printf 'scrutiny-web-linux-%s\n' "$1"; }
 
-# Keep inherited raw/update cases; fresh cases exercise the complete projection.
-for callback in runtime_hooks_setup runtime_hooks_expected runtime_hooks_assert runtime_hooks_failure_services_assert; do
+# Install and update publish the same executable/frontend pair. Update variants may
+# name the installed layout in a fourth field; the default is an operator's own unit
+# and configuration.
+runtime_hooks_variant() {
+  IFS=: read -r release_arch role release_scenario scrutiny_layout <<< "$variant"
+  case "$release_scenario" in
+    pinned | selected | no-update | pending-same) fault=none ;;
+    *) fault=$release_scenario ;;
+  esac
+  [[ "$role" == install || -n "$scrutiny_layout" ]] || scrutiny_layout=configured
+}
+for callback in runtime_hooks_setup runtime_hooks_expected runtime_hooks_failure_services_assert; do
   eval "$(declare -f "$callback" | sed "1s/$callback/scrutiny_base_$callback/")"
 done
 
@@ -66,7 +76,7 @@ if __name__ == '__main__':
 PY
 }
 
-scrutiny_fresh_model() {
+scrutiny_model() {
   local callback
   scrutiny_runtime_copy_seen=0
   for callback in curl curl_download mv dpkg systemctl; do
@@ -122,8 +132,12 @@ scrutiny_fresh_model() {
     done
     # Keep the actual selector and its response identity checks. Add only the
     # controlled frontend asset to the transport's ordinary release object.
-    body=$(scrutiny_base_curl "$url") || return $?
-    body=$(jq '.assets += [{name:"scrutiny-web-frontend.tar.gz",browser_download_url:("https://fixture.invalid/" + .tag_name + "/frontend/scrutiny-web-frontend.tar.gz")}]' <<< "$body") || return $?
+    body=$(scrutiny_base_curl "$url") || {
+      local status=$?
+      printf '%s' "$body"
+      return "$status"
+    }
+    body=$(jq 'if (.tag_name | type) != "string" then . else .assets += [{name:"scrutiny-web-frontend.tar.gz",browser_download_url:("https://fixture.invalid/" + .tag_name + "/frontend/scrutiny-web-frontend.tar.gz")}] end' <<< "$body") || return $?
     if [[ "$APP_FAULT" == frontend-wrong-tag && "$url" == */releases/tags/* ]]; then
       body=$(jq '.tag_name="v9.0.0"' <<< "$body") || return $?
     fi
@@ -166,10 +180,14 @@ scrutiny_fresh_model() {
   }
   cp() {
     local source=${*: -2:1} destination=${!#}
-    if [[ "$destination" == /opt/scrutiny/ && "$*" == *'/deploy-source.'*'/payload/'* ]]; then
+    if [[ "$destination" == /opt/scrutiny/* && "$*" == *'/deploy-source.'*'/payload/'* ]]; then
       if [[ "$scrutiny_runtime_copy_seen" == 0 ]]; then printf 'runtime\n' >> "$c/fresh-events"; fi
       scrutiny_runtime_copy_seen=1
-      [[ "$APP_FAULT" != runtime-publish ]] || return 47
+      if [[ "$APP_FAULT" == runtime-publish || "$APP_FAULT" == rollback ]]; then
+        # An update's failed copy also leaves new files behind for the rollback.
+        if [[ "$APP_ROLE" == update ]]; then command cp "$@"; fi
+        return 47
+      fi
     fi
     if [[ "$source" == */home/.scrutiny-web && "$destination" == "$c/home/.scrutiny-marker."* ]]; then
       [[ "$APP_FAULT" != marker-copy ]] || return 59
@@ -182,6 +200,7 @@ scrutiny_fresh_model() {
   }
   mv() {
     local source=${*: -2:1} destination=${!#}
+    [[ "$APP_FAULT" != rollback || "$1" != -n ]] || return 1
     if [[ "$APP_FAULT" == publish-binary && "$source" == */.asset-file.* && "$destination" == */runtime/"$release_member" ]]; then
       printf 'publish-binary\n' >> "$c/publication-faults"
       return 43
@@ -224,6 +243,10 @@ scrutiny_fresh_model() {
     esac
   }
   systemctl() {
+    if [[ "$APP_ROLE" == update ]]; then
+      scrutiny_update_service "$@"
+      return $?
+    fi
     # The inherited Scrutiny consumer records its own successful start call.
     if [[ "$*" != 'enable -q --now scrutiny' || "$APP_FAULT" == service-scrutiny ]]; then
       printf '%s\n' "$*" >> "$c/services"
@@ -261,14 +284,133 @@ scrutiny_fresh_model() {
   [[ "$APP_FAULT" != trace ]] || set -x
 }
 
+# InfluxDB is a prerequisite, so only its event is recorded. Scrutiny's own calls go
+# through the recovery observer, and a start runs the unit's literal command.
+scrutiny_update_service() {
+  local -a command=()
+  case "$*" in
+    'is-active --quiet scrutiny') runtime_hooks_recovery_service "$@" ;;
+    daemon-reload)
+      printf 'reload\n' >> "$c/fresh-events"
+      [[ "$APP_FAULT" != service-reload ]] || return 53
+      ;;
+    'enable -q --now influxdb')
+      printf 'influx-start\n' >> "$c/fresh-events"
+      [[ "$APP_FAULT" != service-influx ]] || return 54
+      ;;
+    'stop scrutiny')
+      printf 'stop\n' >> "$c/fresh-events"
+      [[ "$APP_FAULT" != service-stop ]] || return 57
+      runtime_hooks_recovery_service "$@"
+      ;;
+    'start scrutiny')
+      printf 'start\n' >> "$c/fresh-events"
+      [[ "$APP_FAULT" != service-scrutiny ]] || return 55
+      runtime_hooks_recovery_service "$@" || return $?
+      read -r -a command <<< "$(sed -n 's/^ExecStart=//p' "$c/etc/systemd/system/scrutiny.service")"
+      printf '%s\n' "${command[0]}" > "$c/started-path"
+      "${command[@]}" > "$c/started-consumer"
+      ;;
+    *) return 97 ;;
+  esac
+}
+
 runtime_hooks_model() {
   release_executable_model
-  if [[ "$APP_ROLE" == install ]]; then scrutiny_fresh_model; fi
+  scrutiny_model
+}
+
+# Literal units: "flag" and "plain" are what older versions of the script wrote.
+scrutiny_fixture_unit() {
+  local after=network.target wants='' arguments='--config /opt/scrutiny/config/scrutiny.yaml'
+  case "$1" in
+    flag) arguments='--port 80' ;;
+    plain) ;;
+    current | current-yml)
+      after='network.target influxdb.service' wants=$'Wants=influxdb.service\n'
+      [[ "$1" != current-yml ]] || arguments='--config /opt/scrutiny/config/scrutiny.yml'
+      ;;
+    *) return 65 ;;
+  esac
+  printf '[Unit]\nDescription=Scrutiny Web UI\nAfter=%s\n%s\n[Service]\nType=simple\nUser=root\nExecStart=/opt/scrutiny/scrutiny-web start %s\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\n' "$after" "$wants" "$arguments"
+}
+
+# The literal configuration the second version wrote, with a selectable port.
+scrutiny_fixture_old_config() {
+  printf 'version: 1\nweb:\n  listen:\n    port: %s\n    host: 0.0.0.0\n  database:\n    location: /opt/scrutiny/config/scrutiny.db\n' "$1"
+}
+
+# Turns the inherited configured install into the named older layout. scrutiny_setup
+# marks layouts that must gain InfluxDB and a configuration, scrutiny_unit_after the
+# unit an update must leave (empty: the installed one, unchanged).
+scrutiny_layout_setup() {
+  local root="$c/opt/scrutiny" unit="$c/etc/systemd/system/scrutiny.service" installed=v1.0.0 state=active
+  local has_config=yes has_web=yes written=''
+  local -a replaced=("$root/$release_member" "$root/scrutiny-web")
+  scrutiny_setup=no scrutiny_unit_after='' scrutiny_argv='start --config /opt/scrutiny/config/scrutiny.yaml'
+  [[ "$release_scenario" != no-update ]] || installed=v2.0.0
+  case "$scrutiny_layout" in
+    configured) scrutiny_argv=--operator-option ;;
+    stopped) scrutiny_argv=--operator-option state=inactive ;;
+    no-frontend) scrutiny_argv=--operator-option has_web=no ;;
+    current) written=current ;;
+    first-stock) written=flag scrutiny_unit_after=current scrutiny_setup=yes has_config=no has_web=no state=inactive ;;
+    second-stock) written=plain scrutiny_unit_after=current scrutiny_setup=yes has_web=no state=inactive ;;
+    edited-config) written=plain scrutiny_unit_after=current has_web=no state=inactive ;;
+    old-flag) written=flag scrutiny_unit_after=current state=inactive ;;
+    no-config) written=current scrutiny_setup=yes has_config=no state=inactive ;;
+    drop-in) written=flag scrutiny_unit_after=current has_config=no ;;
+    yml)
+      written=flag scrutiny_unit_after=current-yml state=inactive
+      scrutiny_argv='start --config /opt/scrutiny/config/scrutiny.yml'
+      ;;
+    *) return 65 ;;
+  esac
+  if [[ -n "$written" ]]; then
+    scrutiny_fixture_unit "$written" > "$unit"
+    cp -p "$unit" "$c/unit-before"
+  fi
+  # The inherited check expects the unit unchanged; repaired units have their own.
+  if [[ -n "$scrutiny_unit_after" ]]; then mv "$c/unit-before" "$c/unit-old"; fi
+  if [[ "$scrutiny_layout" == drop-in ]]; then
+    mkdir "$unit.d"
+    printf '[Service]\nEnvironment=SCRUTINY_WEB_LISTEN_PORT=80\n' > "$unit.d/override.conf"
+  fi
+  if [[ "$has_config" == no ]]; then rm "$root/config/scrutiny.yaml" "$c/config-before"; fi
+  case "$scrutiny_layout" in
+    second-stock)
+      scrutiny_fixture_old_config 80 > "$root/config/scrutiny.yaml"
+      chmod 0644 "$root/config/scrutiny.yaml"
+      rm "$c/config-before"
+      cp "$root/config/scrutiny.yaml" "$c/old-config"
+      ;;
+    edited-config)
+      # One changed line makes it the operator's file.
+      scrutiny_fixture_old_config 8080 > "$root/config/scrutiny.yaml"
+      cp "$root/config/scrutiny.yaml" "$c/config-before"
+      ;;
+  esac
+  if [[ "$scrutiny_layout" == yml ]]; then
+    mv "$root/config/scrutiny.yaml" "$root/config/scrutiny.yml"
+    mv "$c/config-before" "$c/yml-before"
+  fi
+  # The first version also put its collector here. No release ships it or old chunks.
+  printf 'installed collector\n' > "$root/scrutiny-collector"
+  if [[ "$has_web" == yes ]]; then
+    mkdir "$root/web"
+    printf 'INDEX installed %s\n' "$installed" > "$root/web/index.html"
+    printf 'ASSET installed %s\n' "$installed" > "$root/web/app.js"
+    printf 'old chunk\n' > "$root/web/chunk-old.js"
+    cp "$root/web/index.html" "$c/index-before"
+    replaced+=("$root/web")
+  fi
+  runtime_hooks_recovery_setup scrutiny "$state" "${replaced[@]}"
 }
 
 runtime_hooks_setup() {
   scrutiny_base_runtime_hooks_setup
-  [[ "$role" == install ]] || return 0
+  scrutiny_setup=yes scrutiny_argv='start --config /opt/scrutiny/config/scrutiny.yaml'
+  if [[ "$role" == update ]]; then scrutiny_layout_setup; fi
   local tag architecture tree path
   for path in fresh-events repositories version-comparisons entropy-argv; do : > "$c/$path"; done
   printf '%064d\n' 123456789 > "$c/password"
@@ -294,8 +436,12 @@ runtime_hooks_setup() {
     for architecture in amd64 arm64; do
       # Append a controlled config/frontend reader to the raw fixture. It checks
       # the exact native-shaped inputs, without claiming upstream onboarding.
+      printf '[[ "$*" == %q ]] || exit 97\n' "$scrutiny_argv" >> "$c/payload/$tag/$architecture/executable"
+      if [[ "$scrutiny_setup" == no ]]; then
+        printf 'cat /opt/scrutiny/web/index.html\n' >> "$c/payload/$tag/$architecture/executable"
+        continue
+      fi
       declare -f scrutiny_fixture_config_read >> "$c/payload/$tag/$architecture/executable"
-      printf '[[ "$*" == "start --config /opt/scrutiny/config/scrutiny.yaml" ]] || exit 97\n' >> "$c/payload/$tag/$architecture/executable"
       printf 'scrutiny_fixture_config_read /opt/scrutiny /opt/scrutiny/config/scrutiny.yaml "$(cat %q)"\n' "$c/config-mode" >> "$c/payload/$tag/$architecture/executable"
     done
   done
@@ -313,7 +459,7 @@ runtime_hooks_expected() {
     version-old | version-empty | password-malformed | token-malformed | config-nonregular) expected=65 ;;
     frontend-transport | frontend-partial | cleanup-transport) expected=250 ;;
     frontend-corrupt | raw-empty) expected=251 ;;
-    frontend-missing | frontend-empty | frontend-link | runtime-publish) expected=252 ;;
+    frontend-missing | frontend-empty | frontend-link | runtime-publish | rollback) expected=252 ;;
     frontend-wrong-tag) expected=250 ;;
     marker) expected=48 ;;
     marker-empty) expected=252 ;;
@@ -326,6 +472,7 @@ runtime_hooks_expected() {
     service-reload) expected=53 ;;
     service-influx) expected=54 ;;
     service-scrutiny) expected=55 ;;
+    service-stop) expected=57 ;;
     cleanup) expected=56 ;;
     runtime-link) expected=58 ;;
   esac
@@ -380,8 +527,8 @@ scrutiny_fresh_failure_order_assert() {
     package) events=$'repository\npackages' ;;
     version-query | version-old | version-empty | arch-failure | unsupported) events="$prefix" ;;
     transport | partial | raw-empty | publish-binary | cleanup-transport | frontend-wrong-tag) events="$prefix"$'\nraw' ;;
-    frontend-* | runtime-link) events="$prefix"$'\nraw\nfrontend' ;;
-    runtime-publish | marker-copy | marker-empty) events="$runtime" ;;
+    frontend-* | runtime-link | marker-copy | marker-empty) events="$prefix"$'\nraw\nfrontend' ;;
+    runtime-publish) events="$runtime" ;;
     marker | cleanup | config-nonregular) events="$runtime"$'\nmarker' ;;
     password*) events="$runtime"$'\nmarker\npassword' ;;
     token* | config-write | config-mode) events="$runtime"$'\nmarker\npassword\ntoken' ;;
@@ -402,7 +549,7 @@ scrutiny_fresh_assert() {
     services=$'daemon-reload\nenable -q --now influxdb\nenable -q --now scrutiny'
   fi
   case "$fault" in
-    marker*) published=yes ;;
+    marker) published=yes ;;
     cleanup | password* | token* | config-*) published=yes marked=yes ;;
     service-*) published=yes marked=yes configured=yes ;;
   esac
@@ -487,12 +634,161 @@ scrutiny_fresh_assert() {
   scrutiny_fresh_privacy_assert
 }
 
+# Every step a layout needs, in order. A failure must stop right after its own.
+scrutiny_update_events() {
+  local events='' last=''
+  if [[ "$release_scenario:$scrutiny_layout" == no-update:configured || "$release_scenario:$scrutiny_layout" == no-update:current ]]; then return 0; fi
+  if [[ "$scrutiny_setup" == yes ]]; then events=$'repository\npackages\nversion\ninflux-start\npassword\ntoken\nconfig\n'; fi
+  if [[ -n "$scrutiny_unit_after" ]]; then events+=$'reload\n'; fi
+  events+=$'raw\nfrontend\nstop\nruntime\nmarker\nstart'
+  case "$fault" in
+    none) last=start ;;
+    version-producer | checker* | malformed | arch-failure | unsupported) return 0 ;;
+    repository | password | token | marker) last=$fault ;;
+    package) last=packages ;;
+    version-old) last=version ;;
+    service-influx) last=influx-start ;;
+    config-publish) last=config ;;
+    service-reload) last=reload ;;
+    transport | partial | raw-empty | publish-binary) last=raw ;;
+    frontend-wrong-tag) last=raw ;;
+    frontend-* | runtime-link | marker-copy | marker-empty) last=frontend ;;
+    service-stop) last=stop ;;
+    runtime-publish | rollback) last=runtime ;;
+    cleanup) last=marker ;;
+    service-scrutiny) last=start ;;
+    *) return 65 ;;
+  esac
+  sed "/^$last\$/q" <<< "$events"
+  # A service that was running comes back on its restored files.
+  if [[ "$fault" == runtime-publish && "$(cat "$c/recovery-initial")" == active ]]; then printf 'start\n'; fi
+}
+
+# Files an update never owns, whatever its outcome.
+scrutiny_update_kept_assert() {
+  release_executable_state_assert
+  check "$(cat "$c/opt/scrutiny/scrutiny-collector")" 'installed collector' "$app/$variant files the release does not ship are kept"
+  if [[ -f "$c/index-before" ]]; then
+    check "$(cat "$c/opt/scrutiny/web/chunk-old.js")" 'old chunk' "$app/$variant frontend files the release does not ship are kept"
+  fi
+  if [[ -f "$c/yml-before" ]]; then
+    check "$(cmp -s "$c/yml-before" "$c/opt/scrutiny/config/scrutiny.yml" && printf same || printf changed)" same "$app/$variant alternative configuration preserved"
+  fi
+  if [[ "$scrutiny_setup" == no ]]; then
+    check "$(stat -c %s "$c/packages")" 0 "$app/$variant no InfluxDB package"
+    check "$(stat -c %s "$c/entropy-argv")" 0 "$app/$variant no generated credentials"
+    if [[ ! -f "$c/config-before" ]]; then
+      check "$(test -e "$c/opt/scrutiny/config/scrutiny.yaml" && printf present || printf absent)" absent "$app/$variant no generated configuration"
+    fi
+  fi
+}
+
+# The outcome of a completed update or retry: one release, its settings and its unit.
+scrutiny_updated_assert() {
+  local root="$c/opt/scrutiny" config_status=0
+  scrutiny_update_kept_assert
+  check "$(cmp -s "$c/payload/$release_tag/$release_arch/executable" "$root/$release_member" && printf same || printf changed)" same "$app/$variant selected raw bytes"
+  check "$(stat -c %a "$root/$release_member")" 755 "$app/$variant raw executable mode"
+  check "$(readlink "$root/scrutiny-web")" "$release_member" "$app/$variant relative runtime link"
+  check "$(cat "$root/web/index.html" "$root/web/app.js")" "INDEX $release_tag"$'\n'"ASSET $release_tag" "$app/$variant frontend of the same release"
+  check "$(cat "$c/home/.scrutiny-web")" "${release_tag#v}" "$app/$variant release marker"
+  check "$(test -e "$c/home/.scrutiny-frontend" && printf present || printf absent)" absent "$app/$variant frontend marker remains private"
+  check "$(grep -c '/v9.0.0/' "$c/downloads" || true)" 0 "$app/$variant no moving-latest download"
+  if [[ -n "$scrutiny_unit_after" ]]; then
+    check "$(cat "$c/etc/systemd/system/scrutiny.service")" "$(scrutiny_fixture_unit "$scrutiny_unit_after")" "$app/$variant old stock unit replaced"
+  fi
+  check "$(cat "$c/started-path")" /opt/scrutiny/scrutiny-web "$app/$variant unit starts the published path"
+  check "$(head -n "$(wc -l < "$c/consumer-selected")" "$c/started-consumer")" "$(cat "$c/consumer-selected")" "$app/$variant service runs the selected release on kept data"
+  if [[ "$scrutiny_setup" == yes ]]; then
+    scrutiny_fixture_config_read "$root" "$root/config/scrutiny.yaml" 600 > "$c/config-observed" || config_status=$?
+    check "$config_status" 0 "$app/$variant complete private configuration"
+    check "$(tail -n 4 "$c/started-consumer")" "$(cat "$c/config-observed")" "$app/$variant service reads the new configuration and frontend"
+    check "$(sort -u "$c/packages")" 'install -y influxdb2 openssl' "$app/$variant InfluxDB installed"
+  else
+    check "$(tail -n 1 "$c/started-consumer")" "INDEX $release_tag" "$app/$variant service reads the new frontend"
+  fi
+  check "$(cat "$c/recovery-state")" active "$app/$variant service running"
+}
+
+scrutiny_update_assert() {
+  local latest=1 tags=2 services='' event configured=no config index root="$c/opt/scrutiny"
+  check "$(cat "$c/fresh-events")" "$(scrutiny_update_events)" "$app/$variant exact ordered steps"
+  while read -r event; do
+    case "$event" in stop | start) services+="$event scrutiny"$'\n' ;; esac
+  done <<< "$(scrutiny_update_events)"
+  # Modeled failures of these calls return before the observer records them.
+  case "$fault" in
+    service-stop) services='' ;;
+    service-scrutiny) services=$'stop scrutiny\n' ;;
+  esac
+  check "$(cat "$c/services")" "${services%$'\n'}" "$app/$variant exact service effects"
+
+  case "$fault" in
+    version-producer) latest=0 tags=0 ;;
+    checker-one | checker22) latest=3 tags=0 ;;
+    malformed | arch-failure | unsupported | repository | package | version-old | service-influx | password | token | config-publish | service-reload) tags=0 ;;
+    transport | partial | raw-empty | publish-binary) tags=1 ;;
+  esac
+  [[ -n "$(scrutiny_update_events)" || "$fault" != none ]] || tags=0
+  if [[ "$release_scenario" == pinned ]]; then latest=0 tags=3; fi
+  check "$(grep -c '/releases/latest$' "$c/requests" || true)" "$latest" "$app/$variant single latest selection"
+  check "$(grep -c "/releases/tags/$release_tag\$" "$c/requests" || true)" "$tags" "$app/$variant executable and frontend use the selected tag"
+
+  if [[ "$expected" == 0 && "$tags" != 0 ]]; then
+    scrutiny_updated_assert
+    check "$(grep -c 'Updated successfully!' "$c/output" || true)" 1 "$app/$variant reports the completed update"
+  else
+    scrutiny_update_kept_assert
+    check "$(grep -c 'Updated successfully!' "$c/output" || true)" 0 "$app/$variant no success message"
+    check "$(cat "$c/home/.scrutiny-web")" "$([[ "$fault" == cleanup || "$fault" == service-scrutiny ]] && printf %s "${release_tag#v}" || cat "$c/marker-before")" "$app/$variant marker matches the completed publication"
+    case "$fault" in
+      marker | cleanup | service-scrutiny)
+        check "$(cat "$root/web/index.html")" "INDEX $release_tag" "$app/$variant complete new frontend"
+        check "$(cmp -s "$c/payload/$release_tag/$release_arch/executable" "$root/$release_member" && printf same || printf changed)" same "$app/$variant complete new executable"
+        ;;
+      rollback)
+        check "$(find "$root" -maxdepth 1 -name '.deploy-aside.*' | wc -l)" 1 "$app/$variant previous files retained for repair"
+        check "$(grep -q 'previous Scrutiny files are not intact' "$c/output" && printf yes || printf no)" yes "$app/$variant explains the stopped service"
+        ;;
+      *)
+        index=$(cat "$root/web/index.html" 2> /dev/null) || index=absent
+        check "$(cmp -s "$c/executable-before" "$root/$release_member" && printf same || printf changed)" same "$app/$variant previous executable retained"
+        check "$index" "$(if [[ -f "$c/index-before" ]]; then cat "$c/index-before"; else printf absent; fi)" "$app/$variant previous frontend retained"
+        check "$(readlink "$root/scrutiny-web")" "/opt/scrutiny/$release_member" "$app/$variant previous link retained"
+        ;;
+    esac
+    if [[ "$scrutiny_setup" == yes ]]; then
+      case "$fault" in repository | package | version-old | service-influx | password | token | config-publish) ;; *) configured=yes ;; esac
+      config=no
+      if [[ -f "$root/config/scrutiny.yaml" ]] && ! cmp -s "$c/old-config" "$root/config/scrutiny.yaml"; then config=yes; fi
+      check "$config" "$configured" "$app/$variant configuration only follows a running InfluxDB"
+    fi
+    if [[ -f "$c/old-config" && "$configured" == no ]]; then
+      check "$(cmp -s "$c/old-config" "$root/config/scrutiny.yaml" && printf same || printf changed)" same "$app/$variant old configuration still marks the unfinished install"
+    fi
+    if [[ -f "$c/unit-old" && "$configured" == no && "$scrutiny_setup" == yes ]]; then
+      check "$(cat "$c/etc/systemd/system/scrutiny.service")" "$(cat "$c/unit-old")" "$app/$variant old unit still marks the unfinished install"
+    fi
+  fi
+  if [[ "$scrutiny_setup" == yes ]]; then scrutiny_fresh_privacy_assert; fi
+  check "$(find "$c/home" "$root/config" "$c/etc/systemd/system" -maxdepth 1 \( -name '.scrutiny-marker.*' -o -name '.scrutiny.yaml.*' -o -name '*.new' \) | wc -l)" 0 "$app/$variant no partial files left"
+  check "$(find "$c/tmp" -maxdepth 1 -name 'scrutiny-runtime.*' | wc -l)" "$([[ "$fault" == cleanup ]] && printf 1 || printf 0)" "$app/$variant runtime stage retired unless its removal failed"
+  if [[ "$fault" == version-producer ]]; then check "$(cat "$c/version-producer")" 'Scrutiny latest' "$app/$variant failed identity precedes every effect"; fi
+  sha256sum "$c/local/sbin/update" > "$c/updater-before-retry"
+}
+
 runtime_hooks_assert() {
   if [[ "$role" == update ]]; then
-    scrutiny_base_runtime_hooks_assert
+    scrutiny_update_assert
   else
     scrutiny_fresh_assert
   fi
+}
+
+runtime_hooks_retry_assert() {
+  scrutiny_updated_assert
+  check "$(sha256sum "$c/local/sbin/update")" "$(cat "$c/updater-before-retry")" "$app/$variant retry uses identical frozen updater"
+  check "$(grep -c 'redoing it' "$c/retry-output" || true)" 1 "$app/$variant retained pending forces retry"
 }
 
 release_executable_variants
@@ -501,4 +797,21 @@ for architecture in amd64 arm64; do
     variants+=("$architecture:install:$scenario")
   done
 done
+# Older layouts, on an old release and already on the newest one.
+for layout in first-stock second-stock edited-config old-flag drop-in yml no-config no-frontend current stopped; do
+  variants+=("amd64:update:selected:$layout")
+done
+for layout in first-stock second-stock edited-config old-flag no-config no-frontend current; do
+  variants+=("amd64:update:no-update:$layout")
+done
+for scenario in raw-empty frontend-transport frontend-partial frontend-corrupt frontend-wrong-tag runtime-link marker-copy marker-empty service-stop runtime-publish rollback marker cleanup service-scrutiny; do
+  variants+=("amd64:update:$scenario")
+done
+for scenario in repository package version-old service-influx password token config-publish service-reload transport runtime-publish service-scrutiny; do
+  variants+=("amd64:update:$scenario:first-stock")
+done
+for scenario in service-influx password config-publish transport; do
+  variants+=("amd64:update:$scenario:second-stock")
+done
+variants+=(amd64:update:runtime-publish:stopped)
 runtime_hooks_main "$@"
