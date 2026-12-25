@@ -44,7 +44,8 @@ release_outcomes_download() {
   for index in "${!release_components[@]}"; do
     component=${release_components[index]} tag=${release_tags[index]}
     if [[ "$url" == "https://fixture.invalid/$component/$tag/${release_assets[index]}" ||
-      "$url" == "https://github.com/${release_repos[index]}/archive/refs/tags/$tag.tar.gz" ]]; then
+      "$url" == "https://github.com/${release_repos[index]}/archive/refs/tags/$tag.tar.gz" ||
+      "$url" == "https://gitlab.com/${release_repos[index]}/-/archive/$tag/"*.tar.gz ]]; then
       case "${release_formats[index]}" in
         singlefile) command cp "$c/payloads/$component/consumer" "$destination" ;;
         tarball) tar -czf "$destination" -C "$c/payloads" "$component" ;;
@@ -75,7 +76,7 @@ release_outcomes_curl() {
     esac
     shift
   done
-  if [[ "$url" == https://fixture.invalid/* || "$url" == https://github.com/*/archive/refs/tags/* ]]; then
+  if [[ "$url" == https://fixture.invalid/* || "$url" == https://github.com/*/archive/refs/tags/* || "$url" == https://gitlab.com/*/-/archive/* ]]; then
     release_outcomes_download "$out" "$url"
     return
   fi
