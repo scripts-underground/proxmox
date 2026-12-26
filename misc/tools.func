@@ -4709,20 +4709,23 @@ _release_deb_native_arch() {
 # Output one normalized filename family, or empty for an unlabelled name.
 # Conflicting labels are inapplicable (1), including native plus independent.
 _release_deb_filename_arch() {
-  local remaining="$1" native="$2" family token found='' expression
+  local remaining="$1" native="$2" family token lead found='' expression
   # Native is a validated Debian token. Match it whole before classifying its
   # parts (e.g. unknown native kfreebsd-amd64 is not a foreign amd64 label).
-  expression="(^|[._+-])($native|amd64|x86_64|arm64|aarch64|i386|i686|armhf|armv7l|armv7|armel|armv6l|armv6|ppc64el|ppc64le|s390x|riscv64|all|noarch)([._+-]|$)"
+  expression="(^|[._+-])($native|amd64|x86_64|x64|arm64|aarch64|i386|i686|386|x86|armhf|armv7l|armv7|arm7|armel|armv6l|armv6|armv5l|armv5|arm|ppc64el|ppc64le|loong64|s390x|riscv64|all|noarch)([._+-]|$)"
   while [[ "$remaining" =~ $expression ]]; do
-    token="${BASH_REMATCH[2]}"
+    lead="${BASH_REMATCH[1]}" token="${BASH_REMATCH[2]}"
     remaining="${BASH_REMATCH[3]}${remaining#*"${BASH_REMATCH[0]}"}"
+    # After a dot it is a part of a version number.
+    [[ "$token" != 386 || "$lead" != . ]] || continue
     case "$token" in
       "$native") family="$native" ;;
-      amd64 | x86_64) family=amd64 ;;
+      amd64 | x86_64 | x64) family=amd64 ;;
       arm64 | aarch64) family=arm64 ;;
-      i386 | i686) family=i386 ;;
-      armhf | armv7 | armv7l) family=armhf ;;
+      i386 | i686 | 386 | x86) family=i386 ;;
+      armhf | armv7 | armv7l | arm7) family=armhf ;;
       armel | armv6 | armv6l) family=armel ;;
+      armv5 | armv5l) family=armv5 ;;
       ppc64el | ppc64le) family=ppc64el ;;
       all | noarch) family=all ;;
       *) family="$token" ;;

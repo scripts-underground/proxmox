@@ -92,10 +92,11 @@ selector_cases() {
     capture _release_deb_select "$arch" '' "$(url_array "https://fixture.invalid/probe_${arch}_all.deb")"
     check "$status/$result" '250/' "$arch conflicting independent label is inapplicable"
   done
-  for family in i386 i686 armhf armv7 armv7l armel armv6 armv6l ppc64el ppc64le s390x riscv64; do
+  for family in i386 i686 386 x86 armhf armv7 armv7l arm7 armel armv6 armv6l armv5 armv5l arm ppc64el ppc64le loong64 s390x riscv64; do
     case "$family" in
-      i386 | i686) expected=i386 ;;
-      armhf | armv7 | armv7l) expected=armhf ;;
+      i386 | i686 | 386 | x86) expected=i386 ;;
+      armhf | armv7 | armv7l | arm7) expected=armhf ;;
+      armv5 | armv5l) expected=armv5 ;;
       armel | armv6 | armv6l) expected=armel ;;
       ppc64el | ppc64le) expected=ppc64el ;;
       *) expected="$family" ;;
@@ -107,6 +108,16 @@ selector_cases() {
     capture _release_deb_select "$expected" '' "$(url_array "https://fixture.invalid/probe_${family}.deb")"
     check "$status" 0 "$family admitted for its native family"
   done
+  # Names as real releases publish them, for more processors than Proxmox VE runs on.
+  local prefix
+  for prefix in OliveTin_linux navidrome_0.66.0_linux xcaddy_0.4.7_linux geoipupdate_8.0.0_linux; do
+    for arch in amd64 arm64; do
+      capture _release_deb_select "$arch" '' "$(url_array "https://fixture.invalid/$prefix"_{386,amd64,arm64,armv5,armv6,armv7,riscv64}.deb)"
+      check "$status/$result" "0/https://fixture.invalid/${prefix}_$arch.deb" "$prefix has one $arch package"
+    done
+  done
+  capture _release_deb_filename_arch tool_1.386.0_amd64.deb amd64
+  check "$status/$result" '0/amd64' '386 inside a version number is no architecture'
   for name in charm64.deb notamd64.deb myaarch64tool.deb fooarmv7lbar.deb; do
     capture _release_deb_filename_arch "$name" amd64
     check "$status/$result" '0/' "$name architecture substring is not a token"
