@@ -349,6 +349,8 @@ configure_network() {
 }
 
 prepare_host() {
+  # GitHub's machines point this at the runner's home, and it reaches the container.
+  unset XDG_CONFIG_HOME
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
     lxc lxcfs uidmap dnsmasq-base nftables iptables zstd jq > /dev/null
