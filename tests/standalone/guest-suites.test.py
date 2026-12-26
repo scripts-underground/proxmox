@@ -211,6 +211,61 @@ class Downloads(unittest.TestCase):
         self.assertEqual(seen, {'one.invalid': inputs.PER_HOST})
 
 
+# Does what the real programs do to the tree, as far as their settings ask for it.
+FAKE_NODE = """#!/bin/bash
+set -e
+case "${1##*/} $2" in
+  'npm-cli.js ci')
+    mkdir -p node_modules/{express,typescript/bin,.bin}
+    touch node_modules/express/index.js node_modules/typescript/bin/tsc
+    if [[ $npm_config_bin_links == false ]]; then rmdir node_modules/.bin
+    else ln -s ../typescript/bin/tsc node_modules/.bin/tsc; fi ;;
+  'tsc ') [[ -f $1 && ! -e src/broken.ts ]]; mkdir build; cp src/main.ts build/main.js ;;
+  'npm-cli.js prune') [[ $3 == --omit=dev ]]; rm -r node_modules/typescript ;;
+  *) exit 64 ;;
+esac
+"""
+
+
+class TubeArchivist(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = self.work / 'tree'
+        self.source = self.root / 'opt/ta-bgutil/server/src'
+        self.source.mkdir(parents=True)
+        (self.source / 'main.ts').write_text('server')
+        self.node = self.work / 'node'
+        self.node.write_text(FAKE_NODE)
+        self.node.chmod(0o755)
+
+    def build(self):
+        package = self.work / 'package'
+        for name, text in (('DEBIAN/control', 'Package: nginx\nVersion: 1\nArchitecture: all\n'
+                            'Maintainer: test <test@host.invalid>\nDescription: test\n'),
+                           ('usr/sbin/nginx', 'nginx'), ('usr/share/doc/nginx/copyright', 'text')):
+            (package / name).parent.mkdir(parents=True, exist_ok=True)
+            (package / name).write_text(text)
+        (package / 'usr/sbin/nginx').chmod(0o755)
+        subprocess.run(['dpkg-deb', '--root-owner-group', '--build', package, self.work / 'nginx.deb'],
+                       check=True, stdout=subprocess.DEVNULL)
+        inputs.tubearchivist_fixtures(self.work / 'nginx.deb', self.node, self.work / 'npm-cli.js', self.root, self.work)
+
+    def test_the_tree_has_the_programs_and_nothing_an_input_may_not_have(self):
+        self.build()
+        server = 'opt/ta-bgutil/server/'
+        rows = {row['path']: row for row in inputs.source_files(self.root)}
+        self.assertEqual(sorted(rows), ['nginx', server + 'build/main.js', server + 'node_modules/express/index.js',
+                                        server + 'src/main.ts', 'usr/bin/node'])
+        self.assertEqual({row['kind'] for row in rows.values()}, {'file'})
+        self.assertEqual((self.root / 'nginx').read_text(), 'nginx')
+        self.assertEqual([rows[name]['mode'] for name in ('nginx', 'usr/bin/node')], [0o755, 0o755])
+
+    def test_a_failed_build_is_not_delivered(self):
+        (self.source / 'broken.ts').write_text('')
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.build()
+
+
 class Evidence(unittest.TestCase):
     def setUp(self):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))

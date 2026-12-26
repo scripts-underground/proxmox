@@ -10,7 +10,8 @@ its operation. The second only makes what tests/runtime-hooks reads, and the dir
 itself is the MAINTENANCE_REFERENCES of those hooks.
 
 Run it as root in the guest: tests/run accepts only files root owns. The full form runs
-the downloaded Node.js and pnpm once, to record what pnpm says about a stale lockfile.
+the downloaded Node.js: pnpm once, to record what it says about a stale lockfile, and npm
+to build BgUtil.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -228,6 +229,25 @@ def lazylibrarian_fixture(pins, root, work):
          'python_directory': python['directory'], 'artifacts': artifacts}, indent=1) + '\n')
 
 
+def tubearchivist_fixtures(nginx, node, npm, root, work):
+    """Add the programs that maintenance-tubearchivist runs to its tree with the BgUtil source.
+
+    The build is that of scripts/lxc/tubearchivist.sh, made fit for an input tree: no links,
+    and no install scripts. The only one a build needs gets canvas, which jsdom works without.
+    """
+    with (work / 'nginx.tar').open('xb') as out:
+        subprocess.run(['dpkg-deb', '--fsys-tarfile', nginx], check=True, stdout=out)
+    unpack(work / 'nginx.tar', './usr/sbin/nginx', root / 'nginx')
+    (root / 'usr/bin').mkdir(parents=True)
+    shutil.copy(node, root / 'usr/bin/node')
+    server = root / 'opt/ta-bgutil/server'
+    environment = {'PATH': f'{node.parent}:/usr/bin:/bin', 'HOME': str(work), 'TMPDIR': str(work), 'CI': 'true',
+                   'npm_config_audit': 'false', 'npm_config_fund': 'false',
+                   'npm_config_bin_links': 'false', 'npm_config_ignore_scripts': 'true'}
+    for command in ([npm, 'ci'], [server / 'node_modules/typescript/bin/tsc'], [npm, 'prune', '--omit=dev']):
+        subprocess.run([node, *command], cwd=server, env=environment, stdin=subprocess.DEVNULL, check=True, timeout=900)
+
+
 def suite_parameters(values):
     """Hand each suite the inputs its first mode requires, by the registry's own table."""
     result = {}
@@ -275,6 +295,8 @@ def build_all(pins, directory):
     record_stale_lockfile(named['runtime_node'], work / 'pnpm', work,
                           trees / 'runtime_extra_references/pnpm-stale-lockfile-native.ndjson')
     lazylibrarian_fixture(pins['lazylibrarian'], trees / 'lazylibrarian_fixture', work)
+    tubearchivist_fixtures(archives['nginx'], named['runtime_node'], named['runtime_npm'],
+                           trees / 'ta_native_fixtures', work)
 
     values = {name: file_value(path) for name, path in named.items()}
     values |= {root.name: tree_value(root, directory / 'manifests') for root in sorted(trees.iterdir())}

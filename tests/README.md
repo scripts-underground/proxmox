@@ -408,6 +408,7 @@ environment maps, PATH, BASH_ENV, loader variables and credentials are not input
 | 10 | maintenance-webtrees, maintenance-zigbee2mqtt, maintenance-immich / fixture | `maintenance_next_references` tree -> MAINTENANCE_NEXT_REFERENCES; webtrees additionally requires `maintenance_caddy` executable -> MAINTENANCE_CADDY |
 | 11 | maintenance-replacement-review / fixture | Optional `replacement_tools` file, `large_size` integer, `budget_workspace` path, `budget_bytes` integer -> REPLACEMENT_TOOLS, REPLACEMENT_LARGE_SIZE, REPLACEMENT_TASK_WORKSPACE, REPLACEMENT_TASK_BUDGET_BYTES |
 | 12 | maintenance-lazylibrarian-native / bundle | Required `lazylibrarian_fixture` tree of immutable first-party source/Git and uv/Python archives -> app-owned outer consumer reads the checked LAZYLIBRARIAN_FIXTURE binding |
+| 13 | maintenance-tubearchivist / native-unit | `ta_native_fixtures` tree with `nginx`, `usr/bin/node` and a built BgUtil in `opt/ta-bgutil/server` -> TA_NATIVE_FIXTURES |
 
 All other registered modes have an empty named-input contract. File/executable
 values are `{ "path": "/absolute/guest/file", "sha256": "<64 lowercase hex>" }`.
@@ -434,7 +435,7 @@ The public CLI never takes the baseline path as an extra command-line argument.
 
 ### Where the inputs come from
 
-`python3 -B tests/guest-suites/inputs.py <new directory>` downloads every input the suites require in their first mode and writes `<directory>/parameters.json`: suite name -> `parameters`. Run it as root on x86_64 with git, in a directory inside the target workspace. `tests/guest-suites/inputs.json` pins each public source by version or commit and by SHA256. Two inputs are made locally: pnpm's report of a stale lockfile is recorded from a real run of the pinned pnpm, and the LazyLibrarian fixture is packed from its pinned commit, uv and Python.
+`python3 -B tests/guest-suites/inputs.py <new directory>` downloads every input the suites require in their first mode and writes `<directory>/parameters.json`: suite name -> `parameters`. Run it as root on x86_64 with git, in a directory inside the target workspace. `tests/guest-suites/inputs.json` pins each public source by version or commit and by SHA256. Three inputs are made locally: pnpm's report of a stale lockfile is recorded from a real run of the pinned pnpm, the LazyLibrarian fixture is packed from its pinned commit, uv and Python, and the Tube Archivist tree gets a BgUtil that npm builds from its pinned commit and lockfile.
 
 With `--hooks` it only makes what `tests/runtime-hooks/` reads, and the directory itself is `MAINTENANCE_REFERENCES`. `tests/ci hooks` does this itself.
 
