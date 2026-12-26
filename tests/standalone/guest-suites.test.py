@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """The tables, downloads and evidence checks of tests/guest-suites, without a guest."""
 from email.message import Message
+import http.server
 from importlib.machinery import SourceFileLoader
 import io
 import json
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tarfile
@@ -97,6 +99,38 @@ class Containers(unittest.TestCase):
         self.assertEqual(context.parameters('codeberg-release', 'live', {}), {})
         with self.assertRaisesRegex(SystemExit, 'gpg_fixture for maintenance-gpg-key'):
             context.parameters('maintenance-gpg-key', 'fixture', {})
+
+
+class GuestScript(unittest.TestCase):
+    @staticmethod
+    def call(*arguments):
+        return subprocess.run(['bash', str(ROOT / 'tests/guest-suites/guest.sh'), *arguments],
+                              capture_output=True, text=True, timeout=120)
+
+    def test_python_leaves_no_caches_in_the_admitted_source(self):
+        with tempfile.TemporaryDirectory() as work:
+            (Path(work) / 'imported.py').write_text('')
+            result = self.call('python3', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import imported', work)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([path.name for path in Path(work).iterdir()], ['imported.py'])
+
+    def test_a_server_that_starts_late_is_waited_for(self):
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        servers = []
+
+        def start():
+            servers.append(http.server.HTTPServer(('127.0.0.1', port), http.server.SimpleHTTPRequestHandler))
+            servers[0].serve_forever()
+
+        late = threading.Timer(1.5, start)
+        late.start()
+        result = self.call('wait_for_url', f'http://127.0.0.1:{port}/')
+        servers[0].shutdown()
+        late.join()
+        servers[0].server_close()
+        self.assertEqual((result.returncode, result.stdout), (0, ''))
 
 
 class Failures(unittest.TestCase):

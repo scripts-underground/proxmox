@@ -18,6 +18,9 @@ CONTEXTS=$STATE/test-workflow-contexts
 EVIDENCE=/root/evidence
 export PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export DEBIAN_FRONTEND=noninteractive HOME=/root LANG=C.UTF-8
+# tests/run refuses a source that has any other file, and Python would add its caches. A
+# check that a suite starts before its own environment exists inherits this one.
+export PYTHONDONTWRITEBYTECODE=1
 
 GO=go1.25.14.linux-amd64.tar.gz
 GO_SHA256=a21ae5633a269bcd7e90cf767e48225633795e99d831742cbf3397064fee7712
@@ -39,6 +42,17 @@ download() {
   sha256sum -c <<< "$2  $3"
 }
 
+# wait_for_url <url>: for something that was just started. Only the last try says why.
+wait_for_url() {
+  local try
+  for try in {1..60}; do
+    if curl -fs --max-time 5 -o /dev/null "$1"; then return; fi
+    sleep 1
+  done
+  printf 'No answer after %s tries: ' "$try"
+  curl -fsS --max-time 5 -o /dev/null "$1"
+}
+
 # ==============================================================================
 # Preparation
 # ==============================================================================
@@ -51,7 +65,7 @@ install_packages() {
     # The PHP and Python packages are what the app suites read settings with.
     inputs) packages+=(php-cli php-vlucas-phpdotenv python3-dotenv python3-watchfiles) ;;
     contribution) packages+=(build-essential bundler libyaml-dev nodejs npm pre-commit ruby-dev zlib1g-dev) ;;
-    globnotes) packages+=(chromium chromium-sandbox) ;;
+    globnotes) packages+=(chromium chromium-sandbox fonts-liberation) ;;
   esac
   # Proxmox VE brings repositories that need a subscription.
   rm -f /etc/apt/sources.list.d/pve-enterprise.sources /etc/apt/sources.list.d/ceph.sources
@@ -94,7 +108,8 @@ make_storage() {
   mkdir -p "$STATE"
   mount /dev/su_data/workspace "$STATE"
   udevadm settle
-  mkdir -p "$WORK/runs" "$WORK/cache" "$WORK/tools" "$STATE/pve" "$CONTEXTS" /run/lock/lxc
+  # A guest that ever installed an app has the last two, and suites mount over them.
+  mkdir -p "$WORK/runs" "$WORK/cache" "$WORK/tools" "$STATE/pve" "$CONTEXTS" "$STATE/update-pending" /run/lock/lxc
   mkdir -m 0700 "$CONTEXTS/custody"
 
   pvesm add lvmthin su-thin --vgname su_data --thinpool nested --content rootdir
@@ -183,7 +198,7 @@ serve_source() {
   REPO_BASE=http://$address:8000
   systemctl is-active -q guest-suites-source || systemd-run --quiet --unit guest-suites-source \
     python3 -m http.server 8000 --bind "$address" --directory "$SOURCE"
-  curl -fsS --retry 10 --retry-connrefused -o /dev/null "$REPO_BASE/misc/build.func"
+  wait_for_url "$REPO_BASE/misc/build.func"
 }
 
 # install_app <script> <suite> <mode> [NAME=value ...]
@@ -237,7 +252,12 @@ deliver() {
 }
 
 install_romm() {
+  local ctid addresses
   install_app romm romm-live-verification installed-probe
+  # The installer only starts the services, and the probe asks each of them once.
+  ctid=$(describe container romm-live-verification installed-probe | jq -r .nested.ctid)
+  addresses=$(pct exec "$ctid" -- hostname -I)
+  wait_for_url "http://${addresses%% *}/api/heartbeat"
   describe context romm-live-verification installed-probe
   deliver romm-live-verification installed-probe
 }
@@ -262,15 +282,15 @@ start_globnotes_browser() {
   ctid=$(jq -r '.fixtures | keys[0]' "$manifest")
   ip=$(jq -r ".fixtures[\"$ctid\"].ip" "$manifest")
   home=$WORK/browser-probe
-  pct start "$ctid"
-  curl -fsS --retry 60 --retry-delay 1 --retry-all-errors --max-time 5 -o /dev/null "http://$ip/_/api/config"
+  [[ $(pct status "$ctid") == 'status: running' ]] || pct start "$ctid"
+  wait_for_url "http://$ip/_/api/config"
   printf '%s globnotes.home\n' "$ip" >> /etc/hosts
   install -d -o su-gn-browser -g su-gn-browser -m 0700 "$home" "$home/tmp"
   systemd-run --quiet --unit guest-suites-browser --property User=su-gn-browser --property Group=su-gn-browser \
     --property "WorkingDirectory=$home" --setenv "HOME=$home" --setenv "TMPDIR=$home/tmp" \
     /usr/bin/chromium --headless=new --remote-debugging-address=127.0.0.1 --remote-debugging-port=9335 \
     "--user-data-dir=$home/profile" --disable-dev-shm-usage --no-first-run --no-default-browser-check about:blank
-  curl -fsS --retry 20 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:9335/json/version
+  wait_for_url http://127.0.0.1:9335/json/version
 }
 
 # ==============================================================================
