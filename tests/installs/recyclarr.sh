@@ -7,7 +7,7 @@ KEPT=/root/.config/recyclarr/recyclarr.yml
 
 app_serves() {
   local output
-  output=$(guest recyclarr config list templates 2>&1) && [[ "${output,,}" == *radarr* ]] || {
+  output=$(guest recyclarr config list templates --format tsv 2>&1) && [[ "${output,,}" == *radarr* ]] || {
     printf '%s\n' "$output" >&2
     return 1
   }
