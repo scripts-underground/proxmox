@@ -309,16 +309,18 @@ admitted() {
 }
 
 # GitHub allows an address 60 lookups an hour without a login, and now and then refuses
-# connections from a shared runner. Asking how many are left is free.
+# connections from a shared runner. Asking how many are left is free. Used up lookups
+# come back within the hour; a runner that is refused for ten minutes stays refused.
 wait_for_lookups() {
-  local left end=$((SECONDS + 4500))
-  while ((SECONDS < end)); do
+  local left refused=0 end=$((SECONDS + 4500))
+  while ((SECONDS < end && refused < 10)); do
     left=$(curl -fsS --max-time 20 https://api.github.com/rate_limit | jq -r .resources.core.remaining) || left=none
     if [[ "$left" =~ ^[0-9]+$ ]] && ((left >= 30)); then return; fi
+    if [[ "$left" == none ]]; then refused=$((refused + 1)); else refused=0; fi
     printf 'GitHub lookups left: %s. Waiting for more.\n' "$left"
     sleep 60
   done
-  printf 'GitHub gave no lookups for this machine\n' >&2
+  printf 'GitHub gives this runner no lookups. Run the job again to get another one.\n' >&2
   return 1
 }
 

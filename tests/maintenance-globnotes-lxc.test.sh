@@ -796,8 +796,14 @@ stop_provider() {
 }
 
 preserved_files() {
+  # A backup that is being written gets its final name when it is done, before or after
+  # an update. Two lists only compare when none is under way.
   pct exec "$ctid" -- env TMPDIR=/var/lib/globnotes/tmp bash -e -o pipefail -c '
     state=$1
+    for ((i = 0; i < 60; i++)); do
+      [[ -e /var/lib/globnotes/notes/.globnotes-backup/active.json ]] || break
+      sleep 1
+    done
     sha256sum /etc/globnotes/env "$state/config.json" "$state/plugin-data/globnotes-backup/settings.json" \
       "$state/plugins/native-http-cache/manifest.json" "$state/plugins/native-http-cache/service.js" \
       "$state/plugin-network/native-http-cache.json" "$state/plugin-data/native-http-cache/data.json"
