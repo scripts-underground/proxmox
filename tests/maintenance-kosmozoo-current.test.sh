@@ -46,6 +46,8 @@ prepare_cold_case() {
   printf 'root:x:0:0:root:/root:/bin/bash\nkosmozoo:x:3456:3457:service:/data:/usr/sbin/nologin\noperator:x:3459:3457:operator:/data:/usr/sbin/nologin\n' > "$c/root/etc/passwd"
   printf 'root:x:0:\nkosmozoo:x:3457:\nmedia:x:3458:kosmozoo,operator\nextra:x:3460:\n' > "$c/root/etc/group"
   printf 'passwd: files\ngroup: files\n' > "$c/root/etc/nsswitch.conf"
+  # Every container has one, and an update reads it before the app's hook.
+  cp -L /etc/os-release "$c/root/etc/os-release"
   # /usr is bound read-only; resolve its awk alternative inside this owned /etc.
   mkdir -p "$c/root/etc/alternatives"
   ln -s "$(readlink -e "$(command -v awk)")" "$c/root/etc/alternatives/awk"

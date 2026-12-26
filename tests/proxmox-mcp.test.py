@@ -1107,6 +1107,9 @@ exec /usr/sbin/ip "$@"
         self.ready()
 
     def test_lifecycle(self):
+        # The integration compares the MCP with the website, not only with the artifacts.
+        for page in ('scripts.json', 'lxc/cops/index.html'):
+            self.assertTrue((REPO / '_site' / page).is_file(), f'_site/{page} is missing: build the whole website')
         self.install()
         for action in ('', 'update', 'uninstall', ''):
             with self.subTest(action=action):
@@ -1118,9 +1121,10 @@ exec /usr/sbin/ip "$@"
                     self.assertTrue((CONF / 'service.env').exists())
                 else:
                     self.ready()
-                    subprocess.run(['node', 'services/mcp/test/integration.mjs', self.url + '/mcp'],
-                                   cwd=REPO, env=dict(os.environ, ARTIFACTS_BASE_URL=self.artifacts),
-                                   check=True, capture_output=True, timeout=120)
+                    run = subprocess.run(['node', 'services/mcp/test/integration.mjs', self.url + '/mcp'],
+                                         cwd=REPO, env=dict(os.environ, ARTIFACTS_BASE_URL=self.artifacts),
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+                    self.assertEqual(run.returncode, 0, run.stdout)
 
 
 if __name__ == '__main__':
