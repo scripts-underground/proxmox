@@ -12,8 +12,9 @@ api() {
   local path=$1 token
   shift
   token=$(fetch /api/v1/auth/login -H 'Content-Type: application/json' \
-    --data '{"username":"shiori","password":"gopher"}' | jq -er '.token // .message.token')
-  fetch "$path" -H "Authorization: Bearer $token" "$@"
+    -H 'X-Shiori-Response-Format: new' --data '{"username":"shiori","password":"gopher"}' | jq -er .token)
+  # Without the second header every answer is wrapped for old clients.
+  fetch "$path" -H "Authorization: Bearer $token" -H 'X-Shiori-Response-Format: new' "$@"
 }
 
 app_create() {

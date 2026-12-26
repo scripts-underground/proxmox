@@ -6,7 +6,11 @@ UNITS=(cron) NO_ADDRESS=1
 KEPT=/root/.config/recyclarr/recyclarr.yml
 
 app_serves() {
-  guest recyclarr config list templates | grep -qi radarr
+  local output
+  output=$(guest recyclarr config list templates 2>&1) && [[ "${output,,}" == *radarr* ]] || {
+    printf '%s\n' "$output" >&2
+    return 1
+  }
 }
 
 app_create() {
