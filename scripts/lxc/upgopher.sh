@@ -63,13 +63,16 @@ function update_script() {
     systemctl stop upgopher
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "upgopher" "wanetty/upgopher" "prebuild" "latest" "/opt/upgopher" "upgopher_*_linux_$(get_system_arch).tar.gz"
+    fetch_and_deploy_gh_release "upgopher" "wanetty/upgopher" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/upgopher" "upgopher_*_linux_$(get_system_arch).tar.gz"
     chmod +x /opt/upgopher/upgopher
 
     msg_info "Starting Service"
     systemctl start upgopher
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

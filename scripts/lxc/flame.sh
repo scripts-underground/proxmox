@@ -96,7 +96,7 @@ function update_script() {
     cp /opt/flame/.env /opt/flame.env.bak
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "flame" "pawelmalak/flame" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "flame" "pawelmalak/flame" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Restoring Data"
     cp -r /opt/flame_data_backup/. /opt/flame/data
@@ -120,6 +120,9 @@ function update_script() {
     systemctl start flame
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

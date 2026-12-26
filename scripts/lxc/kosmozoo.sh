@@ -771,14 +771,15 @@ function update_script() {
     [[ -z "$attempt" && "$marked" == "$(kz_normalize "$current")" ]] || UPDATE_FORCE=1
     # The checker distinguishes no-op (1) from selection/transport errors.
     CHECK_UPDATE_RELEASE=''
-    check_for_gh_release kosmozoo alexindigo/kosmozoo "$requested" || rc=$?
-    if [[ "$rc" == 1 ]]; then
+    if check_for_gh_release kosmozoo alexindigo/kosmozoo "$requested"; then
+      tag=$CHECK_UPDATE_RELEASE version=${CHECK_UPDATE_RELEASE#v}
+    else
+      local release_status=$?
+      [[ "$release_status" == 1 ]] || return "$release_status"
       rm -r -- "$stage" || return $?
       msg_ok 'Kosmozoo native release is current'
       return 0
     fi
-    [[ "$rc" == 0 ]] || return "$rc"
-    tag=$CHECK_UPDATE_RELEASE version=${CHECK_UPDATE_RELEASE#v}
     actual=$(kz_normalize "$version") || return $?
     [[ "$(printf '%s\n' "$floor" "$actual" | sort -V | tail -n 1)" == "$actual" ]] || {
       msg_error "Refusing downgrade below possibly state-opening version $floor"

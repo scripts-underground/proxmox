@@ -140,7 +140,7 @@ function update_script() {
     msg_info "Stopping Service"
     systemctl stop synapse-admin
     msg_ok "Stopped Service"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "synapse-admin" "etkecc/synapse-admin" "tarball" "latest" "/opt/synapse-admin"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "synapse-admin" "etkecc/synapse-admin" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/synapse-admin"
     msg_info "Building Synapse-Admin"
     cd /opt/synapse-admin || exit
     $STD yarn global add serve
@@ -152,6 +152,9 @@ function update_script() {
     systemctl start synapse-admin
     msg_ok "Started Service"
     msg_ok "Updated Synapse-Admin to ${CHECK_UPDATE_RELEASE}"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

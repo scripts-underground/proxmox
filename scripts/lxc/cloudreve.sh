@@ -59,11 +59,14 @@ function update_script() {
     msg_info "Stopping Service"
     systemctl stop cloudreve
     msg_ok "Stopped Service"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "cloudreve" "cloudreve/cloudreve" "prebuild" "latest" "/opt/cloudreve" "*linux_$(get_system_arch).tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "cloudreve" "cloudreve/cloudreve" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/cloudreve" "*linux_$(get_system_arch).tar.gz"
     msg_info "Starting Service"
     systemctl start cloudreve
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

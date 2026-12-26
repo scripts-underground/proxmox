@@ -13,17 +13,13 @@
 # surface in the PR checks log.
 
 require 'mini_magick'
-require 'open3'
+require_relative 'logo-publication'
 
-LOGOS_DIR = 'assets/logos'
-BASE = ENV['GITHUB_BASE_REF'] || 'main'
-
-# Two-dot diff against origin/<base> (no ...HEAD) so both committed changes
-# and uncommitted working-tree changes from fetch-logos are validated in the
-# same run.
-out, = Open3.capture2('git', 'diff', '--name-only', '--diff-filter=AM',
-                      "origin/#{BASE}", '--', LOGOS_DIR)
-changed = out.split("\n").select { |f| File.exist?(f) }
+ROOT = File.expand_path('..', __dir__)
+Dir.chdir(ROOT)
+changed = LogoPublication.changed(ROOT, LogoPublication.base)
+missing = LogoPublication.missing(ROOT)
+puts "[warn]   #{missing.size} pages name a logo file that does not exist: #{missing.join(', ')}" unless missing.empty?
 
 if changed.empty?
   puts 'No changed logo files — nothing to validate.'
@@ -46,9 +42,15 @@ changed.each do |path|
 
   # --- auto-fix: format must be webp ---------------------------------------
   unless path.end_with?('.webp')
-    webp_path = path.sub(/\.\w+\z/, '.webp')
+    webp_path = "#{path.delete_suffix(File.extname(path))}.webp"
+    if File.exist?(webp_path)
+      failures << "#{path}: #{webp_path} already exists; remove one of them"
+      next
+    end
     img.format 'webp'
     img.write webp_path
+    # Pages must follow the rename before the original goes away.
+    LogoPublication.rename(ROOT, path, webp_path)
     File.delete(path)
     fixed << "#{path} → #{webp_path} (format)"
     path = webp_path

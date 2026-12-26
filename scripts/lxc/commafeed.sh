@@ -70,7 +70,7 @@ function update_script() {
     ensure_dependencies rsync
     create_backup /opt/commafeed/data
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "commafeed" "Athou/commafeed" "prebuild" "latest" "/opt/commafeed" "commafeed-*-h2-jvm.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "commafeed" "Athou/commafeed" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/commafeed" "commafeed-*-h2-jvm.zip"
 
     restore_backup
 
@@ -78,6 +78,9 @@ function update_script() {
     systemctl start commafeed
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

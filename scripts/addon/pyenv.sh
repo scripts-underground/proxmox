@@ -69,7 +69,7 @@ function install_script() {
   else
     msg_info "Installing ${APP}"
     # Official installer - also sets up the pyenv-doctor/update/virtualenv plugins
-    $STD bash <(curl -fsSL https://pyenv.run)
+    $STD run_downloaded_script https://pyenv.run bash
     msg_ok "Installed ${APP}"
   fi
 

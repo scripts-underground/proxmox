@@ -101,7 +101,7 @@ function update_script() {
     fi
 
     [[ -f "/opt/guardian/.env" ]] && cp "/opt/guardian/.env" "/opt"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "guardian" "HydroshieldMKII/Guardian" "tarball" "latest" "/opt/guardian"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "guardian" "HydroshieldMKII/Guardian" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/guardian"
     [[ -f "/opt/.env" ]] && mv "/opt/.env" "/opt/guardian"
 
     if [[ -f "/tmp/plex-guard.db.backup" ]]; then
@@ -126,6 +126,9 @@ function update_script() {
     systemctl start guardian-backend guardian-frontend
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

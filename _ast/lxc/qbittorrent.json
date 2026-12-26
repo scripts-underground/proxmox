@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "qbittorrent",
   "type": "lxc",
-  "total_lines": 110,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster) | Co-Author: Slaviša Arežina (tremor021)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://www.qbittorrent.org/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"qBittorrent\"\nvar_tags=\"${var_tags:-torrent}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  local arch\n  arch=$(uname -m)\n\n  msg_info \"Installing qBittorrent\"\n  fetch_and_deploy_gh_release \"qbittorrent\" \"userdocs/qbittorrent-nox-static\" \"singlefile\" \"latest\" \"/opt/qbittorrent\" \"${arch}-qbittorrent-nox\"\n\n  mv /opt/qbittorrent/qbittorrent /opt/qbittorrent/qbittorrent-nox\n  mkdir -p ~/.config/qBittorrent/\n  cat \u003c\u003c EOF \u003e ~/.config/qBittorrent/qBittorrent.conf\n[LegalNotice]\nAccepted=true\n\n[Preferences]\nWebUI\\Password_PBKDF2=\"@ByteArray(amjeuVrF3xRbgzqWQmes5A==:XK3/Ra9jUmqUc4RwzCtrhrkQIcYczBl90DJw2rT8DFVTss4nxpoRhvyxhCf87ahVE3SzD8K9lyPdpyUCfmVsUg==)\"\nWebUI\\Port=8090\nWebUI\\UseUPnP=false\nWebUI\\Username=admin\n\n[Network]\nPortForwardingEnabled=false\nEOF\n  msg_ok \"Installed qBittorrent\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/qbittorrent-nox.service\n[Unit]\nDescription=qBittorrent client\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nExecStart=/opt/qbittorrent/qbittorrent-nox\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now qbittorrent-nox\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:8090${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /etc/systemd/system/qbittorrent-nox.service ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if [[ ! -f ~/.qbittorrent ]]; then\n    msg_error \"Please create new qBittorrent LXC. Updating from v4.x to v5.x is not supported!\"\n    exit\n  fi\n\n  if check_for_gh_release \"qbittorrent\" \"userdocs/qbittorrent-nox-static\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop qbittorrent-nox\n    msg_ok \"Stopped Service\"\n\n    local arch\n    arch=$(uname -m)\n    rm -f /opt/qbittorrent/qbittorrent-nox\n    fetch_and_deploy_gh_release \"qbittorrent\" \"userdocs/qbittorrent-nox-static\" \"singlefile\" \"latest\" \"/opt/qbittorrent\" \"${arch}-qbittorrent-nox\"\n    mv /opt/qbittorrent/qbittorrent /opt/qbittorrent/qbittorrent-nox\n\n    msg_info \"Starting Service\"\n    systemctl start qbittorrent-nox\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"qbittorrent\" -- \"$@\"\n",
+  "total_lines": 113,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster) | Co-Author: Slaviša Arežina (tremor021)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://www.qbittorrent.org/\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"qBittorrent\"\nvar_tags=\"${var_tags:-torrent}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  local arch\n  arch=$(uname -m)\n\n  msg_info \"Installing qBittorrent\"\n  fetch_and_deploy_gh_release \"qbittorrent\" \"userdocs/qbittorrent-nox-static\" \"singlefile\" \"latest\" \"/opt/qbittorrent\" \"${arch}-qbittorrent-nox\"\n\n  mv /opt/qbittorrent/qbittorrent /opt/qbittorrent/qbittorrent-nox\n  mkdir -p ~/.config/qBittorrent/\n  cat \u003c\u003c EOF \u003e ~/.config/qBittorrent/qBittorrent.conf\n[LegalNotice]\nAccepted=true\n\n[Preferences]\nWebUI\\Password_PBKDF2=\"@ByteArray(amjeuVrF3xRbgzqWQmes5A==:XK3/Ra9jUmqUc4RwzCtrhrkQIcYczBl90DJw2rT8DFVTss4nxpoRhvyxhCf87ahVE3SzD8K9lyPdpyUCfmVsUg==)\"\nWebUI\\Port=8090\nWebUI\\UseUPnP=false\nWebUI\\Username=admin\n\n[Network]\nPortForwardingEnabled=false\nEOF\n  msg_ok \"Installed qBittorrent\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/qbittorrent-nox.service\n[Unit]\nDescription=qBittorrent client\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nExecStart=/opt/qbittorrent/qbittorrent-nox\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now qbittorrent-nox\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:8090${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /etc/systemd/system/qbittorrent-nox.service ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if [[ ! -f ~/.qbittorrent ]]; then\n    msg_error \"Please create new qBittorrent LXC. Updating from v4.x to v5.x is not supported!\"\n    exit\n  fi\n\n  if check_for_gh_release \"qbittorrent\" \"userdocs/qbittorrent-nox-static\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop qbittorrent-nox\n    msg_ok \"Stopped Service\"\n\n    local arch\n    arch=$(uname -m)\n    rm -f /opt/qbittorrent/qbittorrent-nox\n    fetch_and_deploy_gh_release \"qbittorrent\" \"userdocs/qbittorrent-nox-static\" \"singlefile\" \"$CHECK_UPDATE_RELEASE\" \"/opt/qbittorrent\" \"${arch}-qbittorrent-nox\"\n    mv /opt/qbittorrent/qbittorrent /opt/qbittorrent/qbittorrent-nox\n\n    msg_info \"Starting Service\"\n    systemctl start qbittorrent-nox\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"qbittorrent\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -99,13 +99,16 @@
     "    local arch",
     "    arch=$(uname -m)",
     "    rm -f /opt/qbittorrent/qbittorrent-nox",
-    "    fetch_and_deploy_gh_release \"qbittorrent\" \"userdocs/qbittorrent-nox-static\" \"singlefile\" \"latest\" \"/opt/qbittorrent\" \"${arch}-qbittorrent-nox\"",
+    "    fetch_and_deploy_gh_release \"qbittorrent\" \"userdocs/qbittorrent-nox-static\" \"singlefile\" \"$CHECK_UPDATE_RELEASE\" \"/opt/qbittorrent\" \"${arch}-qbittorrent-nox\"",
     "    mv /opt/qbittorrent/qbittorrent /opt/qbittorrent/qbittorrent-nox",
     "",
     "    msg_info \"Starting Service\"",
     "    systemctl start qbittorrent-nox",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -144,7 +147,7 @@
     {
       "name": "update_script",
       "start_line": 72,
-      "end_line": 104,
+      "end_line": 107,
       "name_span": {
         "start_line": 72,
         "start_col": 10,
@@ -394,7 +397,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -408,7 +411,7 @@
       "start_line": 6,
       "start_col": 1,
       "end_line": 6,
-      "end_col": 69
+      "end_col": 71
     },
     {
       "kind": "comment",
@@ -1467,15 +1470,15 @@
       "end_col": 10
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 92,
       "start_col": 11,
       "end_line": 92,
       "end_col": 15
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 92,
       "start_col": 11,
       "end_line": 92,
@@ -1550,28 +1553,35 @@
       "start_line": 95,
       "start_col": 94,
       "end_line": 95,
-      "end_col": 102
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 95,
-      "start_col": 103,
-      "end_line": 95,
-      "end_col": 121
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 95,
-      "start_col": 122,
-      "end_line": 95,
-      "end_col": 147
+      "end_col": 117
     },
     {
       "kind": "param-exp",
       "start_line": 95,
-      "start_col": 123,
+      "start_col": 95,
       "end_line": 95,
-      "end_col": 130
+      "end_col": 116
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 95,
+      "start_col": 118,
+      "end_line": 95,
+      "end_col": 136
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 95,
+      "start_col": 137,
+      "end_line": 95,
+      "end_col": 162
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 95,
+      "start_col": 138,
+      "end_line": 95,
+      "end_col": 145
     },
     {
       "kind": "command",
@@ -1631,106 +1641,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 102,
       "start_col": 3,
       "end_line": 102,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 103,
+      "start_col": 5,
+      "end_line": 103,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 103,
+      "start_col": 11,
+      "end_line": 103,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 103,
+      "start_col": 11,
+      "end_line": 103,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 103,
+      "start_col": 26,
+      "end_line": 103,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 104,
+      "start_col": 5,
+      "end_line": 104,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 104,
+      "start_col": 8,
+      "end_line": 104,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 104,
+      "start_col": 9,
+      "end_line": 104,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 104,
+      "start_col": 26,
+      "end_line": 104,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 104,
+      "start_col": 31,
+      "end_line": 104,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 104,
+      "start_col": 34,
+      "end_line": 104,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 104,
+      "start_col": 37,
+      "end_line": 104,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 104,
+      "start_col": 44,
+      "end_line": 104,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 104,
+      "start_col": 45,
+      "end_line": 104,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 105,
+      "start_col": 3,
+      "end_line": 105,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 3,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 104,
+      "start_line": 107,
       "start_col": 1,
-      "end_line": 104,
+      "end_line": 107,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 106,
+      "start_line": 109,
       "start_col": 1,
-      "end_line": 106,
+      "end_line": 109,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 107,
+      "start_line": 110,
       "start_col": 1,
-      "end_line": 107,
+      "end_line": 110,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 108,
+      "start_line": 111,
       "start_col": 1,
-      "end_line": 108,
+      "end_line": 111,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 1,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 8,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 10,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 21,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 22,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 66,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 79
     },
     {
       "kind": "string-dq",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 83,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 87
     },
     {
       "kind": "param-exp",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 84,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 86
     }
   ],
-  "bootstrap_line": 109,
+  "bootstrap_line": 112,
   "hooks": {
     "header_info": false,
     "install_script": true,

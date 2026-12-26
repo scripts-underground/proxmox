@@ -11,7 +11,7 @@ layout: default
     </div>
     <header class="script-header">
         <div class="sh-title">
-            <a href="/{{ page.collection_label }}/" class="back-arrow">←</a>{% if page.logo %}{% include logo.html src=page.logo
+            <a href="{{ '/' | append: page.collection_label | append: '/' | relative_url }}" class="back-arrow">←</a>{% if page.logo %}{% include logo.html src=page.logo
             title=page.title slug=page.slug class="script-logo" width=64
             height=64 %}{% endif %}
             <h1>{{ page.title }}</h1>
@@ -20,7 +20,7 @@ layout: default
             <span class="sh-type">{{ page.collection_label }}</span>
             <span id="sh-flags" class="sh-flags"></span>
             {% if page.tags %}<span class="sh-tags">{% for tag in page.tags %}<a
-                    href="/?tag={{ tag | slugify }}"
+                    href="{{ '/' | relative_url }}?tag={{ tag | slugify }}"
                     class="tag"
                     >{{ tag }}</a>
                 {% endfor %}</span>{% endif %}
@@ -138,7 +138,7 @@ layout: default
             <span class="resource resource-edit">
               <input type="text"
                      class="res-input"
-                     data-var="var_git_repo"
+                     data-var="var_lxc_git_repo"
                      value="{{ page.git_repo | default: '' }}"
                      placeholder="owner/repo"
                      size="14"
@@ -148,7 +148,7 @@ layout: default
             {% endif %}
             {% if page.has_pinned_commit or page.has_git_tag %}
             <span class="resource resource-edit">
-               <select class="res-input" data-var-toggle="" autocomplete="off">
+               <select class="res-input" data-ref-mode autocomplete="off">
                  <option value="branch">Branch</option>
                  <option value="tag">Tag</option>
                  <option value="commit">Commit</option>
@@ -157,7 +157,6 @@ layout: default
             <span class="resource resource-edit">
               <input type="text"
                      class="res-input res-pin-value"
-                     data-var="var_git_branch"
                      value="{{ page.git_branch | default: 'main' }}"
                      placeholder="main"
                      size="10"
@@ -215,13 +214,23 @@ layout: default
     }
 
     (function () {
-        var slug = "{{ page.slug }}";
-        var TXT_OPEN = "Open source";
-        var TXT_CLOSE = "Close source";
-        var baseCmd = "";
+        var type = {{ page.collection_label | jsonify }};
+        var slug = {{ page.slug | jsonify }};
         var codeEl = document.querySelector("#install-mirrors .install-code");
-        var resInputs = document.querySelectorAll("#res-edit .res-input");
+        var baseCmd = codeEl ? codeEl.textContent : "";
+        var resInputs = Array.from(document.querySelectorAll("#res-edit .res-input[data-var]"));
+        var refMode = document.querySelector("[data-ref-mode]");
+        var refValue = document.querySelector(".res-pin-value");
+        var REF_FIELDS = {
+            commit: { placeholder: "hash", size: 7 },
+            tag: { placeholder: "v1.0.2", size: 10 },
+            branch: { placeholder: "main", size: 10 },
+        };
+        var entry = null;
+        var declared = [];
         var resDefaults = {};
+        var refDefaults = {};
+        var chosen = new Set(); // The inputs the user has set, whatever their value.
 
         function setSelectValue(sel, val) {
             if (!sel || val === undefined || val === null) return;
@@ -239,506 +248,178 @@ layout: default
             sel.selectedIndex = sel.options.length - 1;
         }
 
+        function showReset(inp, def) {
+            var reset = inp.closest(".resource-edit").querySelector(".res-reset");
+            if (reset) reset.style.display = inp.value && inp.value !== def ? "inline" : "none";
+        }
+
         function updateCmd() {
-            if (!baseCmd) return;
-            var vars = "";
-            resInputs.forEach(function (inp) {
-                var varName = inp.getAttribute("data-var");
-                if (!varName) return;
-                var val = inp.value;
-                var def = resDefaults[varName];
-                var pill = inp.closest(".resource-edit");
-                var reset = pill ? pill.querySelector(".res-reset") : null;
-                var isDiff = val && val !== def;
-                if (isDiff) {
-                    vars += varName + "=" + val + " ";
-                }
-                if (reset) reset.style.display = isDiff ? "inline" : "none";
+            if (!entry || !codeEl) return;
+            var controls = resInputs.map(function (inp) {
+                var name = inp.getAttribute("data-var");
+                showReset(inp, resDefaults[name]);
+                return { name: name, value: inp.value, chosen: chosen.has(inp) };
             });
-            if (codeEl) {
-                var cmd = vars + baseCmd;
-                codeEl.textContent = cmd;
+            if (refMode && refValue) {
+                showReset(refValue, refDefaults[refMode.value]);
+                controls.push({ mode: refMode.value, value: refValue.value, chosen: chosen.has(refValue) });
             }
+            codeEl.textContent = buildInstallCommand(baseCmd, controls, declared);
+        }
+
+        // Shows the selected kind of Git ref with the script's own value for it.
+        function showRefMode() {
+            var mode = refMode.value;
+            refValue.placeholder = REF_FIELDS[mode].placeholder;
+            refValue.size = REF_FIELDS[mode].size;
+            refValue.disabled = !declared.includes(GIT_REF_VARIABLES[mode]);
+            refValue.value = refDefaults[mode] || "";
+        }
+
+        function choose(inp) {
+            chosen.add(inp);
+            updateCmd();
         }
 
         resInputs.forEach(function (inp) {
-            inp.addEventListener("change", updateCmd);
+            inp.addEventListener("change", function () { choose(inp); });
         });
-        var pinToggle = document.querySelector("[data-var-toggle]");
-        if (pinToggle) {
-            pinToggle.addEventListener("change", function () {
-                var pinVal = document.querySelector(".res-pin-value");
-                if (!pinVal) return;
-                var mode = pinToggle.value;
-                if (mode === "commit") {
-                    pinVal.setAttribute("data-var", "var_pinned_commit");
-                    pinVal.placeholder = "hash";
-                    pinVal.size = 7;
-                } else if (mode === "tag") {
-                    pinVal.setAttribute("data-var", "var_git_tag");
-                    pinVal.placeholder = "v1.0.2";
-                    pinVal.size = 10;
-                } else {
-                    pinVal.setAttribute("data-var", "var_git_branch");
-                    pinVal.placeholder = "main";
-                    pinVal.size = 10;
-                }
-                pinVal.value = resDefaults[pinVal.getAttribute("data-var")] || "";
-                updateCmd();
+        if (refMode && refValue) {
+            refValue.addEventListener("change", function () { choose(refValue); });
+            refMode.addEventListener("change", function () {
+                showRefMode();
+                choose(refValue);
             });
         }
         document.querySelectorAll(".res-reset").forEach(function (btn) {
-            btn.addEventListener("click", function (e) {
-                var pill = e.currentTarget.closest(".resource-edit");
-                var sel = pill ? pill.querySelector(".res-input") : null;
-                if (sel) {
-                    setSelectValue(
-                        sel,
-                        resDefaults[sel.getAttribute("data-var")],
-                    );
-                    updateCmd();
-                }
+            btn.addEventListener("click", function () {
+                var inp = btn.closest(".resource-edit").querySelector(".res-input");
+                if (inp === refValue) showRefMode();
+                else setSelectValue(inp, resDefaults[inp.getAttribute("data-var")]);
+                choose(inp);
             });
         });
 
+        // Without the script's details a choice cannot reach the command, so the
+        // controls take none until those have loaded.
+        function enableControls(enabled) {
+            resInputs.concat(refMode || [], refValue || []).forEach(function (inp) { inp.disabled = !enabled; });
+        }
 
-        fetch("/scripts.json")
-            .then(function (r) {
-                return r.json();
-            })
-            .then(function (d) {
-                var s = d.scripts.filter(function (x) {
-                    return x.slug === slug;
-                })[0];
-                if (!s) return;
-
-                resDefaults = {
-                    var_cpu: String(s.cpu || ""),
-                    var_ram: String(s.ram || ""),
-                    var_disk: String(s.disk || ""),
-                    var_pinned_commit: String(s.pinned_commit || ""),
-                    var_git_repo: String(s.git_repo || ""),
-                    var_git_branch: String(s.git_branch || ""),
-                    var_git_tag: String(s.git_tag || ""),
-                };
-                resInputs.forEach(function (inp) {
-                    var varName = inp.getAttribute("data-var");
-                    if (!varName) return;
-                    setSelectValue(
-                        inp,
-                        resDefaults[varName],
-                    );
-                });
-
-                var pinToggle = document.querySelector("[data-var-toggle]");
-                var pinVal = document.querySelector(".res-pin-value");
-                if (pinToggle && pinVal) {
-                    var mode = "branch", dvar = "var_git_branch";
-                    if (resDefaults.var_pinned_commit) { mode = "commit"; dvar = "var_pinned_commit"; }
-                    else if (resDefaults.var_git_tag) { mode = "tag"; dvar = "var_git_tag"; }
-                    pinToggle.value = mode;
-                    pinVal.setAttribute("data-var", dvar);
-                    if (mode === "commit") { pinVal.placeholder = "hash"; pinVal.size = 7; }
-                    else if (mode === "tag") { pinVal.placeholder = "v1.0.2"; pinVal.size = 10; }
-                    pinVal.value = resDefaults[dvar] || "";
-                }
-
-                if (codeEl) baseCmd = codeEl.textContent;
-                updateCmd();
-
-                var dates = document.getElementById("sh-dates");
-                if (dates) {
-                    var lines = [];
-                    if (s.created_at)
-                        lines.push("Created: " + s.created_at.slice(0, 10));
-                    if (s.updated_at)
-                        lines.push("Updated: " + s.updated_at.slice(0, 10));
-                    if (lines.length) {
-                        dates.innerHTML = '<div class="dates-inner">' +
-                            lines
-                                .map(function (l) {
-                                    return "<span>" + l + "</span>";
-                                })
-                                .join("") +
-                            "</div>";
-                    }
-                }
-
-                var portPill = document.querySelector(".install-meta .metadata-pill");
-
-                var flags = document.getElementById("sh-flags");
-                var pills = document.getElementById("sh-pills");
-                var hooksGroup = null;
-                var auxGroup = null;
-                if (flags && s) {
-                    hooksGroup = document.createElement("span");
-                    hooksGroup.className = "sh-hooks";
-                    var hooksLabel = document.createElement("span");
-                    hooksLabel.className = "hooks-label";
-                    hooksLabel.textContent = "Hooks:";
-                    hooksGroup.appendChild(hooksLabel);
-                    flags.appendChild(hooksGroup);
-
-                    auxGroup = document.createElement("span");
-                    auxGroup.className = "sh-aux";
-                    var auxFlags = document.createElement("span");
-                    auxFlags.className = "sh-aux-flags";
-                    if (pills) pills.appendChild(auxFlags);
-                    flags.appendChild(auxGroup);
-
-                    auxFlags.innerHTML = window.renderFlagPills(s);
-                    if (s.hooks) {
-                        var hookNames = s.hook_order || ["install_script", "post_install_script", "update_script"];
-                        var hookShort = {"install_script":"install","update_script":"update","uninstall_script":"uninstall","pre_build_script":"pre-build","post_build_script":"post-build","post_install_script":"post-install","header_info":"header"};
-                        for (var i = 0; i < hookNames.length; i++) {
-                            if (s.hooks[hookNames[i]]) {
-                                var f = document.createElement("span");
-                                f.className = "flag-pill hook hook-" + hookNames[i];
-                                f.textContent = hookShort[hookNames[i]];
-                                (function(hookName) {
-                                    f.addEventListener("click", function(e) {
-                                        e.stopPropagation();
-                                        var preEl = document.getElementById(preId);
-                                        if (!preEl) return;
-                                        var doScroll = function() {
-                                            var section = preEl.querySelector(".src-section.hook-" + hookName);
-                                            if (!section) return;
-                                            if (section.classList.contains("collapsed")) {
-                                                section.classList.remove("collapsed");
-                                                var cb = section.querySelector(".collapse-btn");
-                                                if (cb) cb.innerHTML = "&#x25BC;";
-                                            }
-                                            var lineH = section.querySelector(".src-line") ? section.querySelector(".src-line").offsetHeight : 20;
-                                            var oldScroll = preEl.scrollTop;
-                                            preEl.scrollTop = section.offsetTop - preEl.offsetTop - lineH;
-                                            if (preEl.scrollTop === oldScroll) {
-                                                section.classList.remove("hook-flash");
-                                                void section.offsetWidth;
-                                                section.classList.add("hook-flash");
-                                                setTimeout(function() { section.classList.remove("hook-flash"); }, 1500);
-                                            }
-                                        };
-                                        if (wrapper.classList.contains("closed")) {
-                                            setOpen(true);
-                                            setTimeout(doScroll, 300);
-                                        } else {
-                                            doScroll();
-                                        }
-                                    });
-                                })(hookNames[i]);
-                                hooksGroup.appendChild(f);
-                            }
-                        }
-                    }
-                    if (!hooksGroup.children.length) hooksGroup.style.display = "none";
-                }
-
-
-
-                var preId = "source-" + slug;
-                var wrapper = document.createElement("div");
-                wrapper.className = "source-toggle-wrapper closed";
-                var pre = document.createElement("pre");
-                pre.className = "script-source";
-                pre.id = preId;
-                var code = document.createElement("code");
-                code.className = "language-bash";
-                pre.appendChild(code);
-                wrapper.appendChild(pre);
-                document.querySelector(".script-header").after(wrapper);
-
-                var sourceHTML = null;
-                var sourceText = null;
-                var linePad = '4ch';
-                var astUrl = '/ast/' + s.type + '/' + s.slug + '.json';
-                fetch(astUrl + '?t=' + Date.now())
-                    .then(function (r) { return r.json(); })
-                    .then(function (ast) {
-                        sourceText = ast.source;
-                        var hooks = s.hooks || {};
-                        var labels = {"install_script":"install","update_script":"update","uninstall_script":"uninstall","pre_build_script":"pre-build","post_build_script":"post-build","post_install_script":"post-install"};
-                        var extSet = {};
-                        if (ast.external_spans) {
-                            ast.external_spans.forEach(function(sp) {
-                                for (var li = sp.start_line; li <= sp.end_line; li++) extSet[li] = true;
-                            });
-                        }
-                        var bodyLines = {};
-                        (ast.heredocs || []).forEach(function (hd) {
-                            if (hd.body && !hd.code) {
-                                for (var l = hd.body.start_line; l <= hd.body.end_line; l++) bodyLines[l] = true;
-                            }
-                        });
-                        try {
-                        var lineNo = 1;
-                        var sections = [];
-                        var lines = ast.source.split('\n');
-                        var totalLines = lines.length;
-                        var kind = [];
-                        for (var i = 0; i < totalLines; i++) kind[i] = '';
-
-                        var labelMap = {"install_script":"install","update_script":"update","uninstall_script":"uninstall","pre_build_script":"pre-build","post_build_script":"post-build","post_install_script":"post-install","header_info":"header"};
-
-                        if (ast.functions) {
-                            for (var fi = 0; fi < ast.functions.length; fi++) {
-                                var fn = ast.functions[fi];
-                                var fnKind = labelMap[fn.name] ? fn.name : 'fn-' + fn.name;
-                                for (var li = fn.start_line - 1; li < fn.end_line; li++) {
-                                    if (li < totalLines) kind[li] = fnKind;
-                                }
-                            }
-                        }
-                        if (ast.global_ranges) {
-                            for (var hi = 0; hi < ast.global_ranges.length; hi++) {
-                                var hr = ast.global_ranges[hi];
-                                for (var li = hr.start_line - 1; li <= hr.end_line; li++) {
-                                    if (li >= 0 && li < totalLines && !kind[li]) kind[li] = 'global';
-                                }
-                            }
-                        }
-                        if (ast.bootstrap_line && ast.bootstrap_line > 0) {
-                            var bl = ast.bootstrap_line - 1;
-                            if (bl >= 0 && bl < totalLines) kind[bl] = 'bootstrap';
-                        }
-                        if (ast.assigns) {
-                            for (var ai = 0; ai < ast.assigns.length; ai++) {
-                                var a = ast.assigns[ai];
-                                if (a.is_repo_base && a.line) {
-                                    var rbl = a.line - 1;
-                                    if (rbl >= 0 && rbl < totalLines) kind[rbl] = 'repo-base';
-                                }
-                            }
-                        }
-                        for (var i = 0; i < totalLines; i++) {
-                            if (!kind[i]) kind[i] = 'other';
-                        }
-
-                        var curKind = kind[0] || '';
-                        var curStart = 0;
-                        for (var i = 1; i <= totalLines; i++) {
-                            var k = i < totalLines ? (kind[i] || '') : '';
-                            if (k !== curKind || i === totalLines) {
-                                var secLines = lines.slice(curStart, i);
-                                var secType = curKind;
-                                sections.push({type: secType, lines: secLines});
-                                curKind = k;
-                                curStart = i;
-                            }
-                        }
-
-                        var secCls = {
-                            "global": "global-section", "other": "other-section",
-                            "bootstrap": "bootstrap-section",
-                            "repo-base": "repo-base-section"
-                        };
-                        var secLabel = {"global": "global", "bootstrap": "bootstrap", "repo-base": "REPO_BASE"};
-                        var secLabelCls = {"global": "src-label global-label", "bootstrap": "src-label bootstrap-label", "repo-base": "src-label repo-base-label"};
-                        function getSecCls(type) {
-                            if (secCls[type]) return secCls[type];
-                            if (labelMap[type]) return "hook-section hook-" + type;
-                            if (type.indexOf("fn-") === 0) return "fn-section";
-                            return "other-section";
-                        }
-                        function getLabel(type) {
-                            if (secLabel[type] !== undefined) return secLabel[type];
-                            if (labelMap[type]) return labelMap[type];
-                            return "";
-                        }
-                        function getLabelCls(type) {
-                            if (secLabelCls[type]) return secLabelCls[type];
-                            if (labelMap[type]) return "src-label hook-" + type;
-                            return "";
-                        }
-
-                        // Token-driven per-line helpers
-                        function lineText(ast, ln) {
-                            return ast.source_lines[ln - 1] || '';
-                        }
-
-                        function gatherLineSpans(tokens, ln, sourceLines) {
-                            var spans = [];
-                            for (var ti = 0; ti < tokens.length; ti++) {
-                                var tok = tokens[ti];
-                                if (tok.start_line > ln || tok.end_line < ln) continue;
-                                var startCol = tok.start_line === ln ? tok.start_col : 1;
-                                var endCol;
-                                if (tok.end_line === ln) {
-                                    endCol = tok.end_col;
-                                } else {
-                                    endCol = (sourceLines[ln - 1] || '').length + 1;
-                                }
-                                spans.push({kind: tok.kind, startCol: startCol, endCol: endCol, expand: tok.expand});
-                            }
-                            spans.sort(function(a, b) {
-                                if (a.startCol !== b.startCol) return a.startCol - b.startCol;
-                                return b.endCol - a.endCol;
-                            });
-                            return spans;
-                        }
-
-                        function renderLine(raw, spans, ln) {
-                            var esc = function(s) {
-                                return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-                            };
-                            var out = '';
-                            var pos = 1;
-                            var stack = [];
-                            var si = 0;
-                            while (si < spans.length || stack.length > 0) {
-                                var willClose = stack.length > 0;
-                                var willOpen = si < spans.length;
-                                if (willOpen && (!willClose || spans[si].startCol < stack[stack.length - 1].endCol)) {
-                                    var sp = spans[si++];
-                                    if (stack.length > 0 && sp.endCol > stack[stack.length - 1].endCol) {
-                                        console.warn(
-                                            '[ast-render] line ' + ln + ': child span extends past parent: '
-                                            + 'child kind=' + sp.kind
-                                            + ' child span=(' + sp.startCol + ',' + sp.endCol + ')'
-                                            + ' parent kind=' + stack[stack.length - 1].kind
-                                            + ' parent span=(' + stack[stack.length - 1].startCol + ',' + stack[stack.length - 1].endCol + ')'
-                                        );
-                                    }
-                                    if (pos < sp.startCol) {
-                                        out += esc(raw.substring(pos - 1, sp.startCol - 1));
-                                    }
-                                    var cls = 'tok-' + (sp.kind || 'unknown');
-                                    if (sp.expand) cls += ' expand';
-                                    out += '<span class="' + cls + '">';
-                                    stack.push(sp);
-                                    pos = sp.startCol;
-                                } else {
-                                    var sp = stack.pop();
-                                    if (sp.endCol < pos) {
-                                        console.warn(
-                                            '[ast-render] line ' + ln + ': pos regression on close:'
-                                            + ' kind=' + sp.kind
-                                            + ' span=(' + sp.startCol + ',' + sp.endCol + ')'
-                                            + ' pos=' + pos
-                                            + ' — overlapping-but-not-nested AST tokens'
-                                        );
-                                    }
-                                    if (pos < sp.endCol) {
-                                        out += esc(raw.substring(pos - 1, sp.endCol - 1));
-                                    }
-                                    out += '</span>';
-                                    pos = sp.endCol;
-                                }
-                            }
-                            if (pos <= raw.length) {
-                                out += esc(raw.substring(pos - 1));
-                            }
-                            return out;
-                        }
-
-                        sourceHTML = sections.map(function(sec) {
-                            var isHook = typeof labelMap[sec.type] !== 'undefined';
-                            var cls = "src-section " + getSecCls(sec.type) + (sec.lines.length === 1 ? " single-line" : "");
-                            var label = getLabel(sec.type);
-                            var lblCls = getLabelCls(sec.type);
-                            var secLines = sec.lines;
-                            var rowHTML = secLines.map(function(l, i) {
-                                var ln = lineNo++;
-                                var first = i === 0;
-                                var showBtn = first && secLines.length > 1 && (isHook || sec.type.indexOf("fn-") === 0);
-                                var extraClass = bodyLines[ln] ? ' heredoc-body' : '';
-                                if (extSet[ln]) extraClass += ' external-line';
-                                var rawLine = lineText(ast, ln);
-                                var spans = gatherLineSpans(ast.tokens, ln, ast.source_lines);
-                                var lineHtml = renderLine(rawLine, spans, ln);
-                                return '<div class="src-line' + (first ? ' first-line' : '') + extraClass + '">' + (showBtn ? '<button class="collapse-btn" type="button">&#x25BC;</button>' : '') + '<span class="line-no">' + ln + '</span><pre><code>' + lineHtml + '</code></pre></div>';
-                            }).join('');
-                            return '<div class="' + cls + '">' + (label ? '<span class="' + lblCls + '">' + label + '</span>' : '') + rowHTML + '</div>';
-                        }).join('');
-                            var numDigits = String(lineNo - 1).length;
-                            linePad = (1 + numDigits) + 'ch';
-                        } catch(e) {
-                            sourceHTML = '<span style="color:var(--accent)">Error rendering source: ' + e.message + '</span>';
-                        }
-                    });
-                function attachCollapseHandler(preEl) {
-                    if (preEl._collapseInit) return;
-                    preEl._collapseInit = true;
-                    preEl.addEventListener("click", function (e) {
-                        var section = e.target.closest(".src-section");
-                        if (!section) return;
-                        var btn = e.target.closest(".collapse-btn");
-                        if (btn) {
-                            section.classList.toggle("collapsed");
-                            btn.innerHTML = section.classList.contains("collapsed") ? "&#x25B6;" : "&#x25BC;";
-                        } else if (section.classList.contains("collapsed") && e.target.closest(".src-line.first-line")) {
-                            section.classList.remove("collapsed");
-                            var cb = section.querySelector(".collapse-btn");
-                            if (cb) cb.innerHTML = "&#x25BC;";
-                        }
+        function applyDefaults(s) {
+            entry = s;
+            declared = s.overrides || [];
+            resDefaults = {
+                var_cpu: String(s.cpu || ""),
+                var_ram: String(s.ram || ""),
+                var_disk: String(s.disk || ""),
+                var_lxc_git_repo: String(s.git_repo || ""),
+            };
+            refDefaults = {
+                commit: String(s.pinned_commit || ""),
+                tag: String(s.git_tag || ""),
+                branch: String(s.git_branch || ""),
+            };
+            enableControls(true);
+            resInputs.forEach(function (inp) {
+                setSelectValue(inp, resDefaults[inp.getAttribute("data-var")]);
             });
-                }
-
-                function setOpen(open) {
-                    wrapper.classList.toggle("closed", !open);
-                    toggle.textContent = open ? TXT_CLOSE : TXT_OPEN;
-                    if (!open) return;
-                    var preEl = document.getElementById(preId);
-                    if (!preEl) return;
-                    if (sourceHTML && !preEl._rendered) {
-                        preEl.innerHTML = sourceHTML;
-                        preEl.style.setProperty("--line-pad", linePad);
-                        preEl._rendered = true;
-                        attachCollapseHandler(preEl);
-                        requestAnimationFrame(function() {
-                            preEl.querySelectorAll('.src-line').forEach(function(sl) {
-                                var ln = sl.querySelector('.line-no');
-                                var cd = sl.querySelector('pre');
-                                if (ln && cd && cd.offsetHeight > ln.offsetHeight * 1.3) {
-                                    sl.classList.add('wrapped');
-                                }
-                            });
-                        });
-                    } else if (!sourceHTML && !preEl.textContent) {
-                        preEl.textContent = "Loading source...";
-                    }
-                }
-
-                var toggle = document.createElement("button");
-                toggle.textContent = TXT_OPEN;
-                toggle.className = "hazard-btn";
-                toggle.title = "pun intended";
-                toggle.onclick = function () {
-                    setOpen(wrapper.classList.contains("closed"));
-                };
-
-                var copyBtn = document.createElement("button");
-                copyBtn.className = "source-copy-btn";
-                copyBtn.textContent = "Copy";
-                copyBtn.onclick = function () {
-                    var text = sourceText;
-                    if (!text) {
-                        var preEl = document.getElementById(preId);
-                        text = preEl ? preEl.textContent : "";
-                    }
-                    if (!text) return;
-                    copyToClipboard(text, copyBtn, "Copy");
-                };
-
-                if (auxGroup) {
-                    var srcCtrl = document.createElement("span");
-                    srcCtrl.className = "sh-source-control";
-                    srcCtrl.appendChild(copyBtn);
-                    srcCtrl.appendChild(toggle);
-                    auxGroup.appendChild(srcCtrl);
-                }
-
-                // Move flags into source wrapper
-                var flagsEl = document.getElementById("sh-flags");
-                if (flagsEl && flagsEl.children.length > 0) {
-                    wrapper.insertBefore(flagsEl, pre);
-                }
-
-                wrapper.addEventListener("click", function (e) {
-                    if (!wrapper.classList.contains("closed")) return;
-                    if (e.target.closest("button, a, .flag-pill, .hook-pill")) return;
-                    setOpen(true);
+            if (refMode && refValue) {
+                var modes = availableRefModes(s);
+                Array.from(refMode.options).forEach(function (opt) {
+                    if (!modes.includes(opt.value)) opt.remove();
                 });
-            });
+                refMode.value = defaultRefMode(s);
+                showRefMode();
+            }
+            updateCmd();
+        }
 
+        function showDates(s) {
+            var lines = [];
+            if (s.created_at) lines.push("Created: " + s.created_at.slice(0, 10));
+            if (s.updated_at) lines.push("Updated: " + s.updated_at.slice(0, 10));
+            dates.innerHTML = lines.length ? '<div class="dates-inner">' +
+                lines.map(function (l) { return "<span>" + l + "</span>"; }).join("") +
+                "</div>" : "";
+        }
+
+        function showHooks(s) {
+            if (!s.hooks) return;
+            var hookNames = s.hook_order || ["install_script", "post_install_script", "update_script"];
+            hookNames.forEach(function (hookName) {
+                if (!s.hooks[hookName]) return;
+                var f = document.createElement("span");
+                f.className = "flag-pill hook hook-" + hookName;
+                f.textContent = HOOK_LABELS[hookName];
+                f.addEventListener("click", function (e) {
+                    e.stopPropagation();
+                    viewer.openHook(hookName);
+                });
+                hooksGroup.appendChild(f);
+            });
+        }
+
+        function makeElement(tag, className, text) {
+            var el = document.createElement(tag);
+            el.className = className;
+            if (text) el.textContent = text;
+            return el;
+        }
+
+        var dates = document.getElementById("sh-dates");
+        var flags = document.getElementById("sh-flags");
+        var auxFlags = makeElement("span", "sh-aux-flags");
+        document.getElementById("sh-pills").appendChild(auxFlags);
+
+        var hooksGroup = makeElement("span", "sh-hooks");
+        hooksGroup.appendChild(makeElement("span", "hooks-label", "Hooks:"));
+        hooksGroup.style.display = "none"; // Until the details say which hooks there are.
+
+        var copyBtn = makeElement("button", "source-copy-btn", "Copy");
+        var toggle = makeElement("button", "hazard-btn", "Open source");
+        toggle.title = "pun intended";
+        var srcCtrl = makeElement("span", "sh-source-control");
+        srcCtrl.append(copyBtn, toggle);
+        var auxGroup = makeElement("span", "sh-aux");
+        auxGroup.appendChild(srcCtrl);
+        flags.append(hooksGroup, auxGroup);
+
+        var wrapper = makeElement("div", "source-toggle-wrapper closed");
+        var pre = makeElement("pre", "script-source");
+        pre.id = "source-" + slug;
+        wrapper.append(flags, pre);
+        document.querySelector(".script-header").after(wrapper);
+
+        var viewer = createSourceViewer({ wrapper: wrapper, pre: pre, toggle: toggle, render: renderSource });
+        copyBtn.addEventListener("click", function () {
+            var text = viewer.source();
+            if (text) copyToClipboard(text, copyBtn, "Copy");
+        });
+        viewer.load(function () {
+            return fetchJSON(siteURL("/ast/" + type + "/" + slug + ".json") + "?t=" + Date.now())
+                .then(function (ast) { return checkSource(ast, type, slug); });
+        });
+
+        var details = createLoader(function (state) {
+            if (state.status === "ready") {
+                applyDefaults(state.value);
+                showDates(state.value);
+                auxFlags.innerHTML = window.renderFlagPills(state.value);
+                showHooks(state.value);
+                hooksGroup.style.display = "";
+            } else if (state.status === "failed") {
+                var message = makeElement("div", "dates-inner");
+                dates.replaceChildren(message);
+                showLoadError(message, "Could not load the script details: " + state.error.message, details.retry);
+            } else {
+                dates.textContent = "";
+                enableControls(false);
+            }
+        });
+        details.open(function () {
+            return fetchJSON(siteURL("/scripts.json"))
+                .then(function (catalogue) { return findScript(catalogue, type, slug); });
+        });
     })();
 </script>

@@ -318,7 +318,7 @@ module AgentArtifacts
       return unless redirect && operators.any? { |t| t['start_col'] == column && t['op'] == op }
 
       source = ast.fetch('source_lines').fetch(line - 1)
-      # Baked recipe columns are UTF-16, not byte offsets. Only slice ASCII lines.
+      # Paths with other characters are not parsed; those keep inventory precision.
       return unless source.ascii_only?
 
       prefix = source.byteslice(0, redirect.fetch('start_col') - 1)

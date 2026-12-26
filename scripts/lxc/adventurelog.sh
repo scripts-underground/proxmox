@@ -152,7 +152,7 @@ function update_script() {
     create_backup /opt/adventurelog/backend/server/.env \
       /opt/adventurelog/backend/server/media
 
-    fetch_and_deploy_gh_release "adventurelog" "seanmorley15/adventurelog" "tarball"
+    fetch_and_deploy_gh_release "adventurelog" "seanmorley15/adventurelog" "tarball" "$CHECK_UPDATE_RELEASE"
     PYTHON_VERSION="3.13" setup_uv
 
     msg_info "Ensuring PostgreSQL Extensions"
@@ -185,6 +185,9 @@ function update_script() {
     systemctl start adventurelog-frontend
     msg_ok "Services Started"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

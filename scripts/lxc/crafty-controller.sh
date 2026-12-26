@@ -115,7 +115,7 @@ function update_script() {
       "/opt/crafty-controller/crafty/crafty-4/backups" \
       "/opt/crafty-controller/crafty/crafty-4/import"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gl_release "Crafty-Controller" "crafty-controller/crafty-4" "tarball" "latest" "/opt/crafty-controller/crafty/crafty-4"
+    CLEAN_INSTALL=1 fetch_and_deploy_gl_release "Crafty-Controller" "crafty-controller/crafty-4" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/crafty-controller/crafty/crafty-4"
 
     restore_backup
 
@@ -139,6 +139,9 @@ function update_script() {
     msg_ok "Started Crafty-Controller"
 
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

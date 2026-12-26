@@ -244,7 +244,7 @@ scripts:
       label: Administrator email
       help: Replaces the initial administrator email in the application environment file.
       domain: {kind: string, pattern: '^[A-Za-z0-9_.+%-]+@[A-Za-z0-9.-]+$'}
-      evidence: [{file: scripts/lxc/mediamanager.sh, match: '-e "s/admin@example.com/$var_admin_email/" \'}]
+      evidence: [{file: scripts/lxc/mediamanager.sh, match: '-e "s/admin@example.com/$var_lxc_admin_email/" \'}]
   llama-cpp:
     - name: var_lxc_backend
       label: Inference backend

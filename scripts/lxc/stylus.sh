@@ -68,12 +68,15 @@ function update_script() {
     systemctl stop stylus
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "stylus" "mmastrac/stylus" "singlefile" "latest" "/usr/bin/" "*_linux_$(get_system_arch)"
+    fetch_and_deploy_gh_release "stylus" "mmastrac/stylus" "singlefile" "$CHECK_UPDATE_RELEASE" "/usr/bin/" "*_linux_$(get_system_arch)"
 
     msg_info "Starting Service"
     systemctl start stylus
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

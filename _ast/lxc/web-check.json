@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "web-check",
   "type": "lxc",
-  "total_lines": 187,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: CrazyWolf13\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/Lissy93/web-check\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"web-check\"\nvar_tags=\"${var_tags:-network;analysis}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-12}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  export DEBIAN_FRONTEND=noninteractive\n  $STD apt -y install --no-install-recommends \\\n    git \\\n    traceroute \\\n    build-essential \\\n    xvfb \\\n    dbus \\\n    xorg \\\n    gtk2-engines-pixbuf \\\n    dbus-x11 \\\n    xfonts-base \\\n    xfonts-100dpi \\\n    xfonts-75dpi \\\n    xfonts-scalable \\\n    imagemagick \\\n    x11-apps\n  msg_ok \"Installed Dependencies\"\n\n  NODE_VERSION=\"22\" NODE_MODULE=\"yarn\" setup_nodejs\n\n  msg_info \"Setup Python3\"\n  $STD apt install -y python3\n  rm -rf /usr/lib/python3.*/EXTERNALLY-MANAGED\n  msg_ok \"Setup Python3\"\n\n  msg_info \"Installing Chrome\"\n  setup_deb822_repo \\\n    \"google-chrome\" \\\n    \"https://dl.google.com/linux/linux_signing_key.pub\" \\\n    \"https://dl.google.com/linux/chrome/deb/\" \\\n    \"stable\"\n  $STD apt update\n  $STD apt install -y google-chrome-stable libxss1 lsb-release\n  if [ -f /etc/apt/sources.list.d/google-chrome.list ]; then\n    rm /etc/apt/sources.list.d/google-chrome.list\n  fi\n  msg_ok \"Installed Chrome\"\n\n  msg_info \"Setting up Chrome\"\n  ln -sf /usr/bin/google-chrome-stable /usr/bin/chromium\n  /usr/bin/chromium --no-sandbox --version \u003e /etc/chromium-version\n  chmod 755 /usr/bin/chromium\n  msg_ok \"Setup Chrome\"\n\n  fetch_and_deploy_gh_release \"web-check\" \"Lissy93/web-check\" \"tarball\"\n\n  msg_info \"Installing Web-Check (Patience)\"\n  cd /opt/web-check || exit\n  cat \u003c\u003c 'EOF' \u003e /opt/web-check/.env\nCHROME_PATH=/usr/bin/chromium\nPUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium\nPUPPETEER_SKIP_DOWNLOAD='true'\nHEADLESS=true\nGOOGLE_CLOUD_API_KEY=''\nREACT_APP_SHODAN_API_KEY=''\nREACT_APP_WHO_API_KEY=''\nSECURITY_TRAILS_API_KEY=''\nCLOUDMERSIVE_API_KEY=''\nTRANCO_USERNAME=''\nTRANCO_API_KEY=''\nURL_SCAN_API_KEY=''\nBUILT_WITH_API_KEY=''\nTORRENT_IP_API_KEY=''\nPORT='3000'\nDISABLE_GUI='false'\nAPI_TIMEOUT_LIMIT='10000'\nAPI_CORS_ORIGIN='*'\nAPI_ENABLE_RATE_LIMIT='false'\nREACT_APP_API_ENDPOINT='/api'\nENABLE_ANALYTICS='false'\nEOF\n  $STD yarn install --frozen-lockfile --network-timeout 100000\n  msg_ok \"Installed Web-Check\"\n\n  msg_info \"Building Web-Check\"\n  $STD yarn build --production\n  msg_ok \"Built Web-Check\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c 'EOF' \u003e /opt/run_web-check.sh\n#!/bin/bash\nSCREEN_RESOLUTION=\"1280x1024x24\"\nif ! systemctl is-active --quiet dbus; then\n  echo \"Warning: dbus service is not running. Some features may not work properly.\"\nfi\n[[ -z \"${DISPLAY}\" ]] \u0026\u0026 export DISPLAY=\":99\"\nXvfb \"${DISPLAY}\" -screen 0 \"${SCREEN_RESOLUTION}\" \u0026\nXVFB_PID=$!\nsleep 2\ncd /opt/web-check\nexec yarn start\nEOF\n  chmod +x /opt/run_web-check.sh\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/web-check.service\n[Unit]\nDescription=Web Check Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nGroup=root\nWorkingDirectory=/opt/web-check\nEnvironmentFile=/opt/web-check/.env\nExecStartPre=/bin/bash -c \"service dbus start || true\"\nExecStartPre=/bin/bash -c \"if ! pgrep -f 'Xvfb.*:99' \u003e /dev/null; then Xvfb :99 -screen 0 1280x1024x24 \u0026 fi\"\nExecStart=/opt/run_web-check.sh\nRestart=on-failure\nEnvironment=DISPLAY=:99\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now web-check\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/web-check ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"web-check\" \"Lissy93/web-check\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop web-check\n    msg_ok \"Stopped Service\"\n\n    create_backup /opt/web-check/.env\n\n    NODE_VERSION=\"22\" NODE_MODULE=\"yarn\" setup_nodejs\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"web-check\" \"Lissy93/web-check\" \"tarball\"\n\n    restore_backup\n\n    msg_info \"Building Web-Check\"\n    cd /opt/web-check || exit\n    $STD yarn install --frozen-lockfile --network-timeout 100000\n    $STD yarn build --production\n    $STD npm cache clean --force\n    msg_ok \"Built Web-Check\"\n\n    msg_info \"Starting Service\"\n    systemctl start web-check\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"web-check\" -- \"$@\"\n",
+  "total_lines": 190,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: CrazyWolf13\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/Lissy93/web-check\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"web-check\"\nvar_tags=\"${var_tags:-network;analysis}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-12}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  export DEBIAN_FRONTEND=noninteractive\n  $STD apt -y install --no-install-recommends \\\n    git \\\n    traceroute \\\n    build-essential \\\n    xvfb \\\n    dbus \\\n    xorg \\\n    gtk2-engines-pixbuf \\\n    dbus-x11 \\\n    xfonts-base \\\n    xfonts-100dpi \\\n    xfonts-75dpi \\\n    xfonts-scalable \\\n    imagemagick \\\n    x11-apps\n  msg_ok \"Installed Dependencies\"\n\n  NODE_VERSION=\"22\" NODE_MODULE=\"yarn\" setup_nodejs\n\n  msg_info \"Setup Python3\"\n  $STD apt install -y python3\n  rm -rf /usr/lib/python3.*/EXTERNALLY-MANAGED\n  msg_ok \"Setup Python3\"\n\n  msg_info \"Installing Chrome\"\n  setup_deb822_repo \\\n    \"google-chrome\" \\\n    \"https://dl.google.com/linux/linux_signing_key.pub\" \\\n    \"https://dl.google.com/linux/chrome/deb/\" \\\n    \"stable\"\n  $STD apt update\n  $STD apt install -y google-chrome-stable libxss1 lsb-release\n  if [ -f /etc/apt/sources.list.d/google-chrome.list ]; then\n    rm /etc/apt/sources.list.d/google-chrome.list\n  fi\n  msg_ok \"Installed Chrome\"\n\n  msg_info \"Setting up Chrome\"\n  ln -sf /usr/bin/google-chrome-stable /usr/bin/chromium\n  /usr/bin/chromium --no-sandbox --version \u003e /etc/chromium-version\n  chmod 755 /usr/bin/chromium\n  msg_ok \"Setup Chrome\"\n\n  fetch_and_deploy_gh_release \"web-check\" \"Lissy93/web-check\" \"tarball\"\n\n  msg_info \"Installing Web-Check (Patience)\"\n  cd /opt/web-check || exit\n  cat \u003c\u003c 'EOF' \u003e /opt/web-check/.env\nCHROME_PATH=/usr/bin/chromium\nPUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium\nPUPPETEER_SKIP_DOWNLOAD='true'\nHEADLESS=true\nGOOGLE_CLOUD_API_KEY=''\nREACT_APP_SHODAN_API_KEY=''\nREACT_APP_WHO_API_KEY=''\nSECURITY_TRAILS_API_KEY=''\nCLOUDMERSIVE_API_KEY=''\nTRANCO_USERNAME=''\nTRANCO_API_KEY=''\nURL_SCAN_API_KEY=''\nBUILT_WITH_API_KEY=''\nTORRENT_IP_API_KEY=''\nPORT='3000'\nDISABLE_GUI='false'\nAPI_TIMEOUT_LIMIT='10000'\nAPI_CORS_ORIGIN='*'\nAPI_ENABLE_RATE_LIMIT='false'\nREACT_APP_API_ENDPOINT='/api'\nENABLE_ANALYTICS='false'\nEOF\n  $STD yarn install --frozen-lockfile --network-timeout 100000\n  msg_ok \"Installed Web-Check\"\n\n  msg_info \"Building Web-Check\"\n  $STD yarn build --production\n  msg_ok \"Built Web-Check\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c 'EOF' \u003e /opt/run_web-check.sh\n#!/bin/bash\nSCREEN_RESOLUTION=\"1280x1024x24\"\nif ! systemctl is-active --quiet dbus; then\n  echo \"Warning: dbus service is not running. Some features may not work properly.\"\nfi\n[[ -z \"${DISPLAY}\" ]] \u0026\u0026 export DISPLAY=\":99\"\nXvfb \"${DISPLAY}\" -screen 0 \"${SCREEN_RESOLUTION}\" \u0026\nXVFB_PID=$!\nsleep 2\ncd /opt/web-check\nexec yarn start\nEOF\n  chmod +x /opt/run_web-check.sh\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/web-check.service\n[Unit]\nDescription=Web Check Service\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nGroup=root\nWorkingDirectory=/opt/web-check\nEnvironmentFile=/opt/web-check/.env\nExecStartPre=/bin/bash -c \"service dbus start || true\"\nExecStartPre=/bin/bash -c \"if ! pgrep -f 'Xvfb.*:99' \u003e /dev/null; then Xvfb :99 -screen 0 1280x1024x24 \u0026 fi\"\nExecStart=/opt/run_web-check.sh\nRestart=on-failure\nEnvironment=DISPLAY=:99\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now web-check\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/web-check ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"web-check\" \"Lissy93/web-check\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop web-check\n    msg_ok \"Stopped Service\"\n\n    create_backup /opt/web-check/.env\n\n    NODE_VERSION=\"22\" NODE_MODULE=\"yarn\" setup_nodejs\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"web-check\" \"Lissy93/web-check\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n\n    restore_backup\n\n    msg_info \"Building Web-Check\"\n    cd /opt/web-check || exit\n    $STD yarn install --frozen-lockfile --network-timeout 100000\n    $STD yarn build --production\n    $STD npm cache clean --force\n    msg_ok \"Built Web-Check\"\n\n    msg_info \"Starting Service\"\n    systemctl start web-check\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"web-check\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -169,7 +169,7 @@
     "    create_backup /opt/web-check/.env",
     "",
     "    NODE_VERSION=\"22\" NODE_MODULE=\"yarn\" setup_nodejs",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"web-check\" \"Lissy93/web-check\" \"tarball\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"web-check\" \"Lissy93/web-check\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "",
     "    restore_backup",
     "",
@@ -184,6 +184,9 @@
     "    systemctl start web-check",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -221,7 +224,7 @@
     {
       "name": "update_script",
       "start_line": 148,
-      "end_line": 182,
+      "end_line": 185,
       "name_span": {
         "start_line": 148,
         "start_col": 10,
@@ -496,7 +499,7 @@
       "start_line": 4,
       "start_col": 1,
       "end_line": 4,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -1435,14 +1438,14 @@
       "end_col": 9
     },
     {
-      "kind": "string-sq",
+      "kind": "heredoc-delim",
       "start_line": 117,
       "start_col": 10,
       "end_line": 117,
       "end_col": 15
     },
     {
-      "kind": "heredoc-delim",
+      "kind": "string-sq",
       "start_line": 117,
       "start_col": 10,
       "end_line": 117,
@@ -1974,6 +1977,20 @@
       "end_col": 90
     },
     {
+      "kind": "string-dq",
+      "start_line": 165,
+      "start_col": 91,
+      "end_line": 165,
+      "end_col": 114
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 165,
+      "start_col": 92,
+      "end_line": 165,
+      "end_col": 113
+    },
+    {
       "kind": "command",
       "start_line": 167,
       "start_col": 5,
@@ -2123,99 +2140,204 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 180,
       "start_col": 3,
       "end_line": 180,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 181,
+      "start_col": 5,
+      "end_line": 181,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 181,
+      "start_col": 11,
+      "end_line": 181,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 181,
+      "start_col": 11,
+      "end_line": 181,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 181,
+      "start_col": 26,
+      "end_line": 181,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 182,
+      "start_col": 5,
+      "end_line": 182,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 182,
+      "start_col": 8,
+      "end_line": 182,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 182,
+      "start_col": 9,
+      "end_line": 182,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 182,
+      "start_col": 26,
+      "end_line": 182,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 182,
+      "start_col": 31,
+      "end_line": 182,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 182,
+      "start_col": 34,
+      "end_line": 182,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 182,
+      "start_col": 37,
+      "end_line": 182,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 182,
+      "start_col": 44,
+      "end_line": 182,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 182,
+      "start_col": 45,
+      "end_line": 182,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 183,
+      "start_col": 3,
+      "end_line": 183,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 181,
+      "start_line": 184,
       "start_col": 3,
-      "end_line": 181,
+      "end_line": 184,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 182,
+      "start_line": 185,
       "start_col": 1,
-      "end_line": 182,
+      "end_line": 185,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 184,
+      "start_line": 187,
       "start_col": 1,
-      "end_line": 184,
+      "end_line": 187,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 185,
+      "start_line": 188,
       "start_col": 1,
-      "end_line": 185,
+      "end_line": 188,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 186,
+      "start_line": 189,
       "start_col": 1,
-      "end_line": 186,
+      "end_line": 189,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 186,
+      "start_line": 189,
       "start_col": 8,
-      "end_line": 186,
+      "end_line": 189,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 186,
+      "start_line": 189,
       "start_col": 10,
-      "end_line": 186,
+      "end_line": 189,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 186,
+      "start_line": 189,
       "start_col": 21,
-      "end_line": 186,
+      "end_line": 189,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 186,
+      "start_line": 189,
       "start_col": 22,
-      "end_line": 186,
+      "end_line": 189,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 186,
+      "start_line": 189,
       "start_col": 66,
-      "end_line": 186,
+      "end_line": 189,
       "end_col": 77
     },
     {
       "kind": "string-dq",
-      "start_line": 186,
+      "start_line": 189,
       "start_col": 81,
-      "end_line": 186,
+      "end_line": 189,
       "end_col": 85
     },
     {
       "kind": "param-exp",
-      "start_line": 186,
+      "start_line": 189,
       "start_col": 82,
-      "end_line": 186,
+      "end_line": 189,
       "end_col": 84
     }
   ],
-  "bootstrap_line": 186,
+  "bootstrap_line": 189,
   "hooks": {
     "header_info": false,
     "install_script": true,

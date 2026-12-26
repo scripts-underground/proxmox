@@ -40,7 +40,7 @@ function install_script() {
   msg_info "Installing YunoHost (Patience)"
   touch /etc/.pve-ignore.resolv.conf
   curl -fsSLo /usr/share/keyrings/deb.sury.org-php.gpg https://packages.sury.org/php/apt.gpg
-  $STD bash <(curl -fsSL https://install.yunohost.org) -a
+  $STD run_downloaded_script https://install.yunohost.org bash -a
   msg_ok "Installed YunoHost"
 }
 

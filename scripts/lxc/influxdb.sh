@@ -22,7 +22,7 @@ function install_script() {
   msg_info "Setting up InfluxDB Repository"
   setup_deb822_repo \
     "influxdb" \
-    "https://repos.influxdata.com/influxdb2.key" \
+    "https://repos.influxdata.com/influxdata-archive.key" \
     "https://repos.influxdata.com/debian" \
     "stable" \
     "main"
@@ -49,6 +49,14 @@ function update_script() {
     msg_error "No ${APP} Installation Found!"
     exit
   fi
+
+  # The vendor replaces its signing key now and then; an old copy blocks updates.
+  setup_deb822_repo \
+    "influxdb" \
+    "https://repos.influxdata.com/influxdata-archive.key" \
+    "https://repos.influxdata.com/debian" \
+    "stable" \
+    "main" || return $?
 
   msg_info "Updating ${APP} LXC"
   $STD apt update

@@ -420,7 +420,7 @@ function update_script() {
       /opt/plane/apps/space/.env \
       /opt/plane/apps/web/.env
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "plane" "makeplane/plane" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "plane" "makeplane/plane" "tarball" "$CHECK_UPDATE_RELEASE"
 
     restore_backup
 
@@ -453,6 +453,9 @@ function update_script() {
     systemctl start plane-api plane-worker plane-beat plane-live plane-space
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

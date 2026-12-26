@@ -53,9 +53,9 @@ function update_script() {
     [[ -f /lib/systemd/system/rustdesk-api.service ]] && systemctl stop rustdesk-api
     msg_ok "Stopped Services"
 
-    fetch_and_deploy_gh_release "rustdesk-hbbr" "lejianwen/rustdesk-server" "binary" "latest" "" "rustdesk-server-hbbr*$(get_system_arch).deb"
-    fetch_and_deploy_gh_release "rustdesk-hbbs" "lejianwen/rustdesk-server" "binary" "latest" "" "rustdesk-server-hbbs*$(get_system_arch).deb"
-    fetch_and_deploy_gh_release "rustdesk-utils" "lejianwen/rustdesk-server" "binary" "latest" "" "rustdesk-server-utils*$(get_system_arch).deb"
+    fetch_and_deploy_gh_release "rustdesk-hbbr" "lejianwen/rustdesk-server" "binary" "$CHECK_UPDATE_RELEASE" "" "rustdesk-server-hbbr*$(get_system_arch).deb"
+    fetch_and_deploy_gh_release "rustdesk-hbbs" "lejianwen/rustdesk-server" "binary" "$CHECK_UPDATE_RELEASE" "" "rustdesk-server-hbbs*$(get_system_arch).deb"
+    fetch_and_deploy_gh_release "rustdesk-utils" "lejianwen/rustdesk-server" "binary" "$CHECK_UPDATE_RELEASE" "" "rustdesk-server-utils*$(get_system_arch).deb"
     fetch_and_deploy_gh_release "rustdesk-api" "lejianwen/rustdesk-api" "binary" "latest" "" "rustdesk-api-server*$(get_system_arch).deb"
 
     msg_info "Starting Services"
@@ -63,6 +63,9 @@ function update_script() {
     msg_ok "Started Services"
 
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

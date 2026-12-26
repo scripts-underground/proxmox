@@ -141,8 +141,11 @@ PY
     systemctl stop radicale
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Radicale" "Kozea/Radicale" "tarball" "latest" "/opt/radicale"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Radicale" "Kozea/Radicale" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/radicale"
     updated=yes
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   auth_extras=$(
     uv run --no-project --python 3.13 python - /opt/radicale/pyproject.toml << 'PY'

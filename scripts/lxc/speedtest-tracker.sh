@@ -204,7 +204,7 @@ function update_script() {
     cp -r /opt/speedtest-tracker /opt/speedtest-tracker-backup
     msg_ok "Backup Created"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "speedtest-tracker" "alexjustesen/speedtest-tracker" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "speedtest-tracker" "alexjustesen/speedtest-tracker" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Speedtest Tracker"
     cp -r /opt/speedtest-tracker-backup/.env /opt/speedtest-tracker/.env
@@ -226,6 +226,9 @@ function update_script() {
     systemctl start speedtest-tracker
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }
