@@ -24,7 +24,7 @@ function install_script() {
   $STD apt install -y libicu-dev
   msg_ok "Installed Dependencies"
 
-  fetch_and_deploy_gh_release "ombi" "Ombi-app/Ombi" "prebuild" "latest" "/opt/ombi" "linux-$(get_system_arch).tar.gz"
+  fetch_and_deploy_gh_release "ombi" "Ombi-app/Ombi" "prebuild" "latest" "/opt/ombi" "linux-$(get_system_arch both x64 arm64).tar.gz"
 
   msg_info "Creating Service"
   cat << EOF > /etc/systemd/system/ombi.service
@@ -64,18 +64,21 @@ function update_script() {
     systemctl stop ombi
     msg_ok "Stopped Service"
 
-    msg_info "Creating backup"
-    [[ -f /opt/ombi/Ombi.db ]] && mv /opt/ombi/Ombi.db /opt
-    [[ -f /opt/ombi/OmbiExternal.db ]] && mv /opt/ombi/OmbiExternal.db /opt
-    [[ -f /opt/ombi/OmbiSettings.db ]] && mv /opt/ombi/OmbiSettings.db /opt
-    [[ -f /opt/ombi/database.json ]] && mv /opt/ombi/database.json /opt
-    msg_ok "Backup created"
+    # An earlier version of this update moved these to /opt, and left them there when
+    # its download failed.
+    local file
+    for file in Ombi.db OmbiExternal.db OmbiSettings.db database.json; do
+      [[ -f "/opt/$file" ]] || continue
+      if [[ -e "/opt/ombi/$file" ]]; then
+        msg_warn "Ombi uses /opt/ombi/$file; an earlier update left another copy in /opt/$file"
+      else
+        mv "/opt/$file" "/opt/ombi/$file"
+      fi
+    done
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "ombi" "Ombi-app/Ombi" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/ombi" "linux-$(get_system_arch).tar.gz"
-    [[ -f /opt/Ombi.db ]] && mv /opt/Ombi.db /opt/ombi
-    [[ -f /opt/OmbiExternal.db ]] && mv /opt/OmbiExternal.db /opt/ombi
-    [[ -f /opt/OmbiSettings.db ]] && mv /opt/OmbiSettings.db /opt/ombi
-    [[ -f /opt/database.json ]] && mv /opt/database.json /opt/ombi
+    # Copy the release over the install instead of wiping it, so the databases,
+    # database.json and logs next to the app stay in place.
+    CLEAN_INSTALL=0 fetch_and_deploy_gh_release "ombi" "Ombi-app/Ombi" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/ombi" "linux-$(get_system_arch both x64 arm64).tar.gz"
 
     msg_info "Starting Service"
     systemctl start ombi
