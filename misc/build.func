@@ -741,7 +741,7 @@ install_ssh_keys_into_ct() {
       msg_error "prepare /root/.ssh failed"
       return 1
     }
-    pct push "$CTID" "$SSH_KEYS_FILE" /root/.ssh/authorized_keys > /dev/null 2>&1 ||
+    _lxc_push_file "$SSH_KEYS_FILE" /root/.ssh/authorized_keys > /dev/null 2>&1 ||
       pct exec "$CTID" -- sh -c "cat > /root/.ssh/authorized_keys" < "$SSH_KEYS_FILE" || {
       msg_error "write authorized_keys failed"
       return 1

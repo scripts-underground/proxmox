@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Runs the VM installers on a real Proxmox VE 9 that is itself a virtual machine.
+# Runs the VM installers and the guest suites on a real Proxmox VE 9 that is itself a
+# virtual machine.
 #
 #     tests/vm-installs/proxmox.sh prepare <disk-dir>
 #     tests/vm-installs/proxmox.sh check <disk-dir> <evidence-dir> <group>
+#     tests/vm-installs/proxmox.sh suites <disk-dir> <evidence-dir> <group>
 #
 # Only for a throwaway machine with /dev/kvm, such as a GitHub runner: it installs
 # packages and opens /dev/kvm to every user. "prepare" makes a disk with Proxmox VE
-# and the SSH keys for it. "check" starts a copy of that disk and runs one group of
-# tests/vm-installs/installers.sh in it.
+# and the SSH keys for it. The other two start a copy of that disk. "check" runs one
+# group of tests/vm-installs/installers.sh in it, "suites" one group of
+# tests/guest-suites/run.sh.
 set -Eeuo pipefail
 
 ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
@@ -67,14 +70,16 @@ make_work_dir() {
 # The guest's bridge vmbr0 ends in QEMU's own network. Its DHCP server also answers
 # the VMs behind that bridge, and the guest has a fixed address outside its range.
 # Without a boot index the BIOS can pick an added empty disk and stop there.
+# The UUID and the disk serials identify the machine; without the options it has none.
 start_guest() {
   qemu-system-x86_64 -name proxmox -machine q35,accel=kvm -cpu host -smp "$(nproc)" -m 12G \
+    -uuid "$(< /proc/sys/kernel/random/uuid)" \
     -display none -monitor none \
     -chardev "file,id=console,path=$LOGS/proxmox-console.log,append=on" -serial chardev:console \
     -netdev user,id=net0,ipv6=off,net=10.0.2.0/24,dhcpstart=10.0.2.50,hostfwd=tcp:127.0.0.1:2222-10.0.2.10:22 \
     -device "virtio-net-pci,netdev=net0,mac=$NIC_MAC,addr=0x10" \
     -drive "file=$1,format=qcow2,if=none,id=system,cache=unsafe,discard=unmap,detect-zeroes=unmap" \
-    -device virtio-blk-pci,drive=system,bootindex=1 \
+    -device virtio-blk-pci,drive=system,bootindex=1,serial=su-system \
     "${@:2}" < /dev/null &
   QEMU_PID=$!
   wait_for_boot ''
@@ -251,8 +256,8 @@ prepare() {
   ls -lh "$DISKS"
 }
 
-check() {
-  local group=$1
+# Starts a copy of the prepared disk with an empty second one and this checkout.
+start_proxmox() {
   mkdir -p "$LOGS"
   chmod 600 "$DISKS/key"
   qemu-img create -q -f qcow2 -b "$DISKS/proxmox.qcow2" -F qcow2 "$WORK/system.qcow2"
@@ -264,8 +269,22 @@ check() {
     -device virtio-blk-pci,drive=data,serial=vmdata
   tar -C "$ROOT" --exclude=./.git --owner=0 --group=0 -cz . |
     guest 'mkdir -p /root/checkout /root/evidence && tar -xz -C /root/checkout'
+}
+
+check() {
+  local group=$1
+  start_proxmox
   guest bash /root/checkout/tests/vm-installs/installers.sh "$group" /root/evidence < /dev/null ||
     fail "The $group installers failed, see above"
+}
+
+# run.sh stays on this machine, because evidence has to leave the guest while it runs.
+suites() {
+  local group=$1
+  start_proxmox
+  export DISKS
+  export -f guest
+  "$ROOT/tests/guest-suites/run.sh" "$group" "$LOGS" || fail "The $group suites failed, see above"
 }
 
 finish() {
@@ -293,13 +312,13 @@ finish() {
 }
 
 usage() {
-  printf 'usage: %s prepare <disk-dir> | check <disk-dir> <evidence-dir> <group>\n' "$0" >&2
+  printf 'usage: %s prepare <disk-dir> | check|suites <disk-dir> <evidence-dir> <group>\n' "$0" >&2
   exit 64
 }
 
 main() {
   case "${1-} $#" in
-    'prepare 2' | 'check 4') ;;
+    'prepare 2' | 'check 4' | 'suites 4') ;;
     *) usage ;;
   esac
   DISKS=$2 LOGS=${3-}
@@ -307,7 +326,7 @@ main() {
   trap 'printf "Failed at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
   setup_machine
   make_work_dir
-  if [[ "$1" == prepare ]]; then prepare; else check "$4"; fi
+  "$1" "${@:4}"
 }
 
 main "$@"

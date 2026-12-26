@@ -117,7 +117,9 @@ def consume(source,projection,site,expected,card_output=None):
         file=public_file(site,item['page'])/'index.html';text=file.read_text();page=HTML(text)
         require(page.text('h1')==[' '.join(meta['title'].split())] and any(v.startswith(' '.join(meta['title'].split())+' | ') for v in page.text('title')),'contribution HTML title differs: '+key)
         require('var type = '+json.dumps(kind)+';' in text and 'var slug = '+json.dumps(slug)+';' in text and 'siteURL("/scripts.json")' in text and 'siteURL("/ast/" + type + "/" + slug + ".json")' in text,'contribution HTML catalogue/AST reference differs: '+key)
-        require(any(item['script'] in v['text'] for v in page.nodes if v['tag']=='code' and 'install-code' in v['attrs'].get('class','').split()),'contribution HTML script reference differs: '+key)
+        # The page shows the command of the catalogue's first mirror, which ends in the script's path.
+        command=next(iter(item['install'].values()))
+        require(command.endswith(" '"+item['script'].lstrip('/')+"'") and [v['text'] for v in page.nodes if v['tag']=='code' and 'install-code' in v['attrs'].get('class','').split()]==[command],'contribution HTML script reference differs: '+key)
         assets_for(page);pages[key]=file
     for kind in ('lxc','addon','pve','vm'):
         page=HTML((site/kind/'index.html').read_text());assets_for(page)
@@ -149,7 +151,7 @@ def output_negatives(run,source,projection,site,expected):
     changed=read_json(catalogue);changed['scripts'][0]['script']='/scripts/lxc/owned-corrupt-link.sh'
     ast_bad=read_json(ast);ast_bad['source']+='\n# owned corruption control\n'
     card_js=site/'assets/js/cards.js'
-    controls=[('invalid-json',catalogue,b'{'),('wrong-script-link',catalogue,json.dumps(changed).encode()),('wrong-ast-source',ast,json.dumps(ast_bad).encode()),('wrong-html-reference',html,html.read_bytes().replace(b'siteURL("/scripts.json")',b'siteURL("/owned-corrupt.json")',1)),('wrong-required-asset',card_js,card_js.read_bytes()+b'\n// owned corruption control\n')]
+    controls=[('invalid-json',catalogue,b'{'),('wrong-script-link',catalogue,json.dumps(changed).encode()),('wrong-ast-source',ast,json.dumps(ast_bad).encode()),('wrong-html-reference',html,html.read_bytes().replace(b'siteURL("/scripts.json")',b'siteURL("/owned-corrupt.json")',1)),('wrong-install-command',html,html.read_bytes().replace(item['script'].lstrip('/').encode(),b'scripts/lxc/owned-corrupt-link.sh')),('wrong-required-asset',card_js,card_js.read_bytes()+b'\n// owned corruption control\n')]
     missing=next((v for v in rows if v.get('logo','') and v['logo'].startswith('/assets/') and not public_file(source,v['logo']).is_file()),None)
     if missing:
         page=public_file(site,missing['page'])/'index.html';raw=page.read_bytes();controls.append(('broken-declared-logo-fallback',page,re.sub(b'onerror="[^"]*"',b'onerror="this.onerror=null"',raw,count=1)))

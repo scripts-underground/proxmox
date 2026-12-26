@@ -109,8 +109,9 @@ function update_script() {
       declare -F run_downloaded_script _tools_stage_dir > /dev/null || return $?
       stage=$(mktemp /usr/local/sbin/.update.XXXXXXXX) || return $?
       if {
-        # "Update Apps" on the host finds out from these lines what it updates.
-        printf '#!/usr/bin/env bash\ndeclare -- NSAPP=seerr\ndeclare -- LXC_SCRIPT_ID=seerr\n' &&
+        # "Update Apps" on the host reads the app from this line. Without a script ID it
+        # treats the requirements as unknown: they are those of the other project's script.
+        printf '#!/usr/bin/env bash\ndeclare -- NSAPP=seerr\n' &&
           declare -f run_downloaded_script _tools_stage_dir &&
           printf '%s\n' 'msg_error() { builtin printf "%s\n" "$*" >&2; }' &&
           printf 'run_downloaded_script %q %q\nexit "$?"\n' \

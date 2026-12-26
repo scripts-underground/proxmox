@@ -104,6 +104,7 @@ INPUT_BINDINGS['maintenance-node24-vite','fixture']['runtime_npm'] = Input('file
 for suite in ('maintenance-webtrees','maintenance-zigbee2mqtt','maintenance-immich'):
     INPUT_BINDINGS[suite,'fixture']['maintenance_next_references'] = Input('tree','MAINTENANCE_NEXT_REFERENCES')
 INPUT_BINDINGS['maintenance-webtrees','fixture']['maintenance_caddy'] = Input('executable','MAINTENANCE_CADDY')
+INPUT_BINDINGS['maintenance-tubearchivist','native-unit'] = {'ta_native_fixtures': Input('tree','TA_NATIVE_FIXTURES')}
 INPUT_BINDINGS['maintenance-replacement-review','fixture'] = {
     'alpine_busybox': Input('executable','ALPINE_BUSYBOX'),
     'replacement_tools': Input('file','REPLACEMENT_TOOLS',False),

@@ -298,12 +298,17 @@ try {
     assert.ok(invalid.errors.every(e => e.guidance.includes('get_script_variables')));
     assert.ok(!JSON.stringify(invalid).includes('NEVER_ECHO_THIS'));
   }
-  // Real published script, not a fixture: its nonempty :- commit shadows tags.
-  const shadowed = await ok('build_install_command', { type: 'lxc', slug: 'odysseus', mirror, values: { var_lxc_git_tag: 'v1', var_lxc_pinned_commit: '' } });
-  assert.ok(shadowed.errors.some(e => e.code === 'cannot_clear_default'));
+  // Real published script, not a fixture: its pin uses `-`, so an empty value drops it
+  // and the tag counts. domain.test.ts covers a `:-` pin, which cannot be cleared.
+  const cleared = await ok('build_install_command', { type: 'lxc', slug: 'odysseus', mirror, values: { var_lxc_git_tag: 'v1', var_lxc_pinned_commit: '' }, include_details: true });
+  assert.equal(cleared.valid, true, JSON.stringify(cleared.errors));
+  assert.equal(cleared.effective_values.var_lxc_pinned_commit, '');
+  assert.deepEqual(cleared.effective_selection, { variable: 'var_lxc_git_tag', mode: 'tag', value: 'v1' });
+  assert.ok(cleared.command.includes(" var_lxc_pinned_commit='' "));
+  assert.ok(!cleared.warnings.some(w => typeof w === 'object' && w.code === 'empty_uses_default'));
   const omittedPin = await ok('build_install_command', { type: 'lxc', slug: 'odysseus', mirror, values: { var_lxc_git_branch: 'main' } });
   assert.ok(omittedPin.errors.some(e => e.code === 'shadowed_by_default' && e.blocking_variable === 'var_lxc_pinned_commit'));
-  for (const slug of ['odysseus', 'strata', 'cops']) {
+  for (const slug of ['strata', 'cops']) {
     const published = await detail(slug);
     const pin = published.variables.find(v => v.name === 'var_lxc_pinned_commit').default.value;
     const restored = await ok('build_install_command', { type: 'lxc', slug, mirror, values: { var_lxc_pinned_commit: '' }, include_details: true });
@@ -486,12 +491,12 @@ try {
       if (method === 'tools/list') assert.deepEqual(rpc.result.tools.find(t => t.name === 'build_install_command').outputSchema.properties.warnings, commandSchema.properties.warnings);
       if (method === 'tools/call') measured(`search_scripts (${version})`, { query: 'jellyfin' }, rpc.result);
     }
-    const args = { type: 'lxc', slug: 'odysseus', mirror, values: { var_lxc_pinned_commit: '' } };
+    const args = { type: 'lxc', slug: 'strata', mirror, values: { var_lxc_pinned_commit: '' } };
     const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'build_install_command', arguments: args } }) });
     assert.equal(response.status, 200);
     const rpc = await response.json(); assert.ok(!rpc.error, JSON.stringify(rpc));
     measured('build_install_command', args, rpc.result);
-    const pin = (await detail('odysseus')).variables.find(v => v.name === 'var_lxc_pinned_commit').default.value;
+    const pin = (await detail('strata')).variables.find(v => v.name === 'var_lxc_pinned_commit').default.value;
     assert.ok(rpc.result.structuredContent.warnings.some(w => typeof w === 'object' && w.code === 'empty_uses_default' && w.default_value === pin));
     console.log(`${version}: initialize, ping, tools/list, tools/call all JSON, no session`);
   }

@@ -137,7 +137,7 @@ for verbose in ('no', 'yes'):
   if fault in ('emulator-missing','pinned-players'):
    check(name+'/independent emulator pin',False,'EmulatorJS/EmulatorJS/releases/tags/v2.0' in read(c/'requests'))
   if fault in ('emulator-missing','pinned-players'):check(name+'/loader consumer','operator emulatorjs/data/loader.js\n',read(players/'emulatorjs/data/loader.js'))
-  check(name+'/runtime policy','node=24\n'*(2 if expected else 1),read(c/'runtime'))
+  check(name+'/runtime policy','node=26\n'*(2 if expected else 1),read(c/'runtime'))
   check(name+'/final pending retired',False,(c/'pending/romm').exists());check(name+'/maintenance mode',0o600,(c/'locks/romm.lock').stat().st_mode&0o777)
   check(name+'/stable maintenance inode',lock_inode,(c/'locks/romm.lock').stat().st_ino)
   check(name+'/frozen command unchanged',digest,hashlib.sha256((c/'sbin/update').read_bytes()).hexdigest())

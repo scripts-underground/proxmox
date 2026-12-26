@@ -3,18 +3,21 @@
 
     sudo env PATH="$PATH" TMPDIR=/disk/scratch tests/ci [standalone] [fixtures] [hooks]
 
-Suites that need a prepared guest or downloaded inputs run through tests/run. They
-are listed here as not run, so a green result never claims more than it proved.
+Suites that need a prepared guest or downloaded inputs run through tests/run, in the
+guest-suites workflow. They are listed at the end as not run here, so a green result
+never claims more than it proved.
 """
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'tests/lib'))
+sys.path[:0] = [str(ROOT / 'tests/lib'), str(ROOT / 'tests/guest-suites')]
+from suites import in_guest
 from test_registry import INPUT_BINDINGS, REGISTRY
 
 # The hooks group runs its members one by one; the rest are steps of the workflow.
@@ -66,16 +69,21 @@ def fixtures():
 
 
 def hooks():
-    """One cold install or update per app. Some need recorded upstream files."""
+    """One cold install or update per app. Some read pinned upstream files."""
+    state = Path('/var/lib/scripts-underground')
     # The hooks mount their own state here; a guest with an installed app already has it.
-    Path('/var/lib/scripts-underground/update-pending').mkdir(parents=True, exist_ok=True)
-    tests, skipped = {}, []
-    for path in sorted((ROOT / 'tests/runtime-hooks').glob('*.sh')):
-        if 'MAINTENANCE_REFERENCES' in path.read_text():
-            skipped.append('hook ' + path.stem)
-        else:
-            tests['hook ' + path.stem] = ['bash', str(path)]
-    return tests, skipped
+    (state / 'update-pending').mkdir(parents=True, exist_ok=True)
+    # Readarr's hook covers /var/lib and keeps only the framework's own directory there,
+    # so what it reads and writes has to be inside that directory.
+    kept = Path(tempfile.mkdtemp(prefix='ci-hooks.', dir=state))
+    references = kept / 'references'
+    subprocess.run([sys.executable, '-B', str(ROOT / 'tests/guest-suites/inputs.py'), '--hooks', str(references)],
+                   check=True)
+    os.environ['MAINTENANCE_REFERENCES'] = str(references)
+    tests = {'hook ' + path.stem: ['bash', str(path)]
+             for path in sorted((ROOT / 'tests/runtime-hooks').glob('*.sh'))}
+    tests['hook readarr-release'][:0] = ['env', f'TMPDIR={kept}']
+    return tests, []
 
 
 def passed(name, returncode, output):
@@ -99,15 +107,20 @@ def run(item):
     return name, good
 
 
+def not_run_report(skipped):
+    """Where the skipped suites run instead, and any that would run nowhere."""
+    guest = [name for name in skipped if name in in_guest()]
+    nowhere = [name for name in skipped if name not in in_guest()]
+    return (f'Not run here, the guest-suites workflow runs them: {", ".join(guest) or "none"}\n'
+            f'Not run anywhere: {", ".join(nowhere) or "none"}')
+
+
 def main():
     groups = {'standalone': (standalone, 1), 'fixtures': (fixtures, 1), 'hooks': (hooks, os.cpu_count())}
     selected = sys.argv[1:] or list(groups)
     if unknown := [name for name in selected if name not in groups]:
         raise SystemExit(f'unknown group: {", ".join(unknown)}')
-    scratch = Path(os.environ['TMPDIR'])
-    references = scratch / 'no-references'
-    references.mkdir(parents=True, exist_ok=True)
-    os.environ['MAINTENANCE_REFERENCES'] = str(references)
+    Path(os.environ['TMPDIR']).mkdir(parents=True, exist_ok=True)
     failed, skipped = [], []
     for group in selected:
         discover, workers = groups[group]
@@ -117,7 +130,7 @@ def main():
         skipped += omitted
         with ThreadPoolExecutor(workers) as pool:
             failed += [name for name, good in pool.map(run, tests.items()) if not good]
-    print(f'Not run here, needs tests/run in the prepared guest: {", ".join(skipped) or "none"}')
+    print(not_run_report(skipped))
     print(f'Failed: {", ".join(failed) or "none"}')
     return bool(failed)
 
