@@ -68,6 +68,8 @@ func TestInstallerTransportPolicy(t *testing.T) {
 		{"curl stdout path", `curl -fsSL --output /dev/stdout "$url" | bash`, 1},
 		{"curl option operand is not an output", `curl -fsSL -H -o "$url" | bash`, 1},
 		{"curl operand ends the option cluster", `curl -fsSLHAccept:o "$url" | bash`, 1},
+		{"curl unquoted value can add a transfer", `curl -o saved --header=$header "$url" | bash`, 1},
+		{"curl attached URL is a transfer", `curl -o saved --url="$first" "$second" | bash`, 1},
 		{"curl attached value is not an output", `curl --header="$header" "$url" | bash`, 1},
 		{"curl second transfer", `curl -o saved "$first" "$second" | bash`, 1},
 		{"curl later stdout option", `curl -o saved "$first" -o - "$second" | bash`, 1},

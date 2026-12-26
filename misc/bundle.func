@@ -489,6 +489,8 @@ _lxc_push_file() {
   local sent received
   pct push "$CTID" "$1" "$2" >&2 || return $?
   sent=$(sha256sum < "$1") && received=$(pct exec "$CTID" -- sha256sum -- "$2") || return $?
+  # sha256sum marks a path that contains a backslash with a leading one.
+  received=${received#\\}
   [[ "${sent%% *}" == "${received%% *}" ]] || return 74
 }
 

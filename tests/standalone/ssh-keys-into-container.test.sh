@@ -4,8 +4,9 @@
 set -euo pipefail
 
 ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d)/"with a space"
+mkdir "$work"
+trap 'rm -rf "${work%/*}"' EXIT
 # shellcheck source=/dev/null
 source "$ROOT/misc/bundle.func"
 # shellcheck source=/dev/null
@@ -37,7 +38,7 @@ pct() {
     sha256sum) sha256sum -- "$work/ct$3" ;;
     sh)
       [[ "$FULL" != yes || "$3" != cat* ]] || return 1
-      sh -c "${3//\/root\/.ssh/"$work/ct/root/.ssh"}"
+      sh -c "${3//\/root\/.ssh/"'$work/ct/root/.ssh'"}"
       ;;
     *) return 97 ;;
   esac

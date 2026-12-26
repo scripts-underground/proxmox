@@ -267,6 +267,8 @@ func installerTransfers(args []*syntax.Word, options downloaderOptions) download
 				transfers.outputs = append(transfers.outputs, false)
 			} else if options.remote != 0 && arg == "--remote-name-all" {
 				transfers.remoteAll = true
+			} else if strings.HasPrefix(arg, "--url=") {
+				transfers.urls++
 			} else if slices.Contains(options.longOperands, arg) {
 				i++
 			}
@@ -294,7 +296,8 @@ func installerTransfers(args []*syntax.Word, options downloaderOptions) download
 	return transfers
 }
 
-// installerOptionPrefix returns the literal start of a word that is an option.
+// installerOptionPrefix returns the literal start of a word that is an option. An
+// unquoted expansion after it can split into more words, so that is no single option.
 func installerOptionPrefix(word *syntax.Word) string {
 	if len(word.Parts) == 0 {
 		return ""
@@ -302,6 +305,13 @@ func installerOptionPrefix(word *syntax.Word) string {
 	start, ok := word.Parts[0].(*syntax.Lit)
 	if !ok || len(start.Value) < 2 || start.Value[0] != '-' {
 		return ""
+	}
+	for _, part := range word.Parts[1:] {
+		switch part.(type) {
+		case *syntax.Lit, *syntax.SglQuoted, *syntax.DblQuoted:
+		default:
+			return ""
+		}
 	}
 	return start.Value
 }

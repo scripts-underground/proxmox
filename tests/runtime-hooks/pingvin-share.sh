@@ -57,7 +57,8 @@ runtime_hooks_setup() {
   if [[ "$variant" == *old-service ]]; then
     printf '%s\n' "$pingvin_old_env" > "$c$kept_root/.env"
     pingvin_old_unit > "$units/pingvin-share.service"
-    [[ "$variant" == old-service ]] || sed -i 's/^User=root$/User=operator/' "$units/pingvin-share.service"
+    [[ "$variant" == old-service ]] ||
+      sed -i -e 's/^User=root$/User=operator/' -e '1i # The frontend is reached through Caddy' "$units/pingvin-share.service"
   else
     printf '# operator unit\n' > "$units/pingvin-share.service"
     printf 'DATABASE_URL=file:/srv/operator.db\n' > "$c$kept_root/.env"

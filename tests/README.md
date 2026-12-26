@@ -435,7 +435,7 @@ The public CLI never takes the baseline path as an extra command-line argument.
 
 ### Where the inputs come from
 
-`python3 -B tests/guest-suites/inputs.py <new directory>` downloads every input the suites require in their first mode and writes `<directory>/parameters.json`: suite name -> `parameters`. Run it as root on x86_64 with git, in a directory inside the target workspace. `tests/guest-suites/inputs.json` pins each public source by version or commit and by SHA256. Three inputs are made locally: pnpm's report of a stale lockfile is recorded from a real run of the pinned pnpm, the LazyLibrarian fixture is packed from its pinned commit, uv and Python, and the Tube Archivist tree gets a BgUtil that npm builds from its pinned commit and lockfile.
+`python3 -B tests/guest-suites/inputs.py <new directory>` downloads every input the suites require in their first mode and writes `<directory>/parameters.json`: suite name -> `parameters`. Run it as root on x86_64 with git and dpkg-deb, in a directory inside the target workspace. `tests/guest-suites/inputs.json` pins each public source by version or commit and by SHA256. Three inputs are made locally: pnpm's report of a stale lockfile is recorded from a real run of the pinned pnpm, the LazyLibrarian fixture is packed from its pinned commit, uv and Python, and the Tube Archivist tree gets a BgUtil that npm builds from its pinned commit and lockfile.
 
 With `--hooks` it only makes what `tests/runtime-hooks/` reads, and the directory itself is `MAINTENANCE_REFERENCES`. `tests/ci hooks` does this itself.
 
