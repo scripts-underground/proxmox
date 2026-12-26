@@ -24,7 +24,7 @@ function install_script() {
   $STD apt install -y git libicu-dev cron
   msg_ok "Installed Dependencies"
 
-  fetch_and_deploy_gh_release "recyclarr" "recyclarr/recyclarr" "prebuild" "latest" "/usr/local/bin" "recyclarr-linux-$(get_system_arch).tar.xz"
+  fetch_and_deploy_gh_release "recyclarr" "recyclarr/recyclarr" "prebuild" "latest" "/usr/local/bin" "recyclarr-linux-$(get_system_arch both x64 arm64).tar.xz"
 
   msg_info "Configuring Recyclarr"
   mkdir -p /root/.config/recyclarr/{configs,includes}
@@ -57,7 +57,7 @@ function update_script() {
   fi
 
   if check_for_gh_release "recyclarr" "recyclarr/recyclarr"; then
-    fetch_and_deploy_gh_release "recyclarr" "recyclarr/recyclarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "recyclarr-linux-$(get_system_arch).tar.xz"
+    fetch_and_deploy_gh_release "recyclarr" "recyclarr/recyclarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "recyclarr-linux-$(get_system_arch both x64 arm64).tar.xz"
 
     RECYCLARR_DIR="/root/.config/recyclarr"
     mkdir -p "$RECYCLARR_DIR/includes"

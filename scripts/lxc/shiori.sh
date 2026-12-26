@@ -22,7 +22,7 @@ var_lxc_git_repo="${var_lxc_git_repo:-go-shiori/shiori}"
 
 function install_script() {
   msg_info "Fetching Shiori"
-  fetch_and_deploy_gh_release "shiori" "$var_lxc_git_repo" "prebuild" "latest" "/opt/shiori" "shiori_Linux_$(get_system_arch)_*.tar.gz"
+  fetch_and_deploy_gh_release "shiori" "$var_lxc_git_repo" "prebuild" "latest" "/opt/shiori" "shiori_Linux_$(get_system_arch both x86_64 aarch64)_*.tar.gz"
   chmod +x /opt/shiori/shiori
   msg_ok "Fetched Shiori"
 
@@ -70,15 +70,10 @@ function update_script() {
     systemctl stop shiori
     msg_ok "Stopped Service"
 
-    if [[ -d /opt/shiori/data ]]; then
-      cp -rp /opt/shiori/data /tmp/shiori_data
-    fi
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "shiori" "$var_lxc_git_repo" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/shiori" "shiori_Linux_$(get_system_arch)_*.tar.gz"
+    # Copy the release over the install instead of wiping it: Shiori keeps its database
+    # and archives in /opt/shiori/.local/share/shiori.
+    CLEAN_INSTALL=0 fetch_and_deploy_gh_release "shiori" "$var_lxc_git_repo" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/shiori" "shiori_Linux_$(get_system_arch both x86_64 aarch64)_*.tar.gz"
     chmod +x /opt/shiori/shiori
-    if [[ -d /tmp/shiori_data ]]; then
-      cp -rp /tmp/shiori_data /opt/shiori/data
-      rm -rf /tmp/shiori_data
-    fi
 
     msg_info "Starting Service"
     systemctl start shiori
