@@ -3,7 +3,7 @@
   "slug": "pingvin-share",
   "type": "lxc",
   "total_lines": 211,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/stonith404/pingvin-share\n\n# shellcheck disable=SC2034\nAPP=\"Pingvin Share\"\nvar_tags=\"${var_tags:-file-sharing}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_lxc_git_repo=\"${var_lxc_git_repo:-stonith404/pingvin-share}\"\n\npingvin_dependencies() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y git curl openssl build-essential python3 caddy || return $?\n  msg_ok \"Installed Dependencies\"\n  NODE_VERSION=\"24\" setup_nodejs\n}\n\n# One absolute database path serves the migration, seed and application steps.\n# Only a missing file or the never-working file from earlier installs is written.\npingvin_write_env() (\n  local env=/opt/pingvin-share/.env\n  mkdir -p /opt/pingvin-share/data || return $?\n  if [[ -e \"$env\" || -L \"$env\" ]]; then\n    [[ \"$(\u003c \"$env\")\" == $'DATABASE_URL=file:./data/pingvin-share.db\\nPORT=80' ]] || return 0\n  fi\n  umask 077\n  cat \u003c\u003c EOF \u003e \"$env.new\" || return $?\nDATABASE_URL=file:/opt/pingvin-share/data/pingvin-share.db?connection_limit=1\nDATA_DIRECTORY=/opt/pingvin-share/data\nCONFIG_FILE=/opt/pingvin-share/config.yaml\nBACKEND_PORT=8080\nPORT=3333\nAPI_URL=http://127.0.0.1:8080\nNODE_ENV=production\nNEXT_TELEMETRY_DISABLED=1\nEOF\n  mv -f \"$env.new\" \"$env\"\n)\n\n# The backend and frontend are separate packages; the repository root has no build.\npingvin_build() (\n  export NEXT_TELEMETRY_DISABLED=1\n  cd /opt/pingvin-share/backend || return $?\n  $STD npm ci --include=dev || return $?\n  $STD npx prisma generate || return $?\n  $STD npm run build || return $?\n  cd /opt/pingvin-share/frontend || return $?\n  $STD npm ci --include=dev || return $?\n  $STD npm run build || return $?\n  if [[ ! -f /opt/pingvin-share/backend/dist/src/main.js || ! -f .next/BUILD_ID ]]; then\n    msg_error \"The Pingvin Share build is incomplete\"\n    return 252\n  fi\n)\n\npingvin_unit() {\n  local role=$1 script=start\n  [[ \"$role\" != backend ]] || script=prod\n  cat \u003c\u003c EOF\n[Unit]\nDescription=Pingvin Share ($role)\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/pingvin-share/$role\nEnvironmentFile=/opt/pingvin-share/.env\nExecStart=/usr/bin/npm run $script\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n}\n\n# The exact unit from older versions of this script. It started a file the build\n# never made.\npingvin_has_old_unit() {\n  cmp -s - /etc/systemd/system/pingvin-share.service \u003c\u003c EOF\n[Unit]\nDescription=Pingvin Share\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/pingvin-share\nEnvironmentFile=/opt/pingvin-share/.env\nExecStart=/usr/bin/node /opt/pingvin-share/backend/dist/main.js\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n}\n\n# An operator's own unit from before the split would start a second backend. It is\n# never replaced; it only has to name the frontend.\npingvin_has_backend_unit() {\n  local unit=/etc/systemd/system/pingvin-share.service text\n  ! pingvin_has_old_unit || return 1\n  text=$(cat \"$unit\" \"$unit.d\"/*.conf 2\u003e /dev/null) || true\n  [[ \"$text\" != *frontend* ]] || return 1\n  grep -qE '^(WorkingDirectory=/opt/pingvin-share(/backend)?/?$|ExecStart=.*/opt/pingvin-share/backend/)' \u003c\u003c\u003c \"$text\"\n}\n\npingvin_write_services() {\n  local unit=/etc/systemd/system/pingvin-share\n  pingvin_unit backend \u003e \"$unit-backend.service\" || return $?\n  if [[ ! -e \"$unit.service\" ]] || pingvin_has_old_unit; then\n    pingvin_unit frontend \u003e \"$unit.service\" || return $?\n  fi\n  # Same routing as upstream's image, on the advertised port.\n  cat \u003c\u003c EOF \u003e /etc/caddy/Caddyfile || return $?\n:80 {\n\treverse_proxy /api/* http://127.0.0.1:8080\n\treverse_proxy http://127.0.0.1:3333\n}\nEOF\n  systemctl daemon-reload\n}\n\n# Only the hooks and var_lxc_* context enter the cold bundles.\nvar_lxc_pingvin_share_recipe=$(declare -f pingvin_dependencies pingvin_write_env pingvin_build pingvin_unit pingvin_has_old_unit pingvin_has_backend_unit pingvin_write_services)\n\nfunction install_script() {\n  # shellcheck disable=SC1091\n  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_pingvin_share_recipe\" || return $?\n  pingvin_dependencies || return $?\n\n  fetch_and_deploy_gh_release \"pingvin-share\" \"$var_lxc_git_repo\" \"tarball\"\n\n  msg_info \"Installing Pingvin Share\"\n  pingvin_write_env || return $?\n  pingvin_build || return $?\n  msg_ok \"Installed Pingvin Share\"\n\n  msg_info \"Creating Services\"\n  pingvin_write_services || return $?\n  systemctl enable -q --now pingvin-share-backend pingvin-share caddy\n  systemctl restart caddy\n  msg_ok \"Created Services\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/pingvin-share ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"pingvin-share\" \"$var_lxc_git_repo\"; then\n    # shellcheck disable=SC1091\n    source /dev/stdin \u003c\u003c\u003c \"$var_lxc_pingvin_share_recipe\" || return $?\n    if pingvin_has_backend_unit; then\n      msg_error \"pingvin-share.service has your own changes, but it must now run only the web interface. Nothing was updated. Merge your changes into this unit, save it as /etc/systemd/system/pingvin-share.service, run systemctl daemon-reload, then update again:\"\n      pingvin_unit frontend\n      return 65\n    fi\n    pingvin_dependencies || return $?\n\n    msg_info \"Updating ${APP}\"\n    systemctl stop pingvin-share\n    [[ ! -f /etc/systemd/system/pingvin-share-backend.service ]] || systemctl stop pingvin-share-backend\n    # Uploads, databases, settings and custom logos are never replaced.\n    local -a CLEAN_INSTALL_KEEP_PATHS=(\"${CLEAN_INSTALL_KEEP_PATHS[@]}\" .env config.yaml data backend/data backend/prisma/data frontend/public/img)\n    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP_UNKNOWN=1 fetch_and_deploy_gh_release \"pingvin-share\" \"$var_lxc_git_repo\" \"tarball\" \"$CHECK_UPDATE_RELEASE\" || return $?\n    pingvin_write_env || return $?\n    pingvin_build || return $?\n    # Earlier installs had one service that could not serve the web interface.\n    if [[ ! -f /etc/systemd/system/pingvin-share-backend.service ]]; then\n      pingvin_write_services || return $?\n      systemctl enable -q pingvin-share-backend caddy\n      systemctl restart caddy\n    fi\n    systemctl start pingvin-share-backend pingvin-share\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"pingvin-share\" -- \"$@\"\n",
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2026 scripts-underground.org\n# Author: Alex Indigo (alexindigo)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/stonith404/pingvin-share\n\n# shellcheck disable=SC2034\nAPP=\"Pingvin Share\"\nvar_tags=\"${var_tags:-file-sharing}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nvar_lxc_git_repo=\"${var_lxc_git_repo:-stonith404/pingvin-share}\"\n\npingvin_dependencies() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y git curl openssl build-essential python3 caddy || return $?\n  msg_ok \"Installed Dependencies\"\n  NODE_VERSION=\"24\" setup_nodejs\n}\n\n# One absolute database path serves the migration, seed and application steps.\n# Only a missing file or the never-working file from earlier installs is written.\npingvin_write_env() (\n  local env=/opt/pingvin-share/.env\n  mkdir -p /opt/pingvin-share/data || return $?\n  if [[ -e \"$env\" || -L \"$env\" ]]; then\n    [[ \"$(\u003c \"$env\")\" == $'DATABASE_URL=file:./data/pingvin-share.db\\nPORT=80' ]] || return 0\n  fi\n  umask 077\n  cat \u003c\u003c EOF \u003e \"$env.new\" || return $?\nDATABASE_URL=file:/opt/pingvin-share/data/pingvin-share.db?connection_limit=1\nDATA_DIRECTORY=/opt/pingvin-share/data\nCONFIG_FILE=/opt/pingvin-share/config.yaml\nBACKEND_PORT=8080\nPORT=3333\nAPI_URL=http://127.0.0.1:8080\nNODE_ENV=production\nNEXT_TELEMETRY_DISABLED=1\nEOF\n  mv -f \"$env.new\" \"$env\"\n)\n\n# The backend and frontend are separate packages; the repository root has no build.\npingvin_build() (\n  export NEXT_TELEMETRY_DISABLED=1\n  cd /opt/pingvin-share/backend || return $?\n  $STD npm ci --include=dev || return $?\n  $STD npx prisma generate || return $?\n  $STD npm run build || return $?\n  cd /opt/pingvin-share/frontend || return $?\n  $STD npm ci --include=dev || return $?\n  $STD npm run build || return $?\n  if [[ ! -f /opt/pingvin-share/backend/dist/src/main.js || ! -f .next/BUILD_ID ]]; then\n    msg_error \"The Pingvin Share build is incomplete\"\n    return 252\n  fi\n)\n\npingvin_unit() {\n  local role=$1 script=start\n  [[ \"$role\" != backend ]] || script=prod\n  cat \u003c\u003c EOF\n[Unit]\nDescription=Pingvin Share ($role)\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/pingvin-share/$role\nEnvironmentFile=/opt/pingvin-share/.env\nExecStart=/usr/bin/npm run $script\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n}\n\n# The exact unit from older versions of this script. It started a file the build\n# never made.\npingvin_has_old_unit() {\n  cmp -s - /etc/systemd/system/pingvin-share.service \u003c\u003c EOF\n[Unit]\nDescription=Pingvin Share\nAfter=network.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/pingvin-share\nEnvironmentFile=/opt/pingvin-share/.env\nExecStart=/usr/bin/node /opt/pingvin-share/backend/dist/main.js\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\nEOF\n}\n\n# An operator's own unit from before the split would start a second backend. It is\n# never replaced; it only has to name the frontend.\npingvin_has_backend_unit() {\n  local unit=/etc/systemd/system/pingvin-share.service text\n  ! pingvin_has_old_unit || return 1\n  text=$(grep -hE '^(WorkingDirectory|ExecStart)=' \"$unit\" \"$unit.d\"/*.conf 2\u003e /dev/null) || true\n  [[ \"$text\" != *frontend* ]] || return 1\n  grep -qE '^(WorkingDirectory=/opt/pingvin-share(/backend)?/?$|ExecStart=.*/opt/pingvin-share/backend/)' \u003c\u003c\u003c \"$text\"\n}\n\npingvin_write_services() {\n  local unit=/etc/systemd/system/pingvin-share\n  pingvin_unit backend \u003e \"$unit-backend.service\" || return $?\n  if [[ ! -e \"$unit.service\" ]] || pingvin_has_old_unit; then\n    pingvin_unit frontend \u003e \"$unit.service\" || return $?\n  fi\n  # Same routing as upstream's image, on the advertised port.\n  cat \u003c\u003c EOF \u003e /etc/caddy/Caddyfile || return $?\n:80 {\n\treverse_proxy /api/* http://127.0.0.1:8080\n\treverse_proxy http://127.0.0.1:3333\n}\nEOF\n  systemctl daemon-reload\n}\n\n# Only the hooks and var_lxc_* context enter the cold bundles.\nvar_lxc_pingvin_share_recipe=$(declare -f pingvin_dependencies pingvin_write_env pingvin_build pingvin_unit pingvin_has_old_unit pingvin_has_backend_unit pingvin_write_services)\n\nfunction install_script() {\n  # shellcheck disable=SC1091\n  source /dev/stdin \u003c\u003c\u003c \"$var_lxc_pingvin_share_recipe\" || return $?\n  pingvin_dependencies || return $?\n\n  fetch_and_deploy_gh_release \"pingvin-share\" \"$var_lxc_git_repo\" \"tarball\"\n\n  msg_info \"Installing Pingvin Share\"\n  pingvin_write_env || return $?\n  pingvin_build || return $?\n  msg_ok \"Installed Pingvin Share\"\n\n  msg_info \"Creating Services\"\n  pingvin_write_services || return $?\n  systemctl enable -q --now pingvin-share-backend pingvin-share caddy\n  systemctl restart caddy\n  msg_ok \"Created Services\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/pingvin-share ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"pingvin-share\" \"$var_lxc_git_repo\"; then\n    # shellcheck disable=SC1091\n    source /dev/stdin \u003c\u003c\u003c \"$var_lxc_pingvin_share_recipe\" || return $?\n    if pingvin_has_backend_unit; then\n      msg_error \"pingvin-share.service has your own changes, but it must now run only the web interface. Nothing was updated. Merge your changes into this unit, save it as /etc/systemd/system/pingvin-share.service, run systemctl daemon-reload, then update again:\"\n      pingvin_unit frontend\n      return 65\n    fi\n    pingvin_dependencies || return $?\n\n    msg_info \"Updating ${APP}\"\n    systemctl stop pingvin-share\n    [[ ! -f /etc/systemd/system/pingvin-share-backend.service ]] || systemctl stop pingvin-share-backend\n    # Uploads, databases, settings and custom logos are never replaced.\n    local -a CLEAN_INSTALL_KEEP_PATHS=(\"${CLEAN_INSTALL_KEEP_PATHS[@]}\" .env config.yaml data backend/data backend/prisma/data frontend/public/img)\n    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP_UNKNOWN=1 fetch_and_deploy_gh_release \"pingvin-share\" \"$var_lxc_git_repo\" \"tarball\" \"$CHECK_UPDATE_RELEASE\" || return $?\n    pingvin_write_env || return $?\n    pingvin_build || return $?\n    # Earlier installs had one service that could not serve the web interface.\n    if [[ ! -f /etc/systemd/system/pingvin-share-backend.service ]]; then\n      pingvin_write_services || return $?\n      systemctl enable -q pingvin-share-backend caddy\n      systemctl restart caddy\n    fi\n    systemctl start pingvin-share-backend pingvin-share\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"pingvin-share\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -119,7 +119,7 @@
     "pingvin_has_backend_unit() {",
     "  local unit=/etc/systemd/system/pingvin-share.service text",
     "  ! pingvin_has_old_unit || return 1",
-    "  text=$(cat \"$unit\" \"$unit.d\"/*.conf 2\u003e /dev/null) || true",
+    "  text=$(grep -hE '^(WorkingDirectory|ExecStart)=' \"$unit\" \"$unit.d\"/*.conf 2\u003e /dev/null) || true",
     "  [[ \"$text\" != *frontend* ]] || return 1",
     "  grep -qE '^(WorkingDirectory=/opt/pingvin-share(/backend)?/?$|ExecStart=.*/opt/pingvin-share/backend/)' \u003c\u003c\u003c \"$text\"",
     "}",
@@ -2226,7 +2226,7 @@
       "start_line": 115,
       "start_col": 3,
       "end_line": 115,
-      "end_col": 52
+      "end_col": 90
     },
     {
       "kind": "var-name",
@@ -2240,65 +2240,72 @@
       "start_line": 115,
       "start_col": 8,
       "end_line": 115,
-      "end_col": 52
+      "end_col": 90
     },
     {
       "kind": "command",
       "start_line": 115,
       "start_col": 10,
       "end_line": 115,
-      "end_col": 13
+      "end_col": 14
+    },
+    {
+      "kind": "string-sq",
+      "start_line": 115,
+      "start_col": 19,
+      "end_line": 115,
+      "end_col": 51
     },
     {
       "kind": "string-dq",
       "start_line": 115,
-      "start_col": 14,
+      "start_col": 52,
       "end_line": 115,
-      "end_col": 21
+      "end_col": 59
     },
     {
       "kind": "param-exp",
       "start_line": 115,
-      "start_col": 15,
+      "start_col": 53,
       "end_line": 115,
-      "end_col": 20
+      "end_col": 58
     },
     {
       "kind": "string-dq",
       "start_line": 115,
-      "start_col": 22,
+      "start_col": 60,
       "end_line": 115,
-      "end_col": 31
+      "end_col": 69
     },
     {
       "kind": "param-exp",
       "start_line": 115,
-      "start_col": 23,
+      "start_col": 61,
       "end_line": 115,
-      "end_col": 28
+      "end_col": 66
     },
     {
       "kind": "operator",
       "op": "\u003e",
       "start_line": 115,
-      "start_col": 40,
+      "start_col": 78,
       "end_line": 115,
-      "end_col": 41
+      "end_col": 79
     },
     {
       "kind": "operator",
       "op": "||",
       "start_line": 115,
-      "start_col": 53,
+      "start_col": 91,
       "end_line": 115,
-      "end_col": 55
+      "end_col": 93
     },
     {
       "kind": "command",
       "start_line": 115,
-      "start_col": 56,
+      "start_col": 94,
       "end_line": 115,
-      "end_col": 60
+      "end_col": 98
     },
     {
       "kind": "operator",
@@ -2766,15 +2773,15 @@
       "end_col": 63
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 137,
       "start_col": 64,
       "end_line": 137,
       "end_col": 81
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 137,
       "start_col": 64,
       "end_line": 137,
@@ -2796,15 +2803,15 @@
       "end_col": 95
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 137,
       "start_col": 96,
       "end_line": 137,
       "end_col": 108
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 137,
       "start_col": 96,
       "end_line": 137,
@@ -2826,15 +2833,15 @@
       "end_col": 129
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 137,
       "start_col": 130,
       "end_line": 137,
       "end_col": 154
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 137,
       "start_col": 130,
       "end_line": 137,
