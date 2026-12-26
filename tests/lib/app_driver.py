@@ -154,7 +154,7 @@ def app_consumers(run,native,suite):
     upstream_fact=dict(suite=suite,selected=upstream)
     if suite=='odysseus':
         source=Path(run.context.document['source']['path'])/'scripts/lxc/odysseus.sh'
-        pins=re.findall(r'^var_lxc_pinned_commit="\$\{var_lxc_pinned_commit:-([a-f0-9]{7,40})\}"$',source.read_text(),re.M)
+        pins=re.findall(r'^var_lxc_pinned_commit="\$\{var_lxc_pinned_commit:?-([a-f0-9]{7,40})\}"$',source.read_text(),re.M)
         require(len(pins)==1,'admitted Odysseus source pin ambiguous')
         resolved=checked(native,['git','-C','/opt/odysseus','rev-parse',pins[0]+'^{commit}'])
         require(re.fullmatch('[a-f0-9]{40}',resolved) and upstream==resolved,'installed Odysseus commit differs from admitted pin')
