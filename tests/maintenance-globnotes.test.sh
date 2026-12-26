@@ -16,6 +16,8 @@ if [[ "${1:-}" == --namespace ]]; then
   mount --bind "$c/local" "$c/root/usr/local"
   if [[ -e "$c/root/fixture/source-refresh" ]]; then
     mount -t overlay overlay -o "lowerdir=/usr/bin,upperdir=$c/bin-upper,workdir=$c/bin-work" "$c/root/usr/bin"
+    # The guest may be a Proxmox VE host; the container it lends its /usr to is not.
+    rm -f "$c/root/usr/bin/pveversion"
   fi
   mount --bind /dev "$c/root/dev"
   mount -t proc proc "$c/root/proc"
@@ -250,6 +252,9 @@ refresh_source_contract() (
   # shellcheck source=/dev/null
   source <(sed '/^source <(curl/,$d' "$subject")
   check_recipe_status 65 'source refresh refuses extra options before the bootstrap' gn_refresh_updater --refresh-updater --clean
+  pveversion() { :; }
+  check_recipe_status 69 'source refresh refuses to run on the Proxmox VE host' gn_refresh_updater --refresh-updater
+  unset -f pveversion
   touch "$dir/update" "$dir/other"
   ln -s "$dir/update" "$dir/alias"
   exec {fd}< "$dir/alias"

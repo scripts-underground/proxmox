@@ -88,11 +88,14 @@ function update_script() {
     systemctl stop nexterm-engine
     msg_ok "Stopped nexterm-engine"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nexterm-engine" "gnmyt/Nexterm" "prebuild" "latest" "/opt/nexterm/engine" "nexterm-engine-linux-${NEXTERM_ARCH}.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nexterm-engine" "gnmyt/Nexterm" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/nexterm/engine" "nexterm-engine-linux-${NEXTERM_ARCH}.tar.gz"
 
     msg_info "Starting nexterm-engine"
     systemctl start nexterm-engine
     msg_ok "Started nexterm-engine"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if check_for_gh_release "nexterm-server" "gnmyt/Nexterm"; then
@@ -100,11 +103,14 @@ function update_script() {
     systemctl stop nexterm-server
     msg_ok "Stopped nexterm-server"
 
-    fetch_and_deploy_gh_release "nexterm-server" "gnmyt/Nexterm" "singlefile" "latest" "/opt/nexterm/server" "nexterm-server-linux-${NEXTERM_ARCH}"
+    fetch_and_deploy_gh_release "nexterm-server" "gnmyt/Nexterm" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/nexterm/server" "nexterm-server-linux-${NEXTERM_ARCH}"
 
     msg_info "Starting nexterm-server"
     systemctl start nexterm-server
     msg_ok "Started nexterm-server"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

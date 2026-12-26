@@ -40,7 +40,10 @@ EOF
 
   msg_info "Installing Mattermost"
   curl -fsSL -o /usr/share/keyrings/mattermost-archive-keyring.gpg https://deb.packages.mattermost.com/pubkey.gpg
-  sh -c 'curl -fsSL https://deb.packages.mattermost.com/repo-setup.sh | sudo bash -s mattermost' > /dev/null
+  mattermost_installer() {
+    sudo bash "$@"
+  }
+  run_downloaded_script https://deb.packages.mattermost.com/repo-setup.sh mattermost_installer mattermost > /dev/null
   $STD apt update
   $STD apt install -y mattermost
   $STD install -C -m 600 -o mattermost -g mattermost /opt/mattermost/config/config.defaults.json /opt/mattermost/config/config.json

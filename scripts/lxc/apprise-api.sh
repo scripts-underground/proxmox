@@ -97,7 +97,7 @@ function update_script() {
 
     export UV_PYTHON_INSTALL_DIR=/opt/uv-python
     PYTHON_VERSION="3.12" setup_uv
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "apprise" "caronc/apprise-api" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "apprise" "caronc/apprise-api" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Apprise-API"
     cd /opt/apprise || exit
@@ -127,6 +127,9 @@ function update_script() {
     systemctl start apprise-api
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

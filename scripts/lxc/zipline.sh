@@ -97,7 +97,7 @@ function update_script() {
       cp -R /opt/zipline/uploads/* /opt/zipline-uploads/
     fi
     cp /opt/zipline/.env /opt/
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "zipline" "diced/zipline" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "zipline" "diced/zipline" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating ${APP}"
     cd /opt/zipline || exit
@@ -110,6 +110,9 @@ function update_script() {
     systemctl start zipline
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

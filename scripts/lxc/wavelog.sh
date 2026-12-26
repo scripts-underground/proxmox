@@ -82,7 +82,7 @@ function update_script() {
     msg_ok "Backup created"
 
     rm -rf /opt/wavelog
-    fetch_and_deploy_gh_release "wavelog" "wavelog/wavelog" "tarball"
+    fetch_and_deploy_gh_release "wavelog" "wavelog/wavelog" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Wavelog"
     rm -rf /opt/wavelog/install
@@ -102,6 +102,9 @@ function update_script() {
     systemctl start apache2
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

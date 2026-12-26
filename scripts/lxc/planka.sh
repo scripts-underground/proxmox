@@ -127,7 +127,7 @@ function update_script() {
     rm -rf /opt/planka
     msg_ok "Backed up data"
 
-    fetch_and_deploy_gh_release "planka" "plankanban/planka" "prebuild" "latest" "/opt/planka" "planka-prebuild.zip"
+    fetch_and_deploy_gh_release "planka" "plankanban/planka" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/planka" "planka-prebuild.zip"
 
     msg_info "Update Frontend"
     cd /opt/planka || exit
@@ -154,6 +154,9 @@ function update_script() {
     systemctl start planka
     msg_ok "Started Service"
     msg_ok "Updated Successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -142,7 +142,7 @@ function update_script() {
     cp -r /opt/paperless-ai/data /opt/paperless-ai-data-backup
     msg_ok "Backed up data"
 
-    fetch_and_deploy_gh_release "paperless-ai" "clusterzx/paperless-ai" "tarball"
+    fetch_and_deploy_gh_release "paperless-ai" "clusterzx/paperless-ai" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Restoring data"
     cp -r /opt/paperless-ai-data-backup/* /opt/paperless-ai/data/
@@ -168,6 +168,9 @@ function update_script() {
     systemctl start paperless-ai
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

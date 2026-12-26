@@ -68,7 +68,7 @@ function update_script() {
     cp -r /opt/certimate/pb_data /opt/certimate_pb_data_backup
     msg_ok "Backed up Data"
 
-    fetch_and_deploy_gh_release "certimate" "certimate-go/certimate" "prebuild" "latest" "/opt/certimate" "certimate_*_linux_amd64.zip"
+    fetch_and_deploy_gh_release "certimate" "certimate-go/certimate" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/certimate" "certimate_*_linux_amd64.zip"
 
     msg_info "Restoring Data"
     cp -r /opt/certimate_pb_data_backup/. /opt/certimate/pb_data
@@ -79,6 +79,9 @@ function update_script() {
     systemctl start certimate
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

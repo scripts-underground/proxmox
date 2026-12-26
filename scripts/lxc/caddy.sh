@@ -73,11 +73,14 @@ function update_script() {
   if command -v xcaddy > /dev/null 2>&1; then
     if check_for_gh_release "xcaddy" "caddyserver/xcaddy"; then
       setup_go
-      fetch_and_deploy_gh_release "xcaddy" "caddyserver/xcaddy" "binary"
+      fetch_and_deploy_gh_release "xcaddy" "caddyserver/xcaddy" "binary" "$CHECK_UPDATE_RELEASE"
 
       msg_info "Updating xCaddy"
       $STD xcaddy build
       msg_ok "Updated xCaddy"
+    else
+      local release_status=$?
+      [[ "$release_status" == 1 ]] || return "$release_status"
     fi
   fi
   msg_ok "Updated successfully!"

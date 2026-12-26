@@ -1,5 +1,90 @@
 # Tests
 
+## What CI runs
+
+`tests/ci` runs everything that needs only a disposable VM, root and disk scratch
+space: `tests/standalone/`, the registered fixtures without external inputs, and each
+`tests/runtime-hooks/` member. Some suites bind themselves to a prepared guest before
+they start; CI runs the body of those that need nothing else from it. Every pull request runs it, and a failure stops the
+deployment. It ends with the list of suites it did not run. Those need the prepared
+guest and `tests/run`, see [Guest suites](#guest-suites).
+
+New tests that need no guest context go in `tests/standalone/`.
+
+## Real installs
+
+`.github/workflows/app-installs.yml` installs HedgeDoc, Pingvin Share, Storyteller,
+Scrutiny, InfluxDB, Redis and SFTPGo for real, on pull requests that touch them or `misc/`, or when started by hand.
+For each app `tests/installs/run.sh` runs the normal install command from the checkout,
+uses the app, runs `update` and, where supported, `update --clean`, restarts the container, and
+checks after each step that the app answers and the stored data is still there.
+
+The container is unprivileged LXC made from Proxmox's own Debian 13 template. The whole
+framework runs unchanged; only the Proxmox VE commands (`pct`, `pvesm`, `pveam`, ...)
+are modeled, in `run.sh`. It does not prove anything about Proxmox VE itself or its
+AppArmor profile. The script changes the machine it runs on, so use it only on a
+throwaway one.
+
+To add an app, add `tests/installs/<slug>.sh` with `UNITS`, `app_serves`, `app_create`
+and `app_kept`, and list it in the workflow.
+
+## Real VM installs
+
+`.github/workflows/vm-installs.yml` runs every installer in `scripts/vm/` on a real
+Proxmox VE 9, on pull requests that touch them or their framework files, or when started
+by hand. `tests/vm-installs/proxmox.sh` installs Proxmox VE in a QEMU guest on the runner;
+the disk is cached for a week. `tests/vm-installs/installers.sh` runs in that guest, one
+group of installers per job, on LVM-thin and on directory storage. Only the menus are
+answered by a stand-in. `qm`, `pvesm`, `pvesh` and the downloads are real.
+
+Each VM is checked through `qm` and `pvesm`: disks, firmware, cloud-init, network and
+status. Every VM that prints a root password is logged in to with it, Home Assistant
+answers on port 8123, and the OPNsense and TurnKey images start from the second disk, which
+the printed command then removes. No appliance is installed to its disk. The `debian`
+group also runs the body of `tests/nvidia-integration.test.sh`.
+
+A runner may offer no working KVM to VMs inside the guest. The job then says so, adds
+`--kvm 0` to `qm create`, uses the CPU model `max` in place of `host`, and skips the Home
+Assistant answer.
+
+A new script in `scripts/vm/` needs a line in `DEFAULTS` and a place in one of the groups.
+
+## Guest suites
+
+`.github/workflows/guest-suites.yml` runs the suites that `tests/ci` leaves out, unchanged
+and through `tests/run`, on pull requests that touch `misc/`, `scripts/` or `tests/`, or when
+started by hand. It uses the same Proxmox VE guest and cached disk as the VM installs.
+`tests/guest-suites/suites.py` has one group of suites per job, and the modes that do not run,
+with the reason. A new suite needs a line there; `tests/standalone/guest-suites.test.py` checks it.
+
+| # | File in `tests/guest-suites/` | Part |
+|---|---|---|
+| 1 | `run.sh` | Runs on the runner. Reports every suite by name, with the output of failed ones. |
+| 2 | `guest.sh` | Runs in the guest: packages, storages, the template, and the apps that a probe expects to find installed. |
+| 3 | `context.py` | Runs in the guest and writes one schema 1 context per suite. It reads every fact from the machine. |
+| 4 | `inputs.py` | Downloads the named inputs, see [Where the inputs come from](#where-the-inputs-come-from). |
+| 5 | `preserve.py` | Checks the evidence of a finished container on the runner and acknowledges it. |
+
+The checkout reaches the guest without its history, so the source under test is one new
+commit of exactly those files. The guest is made for one workflow run and lost afterwards.
+Nobody owns or inspected it, so the two provenance hashes of its target receipt belong to
+files that say this: `owner.json` names the workflow run, `readiness.json` has the versions,
+storages and volumes found before the first suite.
+
+A suite that made a container ends with status 75. `run.sh` then copies the evidence to the
+runner, `preserve.py` reads the copy back and compares every hash, and only then does
+`tests/run --finalize` remove the container. The copy lasts as long as the runner. It is not
+uploaded, because it can hold cookies and passwords of the test apps. A failed suite prints its
+last errors, failed commands and the end of its logs, and the job uploads its logs and small records.
+
+GitHub's network drops ping, and the framework takes that for no internet. In the jobs that
+make containers, `guest.sh` therefore lets the guest answer ping for every address, and checks
+from the containers' bridge that this and a real download work. The thin pool has room for all
+containers of a job, because a failed suite keeps its own.
+
+The `romm` and `globnotes` jobs install their app first, with its normal command and a
+creation tag. Globnotes is the `custom` fixture: 2.3.3, updated by the suite.
+
 ## Per-app runtime hooks
 
 `maintenance-runtime-hooks` remains one registered suite with the same public
@@ -68,6 +153,34 @@ publication; both addons cover failed recovery, stopped services and cold retry.
 
 Standalone LXC fixtures retain their existing lifecycle and terminal result.
 Aggregator controls exercise refusal and success paths.
+
+## Frozen update menu
+
+`maintenance-update-menu/fixture` exercises the actual core `msg_menu` through
+cold LXC and addon update commands emitted by the shared bundle producer. The
+fixture retains real display/read, initialization, error, maintenance-lock and
+pending owners; it maps persistent state into its disk workspace and models only
+unrelated installation/package/cache-cleanup effects. Both VERBOSE modes cover
+silent first-tag selection (a nonnumeric tag), exact failure status 37, retained pending,
+and successful fresh retry of the identical frozen bytes.
+
+Interactive cases use `pty.fork` to give the child a real controlling terminal.
+They wait for the actual prompt before sending a nondefault tag, empty input or
+an invalid tag; a no-input case waits for the helper's unchanged 10-second timeout.
+The hook captures selected stdout into a separate result file, so assertions
+distinguish terminal title/descriptions/diagnostics from the exact returned tag
+and continued execution. Owned children are reaped and descriptors closed, with
+a finite overall wait guard rather than an execution-speed assertion.
+
+The source-closure check discovers maintained callers, suppresses their bootstrap
+transport for declaration extraction, and records actual callsites against the
+normal runtime inventory's single helper owner. That source check supplements
+the behavioral cold cases. Vaultwarden's release-selection member uses the real
+menu with `PHS_SILENT=1` and keeps its existing component/pending/retry assertions.
+Home Assistant's A5/A6 nondefault menu models remain scoped to installer-transport
+coverage; they do not prove menu behavior. Podman's A8 default/native consumers
+must use the real helper. Run this suite through the normal admitted guest
+entrypoint below; source readback alone does not prove runtime closure.
 
 ## Normal guest entrypoint
 
@@ -202,8 +315,8 @@ insufficient. Native Globnotes retains its strong manifest/protection/floors.
 
 For Proxmox MCP, run the fixture helpers in CT 811 with disk-backed `TMPDIR`:
 `python3 -B tests/proxmox-mcp.test.py InstallerHelpersTest`. The native installer
-lifecycle runs only in a disposable admitted VM with built `_site/agent/v1`
-artifacts, Node with `services/mcp` dependencies installed, and systemd:
+lifecycle runs only in a disposable admitted VM with the whole built website in `_site`,
+Node with `services/mcp` dependencies installed, and systemd:
 `python3 -B tests/run --run --context "$CONTEXT" --suite proxmox-mcp --mode native-unit`.
 It uses real systemd and celld with a `pveversion` fixture; direct Python use
 of the native class requires the same context and native authorization token.
@@ -237,6 +350,24 @@ acknowledgement beneath independently root-owned safe ancestry outside source.
 The guest application does not issue its own acknowledgement. Missing/stale/wrong
 or unsafe acknowledgement cannot reach destroy. Finalization rechecks identity,
 config, source and declared evidence immediately before exact retirement.
+
+`preservation_contract.py` owns the shared, value-only pending-binding and
+acknowledgement/manifest checks. Callers supply decoded documents, independently
+observed expected facts, the original pending file's byte hash/size/path, and an
+observation time. Creation and manifest hashes retain the existing sorted-key
+JSON encoding; pending hashes cover the original bytes, not reserialized JSON.
+The manifest's 60-second future-clock allowance is transport tolerance.
+
+`NestedOwner` retains custody reads, evidence-file readback, stopped/current
+identity observations and before-effect rechecks. Data validation alone proves
+neither custody nor resource liveness, and grants no publication or retirement
+authority. Offline readers may reuse the data checks after retirement without
+calling the live owner; original consumer/transition/finalization composition
+remains their separate responsibility. `result` and `transition_sha256` must be
+present in the pending binding, but this extraction adds no equality check on
+their values. `workflow-ownership/fixture` exercises pure/live document parity,
+I/O tripwires and lifecycle refusal/order with its recording native adapter;
+these cases are not native PVE proof.
 
 ```bash
 # Inside the assigned guest, using the same independently admitted context:
@@ -277,6 +408,7 @@ environment maps, PATH, BASH_ENV, loader variables and credentials are not input
 | 10 | maintenance-webtrees, maintenance-zigbee2mqtt, maintenance-immich / fixture | `maintenance_next_references` tree -> MAINTENANCE_NEXT_REFERENCES; webtrees additionally requires `maintenance_caddy` executable -> MAINTENANCE_CADDY |
 | 11 | maintenance-replacement-review / fixture | Optional `replacement_tools` file, `large_size` integer, `budget_workspace` path, `budget_bytes` integer -> REPLACEMENT_TOOLS, REPLACEMENT_LARGE_SIZE, REPLACEMENT_TASK_WORKSPACE, REPLACEMENT_TASK_BUDGET_BYTES |
 | 12 | maintenance-lazylibrarian-native / bundle | Required `lazylibrarian_fixture` tree of immutable first-party source/Git and uv/Python archives -> app-owned outer consumer reads the checked LAZYLIBRARIAN_FIXTURE binding |
+| 13 | maintenance-tubearchivist / native-unit | `ta_native_fixtures` tree with `nginx`, `usr/bin/node` and a built BgUtil in `opt/ta-bgutil/server` -> TA_NATIVE_FIXTURES |
 
 All other registered modes have an empty named-input contract. File/executable
 values are `{ "path": "/absolute/guest/file", "sha256": "<64 lowercase hex>" }`.
@@ -300,6 +432,14 @@ then run `python3 -B tests/run --run --context "$CONTEXT" --suite maintenance-gp
 For a preserved template subject, admit `parameters.baseline` with the actual
 file path/hash, then use `--suite maintenance-template-lock --mode review-baseline`.
 The public CLI never takes the baseline path as an extra command-line argument.
+
+### Where the inputs come from
+
+`python3 -B tests/guest-suites/inputs.py <new directory>` downloads every input the suites require in their first mode and writes `<directory>/parameters.json`: suite name -> `parameters`. Run it as root on x86_64 with git, in a directory inside the target workspace. `tests/guest-suites/inputs.json` pins each public source by version or commit and by SHA256. Three inputs are made locally: pnpm's report of a stale lockfile is recorded from a real run of the pinned pnpm, the LazyLibrarian fixture is packed from its pinned commit, uv and Python, and the Tube Archivist tree gets a BgUtil that npm builds from its pinned commit and lockfile.
+
+With `--hooks` it only makes what `tests/runtime-hooks/` reads, and the directory itself is `MAINTENANCE_REFERENCES`. `tests/ci hooks` does this itself.
+
+To move a pin, change the version, commit or URL and the SHA256 together, and check the suite that reads it.
 
 ## Focused maintenance contracts
 

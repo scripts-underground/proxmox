@@ -121,7 +121,7 @@ function update_script() {
     DB_USER_PASS=$(grep 'MYSQL_PASSWORD=' /opt/project-nomad/compose.yml | head -1 | sed 's/.*MYSQL_PASSWORD=//')
     NOMAD_URL=$(grep 'URL=' /opt/project-nomad/compose.yml | head -1 | sed 's/.*URL=//')
 
-    fetch_and_deploy_gh_release "nomad" "$var_lxc_git_repo" "tarball"
+    fetch_and_deploy_gh_release "nomad" "$var_lxc_git_repo" "tarball" "$CHECK_UPDATE_RELEASE"
 
     cp /opt/nomad/install/management_compose.yaml /opt/project-nomad/compose.yml
     cp /opt/nomad/install/start_nomad.sh /opt/project-nomad/start_nomad.sh
@@ -139,6 +139,9 @@ function update_script() {
     $STD docker compose pull
     $STD docker compose up -d --force-recreate
     msg_ok "Updated Successfully"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

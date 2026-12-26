@@ -20,12 +20,14 @@ msg_error() { :; }
 header_info() { :; }
 check_container_storage() { :; }
 check_container_resources() { :; }
-check_for_gh_release() { return 0; }
+# Synthetic new payload below has no upstream version; give it one explicit tag.
+check_for_gh_release() { export CHECK_UPDATE_RELEASE=fixture-new; }
 apt-get() { :; }
 systemctl() { :; }
 
 # Stubbed download: record what the fetch saw, then fail, or replace the tree as CLEAN_INSTALL would.
 fetch_and_deploy_gh_release() {
+  [[ "$4" == fixture-new ]] || return 64
   printf 'clean=%s conf=%s\n' "${CLEAN_INSTALL:-}" "$(< "$work/opt/keycloak/conf/keycloak.conf")" > "$work/fetch.log"
   [[ "$FETCH_MODE" == fail ]] && return 250
   rm -rf "$work/opt/keycloak/conf" "$work/opt/keycloak/providers" "$work/opt/keycloak/themes"

@@ -79,7 +79,7 @@ function update_script() {
     systemctl stop sonobarr
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "sonobarr" "Dodelidoo-Labs/sonobarr" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "sonobarr" "Dodelidoo-Labs/sonobarr" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating sonobarr"
     $STD uv venv -c /opt/sonobarr/venv
@@ -92,6 +92,9 @@ function update_script() {
     systemctl start sonobarr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

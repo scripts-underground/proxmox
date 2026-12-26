@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "degoog",
   "type": "lxc",
-  "total_lines": 99,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/fccview/degoog\n# shellcheck disable=SC2034\nAPP=\"degoog\"\nvar_tags=\"${var_tags:-search;privacy}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nfunction install_script() {\n  msg_info \"Installing Bun\"\n  curl -fsSL https://bun.sh/install | $STD bash\n  ln -sf /root/.bun/bin/bun /usr/local/bin/bun\n  ln -sf /root/.bun/bin/bunx /usr/local/bin/bunx\n  msg_ok \"Installed Bun\"\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y valkey-server\n  msg_ok \"Installed Dependencies\"\n  fetch_and_deploy_gh_release \"curl-impersonate\" \"lexiforest/curl-impersonate\" \"prebuild\" \"latest\" \"/usr/local/bin\" \"curl-impersonate-v*.$(uname -m)-linux-gnu.tar.gz\"\n  fetch_and_deploy_gh_release \"degoog\" \"fccview/degoog\" \"prebuild\" \"latest\" \"/opt/degoog\" \"degoog_*_prebuild.tar.gz\"\n  msg_info \"Setting up degoog\"\n  mkdir -p /opt/degoog/data/{engines,plugins,themes,store}\n  SETTINGS_PASS=\"$(openssl rand -hex 32)\"\n  cat \u003c\u003c EOF \u003e /opt/degoog/.env\nDEGOOG_PORT=4444\nDEGOOG_ENGINES_DIR=/opt/degoog/data/engines\nDEGOOG_PLUGINS_DIR=/opt/degoog/data/plugins\nDEGOOG_THEMES_DIR=/opt/degoog/data/themes\nDEGOOG_ALIASES_FILE=/opt/degoog/data/aliases.json\nDEGOOG_PLUGIN_SETTINGS_FILE=/opt/degoog/data/plugin-settings.json\nDEGOOG_VALKEY_URL=redis://127.0.0.1:6379\nDEGOOG_CACHE_MAX_ENTRIES=1000\nDEGOOG_CACHE_TTL_MS=43200000\nDEGOOG_SETTINGS_PASSWORDS=${SETTINGS_PASS}\nEOF\n  for f in aliases.json plugin-settings.json repos.json; do\n    [ -f \"/opt/degoog/data/$f\" ] || echo '{}' \u003e \"/opt/degoog/data/$f\"\n  done\n  msg_ok \"Set up degoog\"\n  msg_info \"Starting Valkey Service\"\n  systemctl enable -q --now valkey-server\n  msg_ok \"Started Valkey Service\"\n  msg_info \"Creating Service\"\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/degoog.service\n[Unit]\nDescription=degoog\nAfter=network.target valkey-server.service\nWants=valkey-server.service\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/degoog\nEnvironmentFile=/opt/degoog/.env\nExecStart=/usr/local/bin/bun run src/server/index.ts\nRestart=on-failure\nRestartSec=5\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now degoog\n  msg_ok \"Created Service\"\n}\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:4444${CL}\"\n}\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/degoog ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"degoog\" \"fccview/degoog\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop degoog\n    msg_ok \"Stopped Service\"\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"degoog\" \"fccview/degoog\" \"prebuild\" \"latest\" \"/opt/degoog\" \"degoog_*_prebuild.tar.gz\"\n    msg_info \"Starting Service\"\n    systemctl start degoog\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"degoog\" -- \"$@\"\n",
+  "total_lines": 102,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: MickLesk (CanbiZ)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/fccview/degoog\n# shellcheck disable=SC2034\nAPP=\"degoog\"\nvar_tags=\"${var_tags:-search;privacy}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\nfunction install_script() {\n  msg_info \"Installing Bun\"\n  $STD run_downloaded_script https://bun.sh/install bash\n  ln -sf /root/.bun/bin/bun /usr/local/bin/bun\n  ln -sf /root/.bun/bin/bunx /usr/local/bin/bunx\n  msg_ok \"Installed Bun\"\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y valkey-server\n  msg_ok \"Installed Dependencies\"\n  fetch_and_deploy_gh_release \"curl-impersonate\" \"lexiforest/curl-impersonate\" \"prebuild\" \"latest\" \"/usr/local/bin\" \"curl-impersonate-v*.$(uname -m)-linux-gnu.tar.gz\"\n  fetch_and_deploy_gh_release \"degoog\" \"fccview/degoog\" \"prebuild\" \"latest\" \"/opt/degoog\" \"degoog_*_prebuild.tar.gz\"\n  msg_info \"Setting up degoog\"\n  mkdir -p /opt/degoog/data/{engines,plugins,themes,store}\n  SETTINGS_PASS=\"$(openssl rand -hex 32)\"\n  cat \u003c\u003c EOF \u003e /opt/degoog/.env\nDEGOOG_PORT=4444\nDEGOOG_ENGINES_DIR=/opt/degoog/data/engines\nDEGOOG_PLUGINS_DIR=/opt/degoog/data/plugins\nDEGOOG_THEMES_DIR=/opt/degoog/data/themes\nDEGOOG_ALIASES_FILE=/opt/degoog/data/aliases.json\nDEGOOG_PLUGIN_SETTINGS_FILE=/opt/degoog/data/plugin-settings.json\nDEGOOG_VALKEY_URL=redis://127.0.0.1:6379\nDEGOOG_CACHE_MAX_ENTRIES=1000\nDEGOOG_CACHE_TTL_MS=43200000\nDEGOOG_SETTINGS_PASSWORDS=${SETTINGS_PASS}\nEOF\n  for f in aliases.json plugin-settings.json repos.json; do\n    [ -f \"/opt/degoog/data/$f\" ] || echo '{}' \u003e \"/opt/degoog/data/$f\"\n  done\n  msg_ok \"Set up degoog\"\n  msg_info \"Starting Valkey Service\"\n  systemctl enable -q --now valkey-server\n  msg_ok \"Started Valkey Service\"\n  msg_info \"Creating Service\"\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/degoog.service\n[Unit]\nDescription=degoog\nAfter=network.target valkey-server.service\nWants=valkey-server.service\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/degoog\nEnvironmentFile=/opt/degoog/.env\nExecStart=/usr/local/bin/bun run src/server/index.ts\nRestart=on-failure\nRestartSec=5\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now degoog\n  msg_ok \"Created Service\"\n}\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:4444${CL}\"\n}\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/degoog ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"degoog\" \"fccview/degoog\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop degoog\n    msg_ok \"Stopped Service\"\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"degoog\" \"fccview/degoog\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/degoog\" \"degoog_*_prebuild.tar.gz\"\n    msg_info \"Starting Service\"\n    systemctl start degoog\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"degoog\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -24,7 +24,7 @@
     "var_unprivileged=\"${var_unprivileged:-1}\"",
     "function install_script() {",
     "  msg_info \"Installing Bun\"",
-    "  curl -fsSL https://bun.sh/install | $STD bash",
+    "  $STD run_downloaded_script https://bun.sh/install bash",
     "  ln -sf /root/.bun/bin/bun /usr/local/bin/bun",
     "  ln -sf /root/.bun/bin/bunx /usr/local/bin/bunx",
     "  msg_ok \"Installed Bun\"",
@@ -93,11 +93,14 @@
     "    msg_info \"Stopping Service\"",
     "    systemctl stop degoog",
     "    msg_ok \"Stopped Service\"",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"degoog\" \"fccview/degoog\" \"prebuild\" \"latest\" \"/opt/degoog\" \"degoog_*_prebuild.tar.gz\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"degoog\" \"fccview/degoog\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/degoog\" \"degoog_*_prebuild.tar.gz\"",
     "    msg_info \"Starting Service\"",
     "    systemctl start degoog",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -133,7 +136,7 @@
     {
       "name": "update_script",
       "start_line": 77,
-      "end_line": 96,
+      "end_line": 99,
       "name_span": {
         "start_line": 77,
         "start_col": 10,
@@ -338,24 +341,8 @@
       "strip_tabs": false
     }
   ],
-  "download_spans": [
-    {
-      "start_line": 20,
-      "start_col": 3,
-      "end_line": 20,
-      "end_col": 36,
-      "kind": "download"
-    }
-  ],
-  "piped_download_spans": [
-    {
-      "start_line": 20,
-      "start_col": 3,
-      "end_line": 20,
-      "end_col": 48,
-      "kind": "piped_download"
-    }
-  ],
+  "download_spans": [],
+  "piped_download_spans": [],
   "external_spans": [],
   "tokens": [
     {
@@ -399,7 +386,7 @@
       "start_line": 3,
       "start_col": 1,
       "end_line": 3,
-      "end_col": 53
+      "end_col": 55
     },
     {
       "kind": "comment",
@@ -728,33 +715,18 @@
       "end_col": 28
     },
     {
-      "kind": "command",
+      "kind": "param-exp",
       "start_line": 20,
       "start_col": 3,
       "end_line": 20,
       "end_col": 7
     },
     {
-      "kind": "operator",
-      "op": "|",
-      "start_line": 20,
-      "start_col": 37,
-      "end_line": 20,
-      "end_col": 38
-    },
-    {
-      "kind": "param-exp",
-      "start_line": 20,
-      "start_col": 39,
-      "end_line": 20,
-      "end_col": 43
-    },
-    {
       "kind": "command",
       "start_line": 20,
-      "start_col": 44,
+      "start_col": 8,
       "end_line": 20,
-      "end_col": 48
+      "end_col": 29
     },
     {
       "kind": "command",
@@ -1716,21 +1688,28 @@
       "start_line": 89,
       "start_col": 86,
       "end_line": 89,
-      "end_col": 94
+      "end_col": 109
     },
     {
-      "kind": "string-dq",
+      "kind": "param-exp",
       "start_line": 89,
-      "start_col": 95,
+      "start_col": 87,
       "end_line": 89,
       "end_col": 108
     },
     {
       "kind": "string-dq",
       "start_line": 89,
-      "start_col": 109,
+      "start_col": 110,
       "end_line": 89,
-      "end_col": 135
+      "end_col": 123
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 89,
+      "start_col": 124,
+      "end_line": 89,
+      "end_col": 150
     },
     {
       "kind": "command",
@@ -1783,92 +1762,197 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 94,
       "start_col": 3,
       "end_line": 94,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 95,
+      "start_col": 5,
+      "end_line": 95,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 95,
+      "start_col": 11,
+      "end_line": 95,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 95,
+      "start_col": 11,
+      "end_line": 95,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 95,
+      "start_col": 26,
+      "end_line": 95,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 96,
+      "start_col": 5,
+      "end_line": 96,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 96,
+      "start_col": 8,
+      "end_line": 96,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 96,
+      "start_col": 9,
+      "end_line": 96,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 96,
+      "start_col": 26,
+      "end_line": 96,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 96,
+      "start_col": 31,
+      "end_line": 96,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 96,
+      "start_col": 34,
+      "end_line": 96,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 96,
+      "start_col": 37,
+      "end_line": 96,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 96,
+      "start_col": 44,
+      "end_line": 96,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 96,
+      "start_col": 45,
+      "end_line": 96,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 97,
+      "start_col": 3,
+      "end_line": 97,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 95,
+      "start_line": 98,
       "start_col": 3,
-      "end_line": 95,
+      "end_line": 98,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 96,
+      "start_line": 99,
       "start_col": 1,
-      "end_line": 96,
+      "end_line": 99,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 97,
+      "start_line": 100,
       "start_col": 1,
-      "end_line": 97,
+      "end_line": 100,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 1,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 8,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 10,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 21,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 22,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 66,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 74
     },
     {
       "kind": "string-dq",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 78,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 82
     },
     {
       "kind": "param-exp",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 79,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 81
     }
   ],
-  "bootstrap_line": 98,
+  "bootstrap_line": 101,
   "hooks": {
     "header_info": false,
     "install_script": true,
@@ -1896,8 +1980,8 @@
     "sudo": false,
     "eval": false
   },
-  "has_download": true,
-  "has_piped_download": true,
+  "has_download": false,
+  "has_piped_download": false,
   "has_external": false,
   "has_eval": false,
   "has_global": false,

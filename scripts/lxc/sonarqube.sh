@@ -115,6 +115,9 @@ function update_script() {
     systemctl start sonarqube
     msg_ok "Service Started"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

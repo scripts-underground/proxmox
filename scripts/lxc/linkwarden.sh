@@ -103,7 +103,8 @@ function update_script() {
     exit
   fi
   if check_for_gh_release "linkwarden" "linkwarden/linkwarden"; then
-    NODE_VERSION="22" NODE_MODULE="yarn@latest" setup_nodejs
+    # As on install, yarn comes from corepack below; npm refuses to replace it.
+    NODE_VERSION="22" setup_nodejs
     msg_info "Stopping Service"
     systemctl stop linkwarden
     msg_ok "Stopped Service"
@@ -116,7 +117,7 @@ function update_script() {
     rm -rf /opt/linkwarden
     msg_ok "Backed up data"
 
-    fetch_and_deploy_gh_release "linkwarden" "linkwarden/linkwarden" "tarball"
+    fetch_and_deploy_gh_release "linkwarden" "linkwarden/linkwarden" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Linkwarden"
     cd /opt/linkwarden || exit
@@ -149,6 +150,9 @@ function update_script() {
     systemctl start linkwarden
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

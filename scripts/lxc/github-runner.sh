@@ -20,9 +20,10 @@ var_unprivileged="${var_unprivileged:-1}"
 var_nesting="${var_nesting:-1}"
 var_keyctl="${var_keyctl:-1}"
 
-RUNNER_ARCH=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
-
 function install_script() {
+  local runner_arch
+  runner_arch=$(get_system_arch both x64 arm64) || return $?
+
   msg_info "Installing Dependencies"
   $STD apt install -y \
     git \
@@ -35,7 +36,7 @@ function install_script() {
   useradd -m -s /bin/bash runner
   msg_ok "Runner user ready"
 
-  fetch_and_deploy_gh_release "actions-runner" "actions/runner" "prebuild" "latest" "/opt/actions-runner" "actions-runner-linux-${RUNNER_ARCH}-*.tar.gz"
+  fetch_and_deploy_gh_release "actions-runner" "actions/runner" "prebuild" "latest" "/opt/actions-runner" "actions-runner-linux-${runner_arch}-*.tar.gz"
 
   msg_info "Setting ownership for runner user"
   chown -R runner:runner /opt/actions-runner
@@ -80,6 +81,9 @@ function update_script() {
     exit 1
   fi
 
+  local runner_arch
+  runner_arch=$(get_system_arch both x64 arm64) || return $?
+
   if check_for_gh_release "actions-runner" "actions/runner"; then
     msg_info "Stopping Service"
     systemctl stop actions-runner
@@ -93,7 +97,7 @@ function update_script() {
     done
     msg_ok "Backed up configuration"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "actions-runner" "actions/runner" "prebuild" "latest" "/opt/actions-runner" "actions-runner-linux-${RUNNER_ARCH}-*.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "actions-runner" "actions/runner" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/actions-runner" "actions-runner-linux-${runner_arch}-*.tar.gz"
 
     msg_info "Restoring runner configuration"
     for f in .runner .credentials .credentials_rsaparams .env .path; do
@@ -106,6 +110,9 @@ function update_script() {
     systemctl start actions-runner
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

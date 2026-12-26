@@ -14,6 +14,7 @@ This script provides options to delete logs and cache, and repopulate apt lists 
 - Execute within the Proxmox shell
 - Supports Alpine, Debian, and Ubuntu containers
 - Select containers to exclude from cleaning
+- A stopped container is started for the cleaning, waits for a network address, and is shut down again
 
 ## Links
 

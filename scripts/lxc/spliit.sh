@@ -101,7 +101,7 @@ function update_script() {
 
     create_backup /opt/spliit/.env
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "spliit" "spliit-app/spliit" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "spliit" "spliit-app/spliit" "tarball" "$CHECK_UPDATE_RELEASE"
 
     restore_backup
 
@@ -121,6 +121,9 @@ function update_script() {
     systemctl start spliit
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

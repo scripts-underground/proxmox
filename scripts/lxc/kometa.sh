@@ -105,7 +105,7 @@ function update_script() {
     msg_ok "Backed up config"
 
     PYTHON_VERSION="3.13" setup_uv
-    fetch_and_deploy_gh_release "kometa" "Kometa-Team/Kometa" "tarball"
+    fetch_and_deploy_gh_release "kometa" "Kometa-Team/Kometa" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Kometa"
     cd /opt/kometa || exit
@@ -118,16 +118,24 @@ function update_script() {
     msg_info "Starting Kometa Service"
     systemctl start kometa
     msg_ok "Started Kometa Service"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
-  if [[ -d /opt/kometa-quickstart ]] && check_for_gh_release "kometa-quickstart" "Kometa-Team/Quickstart"; then
-    msg_info "Updating Kometa Quickstart"
-    systemctl stop kometa-quickstart
-    fetch_and_deploy_gh_release "kometa-quickstart" "Kometa-Team/Quickstart" "tarball"
-    cd /opt/kometa-quickstart || exit
-    $STD uv pip install -r requirements.txt -p /opt/kometa-quickstart/.venv/bin/python
-    systemctl start kometa-quickstart
-    msg_ok "Updated Kometa Quickstart"
+  if [[ -d /opt/kometa-quickstart ]]; then
+    if check_for_gh_release "kometa-quickstart" "Kometa-Team/Quickstart"; then
+      msg_info "Updating Kometa Quickstart"
+      systemctl stop kometa-quickstart
+      fetch_and_deploy_gh_release "kometa-quickstart" "Kometa-Team/Quickstart" "tarball" "$CHECK_UPDATE_RELEASE"
+      cd /opt/kometa-quickstart || exit
+      $STD uv pip install -r requirements.txt -p /opt/kometa-quickstart/.venv/bin/python
+      systemctl start kometa-quickstart
+      msg_ok "Updated Kometa Quickstart"
+    else
+      local release_status=$?
+      [[ "$release_status" == 1 ]] || return "$release_status"
+    fi
   fi
 
   msg_ok "Updated Successfully!"

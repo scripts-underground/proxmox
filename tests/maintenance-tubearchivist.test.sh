@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT=$(realpath "$(dirname "$0")/..")
 systemd-detect-virt --vm --quiet
-: "${TMPDIR:?disk-backed TMPDIR required}"
+: "${TMPDIR:?disk-backed TMPDIR required}" "${TA_NATIVE_FIXTURES:?provide the real Nginx, Node.js and BgUtil}"
 case "$(findmnt -rn -T "$TMPDIR" -o FSTYPE)" in '' | tmpfs | ramfs) exit 1 ;; esac
 
 work=$(mktemp -d "$TMPDIR/maintenance-ta.XXXXXXXX")
@@ -246,6 +246,7 @@ apt() { :; }
 fixture_release() {
   CHECK_UPDATE_RELEASE=v0.6.0
   [[ "$fault" != lookup ]] || return 28
+  case "$fault" in lookup-17 | lookup-22) return "${fault#lookup-}" ;; esac
   [[ "$UPDATE_FORCE" == 1 || "$(cat "$HOME/.tubearchivist")" != 0.6.0 ]]
 }
 check_for_gh_release() { fixture_release; }
@@ -393,6 +394,17 @@ admission_run() {
   run_update
   printf 'admission status=%s\n' "$rc"
 }
+# These retain the recipe unit's controlled checker seam, not provider proof.
+# Both existing wrappers delegate fixture_release, whose due output remains the
+# raw tag asserted by ta_build. Exercise its previously uncalled lookup failure.
+for fault in lookup lookup-17 lookup-22; do
+  admission_run
+  expected_release_status=${fault#lookup-}
+  [[ "$fault" != lookup ]] || expected_release_status=28
+  case_name="emitted recipe preserves lookup status $expected_release_status before configuration, stop or build effects"
+  expect admission_unchanged "$expected_release_status"
+done
+fault=none
 overlap_refuses() (
   local path=$1
   mkdir -p "$path"
@@ -426,87 +438,85 @@ for unit in tubearchivist ta-bgutil; do
   cp "$work/stock-unit" "$foreign"
 done
 
-if [[ -n ${TA_NATIVE_FIXTURES:-} ]]; then
-  native_nginx_refuses() (
-    local form=$1 conf="$work/etc/nginx/nginx.conf" site="$work/etc/nginx/sites-enabled/default"
-    local independent="$work/etc/nginx/independent" selected=8123 spare=8124 include=''
-    mkdir -p "$work/etc/nginx/sites-available"
-    printf 'server { listen %s; }\n' "$selected" > "$work/etc/nginx/sites-available/default"
-    if [[ "$form" == exact || "$form" == glob ]]; then
-      ln -s ../sites-available/default "$site"
-      if [[ "$form" == exact ]]; then include="include $site;"; else include="include ${site%/*}/*;"; fi
-    else
-      spare=$selected
-    fi
-    printf 'server { listen %s; return 200 "independent"; }\n' "$spare" > "$independent"
-    {
-      printf 'pid %s/nginx.pid; error_log stderr; events {} http { access_log off;\n' "$work"
-      for directive in client_body proxy fastcgi uwsgi scgi; do printf '%s_temp_path %s/%s;\n' "$directive" "$work" "$directive"; done
-      printf '%s include %s; }\n' "$include" "$independent"
-    } > "$conf"
-    cp -- "$conf" "$work/nginx-before"
-    cp -- "$independent" "$work/independent-before"
-    ta_legacy_site() { printf '8123\n'; }
-    nginx() { "$TA_NATIVE_FIXTURES/nginx" -p "$work/" -c "$conf" -e stderr "$@"; }
-    # Use the real Nginx parser, with only the stock-site fingerprint modeled.
-    nginx -t > "$work/nginx-check" 2>&1 || {
-      cat "$work/nginx-check"
-      return 1
-    }
-    admission_run
-    if [[ "$form" == glob ]]; then
-      [[ "$rc" == 0 && ! -L "$site" && -f "$work/reloaded" ]] &&
-        cmp -s "$work/nginx-before" "$conf" && cmp -s "$work/independent-before" "$independent" && nginx -t > /dev/null 2>&1
-      return "$?"
-    fi
-    admission_unchanged 65 && cmp -s "$work/nginx-before" "$conf" && cmp -s "$work/independent-before" "$independent" &&
-      { [[ "$form" == exact && -L "$site" ]] || [[ "$form" == absent && ! -L "$site" ]]; } && nginx -t > /dev/null 2>&1
-  )
-  case_name='native required Nginx include refuses before effects and stays valid'
-  expect native_nginx_refuses exact
-  rm -f -- "$work/etc/nginx/sites-enabled/"{default,.tubearchivist-retiring}
-  case_name='native independent same-port Nginx route refuses even without any owned alias'
-  expect native_nginx_refuses absent
-  case_name='native optional Nginx glob allows retirement without changing the separate-port config'
-  expect native_nginx_refuses glob
-  rm -f -- "$work/reloaded" "$work/etc/nginx/sites-enabled/"{default,.tubearchivist-retiring}
+native_nginx_refuses() (
+  local form=$1 conf="$work/etc/nginx/nginx.conf" site="$work/etc/nginx/sites-enabled/default"
+  local independent="$work/etc/nginx/independent" selected=8123 spare=8124 include=''
+  mkdir -p "$work/etc/nginx/sites-available"
+  printf 'server { listen %s; }\n' "$selected" > "$work/etc/nginx/sites-available/default"
+  if [[ "$form" == exact || "$form" == glob ]]; then
+    ln -s ../sites-available/default "$site"
+    if [[ "$form" == exact ]]; then include="include $site;"; else include="include ${site%/*}/*;"; fi
+  else
+    spare=$selected
+  fi
+  printf 'server { listen %s; return 200 "independent"; }\n' "$spare" > "$independent"
+  {
+    printf 'pid %s/nginx.pid; error_log stderr; events {} http { access_log off;\n' "$work"
+    for directive in client_body proxy fastcgi uwsgi scgi; do printf '%s_temp_path %s/%s;\n' "$directive" "$work" "$directive"; done
+    printf '%s include %s; }\n' "$include" "$independent"
+  } > "$conf"
+  cp -- "$conf" "$work/nginx-before"
+  cp -- "$independent" "$work/independent-before"
+  ta_legacy_site() { printf '8123\n'; }
+  nginx() { "$TA_NATIVE_FIXTURES/nginx" -p "$work/" -c "$conf" -e stderr "$@"; }
+  # Use the real Nginx parser, with only the stock-site fingerprint modeled.
+  nginx -t > "$work/nginx-check" 2>&1 || {
+    cat "$work/nginx-check"
+    return 1
+  }
+  admission_run
+  if [[ "$form" == glob ]]; then
+    [[ "$rc" == 0 && ! -L "$site" && -f "$work/reloaded" ]] &&
+      cmp -s "$work/nginx-before" "$conf" && cmp -s "$work/independent-before" "$independent" && nginx -t > /dev/null 2>&1
+    return "$?"
+  fi
+  admission_unchanged 65 && cmp -s "$work/nginx-before" "$conf" && cmp -s "$work/independent-before" "$independent" &&
+    { [[ "$form" == exact && -L "$site" ]] || [[ "$form" == absent && ! -L "$site" ]]; } && nginx -t > /dev/null 2>&1
+)
+case_name='native required Nginx include refuses before effects and stays valid'
+expect native_nginx_refuses exact
+rm -f -- "$work/etc/nginx/sites-enabled/"{default,.tubearchivist-retiring}
+case_name='native independent same-port Nginx route refuses even without any owned alias'
+expect native_nginx_refuses absent
+case_name='native optional Nginx glob allows retirement without changing the separate-port config'
+expect native_nginx_refuses glob
+rm -f -- "$work/reloaded" "$work/etc/nginx/sites-enabled/"{default,.tubearchivist-retiring}
 
-  foreign_provider_refuses() (
-    local unit="su-ta-review2-foreign-$$" provider="$TA_NATIVE_FIXTURES/opt/ta-bgutil/server" before after
-    local node="$TA_NATIVE_FIXTURES/usr/bin/node"
-    [[ -z $(command ss -H -ltn 'sport = :4416') ]] || return 1
-    command systemd-run --unit="$unit" --quiet --collect -p RuntimeMaxSec=90 -p "WorkingDirectory=$provider" -- "$node" "$provider/build/main.js" --host 127.0.0.1 --port 4416 || return "$?"
-    trap 'command systemctl stop "$unit"' EXIT
-    command curl -fsS --retry 6 --retry-connrefused --retry-delay 1 --max-time 2 http://127.0.0.1:4416/ping | jq -e '.version == "2.0.2"' > /dev/null || return "$?"
-    before=$(command systemctl show "$unit" -p MainPID --value) || return "$?"
-    [[ "$before" != 0 ]] || return 1
-    # No managed unit exists in the receiving fixture. Its modeled start
-    # cannot be certified by the real, independent provider's reply.
-    rm -- "$work/etc/systemd/system/ta-bgutil.service"
-    ss() { command ss "$@"; }
-    curl() { if [[ ${!#} == */ping ]]; then command curl "$@"; else printf '"OK"'; fi; }
-    admission_run
-    after=$(command systemctl show "$unit" -p MainPID --value) || return "$?"
-    admission_unchanged 65 && [[ "$before" == "$after" && ! -e "$work/etc/systemd/system/ta-bgutil.service" ]] &&
-      command curl -fsS --max-time 2 http://127.0.0.1:4416/ping | jq -e '.version == "2.0.2"' > /dev/null
-  )
-  case_name='foreign real BgUtil 2.0.2 socket is refused before effects without disturbing its unit'
-  expect foreign_provider_refuses
-  ta_write_units
+foreign_provider_refuses() (
+  local unit="su-ta-review2-foreign-$$" provider="$TA_NATIVE_FIXTURES/opt/ta-bgutil/server" before after
+  local node="$TA_NATIVE_FIXTURES/usr/bin/node"
+  [[ -z $(command ss -H -ltn 'sport = :4416') ]] || return 1
+  command systemd-run --unit="$unit" --quiet --collect -p RuntimeMaxSec=90 -p "WorkingDirectory=$provider" -- "$node" "$provider/build/main.js" --host 127.0.0.1 --port 4416 || return "$?"
+  trap 'command systemctl stop "$unit"' EXIT
+  command curl -fsS --retry 6 --retry-connrefused --retry-delay 1 --max-time 2 http://127.0.0.1:4416/ping | jq -e '.version == "2.0.2"' > /dev/null || return "$?"
+  before=$(command systemctl show "$unit" -p MainPID --value) || return "$?"
+  [[ "$before" != 0 ]] || return 1
+  # No managed unit exists in the receiving fixture. Its modeled start
+  # cannot be certified by the real, independent provider's reply.
+  rm -- "$work/etc/systemd/system/ta-bgutil.service"
+  ss() { command ss "$@"; }
+  curl() { if [[ ${!#} == */ping ]]; then command curl "$@"; else printf '"OK"'; fi; }
+  admission_run
+  after=$(command systemctl show "$unit" -p MainPID --value) || return "$?"
+  admission_unchanged 65 && [[ "$before" == "$after" && ! -e "$work/etc/systemd/system/ta-bgutil.service" ]] &&
+    command curl -fsS --max-time 2 http://127.0.0.1:4416/ping | jq -e '.version == "2.0.2"' > /dev/null
+)
+case_name='foreign real BgUtil 2.0.2 socket is refused before effects without disturbing its unit'
+expect foreign_provider_refuses
+ta_write_units
 
-  managed_provider_ready() (
-    local provider="$TA_NATIVE_FIXTURES/opt/ta-bgutil/server" node="$TA_NATIVE_FIXTURES/usr/bin/node"
-    [[ $(command systemctl show ta-bgutil -p LoadState --value) == not-found && -z $(command ss -H -ltn 'sport = :4416') ]] || return 1
-    command systemd-run --unit=ta-bgutil --quiet --collect -p RuntimeMaxSec=45 -p "WorkingDirectory=$provider" -- "$node" "$provider/build/main.js" --host 127.0.0.1 --port 4416 || return "$?"
-    trap 'command systemctl stop ta-bgutil' EXIT
-    systemctl() { command systemctl "$@"; }
-    ss() { command ss "$@"; }
-    curl() { command curl "$@"; }
-    ta_wait_provider
-  )
-  case_name='real BgUtil is ready when its actual systemd MainPID owns the healthy listener'
-  expect managed_provider_ready
-fi
+managed_provider_ready() (
+  local provider="$TA_NATIVE_FIXTURES/opt/ta-bgutil/server" node="$TA_NATIVE_FIXTURES/usr/bin/node"
+  [[ $(command systemctl show ta-bgutil -p LoadState --value) == not-found && -z $(command ss -H -ltn 'sport = :4416') ]] || return 1
+  command systemd-run --unit=ta-bgutil --quiet --collect -p RuntimeMaxSec=45 -p "WorkingDirectory=$provider" -- "$node" "$provider/build/main.js" --host 127.0.0.1 --port 4416 || return "$?"
+  trap 'command systemctl stop ta-bgutil' EXIT
+  systemctl() { command systemctl "$@"; }
+  ss() { command ss "$@"; }
+  curl() { command curl "$@"; }
+  ta_wait_provider
+)
+case_name='real BgUtil is ready when its actual systemd MainPID owns the healthy listener'
+expect managed_provider_ready
 
 # The site ownership fingerprint is orthogonal to the listener projection.
 # Supply the ownership result and model nginx -T and the running socket.
@@ -606,67 +616,65 @@ rebuild_hidden_runtime() (
 case_name='app rebuild replaces the old hidden venv retained by the checked archive owner'
 expect rebuild_hidden_runtime
 
-if [[ -n ${TA_NATIVE_FIXTURES:-} ]]; then
-  external_bind() (
-    local rel=$1 mountout="$work/mounted media" status=0 identity
-    mkdir -p "$ta_root/$rel" "$mountout"
-    printf 'exact bind-backed bytes\n' > "$ta_root/$rel/sentinel"
-    mount --bind "$ta_root/$rel" "$mountout" || return "$?"
-    trap 'umount "$mountout"' EXIT
-    identity=$(stat -c '%d:%i' "$mountout/sentinel") || return "$?"
-    printf 'TA_MEDIA_DIR="%s"\n' "$mountout" >> "$ta_env"
-    if [[ "$rel" == .venv/* ]]; then
-      admission_run
-      if ! admission_unchanged 65 || ! grep -q 'overlaps generated runtime path' "$work/update.log"; then
-        tail -8 "$work/update.log" >&2
-        printf 'effects: builds=%s stops=%s messages=%s\n' "$(wc -c < "$work/builds")" "$(wc -c < "$work/stops")" "$(wc -c < "$work/messages")" >&2
-        return 1
-      fi
-    else
-      ctx=$(ta_context) || status=$?
-      if [[ "$status" == 0 ]]; then
-        mapfile -t CLEAN_INSTALL_KEEP_PATHS < <(jq -er '.keep[]' <<< "$ctx")
-        _deploy_replace_contents "$work/archive" "$ta_root" 1 || return "$?"
-      elif [[ "$status" != 65 ]]; then
-        return "$status"
-      fi
-    fi
-    local identities
-    identities=$(stat -c '%d:%i' "$mountout/sentinel" "$ta_root/$rel/sentinel") || return "$?"
-    [[ "$identities" == "$identity"$'\n'"$identity" && $(cat "$mountout/sentinel") == 'exact bind-backed bytes' ]] &&
-      cmp -s "$mountout/sentinel" "$ta_root/$rel/sentinel"
-  )
-  cp -- "$ta_env" "$work/bind-env"
-  case_name='real external same-device bind preserves bytes and inode through both names during clean replacement'
-  expect external_bind 'archive data'
-  cp -- "$work/bind-env" "$ta_env"
-  # Use the real socket inventory again, not the earlier reload model.
-  unset -f ss nginx
-  case_name='external media bind backed by managed .venv refuses before any rebuild'
-  expect external_bind '.venv/archive data'
-  cp -- "$work/bind-env" "$ta_env"
-  unsafe_venv_refuses() (
-    local kind=$1 runtime="$ta_root/.venv" data="$work/runtime-data"
-    mkdir -p "$data"
-    printf 'keep runtime target\n' > "$data/sentinel"
-    if [[ "$kind" == link ]]; then
-      ln -s "$data" "$runtime" || return "$?"
-    else
-      mkdir -p "$runtime/mounted"
-      mount --bind "$data" "$runtime/mounted" || return "$?"
-      trap 'umount "$runtime/mounted"' EXIT
-    fi
+external_bind() (
+  local rel=$1 mountout="$work/mounted media" status=0 identity
+  mkdir -p "$ta_root/$rel" "$mountout"
+  printf 'exact bind-backed bytes\n' > "$ta_root/$rel/sentinel"
+  mount --bind "$ta_root/$rel" "$mountout" || return "$?"
+  trap 'umount "$mountout"' EXIT
+  identity=$(stat -c '%d:%i' "$mountout/sentinel") || return "$?"
+  printf 'TA_MEDIA_DIR="%s"\n' "$mountout" >> "$ta_env"
+  if [[ "$rel" == .venv/* ]]; then
     admission_run
-    admission_unchanged 65 && [[ $(cat "$data/sentinel") == 'keep runtime target' ]]
-  )
-  # The preceding disposable venv backing retains its sentinel by design.
-  mv -- "$ta_root/.venv" "$work/previous-runtime"
-  case_name='mounted directory inside managed .venv refuses before any rebuild'
-  expect unsafe_venv_refuses mount
-  rmdir -- "$ta_root/.venv/mounted" "$ta_root/.venv"
-  case_name='symlink at managed .venv refuses before any rebuild'
-  expect unsafe_venv_refuses link
-fi
+    if ! admission_unchanged 65 || ! grep -q 'overlaps generated runtime path' "$work/update.log"; then
+      tail -8 "$work/update.log" >&2
+      printf 'effects: builds=%s stops=%s messages=%s\n' "$(wc -c < "$work/builds")" "$(wc -c < "$work/stops")" "$(wc -c < "$work/messages")" >&2
+      return 1
+    fi
+  else
+    ctx=$(ta_context) || status=$?
+    if [[ "$status" == 0 ]]; then
+      mapfile -t CLEAN_INSTALL_KEEP_PATHS < <(jq -er '.keep[]' <<< "$ctx")
+      _deploy_replace_contents "$work/archive" "$ta_root" 1 || return "$?"
+    elif [[ "$status" != 65 ]]; then
+      return "$status"
+    fi
+  fi
+  local identities
+  identities=$(stat -c '%d:%i' "$mountout/sentinel" "$ta_root/$rel/sentinel") || return "$?"
+  [[ "$identities" == "$identity"$'\n'"$identity" && $(cat "$mountout/sentinel") == 'exact bind-backed bytes' ]] &&
+    cmp -s "$mountout/sentinel" "$ta_root/$rel/sentinel"
+)
+cp -- "$ta_env" "$work/bind-env"
+case_name='real external same-device bind preserves bytes and inode through both names during clean replacement'
+expect external_bind 'archive data'
+cp -- "$work/bind-env" "$ta_env"
+# Use the real socket inventory again, not the earlier reload model.
+unset -f ss nginx
+case_name='external media bind backed by managed .venv refuses before any rebuild'
+expect external_bind '.venv/archive data'
+cp -- "$work/bind-env" "$ta_env"
+unsafe_venv_refuses() (
+  local kind=$1 runtime="$ta_root/.venv" data="$work/runtime-data"
+  mkdir -p "$data"
+  printf 'keep runtime target\n' > "$data/sentinel"
+  if [[ "$kind" == link ]]; then
+    ln -s "$data" "$runtime" || return "$?"
+  else
+    mkdir -p "$runtime/mounted"
+    mount --bind "$data" "$runtime/mounted" || return "$?"
+    trap 'umount "$runtime/mounted"' EXIT
+  fi
+  admission_run
+  admission_unchanged 65 && [[ $(cat "$data/sentinel") == 'keep runtime target' ]]
+)
+# The preceding disposable venv backing retains its sentinel by design.
+mv -- "$ta_root/.venv" "$work/previous-runtime"
+case_name='mounted directory inside managed .venv refuses before any rebuild'
+expect unsafe_venv_refuses mount
+rmdir -- "$ta_root/.venv/mounted" "$ta_root/.venv"
+case_name='symlink at managed .venv refuses before any rebuild'
+expect unsafe_venv_refuses link
 
 printf 'Tube Archivist focused failures=%s\n' "$failures"
 [[ "$failures" == 0 ]]

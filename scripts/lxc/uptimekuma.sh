@@ -80,7 +80,7 @@ function update_script() {
     systemctl stop uptime-kuma
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "uptime-kuma" "$var_lxc_git_repo" "tarball"
+    fetch_and_deploy_gh_release "uptime-kuma" "$var_lxc_git_repo" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Uptime Kuma"
     cd /opt/uptime-kuma || exit
@@ -92,6 +92,9 @@ function update_script() {
     systemctl start uptime-kuma
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

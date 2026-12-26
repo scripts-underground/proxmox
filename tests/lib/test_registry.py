@@ -12,8 +12,8 @@ class Suite:
 
 # Closed audit (main 01ed3f4), not filesystem discovery or caller commands.
 FIXTURES = '''autocaliweb-update catalogue-mirrors container-install-failure core-signal-trap deploy-replace-contents
-endurain-github err-handler-stderr filebrowser-retry-install gpu-passthrough gpu-userspace
-invidious-companion-update jellyfin-ffmpeg keycloak-keep-install legacy-version-marker
+endurain-github err-handler-stderr filebrowser-retry-install gitlab-release-selection gpu-passthrough gpu-userspace
+installer-transport invidious-companion-update jellyfin-ffmpeg keycloak-keep-install legacy-version-marker
 llama-cpp maintenance-addon-writer maintenance-app-compat maintenance-app-preservation
 maintenance-build-hooks maintenance-build-temp maintenance-bundle-bootstrap maintenance-current-hardening
 maintenance-bundle-writer maintenance-consumers maintenance-cron-update maintenance-go-minimum
@@ -23,9 +23,9 @@ maintenance-prefix-arch maintenance-rea-access maintenance-receiver-portability 
 maintenance-release-boundaries maintenance-release-metadata maintenance-replacement-review
 maintenance-retry-callers maintenance-retry-preservation maintenance-runtime-hooks
 maintenance-service-edges maintenance-service-uninstall maintenance-silent
-maintenance-uninstall maintenance-uv-range maintenance-webtrees maintenance-zigbee2mqtt
-migration-dragonfly nvidia-userspace ollama-keep-install pve-versions release-check-errors requested-release
-restore-backup ssh-app-access ssh-default-keys framework-deploy strata template-discovery tools-retry-timer update-pending
+maintenance-uninstall maintenance-update-menu maintenance-uv-range maintenance-webtrees maintenance-zigbee2mqtt
+migration-dragonfly nvidia-integration nvidia-userspace ollama-keep-install pve-maintenance pve-versions release-check-errors release-package-selection requested-release
+restore-backup scrutiny-collector ssh-app-access ssh-default-keys framework-deploy strata template-discovery tools-retry-timer update-pending
 wanderer-plugin-dirs'''.split()
 REGISTRY = {name: Suite(f'tests/{name}.test.sh', ('fixture',)) for name in FIXTURES}
 REGISTRY.update({
@@ -104,6 +104,7 @@ INPUT_BINDINGS['maintenance-node24-vite','fixture']['runtime_npm'] = Input('file
 for suite in ('maintenance-webtrees','maintenance-zigbee2mqtt','maintenance-immich'):
     INPUT_BINDINGS[suite,'fixture']['maintenance_next_references'] = Input('tree','MAINTENANCE_NEXT_REFERENCES')
 INPUT_BINDINGS['maintenance-webtrees','fixture']['maintenance_caddy'] = Input('executable','MAINTENANCE_CADDY')
+INPUT_BINDINGS['maintenance-tubearchivist','native-unit'] = {'ta_native_fixtures': Input('tree','TA_NATIVE_FIXTURES')}
 INPUT_BINDINGS['maintenance-replacement-review','fixture'] = {
     'alpine_busybox': Input('executable','ALPINE_BUSYBOX'),
     'replacement_tools': Input('file','REPLACEMENT_TOOLS',False),

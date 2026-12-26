@@ -117,7 +117,7 @@ function update_script() {
     elif [ "$ARCH" = "aarch64" ]; then
       NUI_ARCH="arm64-v8a"
     fi
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nginx-ui" "0xJacky/nginx-ui" "prebuild" "latest" "/opt/nginx-ui" "nginx-ui-linux-${NUI_ARCH}.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "nginx-ui" "0xJacky/nginx-ui" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/nginx-ui" "nginx-ui-linux-${NUI_ARCH}.tar.gz"
     cp /opt/nginx-ui/nginx-ui /usr/local/bin/nginx-ui
     chmod +x /usr/local/bin/nginx-ui
     rm -rf /opt/nginx-ui
@@ -131,6 +131,9 @@ function update_script() {
     systemctl start nginx-ui
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

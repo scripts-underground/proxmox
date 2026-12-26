@@ -216,7 +216,7 @@ pct() {
         command "$@"
         return $?
       fi
-      case "$1" in mktemp | chmod | mv | rm) ;; *) return 99 ;; esac
+      case "$1" in mktemp | chmod | mv | rm | sha256sum) ;; *) return 99 ;; esac
       local argument
       for argument in "${@:2}"; do
         case "$argument" in "$work/"* | 0700 | -f | --) ;; *) return 99 ;; esac

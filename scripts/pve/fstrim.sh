@@ -16,8 +16,162 @@ function header_info() {
 EOF
 }
 
+function read_trim_state() {
+  local state status
+  if state=$(pct status "$1"); then :; else
+    status=$?
+    printf 'Container %s state query failed (status %s).\n' "$1" "$status" >&2
+    return "$status"
+  fi
+  case "$state" in
+    'status: running') printf running ;;
+    'status: stopped') printf stopped ;;
+    *)
+      printf 'Unknown state for container %s: %s\n' "$1" "$state" >&2
+      return 69
+      ;;
+  esac
+}
+
+function trim_lvm_usage() {
+  local listing name percent rest
+  if listing=$(lvs --noheadings -o lv_name,data_percent 2> /dev/null); then
+    while read -r name percent rest; do
+      if [[ "$name" == "vm-$1-disk-0" ]]; then
+        printf '%s' "${percent//%/}"
+        return 0
+      fi
+    done <<< "$listing"
+  fi
+  # Informational only: unavailable LVM data does not select the trim result.
+  return 0
+}
+
+function trim_container() {
+  local container=$1 name=$2 before_trim after_trim fstrim_output status=0 log_status
+  header_info
+  printf 'Trimming container %s.\n' "$container"
+  before_trim=$(trim_lvm_usage "$container")
+  printf 'Data before trim: %s\n' "${before_trim:-not available}"
+  if fstrim_output=$(pct fstrim "$container" 2>&1); then :; else status=$?; fi
+  printf 'fstrim result (status %s): %s\n' "$status" "$fstrim_output"
+  if [[ "${fstrim_output,,}" == *"not supported"* ]]; then
+    printf 'fstrim is not supported on this storage.\n'
+  fi
+  after_trim=$(trim_lvm_usage "$container")
+  printf 'Data after trim: %s\n' "${after_trim:-not available}"
+  if printf '%s | CTID=%s | Name=%s | Before=%s%% | After=%s%% | status=%s | fstrim: %s\n' \
+    "$(date '+%Y-%m-%d %H:%M:%S')" "$container" "$name" "${before_trim:-N/A}" "${after_trim:-N/A}" "$status" "$fstrim_output" >> "$LOGFILE"; then :; else
+    log_status=$?
+    printf 'Container %s trim logging failed (status %s).\n' "$container" "$log_status" >&2
+    [[ "$status" != 0 ]] || status=$log_status
+  fi
+  return "$status"
+}
+
+function restore_trim_start() {
+  local container=$1 name=$2 answer='' state status
+  read -rp "Stop LXC $container ($name) again after trim? [Y/n]: " answer || answer=''
+  if [[ "$answer" =~ ^[Nn]$ ]]; then
+    printf 'Leaving %s (%s) running as requested.\n' "$container" "$name"
+    return 0
+  fi
+  printf 'Stopping temporarily started container %s.\n' "$container"
+  if pct stop "$container"; then :; else
+    status=$?
+    return "$status"
+  fi
+  if state=$(read_trim_state "$container"); then :; else
+    status=$?
+    return "$status"
+  fi
+  if [[ "$state" != stopped ]]; then
+    printf 'Container %s did not reach stopped state after trim.\n' "$container" >&2
+    return 69
+  fi
+}
+
+function trim_selected_container() {
+  local container=$1 name=$2 start_selected=$3 config key value template=0 state
+  local owned_start=0 status=0 cleanup_status
+  if config=$(pct config "$container"); then :; else
+    status=$?
+    printf 'Container %s config query failed (status %s).\n' "$container" "$status" >&2
+    return "$status"
+  fi
+  while read -r key value; do
+    [[ "$key" != template: ]] || template=$value
+  done <<< "$config"
+  if [[ "$template" == 1 ]]; then
+    printf 'Skipping container %s (template).\n' "$container"
+    return 0
+  fi
+  if state=$(read_trim_state "$container"); then :; else
+    status=$?
+    return "$status"
+  fi
+  if [[ "$state" == stopped ]]; then
+    if [[ "$start_selected" != 1 ]]; then
+      printf 'Skipping container %s (not running, not selected to start).\n' "$container"
+      return 0
+    fi
+    if pct start "$container"; then owned_start=1; else
+      status=$?
+      printf 'Container %s start failed (status %s).\n' "$container" "$status" >&2
+      return "$status"
+    fi
+    if state=$(read_trim_state "$container"); then
+      if [[ "$state" != running ]]; then
+        printf 'Container %s did not reach running state after start.\n' "$container" >&2
+        status=69
+      fi
+    else
+      status=$?
+    fi
+  fi
+  if [[ "$status" == 0 ]]; then
+    if trim_container "$container" "$name"; then :; else
+      status=$?
+      printf 'Container %s trim failed (status %s).\n' "$container" "$status" >&2
+    fi
+  fi
+  if [[ "$owned_start" == 1 ]]; then
+    if restore_trim_start "$container" "$name"; then :; else
+      cleanup_status=$?
+      printf 'Container %s restoration failed (status %s); inspect its state.\n' "$container" "$cleanup_status" >&2
+      [[ "$status" != 0 ]] || status=$cleanup_status
+    fi
+  fi
+  if [[ "$status" == 0 ]]; then printf 'Container %s trimmed.\n' "$container"; fi
+  return "$status"
+}
+
+function trim_selected_containers() {
+  local line container state name start_selected result status=0
+  for line in "${CTLINES[@]}"; do
+    read -r container state name <<< "$line"
+    if [[ " ${EXCLUDED[*]} " == *" $container "* ]]; then
+      printf 'Skipping excluded container %s.\n' "$container"
+      continue
+    fi
+    start_selected=0
+    [[ " ${TO_START[*]} " != *" $container "* ]] || start_selected=1
+    if trim_selected_container "$container" "$name" "$start_selected"; then :; else
+      result=$?
+      [[ "$status" != 0 ]] || status=$result
+    fi
+  done
+  header_info
+  if [[ "$status" == 0 ]]; then
+    printf 'Finished, selected LXC containers trimmed.\n'
+  else
+    printf 'Container trimming failed (first status %s).\n' "$status" >&2
+  fi
+  printf 'Complete log: %s\n' "$LOGFILE"
+  return "$status"
+}
+
 BL="\033[36m"
-RD="\033[01;31m"
 GN="\033[1;92m"
 CL="\033[m"
 
@@ -51,13 +205,21 @@ STOPPED_MENU=()
 MAX_NAME_LEN=0
 MAX_STAT_LEN=0
 
-# Build arrays with one pct list
-mapfile -t CTLINES < <(pct list | awk 'NR>1')
+# Complete the native query before parsing its rows.
+if container_list=$(pct list); then :; else
+  result=$?
+  printf 'Container list query failed (status %s).\n' "$result" >&2
+  exit "$result"
+fi
+CTLINES=()
+while IFS= read -r LINE; do
+  read -r CTID STATUS NAME <<< "$LINE"
+  [[ -n "$CTID" && "$CTID" != VMID ]] || continue
+  CTLINES+=("$LINE")
+done <<< "$container_list"
 
 for LINE in "${CTLINES[@]}"; do
-  CTID=$(awk '{print $1}' <<< "$LINE")
-  STATUS=$(awk '{print $2}' <<< "$LINE")
-  NAME=$(awk '{print $3}' <<< "$LINE")
+  read -r CTID STATUS NAME <<< "$LINE"
   ((${#NAME} > MAX_NAME_LEN)) && MAX_NAME_LEN=${#NAME}
   ((${#STATUS} > MAX_STAT_LEN)) && MAX_STAT_LEN=${#STATUS}
 done
@@ -65,9 +227,7 @@ done
 FMT="%-${MAX_NAME_LEN}s | %-${MAX_STAT_LEN}s"
 
 for LINE in "${CTLINES[@]}"; do
-  CTID=$(awk '{print $1}' <<< "$LINE")
-  STATUS=$(awk '{print $2}' <<< "$LINE")
-  NAME=$(awk '{print $3}' <<< "$LINE")
+  read -r CTID STATUS NAME <<< "$LINE"
   DESC=$(printf "$FMT" "$NAME" "$STATUS")
   EXCLUDE_MENU+=("$CTID" "$DESC" "OFF")
   if [[ "$STATUS" == "stopped" ]]; then
@@ -75,12 +235,14 @@ for LINE in "${CTLINES[@]}"; do
   fi
 done
 
-excluded_containers_raw=$(whiptail --backtitle "Proxmox VE Helper Scripts" \
+if excluded_containers_raw=$(whiptail --backtitle "Proxmox VE Helper Scripts" --separate-output \
   --title "Containers on $NODE" \
   --checklist "\nSelect containers to skip from trimming:\n" \
-  20 $((MAX_NAME_LEN + MAX_STAT_LEN + 20)) 12 "${EXCLUDE_MENU[@]}" 3>&1 1>&2 2>&3)
-[ $? -ne 0 ] && exit
-read -ra EXCLUDED <<< $(echo "$excluded_containers_raw" | tr -d '"')
+  20 $((MAX_NAME_LEN + MAX_STAT_LEN + 20)) 12 "${EXCLUDE_MENU[@]}" 3>&1 1>&2 2>&3); then
+  mapfile -t EXCLUDED <<< "$excluded_containers_raw"
+else
+  exit 0
+fi
 
 TO_START=()
 if [ ${#STOPPED_MENU[@]} -gt 0 ]; then
@@ -92,105 +254,11 @@ if [ ${#STOPPED_MENU[@]} -gt 0 ]; then
     fi
     header_info
     echo -e "${BL}[Info]${GN} Container $CTID ($DESC) is currently stopped.${CL}"
-    read -rp "Temporarily start for fstrim? [y/N]: " answer
+    read -rp "Temporarily start for fstrim? [y/N]: " answer || answer=''
     if [[ "$answer" =~ ^[Yy]$ ]]; then
       TO_START+=("$CTID")
     fi
   done
 fi
 
-declare -A WAS_STOPPED
-for ct in "${TO_START[@]}"; do
-  WAS_STOPPED["$ct"]=1
-done
-
-function trim_container() {
-  local container="$1"
-  local name="$2"
-  header_info
-  echo -e "${BL}[Info]${GN} Trimming ${BL}$container${CL} \n"
-
-  local before_trim after_trim
-  local lv_name="vm-${container}-disk-0"
-  if lvs --noheadings -o lv_name 2> /dev/null | grep -qw "$lv_name"; then
-    before_trim=$(lvs --noheadings -o lv_name,data_percent 2> /dev/null | awk -v ctid="$lv_name" '$1 == ctid {gsub(/%/, "", $2); print $2}')
-    [[ -n "$before_trim" ]] && echo -e "${RD}Data before trim $before_trim%${CL}" || echo -e "${RD}Data before trim: not available${CL}"
-  else
-    before_trim=""
-    echo -e "${RD}Data before trim: not available (non-LVM storage)${CL}"
-  fi
-
-  local fstrim_output
-  fstrim_output=$(pct fstrim "$container" 2>&1)
-  if echo "$fstrim_output" | grep -qi "not supported"; then
-    echo -e "${RD}fstrim isnt supported on this storage!${CL}"
-  elif echo "$fstrim_output" | grep -Eq '([0-9]+(\.[0-9]+)?\s*[KMGT]?B)'; then
-    echo -e "${GN}fstrim result: $fstrim_output${CL}"
-  else
-    echo -e "${RD}fstrim result: $fstrim_output${CL}"
-  fi
-
-  if lvs --noheadings -o lv_name 2> /dev/null | grep -qw "$lv_name"; then
-    after_trim=$(lvs --noheadings -o lv_name,data_percent 2> /dev/null | awk -v ctid="$lv_name" '$1 == ctid {gsub(/%/, "", $2); print $2}')
-    [[ -n "$after_trim" ]] && echo -e "${GN}Data after trim $after_trim%${CL}" || echo -e "${GN}Data after trim: not available${CL}"
-  else
-    after_trim=""
-    echo -e "${GN}Data after trim: not available (non-LVM storage)${CL}"
-  fi
-
-  # Logging
-  echo "$(date '+%Y-%m-%d %H:%M:%S') | CTID=$container | Name=$name | Before=${before_trim:-N/A}% | After=${after_trim:-N/A}% | fstrim: $fstrim_output" >> "$LOGFILE"
-  sleep 0.5
-}
-
-for LINE in "${CTLINES[@]}"; do
-  CTID=$(awk '{print $1}' <<< "$LINE")
-  STATUS=$(awk '{print $2}' <<< "$LINE")
-  NAME=$(awk '{print $3}' <<< "$LINE")
-  if [[ " ${EXCLUDED[*]} " =~ " $CTID " ]]; then
-    header_info
-    echo -e "${BL}[Info]${GN} Skipping $CTID ($NAME, excluded)${CL}"
-    sleep 0.5
-    continue
-  fi
-  if pct config "$CTID" | grep -q "template:"; then
-    header_info
-    echo -e "${BL}[Info]${GN} Skipping $CTID ($NAME, template)${CL}\n"
-    sleep 0.5
-    continue
-  fi
-  if [[ "$STATUS" != "running" ]]; then
-    if [[ -n "${WAS_STOPPED[$CTID]:-}" ]]; then
-      header_info
-      echo -e "${BL}[Info]${GN} Starting $CTID ($NAME) for trim...${CL}"
-      pct start "$CTID"
-      sleep 2
-    else
-      header_info
-      echo -e "${BL}[Info]${GN} Skipping $CTID ($NAME, not running, not selected)${CL}"
-      sleep 0.5
-      continue
-    fi
-  fi
-
-  trim_container "$CTID" "$NAME"
-
-  if [[ -n "${WAS_STOPPED[$CTID]:-}" ]]; then
-    read -rp "Stop LXC $CTID ($NAME) again after trim? [Y/n]: " answer
-    if [[ ! "$answer" =~ ^[Nn]$ ]]; then
-      header_info
-      echo -e "${BL}[Info]${GN} Stopping $CTID ($NAME) again...${CL}"
-      pct stop "$CTID"
-      sleep 1
-    else
-      header_info
-      echo -e "${BL}[Info]${GN} Leaving $CTID ($NAME) running as requested.${CL}"
-      sleep 1
-    fi
-  fi
-done
-
-header_info
-echo -e "${GN}Finished, LXC Containers Trimmed.${CL} \n"
-echo -e "${BL}If you want to see the complete log: cat $LOGFILE${CL}"
-exit 0
+if trim_selected_containers; then exit 0; else exit $?; fi

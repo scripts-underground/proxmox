@@ -63,11 +63,14 @@ function update_script() {
     msg_ok "Stopped Service"
     ARCH=$(uname -m)
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "donetick" "donetick/donetick" "prebuild" "latest" "/opt/donetick" "donetick_Linux_${ARCH}.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "donetick" "donetick/donetick" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/donetick" "donetick_Linux_${ARCH}.tar.gz"
     msg_info "Starting Service"
     systemctl start donetick
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

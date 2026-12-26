@@ -60,17 +60,15 @@ function update_script() {
     systemctl stop readeck
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_codeberg_release "readeck" "readeck/readeck" "singlefile" "latest" "/opt/readeck" "readeck-*-linux-$(get_system_arch)"
+    fetch_and_deploy_codeberg_release "readeck" "readeck/readeck" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/readeck" "readeck-*-linux-$(get_system_arch)"
 
     msg_info "Starting Service"
     systemctl start readeck
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
   else
-    local rc=$?
-    if [[ $rc -ne 1 ]]; then
-      return "$rc"
-    fi
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
     msg_ok "No update required. ${APP} is already at the latest version."
   fi
   exit

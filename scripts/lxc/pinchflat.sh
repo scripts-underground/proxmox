@@ -155,7 +155,7 @@ function update_script() {
     systemctl stop pinchflat
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "pinchflat" "kieraneglin/pinchflat" "tarball" "latest" "/opt/pinchflat-src"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "pinchflat" "kieraneglin/pinchflat" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/pinchflat-src"
 
     msg_info "Building Pinchflat"
     cd /opt/pinchflat-src || exit
@@ -175,6 +175,9 @@ function update_script() {
     systemctl start pinchflat
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

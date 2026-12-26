@@ -142,7 +142,12 @@ function update_script() {
   NEEDS_V2_MIGRATION=false
   grep -q '^DB_PATH=' /opt/snapotter_data/.env 2> /dev/null && NEEDS_V2_MIGRATION=true
   UPDATE_AVAILABLE=false
-  check_for_gh_release "snapotter" "snapotter-hq/SnapOtter" && UPDATE_AVAILABLE=true
+  if check_for_gh_release "snapotter" "snapotter-hq/SnapOtter"; then
+    UPDATE_AVAILABLE=true
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
+  fi
 
   if [[ "$NEEDS_V2_MIGRATION" == true || "$UPDATE_AVAILABLE" == true ]]; then
     msg_info "Stopping Service"
@@ -189,7 +194,7 @@ EOF
     msg_ok "Migrated SnapOtter Configuration"
 
     if [[ "$UPDATE_AVAILABLE" == true ]]; then
-      CLEAN_INSTALL=1 fetch_and_deploy_gh_release "snapotter" "snapotter-hq/SnapOtter" "prebuild" "latest" "/opt/snapotter" "snapotter-*-linux-amd64.tar.gz"
+      CLEAN_INSTALL=1 fetch_and_deploy_gh_release "snapotter" "snapotter-hq/SnapOtter" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/snapotter" "snapotter-*-linux-amd64.tar.gz"
     fi
 
     msg_info "Updating SnapOtter"

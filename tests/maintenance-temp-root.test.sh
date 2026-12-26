@@ -143,7 +143,7 @@ pct() {
           [[ $# == 4 && "$2" == -p && "$3" == -- && "$4" == "$work" ]] || return 99
           command "$@"
           ;;
-        mktemp | chmod | mv | rm) command "$@" ;;
+        mktemp | chmod | mv | rm | sha256sum) command "$@" ;;
         *) return 99 ;;
       esac
       ;;

@@ -197,6 +197,9 @@ if [[ "${1:-}" == --child ]]; then
     if [[ "$APP_CASE" == sonarr ]]; then
       body='{"tag_name":"v5.0.0","assets":[{"browser_download_url":"https://fixture.invalid/v5.0.0/Sonarr.main.5.linux-x64.tar.gz"},{"browser_download_url":"https://fixture.invalid/v5.0.0/Sonarr.main.5.linux-arm64.tar.gz"}]}'
       if [[ "$url" == *'/tags/v4.8.0' ]]; then body='{"tag_name":"v4.8.0","assets":[{"browser_download_url":"https://fixture.invalid/v4.8.0/Sonarr.main.4.8.linux-x64.tar.gz"}]}'; fi
+      if [[ "$url" == *'/tags/v4.9.0' ]]; then
+        body='{"tag_name":"v4.9.0","assets":[{"browser_download_url":"https://fixture.invalid/v4.9.0/Sonarr.main.4.linux-x64.tar.gz"},{"browser_download_url":"https://fixture.invalid/v4.9.0/Sonarr.main.4.linux-arm64.tar.gz"}]}'
+      fi
       if [[ "$url" == *'releases?per_page='* ]]; then
         body="[$body,{\"tag_name\":\"v4.9.0\",\"assets\":[{\"browser_download_url\":\"https://fixture.invalid/v4.9.0/Sonarr.main.4.linux-x64.tar.gz\"},{\"browser_download_url\":\"https://fixture.invalid/v4.9.0/Sonarr.main.4.linux-arm64.tar.gz\"}]}]"
       fi

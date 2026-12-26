@@ -65,7 +65,7 @@ EOF
 
   read -r -p "${TAB3}Would you like to add PhpMyAdmin? <y/N> " prompt
   if [[ ${prompt,,} =~ ^(y|yes)$ ]]; then
-    bash -c "$(curl -fsSL https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/tools/addon/phpmyadmin.sh)"
+    run_downloaded_script https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/tools/addon/phpmyadmin.sh bash
   fi
 
   msg_info "Starting Service"
