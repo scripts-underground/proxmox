@@ -127,7 +127,7 @@ function update_script() {
       IMPORTER_INSTALLED=1
     fi
 
-    fetch_and_deploy_gh_release "firefly" "firefly-iii/firefly-iii" "prebuild" "latest" "/opt/firefly" "FireflyIII-*.zip"
+    fetch_and_deploy_gh_release "firefly" "firefly-iii/firefly-iii" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/firefly" "FireflyIII-*.zip"
     setup_composer
 
     msg_info "Updating Firefly"
@@ -173,6 +173,9 @@ function update_script() {
     rm -rf /opt/storage /opt/.env /opt/dataimporter.env
     systemctl start apache2
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

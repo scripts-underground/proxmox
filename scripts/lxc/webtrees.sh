@@ -222,15 +222,15 @@ PY
     msg_ok "Stopped Service"
 
     local -a CLEAN_INSTALL_KEEP_PATHS=("${CLEAN_INSTALL_KEEP_PATHS[@]}" data)
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "webtrees" "fisharebest/webtrees" "prebuild" "latest" "/opt/webtrees" "webtrees-*.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "webtrees" "fisharebest/webtrees" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/webtrees" "webtrees-*.zip"
 
     msg_info "Starting Service"
     systemctl start caddy php${PHP_VER}-fpm
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
   else
-    local checker_rc=$?
-    [[ "$checker_rc" == 1 ]] || exit "$checker_rc"
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "duplicati",
   "type": "lxc",
-  "total_lines": 93,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tremor021\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/duplicati/duplicati/\n# shellcheck disable=SC2034\nAPP=\"Duplicati\"\nvar_tags=\"${var_tags:-backup}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-10}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    libice6 \\\n    libsm6 \\\n    libfontconfig1\n  msg_ok \"Installed Dependencies\"\n\n  ARCH=$(uname -m)\n  [[ \"$ARCH\" == \"x86_64\" ]] \u0026\u0026 ARCH=\"x64\"\n  [[ \"$ARCH\" == \"aarch64\" ]] \u0026\u0026 ARCH=\"arm64\"\n  fetch_and_deploy_gh_release \"duplicati\" \"duplicati/duplicati\" \"binary\" \"latest\" \"/opt/duplicati\" \"duplicati-*-linux-${ARCH}-gui.deb\"\n\n  msg_info \"Configuring duplicati\"\n  DECRYPTKEY=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | head -c13)\n  ADMINPASS=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | head -c13)\n  cat \u003c\u003c EOF \u003e /root/duplicati.creds\nAdmin password = ${ADMINPASS}\nDatabase encryption key = ${DECRYPTKEY}\nEOF\n  msg_ok \"Configured duplicati\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/duplicati.service\n[Unit]\nDescription=Duplicati Service\nAfter=network.target\n\n[Service]\nExecStart=/usr/bin/duplicati-server --webservice-interface=any --webservice-password=${ADMINPASS} --settings-encryption-key=${DECRYPTKEY}\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now duplicati\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8200${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -f /usr/bin/duplicati-server ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"duplicati\" \"duplicati/duplicati\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop duplicati\n    msg_ok \"Stopped Service\"\n\n    ARCH=$(uname -m)\n    [[ \"$ARCH\" == \"x86_64\" ]] \u0026\u0026 ARCH=\"x64\"\n    [[ \"$ARCH\" == \"aarch64\" ]] \u0026\u0026 ARCH=\"arm64\"\n    fetch_and_deploy_gh_release \"duplicati\" \"duplicati/duplicati\" \"binary\" \"latest\" \"/opt/duplicati\" \"duplicati-*-linux-${ARCH}-gui.deb\"\n\n    msg_info \"Starting Service\"\n    systemctl start duplicati\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"duplicati\" -- \"$@\"\n",
+  "total_lines": 96,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tremor021\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/duplicati/duplicati/\n# shellcheck disable=SC2034\nAPP=\"Duplicati\"\nvar_tags=\"${var_tags:-backup}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-10}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    libice6 \\\n    libsm6 \\\n    libfontconfig1\n  msg_ok \"Installed Dependencies\"\n\n  ARCH=$(uname -m)\n  [[ \"$ARCH\" == \"x86_64\" ]] \u0026\u0026 ARCH=\"x64\"\n  [[ \"$ARCH\" == \"aarch64\" ]] \u0026\u0026 ARCH=\"arm64\"\n  fetch_and_deploy_gh_release \"duplicati\" \"duplicati/duplicati\" \"binary\" \"latest\" \"/opt/duplicati\" \"duplicati-*-linux-${ARCH}-gui.deb\"\n\n  msg_info \"Configuring duplicati\"\n  DECRYPTKEY=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | head -c13)\n  ADMINPASS=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | head -c13)\n  cat \u003c\u003c EOF \u003e /root/duplicati.creds\nAdmin password = ${ADMINPASS}\nDatabase encryption key = ${DECRYPTKEY}\nEOF\n  msg_ok \"Configured duplicati\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/duplicati.service\n[Unit]\nDescription=Duplicati Service\nAfter=network.target\n\n[Service]\nExecStart=/usr/bin/duplicati-server --webservice-interface=any --webservice-password=${ADMINPASS} --settings-encryption-key=${DECRYPTKEY}\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now duplicati\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8200${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -f /usr/bin/duplicati-server ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"duplicati\" \"duplicati/duplicati\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop duplicati\n    msg_ok \"Stopped Service\"\n\n    ARCH=$(uname -m)\n    [[ \"$ARCH\" == \"x86_64\" ]] \u0026\u0026 ARCH=\"x64\"\n    [[ \"$ARCH\" == \"aarch64\" ]] \u0026\u0026 ARCH=\"arm64\"\n    fetch_and_deploy_gh_release \"duplicati\" \"duplicati/duplicati\" \"binary\" \"$CHECK_UPDATE_RELEASE\" \"/opt/duplicati\" \"duplicati-*-linux-${ARCH}-gui.deb\"\n\n    msg_info \"Starting Service\"\n    systemctl start duplicati\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"duplicati\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -85,12 +85,15 @@
     "    ARCH=$(uname -m)",
     "    [[ \"$ARCH\" == \"x86_64\" ]] \u0026\u0026 ARCH=\"x64\"",
     "    [[ \"$ARCH\" == \"aarch64\" ]] \u0026\u0026 ARCH=\"arm64\"",
-    "    fetch_and_deploy_gh_release \"duplicati\" \"duplicati/duplicati\" \"binary\" \"latest\" \"/opt/duplicati\" \"duplicati-*-linux-${ARCH}-gui.deb\"",
+    "    fetch_and_deploy_gh_release \"duplicati\" \"duplicati/duplicati\" \"binary\" \"$CHECK_UPDATE_RELEASE\" \"/opt/duplicati\" \"duplicati-*-linux-${ARCH}-gui.deb\"",
     "",
     "    msg_info \"Starting Service\"",
     "    systemctl start duplicati",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -127,7 +130,7 @@
     {
       "name": "update_script",
       "start_line": 64,
-      "end_line": 89,
+      "end_line": 92,
       "name_span": {
         "start_line": 64,
         "start_col": 10,
@@ -1862,28 +1865,35 @@
       "start_line": 81,
       "start_col": 76,
       "end_line": 81,
-      "end_col": 84
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 81,
-      "start_col": 85,
-      "end_line": 81,
-      "end_col": 101
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 81,
-      "start_col": 102,
-      "end_line": 81,
-      "end_col": 137
+      "end_col": 99
     },
     {
       "kind": "param-exp",
       "start_line": 81,
-      "start_col": 121,
+      "start_col": 77,
       "end_line": 81,
-      "end_col": 128
+      "end_col": 98
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 81,
+      "start_col": 100,
+      "end_line": 81,
+      "end_col": 116
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 81,
+      "start_col": 117,
+      "end_line": 81,
+      "end_col": 152
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 81,
+      "start_col": 136,
+      "end_line": 81,
+      "end_col": 143
     },
     {
       "kind": "command",
@@ -1936,92 +1946,197 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 87,
       "start_col": 3,
       "end_line": 87,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 88,
+      "start_col": 5,
+      "end_line": 88,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 88,
+      "start_col": 11,
+      "end_line": 88,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 88,
+      "start_col": 11,
+      "end_line": 88,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 88,
+      "start_col": 26,
+      "end_line": 88,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 89,
+      "start_col": 5,
+      "end_line": 89,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 89,
+      "start_col": 8,
+      "end_line": 89,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 89,
+      "start_col": 9,
+      "end_line": 89,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 89,
+      "start_col": 26,
+      "end_line": 89,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 89,
+      "start_col": 31,
+      "end_line": 89,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 89,
+      "start_col": 34,
+      "end_line": 89,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 89,
+      "start_col": 37,
+      "end_line": 89,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 89,
+      "start_col": 44,
+      "end_line": 89,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 89,
+      "start_col": 45,
+      "end_line": 89,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 90,
+      "start_col": 3,
+      "end_line": 90,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 88,
+      "start_line": 91,
       "start_col": 3,
-      "end_line": 88,
+      "end_line": 91,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 89,
+      "start_line": 92,
       "start_col": 1,
-      "end_line": 89,
+      "end_line": 92,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 91,
+      "start_line": 94,
       "start_col": 1,
-      "end_line": 91,
+      "end_line": 94,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 92,
+      "start_line": 95,
       "start_col": 1,
-      "end_line": 92,
+      "end_line": 95,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 92,
+      "start_line": 95,
       "start_col": 8,
-      "end_line": 92,
+      "end_line": 95,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 92,
+      "start_line": 95,
       "start_col": 10,
-      "end_line": 92,
+      "end_line": 95,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 92,
+      "start_line": 95,
       "start_col": 21,
-      "end_line": 92,
+      "end_line": 95,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 92,
+      "start_line": 95,
       "start_col": 22,
-      "end_line": 92,
+      "end_line": 95,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 92,
+      "start_line": 95,
       "start_col": 66,
-      "end_line": 92,
+      "end_line": 95,
       "end_col": 77
     },
     {
       "kind": "string-dq",
-      "start_line": 92,
+      "start_line": 95,
       "start_col": 81,
-      "end_line": 92,
+      "end_line": 95,
       "end_col": 85
     },
     {
       "kind": "param-exp",
-      "start_line": 92,
+      "start_line": 95,
       "start_col": 82,
-      "end_line": 92,
+      "end_line": 95,
       "end_col": 84
     }
   ],
-  "bootstrap_line": 92,
+  "bootstrap_line": 95,
   "hooks": {
     "header_info": false,
     "install_script": true,

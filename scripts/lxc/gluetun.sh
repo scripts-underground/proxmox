@@ -120,7 +120,7 @@ function update_script() {
     systemctl stop gluetun
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "gluetun" "passteque/gluetun" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "gluetun" "passteque/gluetun" "tarball" "$CHECK_UPDATE_RELEASE"
     GO_PROJECT_DIR=/opt/gluetun setup_go
 
     msg_info "Building Gluetun"
@@ -133,6 +133,9 @@ function update_script() {
     systemctl start gluetun
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

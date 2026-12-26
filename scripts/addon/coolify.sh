@@ -43,7 +43,7 @@ function install_script() {
   fi
 
   msg_info "Installing ${APP} (this installs Docker and pulls containers)"
-  $STD bash <(curl -fsSL "$var_addon_installer_url")
+  $STD run_downloaded_script "$var_addon_installer_url" bash
   msg_ok "Installed ${APP}"
 }
 
@@ -61,7 +61,7 @@ function update_script() {
   fi
 
   msg_info "Updating ${APP}"
-  $STD bash <(curl -fsSL "$var_addon_installer_url")
+  $STD run_downloaded_script "$var_addon_installer_url" bash
   msg_ok "Updated ${APP}"
   msg_ok "Updated successfully"
   exit

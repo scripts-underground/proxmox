@@ -46,6 +46,8 @@ prepare_cold_case() {
   printf 'root:x:0:0:root:/root:/bin/bash\nkosmozoo:x:3456:3457:service:/data:/usr/sbin/nologin\noperator:x:3459:3457:operator:/data:/usr/sbin/nologin\n' > "$c/root/etc/passwd"
   printf 'root:x:0:\nkosmozoo:x:3457:\nmedia:x:3458:kosmozoo,operator\nextra:x:3460:\n' > "$c/root/etc/group"
   printf 'passwd: files\ngroup: files\n' > "$c/root/etc/nsswitch.conf"
+  # Every container has one, and an update reads it before the app's hook.
+  cp -L /etc/os-release "$c/root/etc/os-release"
   # /usr is bound read-only; resolve its awk alternative inside this owned /etc.
   mkdir -p "$c/root/etc/alternatives"
   ln -s "$(readlink -e "$(command -v awk)")" "$c/root/etc/alternatives/awk"
@@ -63,7 +65,12 @@ prepare_cold_case() {
   _write_bundle install install_script "$ROOT/misc" 'source /fixture/models.sh' 'install_script' > "$c/root/fixture/install.sh"
   _write_bundle update update_script "$ROOT/misc" --requirements "${var_cpu-}" "${var_ram-}" -- 'source /fixture/models.sh' 'run_update_script' > "$c/root/fixture/update.sh"
   cat > "$c/root/fixture/models.sh" << 'MODELS'
-STD='' VERBOSE=no
+STD=''
+if [[ "${KZ_RELEASE_OUTCOMES:-0}" == 1 ]]; then
+  [[ "$VERBOSE" == yes ]] || STD=silent
+else
+  VERBOSE=no
+fi
 msg_info() { :; }
 msg_ok() { printf 'OK %s\n' "$*"; }
 msg_error() { printf 'ERROR %s\n' "$*" >&2; }
@@ -76,7 +83,7 @@ get_system_arch() { ownership_point architecture || return $?; printf amd64; }
 apt() { printf 'apt %s\n' "$*" >> /fixture/events; }
 ensure_dependencies() { :; }
 sleep() { SECONDS=$((SECONDS + 100)); }
-_gh_release_json() {
+fixture_release_metadata() {
   ownership_point selection || return $?
   printf 'select %s\n' "$2" >> /fixture/events
   local v=${2#v} digest
@@ -87,6 +94,18 @@ _gh_release_json() {
   jq -n --arg tag "v$v" --arg digest "$digest" --arg fault "$FAULT" '{id:100,tag_name:$tag,draft:false,prerelease:false,published_at:"2026-10-20T08:49:44Z",assets:([{id:200,name:"kosmozoo-linux-x86_64",size:100,digest:("sha256:"+$digest),browser_download_url:("https://github.com/alexindigo/kosmozoo/releases/download/"+$tag+"/kosmozoo-linux-x86_64")}] + (if $fault=="checksum-missing" then [] else [{id:201,name:"SHA256SUMS",browser_download_url:("https://github.com/alexindigo/kosmozoo/releases/download/"+$tag+"/SHA256SUMS")}] end))}' > "$4"
   if [[ "$FAULT" == checksum-selection && ! "$4" =~ ^/opt/kosmozoo/\.stage\.[^/]+/selected\.json$ ]]; then
     command jq '.assets[1].id=202' "$4" > "$4.changed"; command mv "$4.changed" "$4"
+  fi
+}
+# The original admission/activation cases retain their metadata model. Release
+# outcome cases below leave the inlined request/selection/checker owners intact.
+if [[ "${KZ_RELEASE_OUTCOMES:-0}" != 1 ]]; then
+  _gh_release_json() { fixture_release_metadata "$@"; }
+fi
+getent() {
+  if [[ "${KZ_RELEASE_OUTCOMES:-0}:$*" == '1:hosts api.github.com' ]]; then
+    printf '127.0.0.1 api.github.com\n'
+  else
+    command getent "$@"
   fi
 }
 curl_download() {
@@ -231,7 +250,33 @@ systemctl() {
     *) return 97 ;;
   esac
 }
-curl() { [[ "$FAULT" != readiness && "$FAULT" != disable ]] || return 56; jq 'del(.ownerPid)' /fixture/runtime.json; }
+curl() {
+  if [[ "${KZ_RELEASE_OUTCOMES:-0}" == 1 && "${!#}" == https://api.github.com/* ]]; then
+    local url=${!#} out=''
+    while (($#)); do
+      case "$1" in -o) out=$2; shift ;; esac
+      shift
+    done
+    [[ -n "$out" ]] || return 97
+    printf 'metadata %s force=%s\n' "$url" "${UPDATE_FORCE:-0}" >> /fixture/events
+    case "$url" in
+      https://api.github.com/repos/alexindigo/kosmozoo/releases/latest | https://api.github.com/repos/alexindigo/kosmozoo/releases/tags/v0.2.2) : ;;
+      *) return 97 ;;
+    esac
+    case "$FAULT" in
+      release-17 | release-22)
+        printf '{"tag_name":' > "$out"
+        printf 200
+        return "${FAULT#release-}"
+        ;;
+    esac
+    command cp /fixture/release.json "$out" || return $?
+    printf 200
+    return 0
+  fi
+  [[ "$FAULT" != readiness && "$FAULT" != disable ]] || return 56
+  jq 'del(.ownerPid)' /fixture/runtime.json
+}
 ss() { printf 'LISTEN 0 128 0.0.0.0:80 *:* users:(("kosmozoo",pid=%s,fd=3))\n' "$(cat /fixture/pid)"; }
 mv() {
   local dest=${!#}
@@ -528,6 +573,114 @@ fi
 printf 'FRESH_OUTCOME %s status=%s\n' "$fresh" "$status"
 FRESH
   run_case
+done
+release_outcome_case() {
+  local mode=$1 outcome=$2
+  c="$work/release-$mode-$outcome"
+  prepare_cold_case
+  printf '%s\n%s\n' "$mode" "$outcome" > "$c/root/fixture/release-case"
+  jq -n --arg digest "$(cat "$c/root/fixture/digest")" '{
+    id:100,tag_name:"v0.2.2",draft:false,prerelease:false,published_at:"2026-10-20T08:49:44Z",
+    assets:[{id:200,name:"kosmozoo-linux-x86_64",size:100,digest:("sha256:"+$digest),
+      browser_download_url:"https://github.com/alexindigo/kosmozoo/releases/download/v0.2.2/kosmozoo-linux-x86_64"},
+      {id:201,name:"SHA256SUMS",browser_download_url:"https://github.com/alexindigo/kosmozoo/releases/download/v0.2.2/SHA256SUMS"}]
+  }' > "$c/root/fixture/release.json"
+  cat > "$c/root/fixture/scenario.sh" << 'RELEASE'
+set -euo pipefail
+mapfile -t selected < /fixture/release-case
+export VERBOSE=${selected[0]} KZ_RELEASE_OUTCOMES=1 FAULT=none PIN=0.2.2 CURRENT_VERSION=0.2.1
+outcome=${selected[1]}
+source /fixture/models.sh
+: > /fixture/events
+printf inactive > /fixture/active; printf enabled > /fixture/enabled; printf 0 > /fixture/pid
+printf '%s\0' HOME=/data TMPDIR=/data/tmp KOZMOZOO_STATE=/data/state KOZMOZOO_CACHE=/data/cache KOZMOZOO_HOSTS= KOZMOZOO_PLUGINS=/data/plugins KOZMOZOO_BIND=0.0.0.0 KOZMOZOO_PORT=80 > /fixture/environment
+mkdir -m 0755 -p /opt/kosmozoo /etc/kosmozoo
+mkdir -m 0700 /opt/kosmozoo/.stage.UNKNOWN-PRIOR
+printf 'prior recovery\n' > /opt/kosmozoo/.stage.UNKNOWN-PRIOR/operator
+command cp /fixture/old /opt/kosmozoo/kosmozoo
+printf '0.2.1\n' > /root/.kosmozoo
+printf 'OPERATOR ENV\n' > /etc/kosmozoo/env
+printf 'OPERATOR UNIT\n' > /etc/systemd/system/kosmozoo.service
+printf 'user state\n' > /data/state/user; printf 'user cache\n' > /data/cache/user
+chown 1234:1234 /data/cache/user
+if [[ "$outcome" == no-op ]]; then
+  command cp /fixture/new /opt/kosmozoo/kosmozoo
+  printf '0.2.2\n' > /root/.kosmozoo
+fi
+systemctl start kosmozoo
+oldpid=$(cat /fixture/pid)
+operator=$(stat -c '%d:%i:%a:%u:%g:%y' /etc/kosmozoo/env /etc/systemd/system/kosmozoo.service)
+before=$(stat -c '%d:%i:%a:%u:%g' /data/state /data/cache /data/cache/user)
+mount_before=$(grep ' /data/cache ' /proc/self/mountinfo)
+code_before=$(sha256sum /opt/kosmozoo/kosmozoo /root/.kosmozoo)
+marker_before=$(stat -c '%d:%i:%a:%u:%g:%y' /root/.kosmozoo)
+: > /fixture/events
+case "$outcome" in error-17 | error-22) FAULT=release-${outcome#error-} ;; esac
+invoke_release() {
+  local label=$1 status=0
+  env -i PATH=/usr/sbin:/usr/bin:/bin HOME=/root TMPDIR=/data/testtmp LOCAL_IP=127.0.0.1 \
+    KZ_RELEASE_OUTCOMES=1 FAULT="$FAULT" PIN="$PIN" var_appversion='' CURRENT_VERSION=0.2.1 \
+    VERBOSE="$VERBOSE" CHECK_UPDATE_RELEASE=stale-not-a-release \
+    bash /fixture/update.sh > "/fixture/$label.log" 2>&1 || status=$?
+  printf '%s' "$status" > /fixture/status
+}
+assert_preserved_release_state() {
+  [[ "$(cat /etc/kosmozoo/env)" == 'OPERATOR ENV' && "$(cat /etc/systemd/system/kosmozoo.service)" == 'OPERATOR UNIT' ]]
+  [[ "$(stat -c '%d:%i:%a:%u:%g:%y' /etc/kosmozoo/env /etc/systemd/system/kosmozoo.service)" == "$operator" ]]
+  [[ "$(cat /data/state/user)" == 'user state' && "$(cat /data/cache/user)" == 'user cache' ]]
+  [[ "$(stat -c '%d:%i:%a:%u:%g' /data/state /data/cache /data/cache/user)" == "$before" ]]
+  [[ "$(grep ' /data/cache ' /proc/self/mountinfo)" == "$mount_before" ]]
+  [[ "$(cat /opt/kosmozoo/.stage.UNKNOWN-PRIOR/operator)" == 'prior recovery' ]]
+  [[ "$(find /opt/kosmozoo -maxdepth 1 -type d -name '.stage.*' -printf '%f\n')" == .stage.UNKNOWN-PRIOR ]]
+  [[ ! -e /opt/kosmozoo/activation-attempt.json && "$(cat /fixture/enabled)" == enabled ]]
+}
+invoke_release first
+primary=$(cat /fixture/status)
+assert_preserved_release_state
+if [[ "$outcome" == error-* ]]; then
+  [[ "$primary" == "${outcome#error-}" ]]
+  [[ -f /var/lib/scripts-underground/update-pending/kosmozoo ]]
+  grep -Fq "Pre-start failure (status=$primary); retiring current stage" /fixture/first.log
+  [[ "$(grep -c '^metadata .*releases/latest force=0$' /fixture/events)" == 3 ]]
+  ! grep -Eq '^download|^metadata .*releases/tags/|systemctl (stop|start|enable|disable) kosmozoo' /fixture/events
+  [[ "$(sha256sum /opt/kosmozoo/kosmozoo /root/.kosmozoo)" == "$code_before" ]]
+  [[ "$(stat -c '%d:%i:%a:%u:%g:%y' /root/.kosmozoo)" == "$marker_before" ]]
+  [[ "$(cat /fixture/pid)" == "$oldpid" && "$(cat /fixture/active)" == active ]]
+  command cmp /proc/"$oldpid"/exe /fixture/old
+  command cp /fixture/events /fixture/failed-events
+  : > /fixture/events
+  FAULT=none
+  # A new process consumes the real pending record and the same frozen updater.
+  invoke_release retry
+  [[ "$(cat /fixture/status)" == 0 ]]
+  grep -Fxq 'metadata https://api.github.com/repos/alexindigo/kosmozoo/releases/latest force=1' /fixture/events
+  assert_preserved_release_state
+fi
+[[ "$primary" == 0 || "$outcome" == error-* ]]
+[[ ! -e /var/lib/scripts-underground/update-pending/kosmozoo ]]
+if [[ "$outcome" == no-op ]]; then
+  [[ "$(grep -c '^metadata ' /fixture/events)" == 1 ]]
+  ! grep -Eq '^download|systemctl (stop|start|enable|disable) kosmozoo' /fixture/events
+  [[ "$(sha256sum /opt/kosmozoo/kosmozoo /root/.kosmozoo)" == "$code_before" ]]
+  [[ "$(stat -c '%d:%i:%a:%u:%g:%y' /root/.kosmozoo)" == "$marker_before" ]]
+  [[ "$(cat /fixture/pid)" == "$oldpid" ]]
+  grep -Fq 'Kosmozoo native release is current' /fixture/first.log
+else
+  [[ "$(cat /root/.kosmozoo)" == 0.2.2 && "$(cat /fixture/active)" == active ]]
+  [[ "$(cat /fixture/pid)" != "$oldpid" ]]
+  command cmp /fixture/new /opt/kosmozoo/kosmozoo
+  command cmp /proc/"$(cat /fixture/pid)"/exe /fixture/new
+  grep -Eq '^metadata https://api.github.com/repos/alexindigo/kosmozoo/releases/tags/v0.2.2 force=[01]$' /fixture/events
+  [[ "$(grep -c '^metadata .*releases/latest ' /fixture/events)" == 1 ]]
+  grep -Fxq 'systemctl stop kosmozoo' /fixture/events
+  grep -Fxq 'systemctl start kosmozoo' /fixture/events
+fi
+printf 'RELEASE_OUTCOME mode=%s case=%s primary=%s final=%s\n' "$VERBOSE" "$outcome" "$primary" "$(cat /fixture/status)"
+RELEASE
+  run_case
+}
+for mode in no yes; do
+  for outcome in due no-op error-17 error-22; do release_outcome_case "$mode" "$outcome"; done
 done
 source "$ROOT/tests/maintenance-kosmozoo-ownership.func"
 kosmozoo_ownership_contracts "$work" 0 "$ROOT"

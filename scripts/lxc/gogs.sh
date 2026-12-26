@@ -52,14 +52,19 @@ function update_script() {
     exit
   fi
   if check_for_gh_release "gogs" "gogs/gogs"; then
+    local arch
+    arch=$(get_system_arch) || return $?
     msg_info "Stopping Service"
     systemctl stop gogs
     msg_ok "Stopped Service"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "gogs" "gogs/gogs" "prebuild" "latest" "/opt/gogs" "gogs_*_linux_$(get_system_arch).tar.gz"
+    _gh_deploy_archive_binary "gogs" "gogs/gogs" "$CHECK_UPDATE_RELEASE" "/opt/gogs/gogs" "gogs_*_linux_${arch}.tar.gz" "gogs"
     msg_info "Starting Service"
     systemctl start gogs
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

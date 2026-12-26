@@ -133,7 +133,7 @@ function update_script() {
 
     create_backup /opt/scanopy/.env /opt/scanopy/oidc.toml
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Scanopy" "scanopy/scanopy" "tarball" "latest" "/opt/scanopy"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Scanopy" "scanopy/scanopy" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/scanopy"
 
     restore_backup
 
@@ -163,7 +163,7 @@ function update_script() {
     msg_ok "Created frontend UI"
 
     if [[ -f /etc/systemd/system/scanopy-daemon.service ]]; then
-      fetch_and_deploy_gh_release "Scanopy Daemon" "scanopy/scanopy" "singlefile" "latest" "/usr/local/bin" "scanopy-daemon-linux-$(get_system_arch)"
+      fetch_and_deploy_gh_release "Scanopy Daemon" "scanopy/scanopy" "singlefile" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "scanopy-daemon-linux-$(get_system_arch)"
       mv "/usr/local/bin/Scanopy Daemon" /usr/local/bin/scanopy-daemon
       rm -f /usr/bin/scanopy-daemon ~/configure_daemon.sh
       sed -i -e 's|usr/bin|usr/local/bin|' \
@@ -177,6 +177,9 @@ function update_script() {
     systemctl start scanopy-server
     [[ -f /etc/systemd/system/scanopy-daemon.service ]] && systemctl start scanopy-daemon
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

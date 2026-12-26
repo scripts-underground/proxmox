@@ -135,7 +135,10 @@ function update_script() {
   ARCH=$(uname -m)
 
   if check_for_gh_release "deno" "denoland/deno" "v2.7.5" "Deno is pinned to 2.7.5 because the known WouldBlock: Resource temporarily unavailable (os error 11) Issue"; then
-    fetch_and_deploy_gh_release "deno" "denoland/deno" "v2.7.5" "latest" "/usr/local/bin" "deno-${ARCH}-unknown-linux-gnu.zip"
+    fetch_and_deploy_gh_release "deno" "denoland/deno" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "deno-${ARCH}-unknown-linux-gnu.zip"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if check_for_gh_release "profilarr" "Dictionarry-Hub/profilarr"; then
@@ -143,7 +146,7 @@ function update_script() {
     systemctl stop profilarr
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "profilarr" "Dictionarry-Hub/profilarr" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "profilarr" "Dictionarry-Hub/profilarr" "tarball" "$CHECK_UPDATE_RELEASE"
     PROFILARR_VERSION=$(cat ~/.profilarr)
 
     msg_info "Building Profilarr v${PROFILARR_VERSION} (Patience)"
@@ -197,6 +200,9 @@ EOF
     systemctl start profilarr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

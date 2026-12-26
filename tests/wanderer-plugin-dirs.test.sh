@@ -38,8 +38,10 @@ sleep() { :; }
 create_backup() { :; }
 restore_backup() { :; }
 check_for_gh_release() {
-  [[ "$1" == wanderer ]] && return "${APP_UPDATE:-1}"
-  return 1
+  export CHECK_UPDATE_RELEASE=''
+  [[ "$1" == wanderer ]] || return 1
+  [[ "${APP_UPDATE:-1}" != 0 ]] || CHECK_UPDATE_RELEASE=v3.0
+  return "${APP_UPDATE:-1}"
 }
 fetch_and_deploy_gh_release() { echo "$1 force=${FORCE_DEPLOY:-unset} dir=$5" >> "$calls"; }
 _gh_deploy_wanderer_plugin() {

@@ -42,6 +42,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import time
 
 SERVICE = 'lazylibrarian.service'
 PARENT = '/etc/systemd/system/lazylibrarian.service.d'
@@ -62,6 +63,11 @@ def control(*args):
                             text=True, timeout=90)
     require(result.returncode == 0, 'systemctl ' + args[0] + ' failed')
     return result.stdout.strip()
+
+def private_process(pid):
+    lines = pathlib.Path('/proc/' + pid + '/status').read_text().splitlines()
+    status = dict(line.split(':', 1) for line in lines if ':' in line)
+    return status['Umask'].strip() == '0077' and status['Uid'].split() == ['0'] * 4
 
 def show(name):
     return control('show', SERVICE, '--property=' + name, '--value')
@@ -221,9 +227,11 @@ try:
         control('start', SERVICE)
         pid = show('MainPID')
         require(show('ActiveState') == 'active' and pid.isdecimal() and int(pid) > 0, 'service did not start')
-        status = dict(line.split(':', 1) for line in pathlib.Path('/proc/' + pid + '/status').read_text().splitlines() if ':' in line)
-        require(status['Umask'].strip() == '0077' and status['Uid'].split() == ['0'] * 4
-                and show('MainPID') == pid, 'actual service process is not private/root')
+        # systemd reports the start before the new process has its umask.
+        end = time.monotonic() + 10
+        while not private_process(pid) and time.monotonic() < end:
+            time.sleep(0.1)
+        require(private_process(pid) and show('MainPID') == pid, 'actual service process is not private/root')
     print('Private config policy and existing modes verified; service started.')
 except (Exception, KeyboardInterrupt) as error:
     reason = str(error) if isinstance(error, Refusal) else type(error).__name__

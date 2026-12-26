@@ -104,7 +104,7 @@ function update_script() {
     msg_ok "Stopped Services"
 
     cp /opt/joplin-server/.env /opt
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "joplin-server" "laurent22/joplin" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "joplin-server" "laurent22/joplin" "tarball" "$CHECK_UPDATE_RELEASE"
     mv /opt/.env /opt/joplin-server
 
     msg_info "Updating Joplin-Server"
@@ -121,6 +121,9 @@ function update_script() {
     systemctl start joplin-server
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

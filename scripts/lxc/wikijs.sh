@@ -91,7 +91,7 @@ function update_script() {
     }
     local keep_paths="config.yml data ${CLEAN_INSTALL_KEEP:-}"
     [[ "$SQLITE_INSTALL" != true ]] || keep_paths+=' db.sqlite db.sqlite-wal db.sqlite-shm db.sqlite-journal'
-    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP="$keep_paths" fetch_and_deploy_gh_release "wikijs" "requarks/wiki-v2" "prebuild" "latest" "/opt/wikijs" "wiki-js.tar.gz"
+    CLEAN_INSTALL=1 CLEAN_INSTALL_KEEP="$keep_paths" fetch_and_deploy_gh_release "wikijs" "requarks/wiki-v2" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/wikijs" "wiki-js.tar.gz"
 
     msg_info "Restoring Data"
     cd /opt/wikijs || exit
@@ -102,6 +102,9 @@ function update_script() {
     systemctl start wikijs
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

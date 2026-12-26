@@ -78,12 +78,15 @@ function update_script() {
 
     ARCH=$(uname -m)
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm64"
-    fetch_and_deploy_gh_release "autobrr" "autobrr/autobrr" "prebuild" "latest" "/usr/local/bin" "autobrr_*_linux_${ARCH}.tar.gz"
+    fetch_and_deploy_gh_release "autobrr" "autobrr/autobrr" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "autobrr_*_linux_${ARCH}.tar.gz"
 
     msg_info "Starting Service"
     systemctl start autobrr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

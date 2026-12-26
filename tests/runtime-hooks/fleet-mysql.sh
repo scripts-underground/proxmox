@@ -76,8 +76,10 @@ curl() {
   esac
 }
 check_for_gh_release() {
+  CHECK_UPDATE_RELEASE=''
   printf 'check_for_gh_release:%s\n' "$*" >> "$CASE_ROOT/events"
-  [[ "$VARIANT" != current ]]
+  [[ "$VARIANT" != current ]] || return 1
+  CHECK_UPDATE_RELEASE=v1.0.0
 }
 fetch_and_deploy_gh_release() {
   printf 'fetch:%s\n' "$*" >> "$CASE_ROOT/events"
@@ -151,7 +153,7 @@ ENV
         check "$(grep -c '^ok:Set up MySQL Database' "$c/messages" || true)" 0 "$label no database success message"
         ;;
       update)
-        check "$(cat "$c/events")" "$(printf 'check_for_gh_release:fleet fleetdm/fleet\nsystemctl:stop fleet\nfetch:fleet fleetdm/fleet prebuild latest /opt/fleet fleet_v*_linux.tar.gz\nsystemctl:start fleet')" "$label update never provisions the database"
+        check "$(cat "$c/events")" "$(printf 'check_for_gh_release:fleet fleetdm/fleet\nsystemctl:stop fleet\nfetch:fleet fleetdm/fleet prebuild v1.0.0 /opt/fleet fleet_v*_linux.tar.gz\nsystemctl:start fleet')" "$label update never provisions the database"
         check "$(sha256sum "$c/opt/fleet/.env" "$c/home/fleet.creds")" "$(cat "$c/before.sha")" "$label .env and credentials unchanged"
         check "$(cat "$c/prepare-db")" 'prepare db --no-prompt|fleet|fleet|existingpass1' "$label migrations use the preserved .env password"
         check "$(test -e "$c/mysql-sql" && printf present || printf absent)" absent "$label no SQL reached the engine"

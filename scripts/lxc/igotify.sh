@@ -87,7 +87,7 @@ function update_script() {
     cp /opt/igotify/.env /opt/igotify.env.bak
     msg_ok "Backed up Configuration"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "igotify" "androidseb25/iGotify-Notification-Assistent" "prebuild" "latest" "/opt/igotify" "iGotify-Notification-Service-$(get_system_arch)-v*.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "igotify" "androidseb25/iGotify-Notification-Assistent" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/igotify" "iGotify-Notification-Service-$(get_system_arch)-v*.zip"
 
     msg_info "Restoring Configuration"
     cp /opt/igotify.env.bak /opt/igotify/.env
@@ -98,6 +98,9 @@ function update_script() {
     systemctl start igotify
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

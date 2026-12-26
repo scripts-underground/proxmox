@@ -61,7 +61,7 @@ function update_script() {
     ARCH=$(uname -m)
     [[ "$ARCH" == "x86_64" ]] && ARCH="64"
     [[ "$ARCH" == "aarch64" ]] && ARCH="arm"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "traccar" "traccar/traccar" "prebuild" "latest" "/opt/traccar" "traccar-linux-${ARCH}-*.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "traccar" "traccar/traccar" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/traccar" "traccar-linux-${ARCH}-*.zip"
 
     msg_info "Perform Update"
     cd /opt/traccar || exit
@@ -79,6 +79,9 @@ function update_script() {
     systemctl start traccar
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -157,7 +157,7 @@ function update_script() {
     fi
     msg_ok "Backed up Configuration and Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "homelable" "Pouzor/homelable" "tarball" "latest" "/opt/homelable"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "homelable" "Pouzor/homelable" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/homelable"
 
     msg_info "Updating Python Dependencies"
     cd /opt/homelable/backend || exit
@@ -195,6 +195,9 @@ function update_script() {
     systemctl start homelable
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

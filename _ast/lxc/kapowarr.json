@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "kapowarr",
   "type": "lxc",
-  "total_lines": 104,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Slaviša Arežina (tremor021)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/Casvt/Kapowarr\n\nAPP=\"Kapowarr\"\nvar_tags=\"${var_tags:-arr}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-256}\"\nvar_disk=\"${var_disk:-2}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y unzip\n  msg_ok \"Installed Dependencies\"\n\n  setup_uv\n  fetch_and_deploy_gh_release \"kapowarr\" \"Casvt/Kapowarr\" \"tarball\"\n\n  msg_info \"Installing Kapowarr\"\n  cd /opt/kapowarr || exit\n  $STD uv venv --clear /opt/kapowarr/venv --python 3.12\n  $STD uv pip install -r /opt/kapowarr/requirements.txt --python /opt/kapowarr/venv/bin/python3\n  msg_ok \"Installed Kapowarr\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/kapowarr.service\n[Unit]\nDescription=Kapowarr Daemon\nAfter=syslog.target network.target\n\n[Service]\nWorkingDirectory=/opt/kapowarr/\nUMask=0002\nRestart=on-failure\nRestartSec=5\nType=simple\nExecStart=/opt/kapowarr/venv/bin/python3 /opt/kapowarr/Kapowarr.py\nKillSignal=SIGINT\nTimeoutStopSec=20\nSyslogIdentifier=kapowarr\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now kapowarr\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:5656${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /etc/systemd/system/kapowarr.service ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  setup_uv\n\n  if check_for_gh_release \"kapowarr\" \"Casvt/Kapowarr\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop kapowarr\n    msg_ok \"Stopped Service\"\n\n    msg_info \"Creating Backup\"\n    mv /opt/kapowarr/db /opt/\n    msg_ok \"Backup Created\"\n\n    fetch_and_deploy_gh_release \"kapowarr\" \"Casvt/Kapowarr\" \"tarball\"\n\n    msg_info \"Updating Kapowarr\"\n    mv /opt/db /opt/kapowarr\n    cd /opt/kapowarr || exit\n    $STD uv pip install -r /opt/kapowarr/requirements.txt --python /opt/kapowarr/venv/bin/python3\n    msg_ok \"Updated Kapowarr\"\n\n    msg_info \"Starting Service\"\n    systemctl start kapowarr\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"kapowarr\" -- \"$@\"\n",
+  "total_lines": 107,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Slaviša Arežina (tremor021)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/Casvt/Kapowarr\n\nAPP=\"Kapowarr\"\nvar_tags=\"${var_tags:-arr}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-256}\"\nvar_disk=\"${var_disk:-2}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y unzip\n  msg_ok \"Installed Dependencies\"\n\n  setup_uv\n  fetch_and_deploy_gh_release \"kapowarr\" \"Casvt/Kapowarr\" \"tarball\"\n\n  msg_info \"Installing Kapowarr\"\n  cd /opt/kapowarr || exit\n  $STD uv venv --clear /opt/kapowarr/venv --python 3.12\n  $STD uv pip install -r /opt/kapowarr/requirements.txt --python /opt/kapowarr/venv/bin/python3\n  msg_ok \"Installed Kapowarr\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/kapowarr.service\n[Unit]\nDescription=Kapowarr Daemon\nAfter=syslog.target network.target\n\n[Service]\nWorkingDirectory=/opt/kapowarr/\nUMask=0002\nRestart=on-failure\nRestartSec=5\nType=simple\nExecStart=/opt/kapowarr/venv/bin/python3 /opt/kapowarr/Kapowarr.py\nKillSignal=SIGINT\nTimeoutStopSec=20\nSyslogIdentifier=kapowarr\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now kapowarr\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:5656${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -f /etc/systemd/system/kapowarr.service ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  setup_uv\n\n  if check_for_gh_release \"kapowarr\" \"Casvt/Kapowarr\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop kapowarr\n    msg_ok \"Stopped Service\"\n\n    msg_info \"Creating Backup\"\n    mv /opt/kapowarr/db /opt/\n    msg_ok \"Backup Created\"\n\n    fetch_and_deploy_gh_release \"kapowarr\" \"Casvt/Kapowarr\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"\n\n    msg_info \"Updating Kapowarr\"\n    mv /opt/db /opt/kapowarr\n    cd /opt/kapowarr || exit\n    $STD uv pip install -r /opt/kapowarr/requirements.txt --python /opt/kapowarr/venv/bin/python3\n    msg_ok \"Updated Kapowarr\"\n\n    msg_info \"Starting Service\"\n    systemctl start kapowarr\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"kapowarr\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -88,7 +88,7 @@
     "    mv /opt/kapowarr/db /opt/",
     "    msg_ok \"Backup Created\"",
     "",
-    "    fetch_and_deploy_gh_release \"kapowarr\" \"Casvt/Kapowarr\" \"tarball\"",
+    "    fetch_and_deploy_gh_release \"kapowarr\" \"Casvt/Kapowarr\" \"tarball\" \"$CHECK_UPDATE_RELEASE\"",
     "",
     "    msg_info \"Updating Kapowarr\"",
     "    mv /opt/db /opt/kapowarr",
@@ -100,6 +100,9 @@
     "    systemctl start kapowarr",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -138,7 +141,7 @@
     {
       "name": "update_script",
       "start_line": 63,
-      "end_line": 98,
+      "end_line": 101,
       "name_span": {
         "start_line": 63,
         "start_col": 10,
@@ -356,7 +359,7 @@
       "start_line": 5,
       "start_col": 1,
       "end_line": 5,
-      "end_col": 38
+      "end_col": 40
     },
     {
       "kind": "comment",
@@ -1315,6 +1318,20 @@
       "end_col": 70
     },
     {
+      "kind": "string-dq",
+      "start_line": 84,
+      "start_col": 71,
+      "end_line": 84,
+      "end_col": 94
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 84,
+      "start_col": 72,
+      "end_line": 84,
+      "end_col": 93
+    },
+    {
       "kind": "command",
       "start_line": 86,
       "start_col": 5,
@@ -1436,106 +1453,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 96,
       "start_col": 3,
       "end_line": 96,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 97,
+      "start_col": 5,
+      "end_line": 97,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 97,
+      "start_col": 11,
+      "end_line": 97,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 97,
+      "start_col": 11,
+      "end_line": 97,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 97,
+      "start_col": 26,
+      "end_line": 97,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 98,
+      "start_col": 5,
+      "end_line": 98,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 98,
+      "start_col": 8,
+      "end_line": 98,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 98,
+      "start_col": 9,
+      "end_line": 98,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 98,
+      "start_col": 26,
+      "end_line": 98,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 98,
+      "start_col": 31,
+      "end_line": 98,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 98,
+      "start_col": 34,
+      "end_line": 98,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 98,
+      "start_col": 37,
+      "end_line": 98,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 98,
+      "start_col": 44,
+      "end_line": 98,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 98,
+      "start_col": 45,
+      "end_line": 98,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 99,
+      "start_col": 3,
+      "end_line": 99,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 97,
+      "start_line": 100,
       "start_col": 3,
-      "end_line": 97,
+      "end_line": 100,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 98,
+      "start_line": 101,
       "start_col": 1,
-      "end_line": 98,
+      "end_line": 101,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 100,
+      "start_line": 103,
       "start_col": 1,
-      "end_line": 100,
+      "end_line": 103,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 101,
+      "start_line": 104,
       "start_col": 1,
-      "end_line": 101,
+      "end_line": 104,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 102,
+      "start_line": 105,
       "start_col": 1,
-      "end_line": 102,
+      "end_line": 105,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 1,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 8,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 10,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 21,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 22,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 66,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 76
     },
     {
       "kind": "string-dq",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 80,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 84
     },
     {
       "kind": "param-exp",
-      "start_line": 103,
+      "start_line": 106,
       "start_col": 81,
-      "end_line": 103,
+      "end_line": 106,
       "end_col": 83
     }
   ],
-  "bootstrap_line": 103,
+  "bootstrap_line": 106,
   "hooks": {
     "header_info": false,
     "install_script": true,

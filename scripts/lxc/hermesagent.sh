@@ -52,11 +52,14 @@ EOF
   fi
 
   msg_info "Installing Hermes Agent"
-  $STD setsid --wait bash -c '
-    set -a; source /etc/default/hermes; set +a
-    export npm_config_yes=true
-    bash <(curl -fsSL https://hermes-agent.nousresearch.com/install.sh) --skip-setup --hermes-home /home/hermes/.hermes --dir /home/hermes/.hermes/hermes-agent
-  '
+  hermes_installer() {
+    setsid --wait bash -c '
+      set -a; source /etc/default/hermes; set +a
+      export npm_config_yes=true
+      exec bash "$@"
+    ' hermes-installer "$@"
+  }
+  $STD run_downloaded_script https://hermes-agent.nousresearch.com/install.sh hermes_installer --skip-setup --hermes-home /home/hermes/.hermes --dir /home/hermes/.hermes/hermes-agent
   chown -R hermes:hermes /home/hermes
   chmod 750 /home/hermes
   chmod 700 /home/hermes/.hermes

@@ -77,7 +77,7 @@ function update_script() {
     cp /opt/lubelogger/appsettings.json /opt/lubelogger/appsettings_bak.json
     msg_ok "Backed up Configuration"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "lubelogger" "hargata/lubelog" "prebuild" "latest" "/opt/lubelogger" "LubeLogger*linux_x64.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "lubelogger" "hargata/lubelog" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/lubelogger" "LubeLogger*linux_x64.zip"
 
     msg_info "Restoring Configuration"
     mv /opt/lubelogger/appsettings_bak.json /opt/lubelogger/appsettings.json
@@ -88,6 +88,9 @@ function update_script() {
     systemctl start lubelogger
     msg_ok "Started Service"
     msg_ok "Updated Successfully"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -76,7 +76,7 @@ function update_script() {
       msg_ok "Configuration backed up"
     fi
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Fladder" "DonutWare/Fladder" "prebuild" "latest" "/opt/fladder" "Fladder-Web-*.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "Fladder" "DonutWare/Fladder" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/fladder" "Fladder-Web-*.zip"
 
     if [[ -f /tmp/fladder_config.json.bak ]]; then
       msg_info "Restoring configuration"
@@ -91,6 +91,9 @@ function update_script() {
     msg_ok "Started Nginx"
 
     msg_ok "Updated Successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

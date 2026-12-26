@@ -69,7 +69,7 @@ function update_script() {
     systemctl stop miniflux
     msg_ok "Service Stopped"
 
-    fetch_and_deploy_gh_release "miniflux" "miniflux/v2" "binary" "latest"
+    fetch_and_deploy_gh_release "miniflux" "miniflux/v2" "binary" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Miniflux"
     $STD miniflux -migrate -config-file /etc/miniflux.conf
@@ -78,6 +78,9 @@ function update_script() {
     systemctl start miniflux
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -75,6 +75,9 @@ function update_script() {
     msg_info "Updating grocy"
     bash /var/www/html/update.sh
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

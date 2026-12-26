@@ -24,10 +24,12 @@ systemctl() { log_call systemctl "$@"; }
 setup_uv() { log_call setup_uv; }
 get_latest_codeberg_release() { log_call get_latest "$@"; }
 check_for_codeberg_release() {
+  export CHECK_UPDATE_RELEASE=''
   log_call check "$@"
-  [[ "${DUE:-0}" == 1 ]]
+  [[ "${DUE:-0}" == 1 ]] || return 1
+  CHECK_UPDATE_RELEASE=v1.0
 }
-fetch_and_deploy_codeberg_release() { log_call fetch "$1"; }
+fetch_and_deploy_codeberg_release() { log_call fetch "$@"; }
 uv() { log_call uv "$@"; }
 sqlite3() { log_call sqlite3 "$@"; }
 tar() {
@@ -59,6 +61,7 @@ printf 'PASS an update with no new release sets up nothing\n'
 DUE=1 run_update
 calls=$(< "$work/calls.log")
 [[ "$rc" == 0 ]]
+[[ "$calls" == *"fetch autocaliweb gelbphoenix/autocaliweb tarball v1.0 $work/opt/autocaliweb"* ]]
 [[ "$calls" == *$'\nsetup_uv\n'* ]]
 [[ "$calls" == *"sqlite3 /etc/autocaliweb/app.db UPDATE settings SET config_port='80'"* ]]
 [[ "$calls" != *get_latest* ]]

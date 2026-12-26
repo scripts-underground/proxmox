@@ -67,7 +67,7 @@ function update_script() {
     cp -r /opt/ezbookkeeping/data /opt/ezbookkeeping-backup/data/
     cp -r /opt/ezbookkeeping/storage /opt/ezbookkeeping-backup/storage/
     msg_ok "Backed up configuration"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "ezbookkeeping" "mayswind/ezbookkeeping" "prebuild" "latest" "/opt/ezbookkeeping" "ezbookkeeping-*-linux-$(get_system_arch).tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "ezbookkeeping" "mayswind/ezbookkeeping" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/ezbookkeeping" "ezbookkeeping-*-linux-$(get_system_arch).tar.gz"
     msg_info "Restoring configuration"
     cp -rf /opt/ezbookkeeping-backup/ezbookkeeping.ini /opt/ezbookkeeping/conf/
     cp -rf /opt/ezbookkeeping-backup/data/. /opt/ezbookkeeping/data/
@@ -78,6 +78,9 @@ function update_script() {
     systemctl start ezbookkeeping
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

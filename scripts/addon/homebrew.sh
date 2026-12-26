@@ -56,7 +56,10 @@ function install_script() {
   msg_ok "Set Up Homebrew Prefix"
 
   msg_info "Installing Homebrew"
-  $STD su - "$BREW_USER" -c 'NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
+  homebrew_run_installer() {
+    su - "$BREW_USER" -c 'NONINTERACTIVE=1 /bin/bash -s --' < "$1" || return $?
+  }
+  $STD run_downloaded_script https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh homebrew_run_installer
   msg_ok "Installed Homebrew"
 
   msg_info "Configuring Shell Integration"

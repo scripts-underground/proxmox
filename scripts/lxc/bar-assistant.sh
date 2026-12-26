@@ -186,7 +186,7 @@ function update_script() {
     create_backup /opt/bar-assistant/.env \
       /opt/bar-assistant/storage/bar-assistant
 
-    fetch_and_deploy_gh_release "bar-assistant" "karlomikus/bar-assistant" "tarball" "latest" "/opt/bar-assistant"
+    fetch_and_deploy_gh_release "bar-assistant" "karlomikus/bar-assistant" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/bar-assistant"
     setup_composer
 
     restore_backup
@@ -207,6 +207,9 @@ function update_script() {
     msg_info "Starting nginx"
     systemctl start nginx
     msg_ok "Started nginx"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if check_for_gh_release "vue-salt-rim" "karlomikus/vue-salt-rim"; then
@@ -216,7 +219,7 @@ function update_script() {
     systemctl stop nginx
     msg_ok "Stopped nginx"
 
-    fetch_and_deploy_gh_release "vue-salt-rim" "karlomikus/vue-salt-rim" "tarball" "latest" "/opt/vue-salt-rim"
+    fetch_and_deploy_gh_release "vue-salt-rim" "karlomikus/vue-salt-rim" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/vue-salt-rim"
     restore_backup
 
     msg_info "Configuring Vue Salt Rim"
@@ -228,6 +231,9 @@ function update_script() {
     msg_info "Starting nginx"
     systemctl start nginx
     msg_ok "Started nginx"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   setup_meilisearch

@@ -68,13 +68,16 @@ function update_script() {
     msg_ok "Stopped Service"
 
     cp /opt/mediamtx/mediamtx.yml /tmp/mediamtx.yml.bak
-    fetch_and_deploy_gh_release "mediamtx" "bluenviron/mediamtx" "prebuild" "latest" "/opt/mediamtx" "mediamtx*linux_$(get_system_arch).tar.gz"
+    fetch_and_deploy_gh_release "mediamtx" "bluenviron/mediamtx" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/mediamtx" "mediamtx*linux_$(get_system_arch).tar.gz"
     cp /tmp/mediamtx.yml.bak /opt/mediamtx/mediamtx.yml
 
     msg_info "Starting Service"
     systemctl start mediamtx
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

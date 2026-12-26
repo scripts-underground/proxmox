@@ -58,12 +58,15 @@ function update_script() {
     systemctl stop inspircd
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "inspircd" "inspircd/inspircd" "binary" "latest" "" "inspircd_*.deb13u1_$(get_system_arch).deb"
+    fetch_and_deploy_gh_release "inspircd" "inspircd/inspircd" "binary" "$CHECK_UPDATE_RELEASE" "" "inspircd_*.deb13u1_$(get_system_arch).deb"
 
     msg_info "Starting Service"
     systemctl start inspircd
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

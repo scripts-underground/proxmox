@@ -1,0 +1,81 @@
+name: VM installs
+
+# Runs the VM installers on a real Proxmox VE 9. See tests/README.md.
+on:
+  pull_request:
+    paths:
+      - scripts/vm/**
+      - misc/vm.func
+      - misc/bootstrap/vm
+      - misc/core.func
+      - misc/error_handler.func
+      - misc/tools.func
+      - tests/vm-installs/**
+      - .github/workflows/vm-installs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proxmox:
+    name: Proxmox VE disk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Name this week's disk
+        id: key
+        run: echo "key=proxmox-ve-9-$(date +%G-%V)-$HASH" >> "$GITHUB_OUTPUT"
+        env:
+          HASH: ${{ hashFiles('tests/vm-installs/proxmox.sh') }}
+      - name: Look for the disk
+        id: disk
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/proxmox
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - name: Install Proxmox VE
+        if: steps.disk.outputs.cache-hit != 'true'
+        run: tests/vm-installs/proxmox.sh prepare "$RUNNER_TEMP/proxmox"
+
+  install:
+    name: ${{ matrix.group }}
+    needs: proxmox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [debian, linux, appliances, turnkey]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The checkout is served to the Proxmox VE guest.
+          persist-credentials: false
+      - name: Get the disk
+        id: disk
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/proxmox
+          key: ${{ needs.proxmox.outputs.key }}
+      # Runs from a fork may read the cache but not fill it.
+      - name: Install Proxmox VE
+        if: steps.disk.outputs.cache-hit != 'true'
+        run: tests/vm-installs/proxmox.sh prepare "$RUNNER_TEMP/proxmox"
+      - name: Run the ${{ matrix.group }} installers
+        run: tests/vm-installs/proxmox.sh check "$RUNNER_TEMP/proxmox" "$RUNNER_TEMP/evidence" "$GROUP"
+        env:
+          GROUP: ${{ matrix.group }}
+      - name: Keep the logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vm-install-logs-${{ matrix.group }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore
