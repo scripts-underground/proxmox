@@ -308,7 +308,25 @@ admitted() {
   TMPDIR=$tmpdir python3 -B tests/run "${action[@]}" --context "$path" --suite "$suite" --mode "$mode"
 }
 
+# GitHub allows an address 60 lookups an hour without a login, and now and then refuses
+# connections from a shared runner. Asking how many are left is free.
+wait_for_lookups() {
+  local left end=$((SECONDS + 4500))
+  while ((SECONDS < end)); do
+    left=$(curl -fsS --max-time 20 https://api.github.com/rate_limit | jq -r .resources.core.remaining) || left=none
+    if [[ "$left" =~ ^[0-9]+$ ]] && ((left >= 30)); then return; fi
+    printf 'GitHub lookups left: %s. Waiting for more.\n' "$left"
+    sleep 60
+  done
+  printf 'GitHub gave no lookups for this machine\n' >&2
+  return 1
+}
+
 run() {
+  # The modes that install something in a container.
+  case "$2" in
+    live | live-runtime | bundle | nested-install | installed-probe | guard | native-app) wait_for_lookups ;;
+  esac
   case "$1/$2" in
     romm-live-verification/installed-probe) install_romm ;;
     maintenance-globnotes-lxc/guard) install_globnotes ;;
