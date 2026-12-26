@@ -44,7 +44,7 @@ download() {
 # ==============================================================================
 
 install_packages() {
-  local packages=(curl file git gnupg jq openssl sqlite3 unzip xz-utils zip zstd)
+  local packages=(curl file git gnupg iptables iputils-ping jq openssl sqlite3 unzip xz-utils zip zstd)
   case "$1" in
     # One case of workflow-entrypoints reads the catalogue with the real Ruby.
     guest) packages+=(build-essential nodejs ruby) ;;
@@ -59,12 +59,34 @@ install_packages() {
   apt-get install -y -q --no-install-recommends "${packages[@]}"
 }
 
+# GitHub's network drops ping, and the framework takes that for no internet. The guest
+# answers instead; DNS and every download still use the real network. Containers get
+# there through the bridge, not through this guest's routing, so the bridge has to show
+# their packets to iptables. The probe is on the same bridge as they are.
+answer_ping() {
+  modprobe br_netfilter
+  echo 1 > /sys/class/net/vmbr0/bridge/nf_call_iptables
+  iptables -t nat -I PREROUTING -i vmbr0 -p icmp --icmp-type echo-request -j REDIRECT
+
+  # The addresses are those of proxmox.sh, below the range that DHCP hands out.
+  ip netns add probe
+  ip link add probe type veth peer name eth0 netns probe
+  ip link set probe master vmbr0 up
+  ip -n probe address add 10.0.2.40/24 dev eth0
+  ip -n probe link set eth0 up
+  ip -n probe route add default via 10.0.2.2
+  ip netns exec probe ping -c 3 -W 2 1.1.1.1
+  ip netns exec probe curl -fsS --retry 3 -o /dev/null https://deb.debian.org/debian/dists/trixie/Release
+  ip netns delete probe
+}
+
 # One volume group on the second disk: a file system for the suites, and a thin pool
-# for the containers.
+# for the containers. A failed suite keeps its container, so the pool has room for all
+# containers of a group at once.
 make_storage() {
   vgcreate -q su_data /dev/disk/by-id/virtio-vmdata
-  lvcreate -q -y -L 38G -n workspace su_data
-  lvcreate -q -y --type thin-pool -L 56G -n nested su_data
+  lvcreate -q -y -L 24G -n workspace su_data
+  lvcreate -q -y --type thin-pool -L 74G -n nested su_data
   # Not a container's, so a suite can prove that it left something alone. The pool also
   # has the layer that the globnotes suite measures only once it holds a volume.
   lvcreate -q -y --type thin -V 1G --thinpool nested -n neighbour su_data
@@ -107,8 +129,11 @@ prepare_contribution() {
     export TMPDIR=$WORK/cache GOTOOLCHAIN=local
     go run -C tools/ast .
     ruby tools/regen-scripts-json.rb
-    ruby tools/agent-artifacts.rb "$BUILT_SOURCE/_site"
+    # The whole website: the MCP suite compares its answers with pages and files of it.
+    PAGES_REPO_NWO=scripts-underground/proxmox JEKYLL_ENV=production \
+      bundle exec jekyll build --quiet --destination "$BUILT_SOURCE/_site"
   )
+  [[ -f "$BUILT_SOURCE/_site/scripts.json" ]]
   [[ -f "$BUILT_SOURCE/_site/agent/v1/manifest.json" ]]
 }
 
@@ -126,6 +151,13 @@ prepare() {
   systemctl stop pve-daily-update.timer pve-daily-update.service
   step 'Install packages'
   install_packages "$group"
+  case "$group" in
+    guest | contribution) ;; # They make no container.
+    *)
+      step 'Check the network of the containers'
+      answer_ping
+      ;;
+  esac
   step 'Make the storages'
   make_storage
   get_template
@@ -189,15 +221,19 @@ install_app() {
 # The probe runs inside the container, which needs the source, its context and the
 # creation record at the same paths as out here.
 deliver() {
-  local suite=$1 mode=$2 made ctid path directories=("$SOURCE" "$CONTEXTS" "$WORK/history")
+  local suite=$1 mode=$2 made ctid path directories=("$SOURCE" "$CONTEXTS")
   made=$(describe container "$suite" "$mode")
   ctid=$(jq -r .nested.ctid <<< "$made")
-  local -a files=("$CONTEXTS/$suite-$mode.json" "$WORK/history/main.bundle" "$(jq -r .native.lineage <<< "$made")")
+  local -a files=("$CONTEXTS/$suite-$mode.json" "$WORK/main.bundle" "$(jq -r .native.lineage <<< "$made")")
   directories+=("$(dirname "${files[2]}")")
   pct exec "$ctid" -- sh -c 'umask 022; mkdir -p "$@"' -- "${directories[@]}"
   pct exec "$ctid" -- install -d -m 1777 "$(jq -r .native.receiver_tmpdir <<< "$made")"
   tar -C "$SOURCE" --exclude=./.git -cf - . | pct exec "$ctid" -- tar -xpf - -C "$SOURCE"
-  for path in "${files[@]}"; do pct push "$ctid" "$path" "$path" --perms 0444; done
+  for path in "${files[@]}"; do
+    pct push "$ctid" "$path" "$path" --perms 0444
+    # It reports success also when it could not write the file.
+    pct exec "$ctid" -- sha256sum -c <<< "$(sha256sum "$path")"
+  done
 }
 
 install_romm() {
@@ -272,7 +308,7 @@ records() {
   [[ -d "$directory" ]] || directory=$WORK/artifacts
   mkdir -p "$directory"
   cd "$directory"
-  find . -type f -size -256k ! -name '*.cookies' ! -name fixture.json -print0 |
+  find . -type f \( -size -256k -o -name '*.log' \) ! -name '*.cookies' ! -name fixture.json -print0 |
     tar --null -T - -cz --ignore-failed-read
 }
 

@@ -74,8 +74,13 @@ storages and volumes found before the first suite.
 A suite that made a container ends with status 75. `run.sh` then copies the evidence to the
 runner, `preserve.py` reads the copy back and compares every hash, and only then does
 `tests/run --finalize` remove the container. The copy lasts as long as the runner. It is not
-uploaded, because it can hold cookies and passwords of the test apps. A failed job uploads
-the logs and the small records of failed suites.
+uploaded, because it can hold cookies and passwords of the test apps. A failed suite prints its
+last errors, failed commands and the end of its logs, and the job uploads its logs and small records.
+
+GitHub's network drops ping, and the framework takes that for no internet. In the jobs that
+make containers, `guest.sh` therefore lets the guest answer ping for every address, and checks
+from the containers' bridge that this and a real download work. The thin pool has room for all
+containers of a job, because a failed suite keeps its own.
 
 The `romm` and `globnotes` jobs install their app first, with its normal command and a
 creation tag. Globnotes is the `custom` fixture: 2.3.3, updated by the suite.
@@ -310,8 +315,8 @@ insufficient. Native Globnotes retains its strong manifest/protection/floors.
 
 For Proxmox MCP, run the fixture helpers in CT 811 with disk-backed `TMPDIR`:
 `python3 -B tests/proxmox-mcp.test.py InstallerHelpersTest`. The native installer
-lifecycle runs only in a disposable admitted VM with built `_site/agent/v1`
-artifacts, Node with `services/mcp` dependencies installed, and systemd:
+lifecycle runs only in a disposable admitted VM with the whole built website in `_site`,
+Node with `services/mcp` dependencies installed, and systemd:
 `python3 -B tests/run --run --context "$CONTEXT" --suite proxmox-mcp --mode native-unit`.
 It uses real systemd and celld with a `pveversion` fixture; direct Python use
 of the native class requires the same context and native authorization token.

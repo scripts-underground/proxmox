@@ -14,6 +14,7 @@ the downloaded Node.js and pnpm once, to record what pnpm says about a stale loc
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
 import gzip
 import hashlib
 import http.client
@@ -25,8 +26,10 @@ import shutil
 import subprocess
 import sys
 import tarfile
+from threading import BoundedSemaphore
 import time
 import urllib.error
+from urllib.parse import urlsplit
 import urllib.request
 
 sys.dont_write_bytecode = True
@@ -36,17 +39,37 @@ from test_context import AdmissionError, safe_parents, sha, source_files
 from test_registry import INPUT_BINDINGS, REGISTRY
 
 STALE = 'ERR_PNPM_OUTDATED_LOCKFILE'
+# raw.githubusercontent.com serves most files and answers 503 when it is busy.
+PER_HOST = 2
+ATTEMPTS = 8
+LONGEST_WAIT = 120
 
 
 # ==============================================================================
 # Files
 # ==============================================================================
 
+def asked_wait(headers):
+    """The seconds a server asks for in Retry-After, which is a number or a date."""
+    value = (headers.get('Retry-After') or '').strip() if headers else ''
+    if value.isdecimal():
+        return int(value)
+    try:
+        return max(0, parsedate_to_datetime(value).timestamp() - time.time())
+    except (TypeError, ValueError):
+        return 0
+
+
+def retry_wait(attempt, error):
+    """Seconds before the next attempt: 5, 10, 20 and so on, or longer if the server says so."""
+    return min(LONGEST_WAIT, max(5 * 2 ** (attempt - 1), asked_wait(getattr(error, 'headers', None))))
+
+
 def download(url, target, digest):
     """Fetch one pinned file. Only bytes with the pinned SHA256 reach the target."""
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + '.partial')
-    for attempt in range(1, 5):
+    for attempt in range(1, ATTEMPTS + 1):
         try:
             found = hashlib.sha256()
             with urllib.request.urlopen(url, timeout=60) as response, partial.open('wb') as out:
@@ -59,14 +82,24 @@ def download(url, target, digest):
             return
         except (OSError, http.client.HTTPException) as error:
             gone = isinstance(error, urllib.error.HTTPError) and error.code in (404, 410)
-            if gone or attempt == 4:
+            if gone or attempt == ATTEMPTS:
                 raise SystemExit(f'Cannot get {url}: {error}') from error
-            time.sleep(5 * attempt)
+            wait = retry_wait(attempt, error)
+            print(f'{url}: {error}, next try in {wait:.0f} seconds', file=sys.stderr, flush=True)
+            time.sleep(wait)
 
 
 def download_all(wanted):
+    """Fetch several hosts at once, but only a few files at a time from each."""
+    wanted = list(wanted)
+    turns = {urlsplit(url).hostname: BoundedSemaphore(PER_HOST) for url, _, _ in wanted}
+
+    def fetch(item):
+        with turns[urlsplit(item[0]).hostname]:
+            download(*item)
+
     with ThreadPoolExecutor(8) as pool:
-        list(pool.map(lambda item: download(*item), wanted))
+        list(pool.map(fetch, wanted))
 
 
 def unpack(archive, prefix, target):

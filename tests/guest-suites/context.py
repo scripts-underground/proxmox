@@ -10,6 +10,7 @@ from dataclasses import asdict
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import sqlite3
@@ -30,7 +31,9 @@ WORK = STATE / 'test-workflow-runs/ci'
 SOURCE = WORK / 'source'
 # The same commit with the built website and the npm packages in ignored directories.
 BUILT_SOURCE = WORK / 'source-built'
-HISTORY = WORK / 'history/main.bundle'
+# Beside the source: tests/run makes only the source's own directory in a container, and
+# there "pct push" reports success for a file whose directory is missing.
+HISTORY = WORK / 'main.bundle'
 INPUTS = WORK / 'inputs'
 TEMPLATES = STATE / 'pve/template/cache'
 CONTEXTS = STATE / 'test-workflow-contexts'
@@ -133,7 +136,6 @@ def make_source():
     git(SOURCE, 'add', '--all', '--force')
     git(SOURCE, '-c', 'user.name=Guest suites', '-c', 'user.email=guest-suites@localhost.invalid',
         'commit', '-q', '-m', 'The checkout of this workflow run')
-    HISTORY.parent.mkdir()
     git(SOURCE, 'bundle', 'create', '-q', str(HISTORY), 'main')
     HISTORY.chmod(0o444)
 
@@ -369,6 +371,40 @@ def accept_acknowledgement(suite, mode):
     exclusive_json(directory / f'{pending.parent.name}-{pending.name}', load_json(sys.stdin.read()))
 
 
+# ==============================================================================
+# What a failed suite recorded
+# ==============================================================================
+
+def readable(text, lines=60):
+    """The end of terminal output, without colors and overwritten progress lines."""
+    text = re.sub(r'\x1b\[[0-9;?]*[a-zA-Z]', '', text).replace('\r', '\n')
+    return '\n'.join([line for line in text.splitlines() if line.strip()][-lines:])
+
+
+def failure_report(directory):
+    """Why the last run below a directory failed: its errors, last failed commands and logs."""
+    runs = [path for path in directory.glob('*') if path.is_dir() and path.name != 'tmp']
+    if not runs:
+        return 'It recorded no run.'
+    run, report = max(runs, key=lambda path: path.stat().st_mtime_ns), []
+    records = [(path, json.loads(path.read_text())) for path in sorted(run.glob('[0-9]*.json'))]
+    report += [f'{path.stem.partition("-")[2]}: {data["error"]}' for path, data in records
+               if path.stem.endswith(('-failure', '-refused')) and data.get('error')]
+    report += [f'refused: {data["reason"]}' for path, data in records if path.stem.endswith('-native-refusal')]
+    commands = [data for path, data in records if path.stem.endswith('-native-result') and data['status']]
+    # Two, because the framework asks a question or two after a failed installer.
+    report += [f'Failed command (status {data["status"]}): {data["tool"]} {" ".join(data["argv"])[:600]}\n'
+               + readable(data['stdout'] + '\n' + data['stderr'], 40) for data in commands[-2:]]
+    logs = sorted((path for path in run.iterdir() if path.suffix in ('.log', '.stderr')), key=lambda path: path.stat().st_mtime_ns)
+    report += [f'End of {path.name}:\n{readable(path.read_text(errors="replace"))}' for path in logs[-2:] if path.stat().st_size]
+    return '\n\n'.join([f'Records of {run.name}', *report])
+
+
+def explain(suite, mode):
+    runs, _ = scratch(suite, mode)
+    print(failure_report(WORK / 'artifacts' if (suite, mode) in GLOBNOTES_OPERATIONS else runs))
+
+
 COMMANDS = {
     'source': make_source,
     'machine': record_machine,
@@ -380,6 +416,7 @@ COMMANDS = {
     'pending-run': lambda suite, mode: print(pending_receipt(suite, mode).parent.name),
     'evidence': send_evidence,
     'accept': accept_acknowledgement,
+    'explain': explain,
 }
 
 if __name__ == '__main__':

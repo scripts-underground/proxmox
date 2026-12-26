@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""The tables and the evidence check of tests/guest-suites, without a guest."""
+"""The tables, downloads and evidence checks of tests/guest-suites, without a guest."""
+from email.message import Message
 from importlib.machinery import SourceFileLoader
+import io
 import json
 from pathlib import Path
 import re
@@ -8,13 +10,17 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
+from unittest.mock import patch
+import urllib.error
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'tests/lib'), str(ROOT / 'tests/guest-suites')]
 import context
+import inputs
 import preserve
 import suites
 from preservation_contract import validate_preservation_ack
@@ -70,6 +76,20 @@ class Containers(unittest.TestCase):
                 tags.add(Resource(**made['nested']).tag)
         self.assertEqual(len(tags), len(context.CONTAINERS))
 
+    def test_the_pool_holds_every_container_of_a_group(self):
+        script = (ROOT / 'tests/guest-suites/guest.sh').read_text()
+        pool = int(re.search(r'--type thin-pool -L (\d+)G', script)[1])
+        other = int(re.search(r'--type thin -V (\d+)G', script)[1])
+        for group, items in suites.GROUPS.items():
+            with self.subTest(group=group):
+                # tests/run wants 2 GiB left after the last one.
+                needed = sum(context.CONTAINERS[item][3] for item in items if item in context.CONTAINERS)
+                self.assertGreaterEqual(pool, needed + other + 2)
+
+    def test_tests_run_makes_the_directory_of_the_history_in_a_container(self):
+        self.assertIn(context.HISTORY.parent, context.SOURCE.parents)
+        self.assertFalse(context.HISTORY.is_relative_to(context.SOURCE))
+
     def test_a_missing_input_is_named(self):
         value = dict(path='/key.gpg', sha256='0' * 64)
         delivered = {'maintenance-gpg-key': {'gpg_fixture': value, 'unrelated': value}}
@@ -77,6 +97,84 @@ class Containers(unittest.TestCase):
         self.assertEqual(context.parameters('codeberg-release', 'live', {}), {})
         with self.assertRaisesRegex(SystemExit, 'gpg_fixture for maintenance-gpg-key'):
             context.parameters('maintenance-gpg-key', 'fixture', {})
+
+
+class Failures(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_the_report_has_the_error_the_commands_and_the_end_of_the_log(self):
+        run = self.work / 'suite-mode-0123'
+        run.mkdir()
+        (self.work / 'tmp').mkdir()
+        records = {
+            '1-native-result': dict(tool='pct', argv=['exec', '2010', '--', 'ping'], status=1, stdout='', stderr='first failure'),
+            '2-native-result': dict(tool='lxc-attach', argv=['-n', '2010'], status=1, stdout='progress\rNo internet', stderr=''),
+            '3-native-result': dict(tool='pct', argv=['exec', '2010', '--', 'cat', 'flag'], status=1, stdout='', stderr=''),
+            '4-native-result': dict(tool='pct', argv=['stop', '2010'], status=0, stdout='stopped well', stderr=''),
+            '5-app-failure': dict(error='framework install failed', status=1),
+        }
+        for name, data in records.items():
+            (run / f'{name}.json').write_text(json.dumps(data))
+        (run / 'install.log').write_text('old line\n' * 100 + '\x1b[31mInstallation failed\x1b[m\n')
+        report = context.failure_report(self.work)
+        for expected in ('app-failure: framework install failed', 'lxc-attach -n 2010', 'No internet', 'End of install.log:', '\nInstallation failed'):
+            self.assertIn(expected, report)
+        for unwanted in ('first failure', 'stopped well', '\x1b'):
+            self.assertNotIn(unwanted, report)
+        self.assertLess(report.count('old line'), 100)
+
+    def test_a_suite_that_never_started_is_reported_too(self):
+        self.assertEqual(context.failure_report(self.work), 'It recorded no run.')
+
+
+class Downloads(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.waits = []
+        self.enterContext(patch.object(inputs.time, 'sleep', self.waits.append))
+
+    @staticmethod
+    def busy(retry_after=None):
+        headers = Message()
+        if retry_after:
+            headers['Retry-After'] = retry_after
+        return urllib.error.HTTPError('https://host.invalid/file', 503, 'Backend.max_conn reached', headers, None)
+
+    def test_a_busy_server_gets_longer_pauses_and_the_one_it_asks_for(self):
+        answers = [self.busy(), self.busy('45'), self.busy(), io.BytesIO(b'data')]
+        with patch.object(inputs.urllib.request, 'urlopen', side_effect=answers):
+            inputs.download('https://host.invalid/file', self.work / 'file', inputs.sha(b'data'))
+        self.assertEqual((self.work / 'file').read_bytes(), b'data')
+        self.assertEqual(self.waits, [5, 45, 20])
+
+    def test_a_date_or_nonsense_in_retry_after(self):
+        self.assertEqual(inputs.retry_wait(1, self.busy('Wed, 21 Oct 2015 07:28:00 GMT')), 5)
+        self.assertEqual(inputs.retry_wait(1, self.busy('soon')), 5)
+        self.assertEqual(inputs.retry_wait(1, self.busy('Fri, 31 Dec 2100 23:59:59 GMT')), inputs.LONGEST_WAIT)
+
+    def test_a_wrong_file_never_reaches_the_target(self):
+        with patch.object(inputs.urllib.request, 'urlopen', side_effect=lambda *_, **__: io.BytesIO(b'other')):
+            with self.assertRaisesRegex(SystemExit, 'pinned is'):
+                inputs.download('https://host.invalid/file', self.work / 'file', inputs.sha(b'data'))
+        self.assertFalse((self.work / 'file').exists())
+
+    def test_one_host_never_gets_more_than_its_share(self):
+        lock, running, seen = threading.Lock(), {}, {}
+        both = threading.Barrier(inputs.PER_HOST)
+
+        def fetch(url, *_):
+            host = url.split('/')[2]
+            with lock:
+                running[host] = running.get(host, 0) + 1
+                seen[host] = max(seen.get(host, 0), running[host])
+            both.wait(timeout=30)
+            with lock:
+                running[host] -= 1
+
+        with patch.object(inputs, 'download', fetch):
+            inputs.download_all((f'https://one.invalid/{number}', None, None) for number in range(6))
+        self.assertEqual(seen, {'one.invalid': inputs.PER_HOST})
 
 
 class Evidence(unittest.TestCase):

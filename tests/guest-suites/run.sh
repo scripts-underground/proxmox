@@ -48,6 +48,8 @@ run_suite() {
     return
   fi
   failed+=("$suite/$mode")
+  # A suite may only name the log that it kept in the guest.
+  context explain "$suite" "$mode" < /dev/null >> "$log" 2>&1 || true
   printf '::group::FAIL %s/%s (status %s)\n' "$suite" "$mode" "$status"
   # Native suites print whole archives as one line. The file has them in full.
   cut -c 1-2000 "$log"
