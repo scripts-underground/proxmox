@@ -47,13 +47,18 @@ GROUPS = {
         ('contribution', 'contribution'),
         ('proxmox-mcp', 'native-unit'),
     ),
-    # Make a plain Debian container each and use real releases in it.
+    # Make a plain Debian container each and use real releases in it. GitHub allows an
+    # address 60 lookups an hour without a login, so the ones with many are kept apart.
     'runtime': (
         ('uv-project-version', 'live-runtime'),
         ('codeberg-release', 'live'),
         ('codeberg-release', 'bundle'),
-        ('github-force-deploy', 'live-runtime'),
         ('romm-player-serving', 'live-runtime'),
+    ),
+    'releases': (
+        ('github-force-deploy', 'live-runtime'),
+    ),
+    'services': (
         ('maintenance-kosmozoo-native', 'live-runtime'),
         ('migration-dragonfly-native', 'live-runtime'),
     ),

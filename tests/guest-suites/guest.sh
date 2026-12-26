@@ -281,7 +281,8 @@ start_globnotes_browser() {
   local manifest=$CONTEXTS/custody/globnotes.json ctid ip home
   ctid=$(jq -r '.fixtures | keys[0]' "$manifest")
   ip=$(jq -r ".fixtures[\"$ctid\"].ip" "$manifest")
-  home=$WORK/browser-probe
+  # The path of its socket has to stay below 108 characters.
+  home=/var/lib/su-gn-browser
   [[ $(pct status "$ctid") == 'status: running' ]] || pct start "$ctid"
   wait_for_url "http://$ip/_/api/config"
   printf '%s globnotes.home\n' "$ip" >> /etc/hosts
