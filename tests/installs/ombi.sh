@@ -18,5 +18,5 @@ app_kept() {
 }
 
 app_interrupted() {
-  guest sh -c 'systemctl stop ombi && cd /opt/ombi && mv Ombi.db OmbiExternal.db OmbiSettings.db /opt'
+  guest sh -c 'systemctl stop ombi && cd /opt/ombi && mv Ombi*.db /opt'
 }
