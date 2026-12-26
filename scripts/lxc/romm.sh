@@ -54,7 +54,7 @@ function install_script() {
   $STD apt install -y angie angie-module-zip
   sed -i '1i load_module modules/ngx_http_zip_module.so;' /etc/angie/angie.conf
   msg_ok "Installed Angie with mod_zip module"
-  NODE_VERSION="24" setup_nodejs
+  NODE_VERSION="26" setup_nodejs
   setup_mariadb
   MARIADB_DB_NAME="romm" MARIADB_DB_USER="romm" setup_mariadb_db
 
@@ -419,7 +419,7 @@ function update_script() {
     exit
   fi
 
-  NODE_VERSION="24" setup_nodejs
+  NODE_VERSION="26" setup_nodejs
 
   local services=(romm-backend romm-worker romm-scheduler romm-watcher)
   local restart_services=false

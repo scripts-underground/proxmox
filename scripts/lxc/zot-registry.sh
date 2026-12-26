@@ -88,12 +88,15 @@ function update_script() {
     msg_ok "Stopped Service"
 
     rm -f /usr/bin/zot
-    fetch_and_deploy_gh_release "zot" "project-zot/zot" "singlefile" "latest" "/usr/bin" "zot-linux-$(get_system_arch)"
+    fetch_and_deploy_gh_release "zot" "project-zot/zot" "singlefile" "$CHECK_UPDATE_RELEASE" "/usr/bin" "zot-linux-$(get_system_arch)"
 
     msg_info "Starting Service"
     systemctl start zot
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

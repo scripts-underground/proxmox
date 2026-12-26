@@ -95,7 +95,7 @@ function update_script() {
 
     create_backup /opt/soulsync/config /opt/soulsync/data
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "soulsync" "Nezreka/SoulSync" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "soulsync" "Nezreka/SoulSync" "tarball" "$CHECK_UPDATE_RELEASE"
 
     restore_backup
 
@@ -115,6 +115,9 @@ function update_script() {
     systemctl start soulsync
     msg_ok "Started Service"
     msg_ok "Updated ${APP}"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

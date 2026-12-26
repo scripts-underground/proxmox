@@ -98,7 +98,7 @@ function update_script() {
     cp -r /opt/invoiceshelf/storage /opt/invoiceshelf_storage_backup
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "invoiceshelf" "InvoiceShelf/InvoiceShelf" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "invoiceshelf" "InvoiceShelf/InvoiceShelf" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Restoring Data"
     cp /opt/invoiceshelf.env.bak /opt/invoiceshelf/.env
@@ -126,6 +126,9 @@ function update_script() {
     systemctl start caddy
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

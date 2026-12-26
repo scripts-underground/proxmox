@@ -238,7 +238,7 @@ function update_script() {
     systemctl stop tracearr postgresql redis-server
     msg_ok "Stopped Services"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "tracearr" "connorgallopo/Tracearr" "tarball" "latest" "/opt/tracearr.build"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "tracearr" "connorgallopo/Tracearr" "tarball" "$CHECK_UPDATE_RELEASE" "/opt/tracearr.build"
 
     msg_info "Building Tracearr"
     TZ=$(cat /etc/timezone)
@@ -297,6 +297,8 @@ function update_script() {
     msg_ok "Started services"
     msg_ok "Updated successfully!"
   else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
     msg_info "Restarting service"
     systemctl restart tracearr
     msg_ok "Restarted service"

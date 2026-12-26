@@ -246,13 +246,16 @@ function update_script() {
       fi
     fi
 
-    fetch_and_deploy_gh_release "geopulse-backend" "tess1o/geopulse" "singlefile" "latest" "/opt/geopulse/backend" "${BINARY_PATTERN}"
-    fetch_and_deploy_gh_release "geopulse-frontend" "tess1o/geopulse" "prebuild" "latest" "/var/www/geopulse" "geopulse-frontend-*.tar.gz"
+    fetch_and_deploy_gh_release "geopulse-backend" "tess1o/geopulse" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/geopulse/backend" "${BINARY_PATTERN}"
+    fetch_and_deploy_gh_release "geopulse-frontend" "tess1o/geopulse" "prebuild" "$CHECK_UPDATE_RELEASE" "/var/www/geopulse" "geopulse-frontend-*.tar.gz"
 
     msg_info "Starting Service"
     systemctl start geopulse-backend
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

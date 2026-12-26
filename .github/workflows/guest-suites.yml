@@ -1,0 +1,81 @@
+name: Guest suites
+
+# Runs the suites that need tests/run on a real Proxmox VE 9. See tests/README.md.
+on:
+  pull_request:
+    paths:
+      - misc/**
+      - scripts/**
+      - tests/**
+      - .github/workflows/guest-suites.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The same disk, under the same name, as in vm-installs.yml.
+  proxmox:
+    name: Proxmox VE disk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Name this week's disk
+        id: key
+        run: echo "key=proxmox-ve-9-$(date +%G-%V)-$HASH" >> "$GITHUB_OUTPUT"
+        env:
+          HASH: ${{ hashFiles('tests/vm-installs/proxmox.sh') }}
+      - name: Look for the disk
+        id: disk
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/proxmox
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - name: Install Proxmox VE
+        if: steps.disk.outputs.cache-hit != 'true'
+        run: tests/vm-installs/proxmox.sh prepare "$RUNNER_TEMP/proxmox"
+
+  suites:
+    name: guest suites (${{ matrix.group }})
+    needs: proxmox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        # The groups of tests/guest-suites/suites.py.
+        group: [guest, inputs, contribution, runtime, releases, services, apps, romm, globnotes]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The checkout is the source under test, and is served to containers.
+          persist-credentials: false
+      - name: Get the disk
+        id: disk
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/proxmox
+          key: ${{ needs.proxmox.outputs.key }}
+      # Runs from a fork may read the cache but not fill it.
+      - name: Install Proxmox VE
+        if: steps.disk.outputs.cache-hit != 'true'
+        run: tests/vm-installs/proxmox.sh prepare "$RUNNER_TEMP/proxmox"
+      - name: Run the ${{ matrix.group }} suites
+        run: tests/vm-installs/proxmox.sh suites "$RUNNER_TEMP/proxmox" "$RUNNER_TEMP/evidence" "$GROUP"
+        env:
+          GROUP: ${{ matrix.group }}
+          # Release lookups share one small limit per address without it.
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Keep the logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: guest-suite-logs-${{ matrix.group }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore

@@ -50,6 +50,11 @@ if [[ "${1:-}" == --child ]]; then
           printf 'partial transport\n' > "$4"
           return 53
         fi
+        # The real command reports success even when it could not write everything.
+        if [[ "$fault" == push-silent ]]; then
+          printf 'partial transport\n' > "$4"
+          return 0
+        fi
         cp -- "$3" "$4"
         ;;
       exec)
@@ -106,7 +111,7 @@ check() {
   fi
 }
 for style in conditional plain; do
-  for fault in allocate cat missing printf hook write push chmod publish none identity identity-printf identity-invalid requirements requirements-cpu-printf requirements-ram-printf requirements-invalid; do
+  for fault in allocate cat missing printf hook write push push-silent chmod publish none identity identity-printf identity-invalid requirements requirements-cpu-printf requirements-ram-printf requirements-invalid; do
     c="$work/$style-$fault"
     mkdir -p "$c/tmp/framework-writer"
     seed_cache "$c/tmp/framework-writer"
@@ -123,6 +128,7 @@ for style in conditional plain; do
     [[ "$fault" != requirements-invalid ]] || expected=65
     [[ "$fault" != allocate ]] || expected=49
     [[ "$fault" != push ]] || expected=53
+    [[ "$fault" != push-silent ]] || expected=74
     [[ "$fault" != chmod ]] || expected=54
     [[ "$fault" != publish ]] || expected=55
     [[ "$fault" != missing && "$fault" != write && "$fault" != hook ]] || expected=1
@@ -130,14 +136,14 @@ for style in conditional plain; do
     stage=''
     [[ ! -e "$c/stage-path" ]] || stage=$(cat "$c/stage-path")
     check "$(if [[ -e "$stage" || -L "$stage" ]]; then printf present; else printf absent; fi)" absent "$style/$fault owned private stage removed"
-    if [[ "$fault" != none && "$fault" != identity && "$fault" != requirements && "$fault" != push && "$fault" != chmod && "$fault" != publish ]]; then
+    if [[ "$fault" != none && "$fault" != identity && "$fault" != requirements && "$fault" != push && "$fault" != push-silent && "$fault" != chmod && "$fault" != publish ]]; then
       check "$(test -e "$c/published" && printf reached || printf absent)" absent "$fault never publishes a partial bundle"
     fi
     if [[ "$fault" != none && "$fault" != identity && "$fault" != requirements ]]; then
       check "$(cmp -s "$c/previous" "$c/destination" && printf same || printf changed)" same "$style/$fault receiving previous command preserved"
       check "$(stat -c %a "$c/destination")" "$(stat -c %a "$c/previous")" "$style/$fault receiving previous mode preserved"
     else
-      check "$(wc -l < "$c/published")" 5 'success prepares parent, stages, transports, sets mode and publishes'
+      check "$(wc -l < "$c/published")" 6 'success prepares parent, stages, transports, compares, sets mode and publishes'
       if [[ "$fault" == identity ]]; then
         check "$(grep -c '^declare -- LXC_SCRIPT_ID=writer$' "$c/destination")" 1 "$style exact checked update identity"
         check "$(grep -c "^declare -- LXC_REQUIRED_CPU=''$" "$c/destination")" 1 "$style omitted pair clears ambient CPU"

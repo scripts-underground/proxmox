@@ -100,7 +100,7 @@ function update_script() {
     cp /opt/split-pro/.env /opt/split-pro.env
     msg_ok "Backed up Data"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "split-pro" "oss-apps/split-pro" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "split-pro" "oss-apps/split-pro" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Building Application"
     cd /opt/split-pro || exit
@@ -116,6 +116,9 @@ function update_script() {
     systemctl start split-pro
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

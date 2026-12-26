@@ -107,7 +107,7 @@ function update_script() {
     mv /opt/koillection/ /opt/koillection-backup
     msg_ok "Backup created"
 
-    fetch_and_deploy_gh_release "koillection" "benjaminjonard/koillection" "tarball"
+    fetch_and_deploy_gh_release "koillection" "benjaminjonard/koillection" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Koillection"
     cp -r /opt/koillection-backup/.env.local /opt/koillection
@@ -144,6 +144,9 @@ function update_script() {
     systemctl start apache2
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

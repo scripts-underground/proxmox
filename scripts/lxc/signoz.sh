@@ -292,7 +292,7 @@ function update_script() {
     systemctl stop signoz-otel-collector
     msg_ok "Stopped Services"
 
-    fetch_and_deploy_gh_release "signoz" "SigNoz/signoz" "prebuild" "latest" "/opt/signoz" "signoz-community_linux_$(get_system_arch).tar.gz"
+    fetch_and_deploy_gh_release "signoz" "SigNoz/signoz" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/signoz" "signoz-community_linux_$(get_system_arch).tar.gz"
     fetch_and_deploy_gh_release "signoz-otel-collector" "SigNoz/signoz-otel-collector" "prebuild" "latest" "/opt/signoz-otel-collector" "signoz-otel-collector_linux_$(get_system_arch).tar.gz"
     fetch_and_deploy_gh_release "signoz-schema-migrator" "SigNoz/signoz-otel-collector" "prebuild" "latest" "/opt/signoz-schema-migrator" "signoz-schema-migrator_linux_$(get_system_arch).tar.gz"
 
@@ -307,6 +307,9 @@ function update_script() {
     systemctl start signoz
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

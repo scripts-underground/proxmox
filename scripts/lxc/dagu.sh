@@ -63,12 +63,15 @@ function update_script() {
     systemctl stop dagu
     msg_ok "Stopped Service"
     create_backup /opt/dagu/data
-    fetch_and_deploy_gh_release "dagu" "dagucloud/dagu" "prebuild" "latest" "/opt/dagu" "dagu_*_linux_$(get_system_arch).tar.gz"
+    fetch_and_deploy_gh_release "dagu" "dagucloud/dagu" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/dagu" "dagu_*_linux_$(get_system_arch).tar.gz"
     restore_backup
     msg_info "Starting Service"
     systemctl start dagu
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

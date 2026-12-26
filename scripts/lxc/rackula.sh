@@ -26,7 +26,7 @@ function install_script() {
 
   msg_info "Installing Bun"
   export BUN_INSTALL="/opt/bun"
-  curl -fsSL https://bun.sh/install | $STD bash
+  $STD run_downloaded_script https://bun.sh/install bash
   ln -sf /opt/bun/bin/bun /usr/local/bin/bun
   msg_ok "Installed Bun"
 
@@ -110,7 +110,7 @@ function update_script() {
     msg_ok "Stopped Services"
 
     create_backup /opt/rackula/data
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "rackula" "RackulaLives/Rackula" "prebuild" "latest" "/opt/rackula" "rackula-lxc-*.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "rackula" "RackulaLives/Rackula" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/rackula" "rackula-lxc-*.tar.gz"
     restore_backup
 
     msg_info "Updating Configuration"
@@ -141,6 +141,9 @@ function update_script() {
     systemctl start nginx rackula-api
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -186,9 +186,9 @@ origin; absent public URL means null.
 
 ### Deployment planning and guidance
 
-Both command tools accept only mirror names in the manifest. Disabled mirrors
-are absent from the enum and refused, without fallback. Registration reads the
-cached manifest to advertise that enum; it does not fetch script/index data.
+Both command tools accept only mirror names in the manifest. The advertised schema
+takes any short string, so tool registration needs no manifest; each call checks the
+name and refuses unknown or disabled mirrors, without fallback.
 
 `plan_deployment` takes the same identity, mirror, values and revision as
 `build_install_command`. One `prepareCommand` owns validation, compatibility,

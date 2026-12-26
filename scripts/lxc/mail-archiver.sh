@@ -116,7 +116,7 @@ function update_script() {
     [[ -d /opt/mail-archiver/DataProtection-Keys ]] && cp -r /opt/mail-archiver/DataProtection-Keys /opt
     msg_ok "Created Backup"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "mail-archiver" "s1t5/mail-archiver" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "mail-archiver" "s1t5/mail-archiver" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Updating Mail-Archiver"
     mv /opt/mail-archiver /opt/mail-archiver-build
@@ -135,6 +135,9 @@ function update_script() {
     systemctl start mail-archiver
     msg_ok "Started Mail-Archiver"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

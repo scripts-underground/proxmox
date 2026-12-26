@@ -52,12 +52,15 @@ function update_script() {
 
     LIBRESPEED_ARCH="x86_64"
     [[ "$(get_system_arch)" == "arm64" ]] && LIBRESPEED_ARCH="aarch64"
-    fetch_and_deploy_gh_release "librespeed-rust" "librespeed/speedtest-rust" "binary" "latest" "" "librespeed-rs-${LIBRESPEED_ARCH}-unknown-linux-gnu.deb"
+    fetch_and_deploy_gh_release "librespeed-rust" "librespeed/speedtest-rust" "binary" "$CHECK_UPDATE_RELEASE" "" "librespeed-rs-${LIBRESPEED_ARCH}-unknown-linux-gnu.deb"
 
     msg_info "Starting Service"
     systemctl start speedtest_rs
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

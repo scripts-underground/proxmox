@@ -478,6 +478,22 @@ _write_bundle() {
   _bundle_contents lxc "$@"
 }
 
+# ------------------------------------------------------------------------------
+# _lxc_push_file()
+#
+# - Copies a file into the container CTID: source, destination
+# - pct push reports success even when the copy failed, for example on a full
+#   disk, so the received bytes are compared
+# ------------------------------------------------------------------------------
+_lxc_push_file() {
+  local sent received
+  pct push "$CTID" "$1" "$2" >&2 || return $?
+  sent=$(sha256sum < "$1") && received=$(pct exec "$CTID" -- sha256sum -- "$2") || return $?
+  # sha256sum marks a path that contains a backslash with a leading one.
+  received=${received#\\}
+  [[ "${sent%% *}" == "${received%% *}" ]] || return 74
+}
+
 # Receiving-side source refresh only; frozen update execution does not use it.
 # Subshell scopes a fresh maintenance owner and temporary context to publication.
 publish_lxc_update_bundle() (
@@ -581,7 +597,7 @@ build_bundle() {
     receiving_stage=''
     publication_exit=111
   fi
-  if [[ $publication_exit -eq 0 ]]; then pct push "$CTID" "$bundle_path" "$receiving_stage" >&2 || publication_exit=$?; fi
+  if [[ $publication_exit -eq 0 ]]; then _lxc_push_file "$bundle_path" "$receiving_stage" || publication_exit=$?; fi
   if [[ $publication_exit -eq 0 ]]; then pct exec "$CTID" -- chmod "$mode" "$receiving_stage" > /dev/null 2>&1 || publication_exit=$?; fi
   if [[ $publication_exit -eq 0 ]]; then pct exec "$CTID" -- mv -f -- "$receiving_stage" "$dest" || publication_exit=$?; fi
   if [[ $publication_exit -ne 0 && -n "$receiving_stage" ]]; then

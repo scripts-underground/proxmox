@@ -119,7 +119,7 @@ function update_script() {
     cp /opt/caddymanager/frontend/Caddyfile /opt/
     msg_ok "Backed up configuration"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "caddymanager" "caddymanager/caddymanager" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "caddymanager" "caddymanager/caddymanager" "tarball" "$CHECK_UPDATE_RELEASE"
 
     msg_info "Installing CaddyManager"
     cd /opt/caddymanager/backend || exit
@@ -140,6 +140,9 @@ function update_script() {
     systemctl start caddymanager-frontend
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   cleanup_lxc
   exit

@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "paymenter",
   "type": "lxc",
-  "total_lines": 168,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Nícolas Pastorello (opastorello)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://www.paymenter.org | Github: https://github.com/paymenter/paymenter\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Paymenter\"\nvar_tags=\"${var_tags:-hosting;ecommerce;marketplace}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-5}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    git \\\n    nginx \\\n    redis-server \\\n    cron\n  msg_ok \"Installed Dependencies\"\n\n  setup_mariadb\n  PHP_VERSION=\"8.3\" PHP_FPM=\"YES\" setup_php\n  setup_composer\n\n  fetch_and_deploy_gh_release \"paymenter\" \"paymenter/paymenter\" \"prebuild\" \"latest\" \"/opt/paymenter\" \"paymenter.tar.gz\"\n  chmod -R 755 /opt/paymenter/storage/* /opt/paymenter/bootstrap/cache/\n\n  msg_info \"Setting up Database\"\n  DB_NAME=paymenter\n  DB_USER=paymenter\n  DB_PASS=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | head -c13)\n  mariadb-tzinfo-to-sql /usr/share/zoneinfo | mariadb mysql\n  $STD mariadb -u root -e \"CREATE DATABASE $DB_NAME;\"\n  $STD mariadb -u root -e \"CREATE USER '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASS';\"\n  $STD mariadb -u root -e \"GRANT ALL PRIVILEGES ON $DB_NAME.* TO '$DB_USER'@'localhost' WITH GRANT OPTION;\"\n  cat \u003c\u003c EOF \u003e /root/paymenter_db.creds\nPaymenter Database Credentials\nDatabase: $DB_NAME\nUsername: $DB_USER\nPassword: $DB_PASS\nEOF\n\n  cd /opt/paymenter || exit\n  cp .env.example .env\n  $STD composer install --no-dev --optimize-autoloader --no-interaction\n  $STD php artisan key:generate --force\n  $STD php artisan storage:link\n  sed -i \"s/^DB_DATABASE=.*/DB_DATABASE=${DB_NAME}/\" .env\n  sed -i \"s/^DB_USERNAME=.*/DB_USERNAME=${DB_USER}/\" .env\n  sed -i \"s/^DB_PASSWORD=.*/DB_PASSWORD=${DB_PASS}/\" .env\n  $STD php artisan migrate --force --seed\n  msg_ok \"Set up Database\"\n\n  msg_info \"Creating Admin User\"\n  $STD php artisan app:user:create paymenter admin admin@paymenter.org paymenter 1 -q\n  msg_ok \"Created Admin User\"\n\n  msg_info \"Configuring Nginx\"\n  cat \u003c\u003c 'EOF' \u003e /etc/nginx/sites-available/paymenter.conf\nserver {\n    listen 80;\n    listen [::]:80;\n    server_name localhost;\n    root /opt/paymenter/public;\n\n    index index.php;\n\n    location / {\n        try_files $uri $uri/ /index.php?$query_string;\n    }\n\n    location ~ \\.php$ {\n        include snippets/fastcgi-php.conf;\n        fastcgi_pass unix:/var/run/php/php8.3-fpm.sock;\n        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n        include fastcgi_params;\n    }\n\n    location ~ /\\.ht {\n        deny all;\n    }\n}\nEOF\n  ln -s /etc/nginx/sites-available/paymenter.conf /etc/nginx/sites-enabled/\n  rm -f /etc/nginx/sites-enabled/default\n  $STD systemctl reload nginx\n  chown -R www-data:www-data /opt/paymenter/*\n  msg_ok \"Configured Nginx\"\n\n  msg_info \"Setting up Cronjob\"\n  echo \"* * * * * php /opt/paymenter/artisan schedule:run \u003e\u003e /dev/null 2\u003e\u00261\" | crontab -\n  msg_ok \"Setup Cronjob\"\n\n  msg_info \"Setting up Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/paymenter.service\n[Unit]\nDescription=Paymenter Queue Worker\n\n[Service]\nUser=www-data\nGroup=www-data\nRestart=always\nExecStart=/usr/bin/php /opt/paymenter/artisan queue:work\nStartLimitInterval=180\nStartLimitBurst=30\nRestartSec=5s\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now paymenter\n  systemctl enable -q --now redis-server\n  msg_ok \"Setup Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:80${CL}\"\n  echo -e \"${INFO}${YW} Admin user credentials:${CL}\"\n  echo -e \"${TAB}${YW} Email:    ${GN}admin@paymenter.org${CL}\"\n  echo -e \"${TAB}${YW} Password: ${GN}paymenter${CL}\"\n  echo -e \"${INFO}${YW} Database credentials saved to /root/paymenter_db.creds${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/paymenter ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  setup_mariadb\n\n  CURRENT_PHP=$(php -v 2\u003e /dev/null | awk '/^PHP/{print $2}' | cut -d. -f1,2)\n  if [[ \"$CURRENT_PHP\" != \"8.3\" ]]; then\n    PHP_VERSION=\"8.3\" PHP_FPM=\"YES\" setup_php\n    setup_composer\n    sed -i 's|php8\\.2-fpm\\.sock|php8.3-fpm.sock|g' /etc/nginx/sites-available/paymenter.conf\n    $STD systemctl reload nginx\n  fi\n\n  if check_for_gh_release \"paymenter\" \"paymenter/paymenter\"; then\n    msg_info \"Updating ${APP}\"\n    cd /opt/paymenter || exit\n    $STD php artisan app:upgrade --no-interaction\n    echo \"${CHECK_UPDATE_RELEASE}\" \u003e ~/.paymenter\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"paymenter\" -- \"$@\"\n",
+  "total_lines": 171,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: Nícolas Pastorello (opastorello)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://www.paymenter.org | Github: https://github.com/paymenter/paymenter\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Paymenter\"\nvar_tags=\"${var_tags:-hosting;ecommerce;marketplace}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-5}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    git \\\n    nginx \\\n    redis-server \\\n    cron\n  msg_ok \"Installed Dependencies\"\n\n  setup_mariadb\n  PHP_VERSION=\"8.3\" PHP_FPM=\"YES\" setup_php\n  setup_composer\n\n  fetch_and_deploy_gh_release \"paymenter\" \"paymenter/paymenter\" \"prebuild\" \"latest\" \"/opt/paymenter\" \"paymenter.tar.gz\"\n  chmod -R 755 /opt/paymenter/storage/* /opt/paymenter/bootstrap/cache/\n\n  msg_info \"Setting up Database\"\n  DB_NAME=paymenter\n  DB_USER=paymenter\n  DB_PASS=$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9' | head -c13)\n  mariadb-tzinfo-to-sql /usr/share/zoneinfo | mariadb mysql\n  $STD mariadb -u root -e \"CREATE DATABASE $DB_NAME;\"\n  $STD mariadb -u root -e \"CREATE USER '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASS';\"\n  $STD mariadb -u root -e \"GRANT ALL PRIVILEGES ON $DB_NAME.* TO '$DB_USER'@'localhost' WITH GRANT OPTION;\"\n  cat \u003c\u003c EOF \u003e /root/paymenter_db.creds\nPaymenter Database Credentials\nDatabase: $DB_NAME\nUsername: $DB_USER\nPassword: $DB_PASS\nEOF\n\n  cd /opt/paymenter || exit\n  cp .env.example .env\n  $STD composer install --no-dev --optimize-autoloader --no-interaction\n  $STD php artisan key:generate --force\n  $STD php artisan storage:link\n  sed -i \"s/^DB_DATABASE=.*/DB_DATABASE=${DB_NAME}/\" .env\n  sed -i \"s/^DB_USERNAME=.*/DB_USERNAME=${DB_USER}/\" .env\n  sed -i \"s/^DB_PASSWORD=.*/DB_PASSWORD=${DB_PASS}/\" .env\n  $STD php artisan migrate --force --seed\n  msg_ok \"Set up Database\"\n\n  msg_info \"Creating Admin User\"\n  $STD php artisan app:user:create paymenter admin admin@paymenter.org paymenter 1 -q\n  msg_ok \"Created Admin User\"\n\n  msg_info \"Configuring Nginx\"\n  cat \u003c\u003c 'EOF' \u003e /etc/nginx/sites-available/paymenter.conf\nserver {\n    listen 80;\n    listen [::]:80;\n    server_name localhost;\n    root /opt/paymenter/public;\n\n    index index.php;\n\n    location / {\n        try_files $uri $uri/ /index.php?$query_string;\n    }\n\n    location ~ \\.php$ {\n        include snippets/fastcgi-php.conf;\n        fastcgi_pass unix:/var/run/php/php8.3-fpm.sock;\n        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n        include fastcgi_params;\n    }\n\n    location ~ /\\.ht {\n        deny all;\n    }\n}\nEOF\n  ln -s /etc/nginx/sites-available/paymenter.conf /etc/nginx/sites-enabled/\n  rm -f /etc/nginx/sites-enabled/default\n  $STD systemctl reload nginx\n  chown -R www-data:www-data /opt/paymenter/*\n  msg_ok \"Configured Nginx\"\n\n  msg_info \"Setting up Cronjob\"\n  echo \"* * * * * php /opt/paymenter/artisan schedule:run \u003e\u003e /dev/null 2\u003e\u00261\" | crontab -\n  msg_ok \"Setup Cronjob\"\n\n  msg_info \"Setting up Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/paymenter.service\n[Unit]\nDescription=Paymenter Queue Worker\n\n[Service]\nUser=www-data\nGroup=www-data\nRestart=always\nExecStart=/usr/bin/php /opt/paymenter/artisan queue:work\nStartLimitInterval=180\nStartLimitBurst=30\nRestartSec=5s\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now paymenter\n  systemctl enable -q --now redis-server\n  msg_ok \"Setup Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Access it using the following URL:${CL}\"\n  echo -e \"${TAB}${GATEWAY}${BGN}http://${IP}:80${CL}\"\n  echo -e \"${INFO}${YW} Admin user credentials:${CL}\"\n  echo -e \"${TAB}${YW} Email:    ${GN}admin@paymenter.org${CL}\"\n  echo -e \"${TAB}${YW} Password: ${GN}paymenter${CL}\"\n  echo -e \"${INFO}${YW} Database credentials saved to /root/paymenter_db.creds${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/paymenter ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  setup_mariadb\n\n  CURRENT_PHP=$(php -v 2\u003e /dev/null | awk '/^PHP/{print $2}' | cut -d. -f1,2)\n  if [[ \"$CURRENT_PHP\" != \"8.3\" ]]; then\n    PHP_VERSION=\"8.3\" PHP_FPM=\"YES\" setup_php\n    setup_composer\n    sed -i 's|php8\\.2-fpm\\.sock|php8.3-fpm.sock|g' /etc/nginx/sites-available/paymenter.conf\n    $STD systemctl reload nginx\n  fi\n\n  if check_for_gh_release \"paymenter\" \"paymenter/paymenter\"; then\n    msg_info \"Updating ${APP}\"\n    cd /opt/paymenter || exit\n    $STD php artisan app:upgrade --no-interaction\n    echo \"${CHECK_UPDATE_RELEASE}\" \u003e ~/.paymenter\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"paymenter\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -164,6 +164,9 @@
     "    $STD php artisan app:upgrade --no-interaction",
     "    echo \"${CHECK_UPDATE_RELEASE}\" \u003e ~/.paymenter",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -202,7 +205,7 @@
     {
       "name": "update_script",
       "start_line": 136,
-      "end_line": 162,
+      "end_line": 165,
       "name_span": {
         "start_line": 136,
         "start_col": 10,
@@ -484,7 +487,7 @@
       "start_line": 5,
       "start_col": 1,
       "end_line": 5,
-      "end_col": 43
+      "end_col": 44
     },
     {
       "kind": "comment",
@@ -1478,14 +1481,14 @@
       "end_col": 9
     },
     {
-      "kind": "heredoc-delim",
+      "kind": "string-sq",
       "start_line": 68,
       "start_col": 10,
       "end_line": 68,
       "end_col": 15
     },
     {
-      "kind": "string-sq",
+      "kind": "heredoc-delim",
       "start_line": 68,
       "start_col": 10,
       "end_line": 68,
@@ -2553,106 +2556,211 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 160,
       "start_col": 3,
       "end_line": 160,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 161,
+      "start_col": 5,
+      "end_line": 161,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 161,
+      "start_col": 11,
+      "end_line": 161,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 161,
+      "start_col": 11,
+      "end_line": 161,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 161,
+      "start_col": 26,
+      "end_line": 161,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 162,
+      "start_col": 5,
+      "end_line": 162,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 162,
+      "start_col": 8,
+      "end_line": 162,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 162,
+      "start_col": 9,
+      "end_line": 162,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 162,
+      "start_col": 26,
+      "end_line": 162,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 162,
+      "start_col": 31,
+      "end_line": 162,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 162,
+      "start_col": 34,
+      "end_line": 162,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 162,
+      "start_col": 37,
+      "end_line": 162,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 162,
+      "start_col": 44,
+      "end_line": 162,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 162,
+      "start_col": 45,
+      "end_line": 162,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 163,
+      "start_col": 3,
+      "end_line": 163,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 161,
+      "start_line": 164,
       "start_col": 3,
-      "end_line": 161,
+      "end_line": 164,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 162,
+      "start_line": 165,
       "start_col": 1,
-      "end_line": 162,
+      "end_line": 165,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 164,
+      "start_line": 167,
       "start_col": 1,
-      "end_line": 164,
+      "end_line": 167,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 165,
+      "start_line": 168,
       "start_col": 1,
-      "end_line": 165,
+      "end_line": 168,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 166,
+      "start_line": 169,
       "start_col": 1,
-      "end_line": 166,
+      "end_line": 169,
       "end_col": 61
     },
     {
       "kind": "command",
-      "start_line": 167,
+      "start_line": 170,
       "start_col": 1,
-      "end_line": 167,
+      "end_line": 170,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 167,
+      "start_line": 170,
       "start_col": 8,
-      "end_line": 167,
+      "end_line": 170,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 167,
+      "start_line": 170,
       "start_col": 10,
-      "end_line": 167,
+      "end_line": 170,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 167,
+      "start_line": 170,
       "start_col": 21,
-      "end_line": 167,
+      "end_line": 170,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 167,
+      "start_line": 170,
       "start_col": 22,
-      "end_line": 167,
+      "end_line": 170,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 167,
+      "start_line": 170,
       "start_col": 66,
-      "end_line": 167,
+      "end_line": 170,
       "end_col": 77
     },
     {
       "kind": "string-dq",
-      "start_line": 167,
+      "start_line": 170,
       "start_col": 81,
-      "end_line": 167,
+      "end_line": 170,
       "end_col": 85
     },
     {
       "kind": "param-exp",
-      "start_line": 167,
+      "start_line": 170,
       "start_col": 82,
-      "end_line": 167,
+      "end_line": 170,
       "end_col": 84
     }
   ],
-  "bootstrap_line": 167,
+  "bootstrap_line": 170,
   "hooks": {
     "header_info": false,
     "install_script": true,

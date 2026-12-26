@@ -98,7 +98,7 @@ function update_script() {
 
     create_backup /opt/xyops/data /opt/xyops/conf
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "xyops" "pixlcore/xyops" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "xyops" "pixlcore/xyops" "tarball" "$CHECK_UPDATE_RELEASE"
 
     restore_backup
 
@@ -113,6 +113,9 @@ function update_script() {
     systemctl start xyops
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

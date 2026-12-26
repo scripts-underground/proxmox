@@ -138,6 +138,40 @@ func TestTabStrippedRecipe(t *testing.T) {
 	}
 }
 
+func TestColumnsCountBytes(t *testing.T) {
+	src := "REPO_BASE=https://example.invalid\n" + `var_lxc_test_recipe=$(cat << 'RECIPE'
+run() {
+  printf 'é🌿'; curl example.invalid # naïve
+}
+RECIPE
+)
+install_script() {
+  source /dev/stdin <<< "$var_lxc_test_recipe"
+  echo 'ü🌿'; run # déjà 🌿
+}
+` + recipeTestFooter
+	var violations []string
+	ast := analyzeScript(src, TypeLXC, "test", &violations)
+	if len(violations) != 0 {
+		t.Fatal(violations)
+	}
+	found := map[string]string{}
+	for _, tok := range ast.Tokens {
+		line := ast.SourceLines[tok.StartLine-1]
+		if tok.StartLine == tok.EndLine && tok.StartCol > 0 && tok.EndCol-1 <= len(line) {
+			found[line[tok.StartCol-1:tok.EndCol-1]] = tok.Kind
+		}
+	}
+	for text, kind := range map[string]string{
+		"'é🌿'": "string-sq", "curl": "command", "# naïve": "comment",
+		"'ü🌿'": "string-sq", "run": "function-call", "# déjà 🌿": "comment",
+	} {
+		if found[text] != kind {
+			t.Errorf("token %q = %q, want %q", text, found[text], kind)
+		}
+	}
+}
+
 func TestMalformedBakedRecipe(t *testing.T) {
 	src := "REPO_BASE=https://example.invalid\n" + `var_lxc_test_recipe=$(cat << 'RECIPE'
   if true; then

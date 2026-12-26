@@ -20,7 +20,7 @@ var_unprivileged="${var_unprivileged:-1}"
 var_gpu="${var_gpu:-yes}"
 
 function install_script() {
-  fetch_and_deploy_gh_release "emby" "MediaBrowser/Emby.Releases" "binary"
+  fetch_and_deploy_gh_release "emby" "MediaBrowser/Emby.Releases" "binary" "latest" "/opt/emby" "emby-server-deb_*_$(get_system_arch).deb"
 
   setup_hwaccel "emby"
 }
@@ -46,12 +46,15 @@ function update_script() {
     systemctl stop emby-server
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "emby" "MediaBrowser/Emby.Releases" "binary"
+    fetch_and_deploy_gh_release "emby" "MediaBrowser/Emby.Releases" "binary" "$CHECK_UPDATE_RELEASE" "/opt/emby" "emby-server-deb_*_$(get_system_arch).deb"
 
     msg_info "Starting Service"
     systemctl start emby-server
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

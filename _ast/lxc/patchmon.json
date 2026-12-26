@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "patchmon",
   "type": "lxc",
-  "total_lines": 194,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: vhsdream\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://patchmon.net/\n\n# shellcheck disable=SC2034\nAPP=\"PatchMon\"\nvar_tags=\"${var_tags:-monitoring}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    redis-server \\\n    ca-certificates\n  msg_ok \"Installed Dependencies\"\n\n  PG_VERSION=\"17\" setup_postgresql\n  PG_DB_NAME=\"patchmon_db\" PG_DB_USER=\"patchmon_user\" setup_postgresql_db\n\n  msg_info \"Configuring PatchMon\"\n  REDIS_PASS=$(openssl rand -hex 32)\n  JWT_SECRET=$(openssl rand -hex 64)\n  SESSION_SECRET=$(openssl rand -hex 64)\n  AI_ENCRYPTION_KEY=$(openssl rand -hex 64)\n  mkdir -p /opt/patchmon/agents\n  cat \u003c\u003c EOF \u003e /opt/patchmon/.env\nDATABASE_URL=postgresql://$PG_DB_USER:$PG_DB_PASS@localhost:5432/$PG_DB_NAME\nREDIS_HOST=localhost\nREDIS_PORT=6379\nREDIS_PASSWORD=$REDIS_PASS\nREDIS_DB=0\nJWT_SECRET=$JWT_SECRET\nSESSION_SECRET=$SESSION_SECRET\nAI_ENCRYPTION_KEY=$AI_ENCRYPTION_KEY\nCORS_ORIGIN=http://localhost:3000\nAGENT_BINARIES_DIR=/opt/patchmon/agents\nEOF\n  sed -i \"s|^# requirepass .*|requirepass $REDIS_PASS|\" /etc/redis/redis.conf\n  systemctl restart redis-server\n  msg_ok \"Configured PatchMon\"\n\n  fetch_and_deploy_gh_release \"PatchMon\" \"PatchMon/PatchMon\" \"singlefile\" \"latest\" \"/opt/patchmon\" \"patchmon-server-linux-$(get_system_arch)\"\n  mv /opt/patchmon/PatchMon /opt/patchmon/patchmon-server\n\n  msg_info \"Fetching PatchMon agent binaries\"\n  RELEASE=$(get_latest_github_release \"PatchMon/PatchMon\")\n  FILE_URL=\"https://github.com/PatchMon/PatchMon/releases/download/v${RELEASE}/patchmon-agent-\"\n  AGENT_NAME=(\n    \"linux-amd64\"\n    \"linux-arm64\"\n    \"linux-arm\"\n    \"linux-386\"\n    \"freebsd-amd64\"\n    \"freebsd-arm64\"\n    \"freebsd-arm\"\n    \"freebsd-386\"\n    \"windows-amd64.exe\"\n    \"windows-arm64.exe\"\n  )\n  for arch in \"${AGENT_NAME[@]}\"; do\n    curl_with_retry \"${FILE_URL}${arch}\" \"/opt/patchmon/agents/patchmon-agent-${arch}\"\n    [[ \"${arch}\" != *.exe ]] \u0026\u0026 chmod 755 \"/opt/patchmon/agents/patchmon-agent-${arch}\"\n  done\n  msg_ok \"Fetched PatchMon agent binaries\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/patchmon-server.service\n[Unit]\nDescription=PatchMon Server\nAfter=network.target postgresql.service redis-server.service\nWants=postgresql.service redis-server.service\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/patchmon\nEnvironmentFile=/opt/patchmon/.env\nExecStart=/opt/patchmon/patchmon-server\nRestart=always\nRestartSec=10\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now patchmon-server\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d \"/opt/patchmon\" ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"PatchMon\" \"PatchMon/PatchMon\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop patchmon-server\n    msg_ok \"Stopped Service\"\n\n    if [[ -d /opt/patchmon/backend ]]; then\n      msg_info \"Legacy install detected - creating full backup, please wait...\"\n      $STD tar czf ~/patchmon_legacy.tar.gz /opt/patchmon\n      cp /opt/patchmon/backend/.env /opt/legacy.env\n      msg_ok \"Full backup saved in /root\"\n      msg_info \"Starting migration to PatchMon v2.x.x\"\n      systemctl disable -q --now nginx\n      $STD npm cache clean --force\n      $STD apt autoremove --purge -y {nginx,nodejs}\n      if [[ -f /etc/apt/sources.list.d/nodesource.sources ]]; then\n        cp /etc/apt/sources.list.d/nodesource.sources /etc/apt/sources.list.d/nodesource.sources.bak\n        rm -f /etc/apt/sources.list.d/nodesource.sources\n      elif [[ -f /etc/apt/sources.list.d/nodesource.list ]]; then\n        cp /etc/apt/sources.list.d/nodesource.list /etc/apt/sources.list.d/nodesource.list.bak\n        rm -f /etc/apt/sources.list.d/nodesource.list\n      fi\n      rm -rf /opt/patchmon\n      mkdir -p /opt/patchmon/agents\n      cp /opt/legacy.env /opt/patchmon/.env\n      sed -i -e 's/^PORT=.*/PORT=3000/' \\\n        -e 's/^NODE_/APP_/' \\\n        -e '/^SERVER_*/d' \\\n        -e '/^# API*/,+2d' /opt/patchmon/.env\n      cat \u003c\u003c EOF \u003e\u003e /opt/patchmon/.env\nSESSION_SECRET=$(openssl rand -hex 64)\nAI_ENCRYPTION_KEY=$(openssl rand -hex 64)\nAGENT_BINARIES_DIR=/opt/patchmon/agents\nEOF\n      sed -i -e '\\|Directory|s|/backend||' \\\n        -e 's|^ExecStart=.*|ExecStart=/opt/patchmon/patchmon-server|' \\\n        -e 's|^Environment=NODE_.*|EnvironmentFile=/opt/patchmon/.env|' \\\n        /etc/systemd/system/patchmon-server.service\n      systemctl daemon-reload\n      rm /opt/legacy.env\n      msg_ok \"Migration complete!\"\n    fi\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"PatchMon\" \"PatchMon/PatchMon\" \"singlefile\" \"latest\" \"/opt/patchmon\" \"patchmon-server-linux-$(get_system_arch)\"\n    mv /opt/patchmon/PatchMon /opt/patchmon/patchmon-server\n\n    msg_info \"Fetching PatchMon agent binaries\"\n    RELEASE=$(get_latest_github_release \"PatchMon/PatchMon\")\n    [[ ! -d /opt/patchmon/agents ]] \u0026\u0026 mkdir -p /opt/patchmon/agents\n    FILE_URL=\"https://github.com/PatchMon/PatchMon/releases/download/v${RELEASE}/patchmon-agent-\"\n    AGENT_NAME=(\n      \"linux-amd64\"\n      \"linux-arm64\"\n      \"linux-arm\"\n      \"linux-386\"\n      \"freebsd-amd64\"\n      \"freebsd-arm64\"\n      \"freebsd-arm\"\n      \"freebsd-386\"\n      \"windows-amd64.exe\"\n      \"windows-arm64.exe\"\n    )\n    for arch in \"${AGENT_NAME[@]}\"; do\n      curl_with_retry \"${FILE_URL}${arch}\" \"/opt/patchmon/agents/patchmon-agent-${arch}\"\n      [[ \"${arch}\" != *.exe ]] \u0026\u0026 chmod 755 \"/opt/patchmon/agents/patchmon-agent-${arch}\"\n    done\n    msg_ok \"Fetched PatchMon agent binaries\"\n\n    msg_info \"Starting Service\"\n    systemctl start patchmon-server\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"patchmon\" -- \"$@\"\n",
+  "total_lines": 197,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: vhsdream\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://patchmon.net/\n\n# shellcheck disable=SC2034\nAPP=\"PatchMon\"\nvar_tags=\"${var_tags:-monitoring}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-2048}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    redis-server \\\n    ca-certificates\n  msg_ok \"Installed Dependencies\"\n\n  PG_VERSION=\"17\" setup_postgresql\n  PG_DB_NAME=\"patchmon_db\" PG_DB_USER=\"patchmon_user\" setup_postgresql_db\n\n  msg_info \"Configuring PatchMon\"\n  REDIS_PASS=$(openssl rand -hex 32)\n  JWT_SECRET=$(openssl rand -hex 64)\n  SESSION_SECRET=$(openssl rand -hex 64)\n  AI_ENCRYPTION_KEY=$(openssl rand -hex 64)\n  mkdir -p /opt/patchmon/agents\n  cat \u003c\u003c EOF \u003e /opt/patchmon/.env\nDATABASE_URL=postgresql://$PG_DB_USER:$PG_DB_PASS@localhost:5432/$PG_DB_NAME\nREDIS_HOST=localhost\nREDIS_PORT=6379\nREDIS_PASSWORD=$REDIS_PASS\nREDIS_DB=0\nJWT_SECRET=$JWT_SECRET\nSESSION_SECRET=$SESSION_SECRET\nAI_ENCRYPTION_KEY=$AI_ENCRYPTION_KEY\nCORS_ORIGIN=http://localhost:3000\nAGENT_BINARIES_DIR=/opt/patchmon/agents\nEOF\n  sed -i \"s|^# requirepass .*|requirepass $REDIS_PASS|\" /etc/redis/redis.conf\n  systemctl restart redis-server\n  msg_ok \"Configured PatchMon\"\n\n  fetch_and_deploy_gh_release \"PatchMon\" \"PatchMon/PatchMon\" \"singlefile\" \"latest\" \"/opt/patchmon\" \"patchmon-server-linux-$(get_system_arch)\"\n  mv /opt/patchmon/PatchMon /opt/patchmon/patchmon-server\n\n  msg_info \"Fetching PatchMon agent binaries\"\n  RELEASE=$(get_latest_github_release \"PatchMon/PatchMon\")\n  FILE_URL=\"https://github.com/PatchMon/PatchMon/releases/download/v${RELEASE}/patchmon-agent-\"\n  AGENT_NAME=(\n    \"linux-amd64\"\n    \"linux-arm64\"\n    \"linux-arm\"\n    \"linux-386\"\n    \"freebsd-amd64\"\n    \"freebsd-arm64\"\n    \"freebsd-arm\"\n    \"freebsd-386\"\n    \"windows-amd64.exe\"\n    \"windows-arm64.exe\"\n  )\n  for arch in \"${AGENT_NAME[@]}\"; do\n    curl_with_retry \"${FILE_URL}${arch}\" \"/opt/patchmon/agents/patchmon-agent-${arch}\"\n    [[ \"${arch}\" != *.exe ]] \u0026\u0026 chmod 755 \"/opt/patchmon/agents/patchmon-agent-${arch}\"\n  done\n  msg_ok \"Fetched PatchMon agent binaries\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/patchmon-server.service\n[Unit]\nDescription=PatchMon Server\nAfter=network.target postgresql.service redis-server.service\nWants=postgresql.service redis-server.service\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/patchmon\nEnvironmentFile=/opt/patchmon/.env\nExecStart=/opt/patchmon/patchmon-server\nRestart=always\nRestartSec=10\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now patchmon-server\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:3000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d \"/opt/patchmon\" ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if check_for_gh_release \"PatchMon\" \"PatchMon/PatchMon\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop patchmon-server\n    msg_ok \"Stopped Service\"\n\n    if [[ -d /opt/patchmon/backend ]]; then\n      msg_info \"Legacy install detected - creating full backup, please wait...\"\n      $STD tar czf ~/patchmon_legacy.tar.gz /opt/patchmon\n      cp /opt/patchmon/backend/.env /opt/legacy.env\n      msg_ok \"Full backup saved in /root\"\n      msg_info \"Starting migration to PatchMon v2.x.x\"\n      systemctl disable -q --now nginx\n      $STD npm cache clean --force\n      $STD apt autoremove --purge -y {nginx,nodejs}\n      if [[ -f /etc/apt/sources.list.d/nodesource.sources ]]; then\n        cp /etc/apt/sources.list.d/nodesource.sources /etc/apt/sources.list.d/nodesource.sources.bak\n        rm -f /etc/apt/sources.list.d/nodesource.sources\n      elif [[ -f /etc/apt/sources.list.d/nodesource.list ]]; then\n        cp /etc/apt/sources.list.d/nodesource.list /etc/apt/sources.list.d/nodesource.list.bak\n        rm -f /etc/apt/sources.list.d/nodesource.list\n      fi\n      rm -rf /opt/patchmon\n      mkdir -p /opt/patchmon/agents\n      cp /opt/legacy.env /opt/patchmon/.env\n      sed -i -e 's/^PORT=.*/PORT=3000/' \\\n        -e 's/^NODE_/APP_/' \\\n        -e '/^SERVER_*/d' \\\n        -e '/^# API*/,+2d' /opt/patchmon/.env\n      cat \u003c\u003c EOF \u003e\u003e /opt/patchmon/.env\nSESSION_SECRET=$(openssl rand -hex 64)\nAI_ENCRYPTION_KEY=$(openssl rand -hex 64)\nAGENT_BINARIES_DIR=/opt/patchmon/agents\nEOF\n      sed -i -e '\\|Directory|s|/backend||' \\\n        -e 's|^ExecStart=.*|ExecStart=/opt/patchmon/patchmon-server|' \\\n        -e 's|^Environment=NODE_.*|EnvironmentFile=/opt/patchmon/.env|' \\\n        /etc/systemd/system/patchmon-server.service\n      systemctl daemon-reload\n      rm /opt/legacy.env\n      msg_ok \"Migration complete!\"\n    fi\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"PatchMon\" \"PatchMon/PatchMon\" \"singlefile\" \"$CHECK_UPDATE_RELEASE\" \"/opt/patchmon\" \"patchmon-server-linux-$(get_system_arch)\"\n    mv /opt/patchmon/PatchMon /opt/patchmon/patchmon-server\n\n    msg_info \"Fetching PatchMon agent binaries\"\n    RELEASE=\"$CHECK_UPDATE_RELEASE\"\n    [[ ! -d /opt/patchmon/agents ]] \u0026\u0026 mkdir -p /opt/patchmon/agents\n    FILE_URL=\"https://github.com/PatchMon/PatchMon/releases/download/${RELEASE}/patchmon-agent-\"\n    AGENT_NAME=(\n      \"linux-amd64\"\n      \"linux-arm64\"\n      \"linux-arm\"\n      \"linux-386\"\n      \"freebsd-amd64\"\n      \"freebsd-arm64\"\n      \"freebsd-arm\"\n      \"freebsd-386\"\n      \"windows-amd64.exe\"\n      \"windows-arm64.exe\"\n    )\n    for arch in \"${AGENT_NAME[@]}\"; do\n      curl_with_retry \"${FILE_URL}${arch}\" \"/opt/patchmon/agents/patchmon-agent-${arch}\"\n      [[ \"${arch}\" != *.exe ]] \u0026\u0026 chmod 755 \"/opt/patchmon/agents/patchmon-agent-${arch}\"\n    done\n    msg_ok \"Fetched PatchMon agent binaries\"\n\n    msg_info \"Starting Service\"\n    systemctl start patchmon-server\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"patchmon\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -162,13 +162,13 @@
     "      msg_ok \"Migration complete!\"",
     "    fi",
     "",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"PatchMon\" \"PatchMon/PatchMon\" \"singlefile\" \"latest\" \"/opt/patchmon\" \"patchmon-server-linux-$(get_system_arch)\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"PatchMon\" \"PatchMon/PatchMon\" \"singlefile\" \"$CHECK_UPDATE_RELEASE\" \"/opt/patchmon\" \"patchmon-server-linux-$(get_system_arch)\"",
     "    mv /opt/patchmon/PatchMon /opt/patchmon/patchmon-server",
     "",
     "    msg_info \"Fetching PatchMon agent binaries\"",
-    "    RELEASE=$(get_latest_github_release \"PatchMon/PatchMon\")",
+    "    RELEASE=\"$CHECK_UPDATE_RELEASE\"",
     "    [[ ! -d /opt/patchmon/agents ]] \u0026\u0026 mkdir -p /opt/patchmon/agents",
-    "    FILE_URL=\"https://github.com/PatchMon/PatchMon/releases/download/v${RELEASE}/patchmon-agent-\"",
+    "    FILE_URL=\"https://github.com/PatchMon/PatchMon/releases/download/${RELEASE}/patchmon-agent-\"",
     "    AGENT_NAME=(",
     "      \"linux-amd64\"",
     "      \"linux-arm64\"",
@@ -191,6 +191,9 @@
     "    systemctl start patchmon-server",
     "    msg_ok \"Started Service\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -228,7 +231,7 @@
     {
       "name": "update_script",
       "start_line": 106,
-      "end_line": 189,
+      "end_line": 192,
       "name_span": {
         "start_line": 106,
         "start_col": 10,
@@ -2591,35 +2594,42 @@
       "start_line": 158,
       "start_col": 93,
       "end_line": 158,
-      "end_col": 101
+      "end_col": 116
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 158,
+      "start_col": 94,
+      "end_line": 158,
+      "end_col": 115
     },
     {
       "kind": "string-dq",
       "start_line": 158,
-      "start_col": 102,
+      "start_col": 117,
       "end_line": 158,
-      "end_col": 117
+      "end_col": 132
     },
     {
       "kind": "string-dq",
       "start_line": 158,
-      "start_col": 118,
+      "start_col": 133,
       "end_line": 158,
-      "end_col": 160
+      "end_col": 175
     },
     {
       "kind": "cmd-subst",
       "start_line": 158,
-      "start_col": 141,
+      "start_col": 156,
       "end_line": 158,
-      "end_col": 159
+      "end_col": 174
     },
     {
       "kind": "command",
       "start_line": 158,
-      "start_col": 143,
+      "start_col": 158,
       "end_line": 158,
-      "end_col": 158
+      "end_col": 173
     },
     {
       "kind": "command",
@@ -2648,7 +2658,7 @@
       "start_line": 162,
       "start_col": 5,
       "end_line": 162,
-      "end_col": 61
+      "end_col": 36
     },
     {
       "kind": "var-name",
@@ -2658,25 +2668,18 @@
       "end_col": 12
     },
     {
-      "kind": "cmd-subst",
+      "kind": "string-dq",
       "start_line": 162,
       "start_col": 13,
       "end_line": 162,
-      "end_col": 61
+      "end_col": 36
     },
     {
-      "kind": "command",
+      "kind": "param-exp",
       "start_line": 162,
-      "start_col": 15,
+      "start_col": 14,
       "end_line": 162,
-      "end_col": 40
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 162,
-      "start_col": 41,
-      "end_line": 162,
-      "end_col": 60
+      "end_col": 35
     },
     {
       "kind": "operator",
@@ -2731,7 +2734,7 @@
       "start_line": 164,
       "start_col": 5,
       "end_line": 164,
-      "end_col": 98
+      "end_col": 97
     },
     {
       "kind": "var-name",
@@ -2745,14 +2748,14 @@
       "start_line": 164,
       "start_col": 14,
       "end_line": 164,
-      "end_col": 98
+      "end_col": 97
     },
     {
       "kind": "param-exp",
       "start_line": 164,
-      "start_col": 71,
+      "start_col": 70,
       "end_line": 164,
-      "end_col": 81
+      "end_col": 80
     },
     {
       "kind": "var-assign",
@@ -3066,99 +3069,204 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 187,
       "start_col": 3,
       "end_line": 187,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 188,
+      "start_col": 5,
+      "end_line": 188,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 188,
+      "start_col": 11,
+      "end_line": 188,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 188,
+      "start_col": 11,
+      "end_line": 188,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 188,
+      "start_col": 26,
+      "end_line": 188,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 189,
+      "start_col": 5,
+      "end_line": 189,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 189,
+      "start_col": 8,
+      "end_line": 189,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 189,
+      "start_col": 9,
+      "end_line": 189,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 189,
+      "start_col": 26,
+      "end_line": 189,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 189,
+      "start_col": 31,
+      "end_line": 189,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 189,
+      "start_col": 34,
+      "end_line": 189,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 189,
+      "start_col": 37,
+      "end_line": 189,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 189,
+      "start_col": 44,
+      "end_line": 189,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 189,
+      "start_col": 45,
+      "end_line": 189,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 190,
+      "start_col": 3,
+      "end_line": 190,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 188,
+      "start_line": 191,
       "start_col": 3,
-      "end_line": 188,
+      "end_line": 191,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 189,
+      "start_line": 192,
       "start_col": 1,
-      "end_line": 189,
+      "end_line": 192,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 191,
+      "start_line": 194,
       "start_col": 1,
-      "end_line": 191,
+      "end_line": 194,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 192,
+      "start_line": 195,
       "start_col": 1,
-      "end_line": 192,
+      "end_line": 195,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 193,
+      "start_line": 196,
       "start_col": 1,
-      "end_line": 193,
+      "end_line": 196,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 193,
+      "start_line": 196,
       "start_col": 8,
-      "end_line": 193,
+      "end_line": 196,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 193,
+      "start_line": 196,
       "start_col": 10,
-      "end_line": 193,
+      "end_line": 196,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 193,
+      "start_line": 196,
       "start_col": 21,
-      "end_line": 193,
+      "end_line": 196,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 193,
+      "start_line": 196,
       "start_col": 22,
-      "end_line": 193,
+      "end_line": 196,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 193,
+      "start_line": 196,
       "start_col": 66,
-      "end_line": 193,
+      "end_line": 196,
       "end_col": 76
     },
     {
       "kind": "string-dq",
-      "start_line": 193,
+      "start_line": 196,
       "start_col": 80,
-      "end_line": 193,
+      "end_line": 196,
       "end_col": 84
     },
     {
       "kind": "param-exp",
-      "start_line": 193,
+      "start_line": 196,
       "start_col": 81,
-      "end_line": 193,
+      "end_line": 196,
       "end_col": 83
     }
   ],
-  "bootstrap_line": 193,
+  "bootstrap_line": 196,
   "hooks": {
     "header_info": false,
     "install_script": true,

@@ -76,7 +76,7 @@ function update_script() {
     systemctl stop nginx
     msg_ok "Stopped Nginx"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_tag "drawdb" "drawdb-io/drawdb" "latest" "/opt/drawdb"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_tag "drawdb" "drawdb-io/drawdb" "$CHECK_UPDATE_RELEASE" "/opt/drawdb"
 
     msg_info "Rebuilding Frontend"
     cd /opt/drawdb || exit
@@ -90,6 +90,9 @@ function update_script() {
     msg_ok "Started Nginx"
 
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

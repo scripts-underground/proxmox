@@ -32,7 +32,7 @@ for label, role, initial, answer, expected in (
  write(c/'stage/tools.func','setup_uv() { :; }\n')
  write(c/'stage/github.func','clone_and_deploy_gh_commit() { :; }\n')
  write(c/'stage/ssh-access.func',(R/'misc/ssh-access.func').read_text())
- fixture='''STD=\nheader_info() { :; }\ncheck_container_storage() { :; }\ncheck_container_resources() { :; }\nsetup_deb822_repo() { :; }\napt() { :; }\nsystemctl() { :; }\ninflux() { :; }\ngrafana-cli() { :; }\nuv() { :; }\nget_latest_github_release() { printf 1; }\nfetch_and_deploy_from_url() { :; }\nfetch_and_deploy_gh_release() { :; }\ncheck_for_gh_release() { [[ "${UPGRADE:-no}" == yes ]]; }\nmsg_info() { :; }\nmsg_ok() { if [[ "$*" == "Wrote Environment Configuration" ]]; then exit 0; fi; }\nmsg_error() { :; }\n'''
+ fixture='''STD=\nheader_info() { :; }\ncheck_container_storage() { :; }\ncheck_container_resources() { :; }\nsetup_deb822_repo() { :; }\napt() { :; }\nsystemctl() { :; }\ninflux() { :; }\ngrafana-cli() { :; }\nuv() { :; }\nget_latest_github_release() { printf 1; }\nfetch_and_deploy_from_url() { :; }\nfetch_and_deploy_gh_release() { :; }\ncheck_for_gh_release() { CHECK_UPDATE_RELEASE=''; [[ "${UPGRADE:-no}" == yes ]] || return 1; CHECK_UPDATE_RELEASE=v1.0.0; }\nmsg_info() { :; }\nmsg_ok() { if [[ "$*" == "Wrote Environment Configuration" ]]; then exit 0; fi; }\nmsg_error() { :; }\n'''
  write(c/'models.sh',fixture)
  # The service model retains its initial process environment until a lifecycle
  # action. A real uv env-file consumer runs only on start/restart, not just
@@ -69,7 +69,7 @@ for label, role, initial, answer, expected in (
    check('garmin/'+label+'/migration idempotent',before,envfile.read_text())
    check('garmin/'+label+'/repeat does not restart',actions,(c/'services').read_text().splitlines())
   elif label.startswith('release-'):
-   check('garmin/'+label+'/release lifecycle',['stop garmin-grafana','start garmin-grafana','restart grafana-server'],actions)
+   check('garmin/'+label+'/release lifecycle',['restart garmin-grafana','stop garmin-grafana','start garmin-grafana','restart grafana-server'],actions)
    check('garmin/'+label+'/release consumer sees region',expected,(c/'running-region').read_text().strip())
   else:
    check('garmin/'+label+'/unchanged config needs no service action',[],actions)

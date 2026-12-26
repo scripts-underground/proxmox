@@ -24,7 +24,7 @@ apt() { :; }
 filebrowser() { :; }
 systemctl() { :; }
 get_system_arch() { echo amd64; }
-check_for_gh_release() { return 0; }
+check_for_gh_release() { export CHECK_UPDATE_RELEASE=v1.0; }
 # Initial failure control: no successful final publication means no marker.
 _gh_deploy_archive_binary() { return 1; }
 fetch_and_deploy_gh_release() {

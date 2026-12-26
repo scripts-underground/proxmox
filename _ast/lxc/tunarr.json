@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "tunarr",
   "type": "lxc",
-  "total_lines": 140,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: chrisbenincasa\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://tunarr.com/ | https://github.com/chrisbenincasa/tunarr\n\n# shellcheck disable=SC2034\nAPP=\"Tunarr\"\nvar_tags=\"${var_tags:-iptv}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-5}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_gpu=\"${var_gpu:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  setup_hwaccel\n\n  msg_info \"Fetching Tunarr\"\n  ARCH=$(uname -m)\n  if [ \"$ARCH\" = \"x86_64\" ]; then\n    TUN_ARCH=\"x64\"\n    FFM_ARCH=\"linux64\"\n  elif [ \"$ARCH\" = \"aarch64\" ]; then\n    TUN_ARCH=\"arm64\"\n    FFM_ARCH=\"linuxarm64\"\n  fi\n  fetch_and_deploy_gh_release \"tunarr\" \"chrisbenincasa/tunarr\" \"prebuild\" \"latest\" \"/opt/tunarr\" \"*linux-${TUN_ARCH}.tar.gz\"\n  cd /opt/tunarr || exit\n  mv tunarr* tunarr\n  msg_ok \"Fetched Tunarr\"\n\n  msg_info \"Fetching ErsatzTV-ffmpeg\"\n  fetch_and_deploy_gh_release \"ersatztv-ffmpeg\" \"ErsatzTV/ErsatzTV-ffmpeg\" \"prebuild\" \"latest\" \"/opt/ErsatzTV-ffmpeg\" \"*-${FFM_ARCH}-gpl-7.1.tar.xz\"\n  msg_ok \"Fetched ErsatzTV-ffmpeg\"\n\n  msg_info \"Setting ErsatzTV-ffmpeg links\"\n  chmod +x /opt/ErsatzTV-ffmpeg/bin/*\n  ln -sf /opt/ErsatzTV-ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg\n  ln -sf /opt/ErsatzTV-ffmpeg/bin/ffplay /usr/local/bin/ffplay\n  ln -sf /opt/ErsatzTV-ffmpeg/bin/ffprobe /usr/local/bin/ffprobe\n  msg_ok \"Set ErsatzTV-ffmpeg links\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/tunarr.service\n[Unit]\nDescription=Tunarr Service\nAfter=multi-user.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/tunarr\nExecStart=/opt/tunarr/tunarr\nRestart=always\nRestartSec=30\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now tunarr\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/tunarr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"tunarr\" \"chrisbenincasa/tunarr\"; then\n    msg_info \"Stopping Tunarr\"\n    systemctl stop tunarr\n    msg_ok \"Stopped Tunarr\"\n\n    create_backup /root/.local/share/tunarr\n\n    ARCH=$(uname -m)\n    if [ \"$ARCH\" = \"x86_64\" ]; then\n      TUN_ARCH=\"x64\"\n    elif [ \"$ARCH\" = \"aarch64\" ]; then\n      TUN_ARCH=\"arm64\"\n    fi\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"tunarr\" \"chrisbenincasa/tunarr\" \"prebuild\" \"latest\" \"/opt/tunarr\" \"*linux-${TUN_ARCH}.tar.gz\"\n    cd /opt/tunarr || exit\n    mv tunarr* tunarr\n    restore_backup\n\n    msg_info \"Starting Tunarr\"\n    systemctl start tunarr\n    msg_ok \"Started Tunarr\"\n    msg_ok \"Updated successfully!\"\n  fi\n\n  if check_for_gh_release \"ersatztv-ffmpeg\" \"ErsatzTV/ErsatzTV-ffmpeg\"; then\n    msg_info \"Stopping Tunarr\"\n    systemctl stop tunarr\n    msg_ok \"Stopped Tunarr\"\n\n    ARCH=$(uname -m)\n    if [ \"$ARCH\" = \"x86_64\" ]; then\n      FFM_ARCH=\"linux64\"\n    elif [ \"$ARCH\" = \"aarch64\" ]; then\n      FFM_ARCH=\"linuxarm64\"\n    fi\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"ersatztv-ffmpeg\" \"ErsatzTV/ErsatzTV-ffmpeg\" \"prebuild\" \"latest\" \"/opt/ErsatzTV-ffmpeg\" \"*-${FFM_ARCH}-gpl-7.1.tar.xz\"\n\n    msg_info \"Setting ErsatzTV-ffmpeg links\"\n    chmod +x /opt/ErsatzTV-ffmpeg/bin/*\n    ln -sf /opt/ErsatzTV-ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg\n    ln -sf /opt/ErsatzTV-ffmpeg/bin/ffplay /usr/local/bin/ffplay\n    ln -sf /opt/ErsatzTV-ffmpeg/bin/ffprobe /usr/local/bin/ffprobe\n    msg_ok \"Set ErsatzTV-ffmpeg links\"\n\n    msg_info \"Starting Tunarr\"\n    systemctl start tunarr\n    msg_ok \"Started Tunarr\"\n    msg_ok \"Updated successfully!\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"tunarr\" -- \"$@\"\n",
+  "total_lines": 146,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: chrisbenincasa\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://tunarr.com/ | https://github.com/chrisbenincasa/tunarr\n\n# shellcheck disable=SC2034\nAPP=\"Tunarr\"\nvar_tags=\"${var_tags:-iptv}\"\nvar_cpu=\"${var_cpu:-2}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-5}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_gpu=\"${var_gpu:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  setup_hwaccel\n\n  msg_info \"Fetching Tunarr\"\n  ARCH=$(uname -m)\n  if [ \"$ARCH\" = \"x86_64\" ]; then\n    TUN_ARCH=\"x64\"\n    FFM_ARCH=\"linux64\"\n  elif [ \"$ARCH\" = \"aarch64\" ]; then\n    TUN_ARCH=\"arm64\"\n    FFM_ARCH=\"linuxarm64\"\n  fi\n  fetch_and_deploy_gh_release \"tunarr\" \"chrisbenincasa/tunarr\" \"prebuild\" \"latest\" \"/opt/tunarr\" \"*linux-${TUN_ARCH}.tar.gz\"\n  cd /opt/tunarr || exit\n  mv tunarr* tunarr\n  msg_ok \"Fetched Tunarr\"\n\n  msg_info \"Fetching ErsatzTV-ffmpeg\"\n  fetch_and_deploy_gh_release \"ersatztv-ffmpeg\" \"ErsatzTV/ErsatzTV-ffmpeg\" \"prebuild\" \"latest\" \"/opt/ErsatzTV-ffmpeg\" \"*-${FFM_ARCH}-gpl-7.1.tar.xz\"\n  msg_ok \"Fetched ErsatzTV-ffmpeg\"\n\n  msg_info \"Setting ErsatzTV-ffmpeg links\"\n  chmod +x /opt/ErsatzTV-ffmpeg/bin/*\n  ln -sf /opt/ErsatzTV-ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg\n  ln -sf /opt/ErsatzTV-ffmpeg/bin/ffplay /usr/local/bin/ffplay\n  ln -sf /opt/ErsatzTV-ffmpeg/bin/ffprobe /usr/local/bin/ffprobe\n  msg_ok \"Set ErsatzTV-ffmpeg links\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/tunarr.service\n[Unit]\nDescription=Tunarr Service\nAfter=multi-user.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/opt/tunarr\nExecStart=/opt/tunarr/tunarr\nRestart=always\nRestartSec=30\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now tunarr\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:8000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/tunarr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"tunarr\" \"chrisbenincasa/tunarr\"; then\n    msg_info \"Stopping Tunarr\"\n    systemctl stop tunarr\n    msg_ok \"Stopped Tunarr\"\n\n    create_backup /root/.local/share/tunarr\n\n    ARCH=$(uname -m)\n    if [ \"$ARCH\" = \"x86_64\" ]; then\n      TUN_ARCH=\"x64\"\n    elif [ \"$ARCH\" = \"aarch64\" ]; then\n      TUN_ARCH=\"arm64\"\n    fi\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"tunarr\" \"chrisbenincasa/tunarr\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/tunarr\" \"*linux-${TUN_ARCH}.tar.gz\"\n    cd /opt/tunarr || exit\n    mv tunarr* tunarr\n    restore_backup\n\n    msg_info \"Starting Tunarr\"\n    systemctl start tunarr\n    msg_ok \"Started Tunarr\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n\n  if check_for_gh_release \"ersatztv-ffmpeg\" \"ErsatzTV/ErsatzTV-ffmpeg\"; then\n    msg_info \"Stopping Tunarr\"\n    systemctl stop tunarr\n    msg_ok \"Stopped Tunarr\"\n\n    ARCH=$(uname -m)\n    if [ \"$ARCH\" = \"x86_64\" ]; then\n      FFM_ARCH=\"linux64\"\n    elif [ \"$ARCH\" = \"aarch64\" ]; then\n      FFM_ARCH=\"linuxarm64\"\n    fi\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"ersatztv-ffmpeg\" \"ErsatzTV/ErsatzTV-ffmpeg\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/ErsatzTV-ffmpeg\" \"*-${FFM_ARCH}-gpl-7.1.tar.xz\"\n\n    msg_info \"Setting ErsatzTV-ffmpeg links\"\n    chmod +x /opt/ErsatzTV-ffmpeg/bin/*\n    ln -sf /opt/ErsatzTV-ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg\n    ln -sf /opt/ErsatzTV-ffmpeg/bin/ffplay /usr/local/bin/ffplay\n    ln -sf /opt/ErsatzTV-ffmpeg/bin/ffprobe /usr/local/bin/ffprobe\n    msg_ok \"Set ErsatzTV-ffmpeg links\"\n\n    msg_info \"Starting Tunarr\"\n    systemctl start tunarr\n    msg_ok \"Started Tunarr\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"tunarr\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -102,7 +102,7 @@
     "    elif [ \"$ARCH\" = \"aarch64\" ]; then",
     "      TUN_ARCH=\"arm64\"",
     "    fi",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"tunarr\" \"chrisbenincasa/tunarr\" \"prebuild\" \"latest\" \"/opt/tunarr\" \"*linux-${TUN_ARCH}.tar.gz\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"tunarr\" \"chrisbenincasa/tunarr\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/tunarr\" \"*linux-${TUN_ARCH}.tar.gz\"",
     "    cd /opt/tunarr || exit",
     "    mv tunarr* tunarr",
     "    restore_backup",
@@ -111,6 +111,9 @@
     "    systemctl start tunarr",
     "    msg_ok \"Started Tunarr\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "",
     "  if check_for_gh_release \"ersatztv-ffmpeg\" \"ErsatzTV/ErsatzTV-ffmpeg\"; then",
@@ -124,7 +127,7 @@
     "    elif [ \"$ARCH\" = \"aarch64\" ]; then",
     "      FFM_ARCH=\"linuxarm64\"",
     "    fi",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"ersatztv-ffmpeg\" \"ErsatzTV/ErsatzTV-ffmpeg\" \"prebuild\" \"latest\" \"/opt/ErsatzTV-ffmpeg\" \"*-${FFM_ARCH}-gpl-7.1.tar.xz\"",
+    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"ersatztv-ffmpeg\" \"ErsatzTV/ErsatzTV-ffmpeg\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/ErsatzTV-ffmpeg\" \"*-${FFM_ARCH}-gpl-7.1.tar.xz\"",
     "",
     "    msg_info \"Setting ErsatzTV-ffmpeg links\"",
     "    chmod +x /opt/ErsatzTV-ffmpeg/bin/*",
@@ -137,6 +140,9 @@
     "    systemctl start tunarr",
     "    msg_ok \"Started Tunarr\"",
     "    msg_ok \"Updated successfully!\"",
+    "  else",
+    "    local release_status=$?",
+    "    [[ \"$release_status\" == 1 ]] || return \"$release_status\"",
     "  fi",
     "  exit",
     "}",
@@ -174,7 +180,7 @@
     {
       "name": "update_script",
       "start_line": 77,
-      "end_line": 135,
+      "end_line": 141,
       "name_span": {
         "start_line": 77,
         "start_col": 10,
@@ -1940,28 +1946,35 @@
       "start_line": 98,
       "start_col": 93,
       "end_line": 98,
-      "end_col": 101
+      "end_col": 116
     },
     {
-      "kind": "string-dq",
+      "kind": "param-exp",
       "start_line": 98,
-      "start_col": 102,
+      "start_col": 94,
       "end_line": 98,
       "end_col": 115
     },
     {
       "kind": "string-dq",
       "start_line": 98,
-      "start_col": 116,
+      "start_col": 117,
       "end_line": 98,
-      "end_col": 143
+      "end_col": 130
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 98,
+      "start_col": 131,
+      "end_line": 98,
+      "end_col": 158
     },
     {
       "kind": "param-exp",
       "start_line": 98,
-      "start_col": 124,
+      "start_col": 139,
       "end_line": 98,
-      "end_col": 135
+      "end_col": 150
     },
     {
       "kind": "command",
@@ -2050,548 +2063,765 @@
     },
     {
       "kind": "keyword",
-      "op": "fi",
+      "op": "else",
       "start_line": 107,
       "start_col": 3,
       "end_line": 107,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 108,
+      "start_col": 5,
+      "end_line": 108,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 108,
+      "start_col": 11,
+      "end_line": 108,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 108,
+      "start_col": 11,
+      "end_line": 108,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 108,
+      "start_col": 26,
+      "end_line": 108,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 109,
+      "start_col": 5,
+      "end_line": 109,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 109,
+      "start_col": 8,
+      "end_line": 109,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 109,
+      "start_col": 9,
+      "end_line": 109,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 109,
+      "start_col": 26,
+      "end_line": 109,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 109,
+      "start_col": 31,
+      "end_line": 109,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 109,
+      "start_col": 34,
+      "end_line": 109,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 109,
+      "start_col": 37,
+      "end_line": 109,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 109,
+      "start_col": 44,
+      "end_line": 109,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 109,
+      "start_col": 45,
+      "end_line": 109,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 110,
+      "start_col": 3,
+      "end_line": 110,
       "end_col": 5
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 3,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 6,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 26
     },
     {
       "kind": "string-dq",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 27,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 44
     },
     {
       "kind": "string-dq",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 45,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 71
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 71,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 72
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 109,
+      "start_line": 112,
       "start_col": 73,
-      "end_line": 109,
+      "end_line": 112,
       "end_col": 77
     },
     {
       "kind": "command",
-      "start_line": 110,
+      "start_line": 113,
       "start_col": 5,
-      "end_line": 110,
+      "end_line": 113,
       "end_col": 13
     },
     {
       "kind": "string-dq",
-      "start_line": 110,
+      "start_line": 113,
       "start_col": 14,
-      "end_line": 110,
+      "end_line": 113,
       "end_col": 31
     },
     {
       "kind": "command",
-      "start_line": 111,
+      "start_line": 114,
       "start_col": 5,
-      "end_line": 111,
+      "end_line": 114,
       "end_col": 14
     },
     {
       "kind": "command",
-      "start_line": 112,
+      "start_line": 115,
       "start_col": 5,
-      "end_line": 112,
+      "end_line": 115,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 112,
+      "start_line": 115,
       "start_col": 12,
-      "end_line": 112,
+      "end_line": 115,
       "end_col": 28
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 114,
+      "start_line": 117,
       "start_col": 5,
-      "end_line": 114,
+      "end_line": 117,
       "end_col": 21
     },
     {
       "kind": "var-name",
-      "start_line": 114,
+      "start_line": 117,
       "start_col": 5,
-      "end_line": 114,
+      "end_line": 117,
       "end_col": 9
     },
     {
       "kind": "cmd-subst",
-      "start_line": 114,
+      "start_line": 117,
       "start_col": 10,
-      "end_line": 114,
+      "end_line": 117,
       "end_col": 21
     },
     {
       "kind": "command",
-      "start_line": 114,
+      "start_line": 117,
       "start_col": 12,
-      "end_line": 114,
+      "end_line": 117,
       "end_col": 17
     },
     {
       "kind": "keyword",
       "op": "if",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 5,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 7
     },
     {
       "kind": "command",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 8,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 9
     },
     {
       "kind": "string-dq",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 10,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 17
     },
     {
       "kind": "param-exp",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 11,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 16
     },
     {
       "kind": "string-dq",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 20,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 28
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 30,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 31
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 115,
+      "start_line": 118,
       "start_col": 32,
-      "end_line": 115,
+      "end_line": 118,
       "end_col": 36
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 116,
+      "start_line": 119,
       "start_col": 7,
-      "end_line": 116,
+      "end_line": 119,
       "end_col": 25
     },
     {
       "kind": "var-name",
-      "start_line": 116,
+      "start_line": 119,
       "start_col": 7,
-      "end_line": 116,
+      "end_line": 119,
       "end_col": 15
     },
     {
       "kind": "string-dq",
-      "start_line": 116,
+      "start_line": 119,
       "start_col": 16,
-      "end_line": 116,
+      "end_line": 119,
       "end_col": 25
     },
     {
       "kind": "keyword",
       "op": "elif",
-      "start_line": 117,
+      "start_line": 120,
       "start_col": 5,
-      "end_line": 117,
+      "end_line": 120,
       "end_col": 9
     },
     {
       "kind": "command",
-      "start_line": 117,
+      "start_line": 120,
       "start_col": 10,
-      "end_line": 117,
+      "end_line": 120,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 117,
+      "start_line": 120,
       "start_col": 12,
-      "end_line": 117,
+      "end_line": 120,
       "end_col": 19
     },
     {
       "kind": "param-exp",
-      "start_line": 117,
+      "start_line": 120,
       "start_col": 13,
-      "end_line": 117,
+      "end_line": 120,
       "end_col": 18
     },
     {
       "kind": "string-dq",
-      "start_line": 117,
+      "start_line": 120,
       "start_col": 22,
-      "end_line": 117,
+      "end_line": 120,
       "end_col": 31
     },
     {
       "kind": "operator",
       "op": ";",
-      "start_line": 117,
+      "start_line": 120,
       "start_col": 33,
-      "end_line": 117,
+      "end_line": 120,
       "end_col": 34
     },
     {
       "kind": "keyword",
       "op": "then",
-      "start_line": 117,
+      "start_line": 120,
       "start_col": 35,
-      "end_line": 117,
+      "end_line": 120,
       "end_col": 39
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 118,
+      "start_line": 121,
       "start_col": 7,
-      "end_line": 118,
+      "end_line": 121,
       "end_col": 28
     },
     {
       "kind": "var-name",
-      "start_line": 118,
+      "start_line": 121,
       "start_col": 7,
-      "end_line": 118,
+      "end_line": 121,
       "end_col": 15
     },
     {
       "kind": "string-dq",
-      "start_line": 118,
+      "start_line": 121,
       "start_col": 16,
-      "end_line": 118,
+      "end_line": 121,
       "end_col": 28
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 119,
+      "start_line": 122,
       "start_col": 5,
-      "end_line": 119,
+      "end_line": 122,
       "end_col": 7
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 120,
+      "start_line": 123,
       "start_col": 5,
-      "end_line": 120,
+      "end_line": 123,
       "end_col": 20
     },
     {
       "kind": "var-name",
-      "start_line": 120,
+      "start_line": 123,
       "start_col": 5,
-      "end_line": 120,
+      "end_line": 123,
       "end_col": 18
     },
     {
       "kind": "command",
-      "start_line": 120,
+      "start_line": 123,
       "start_col": 21,
-      "end_line": 120,
+      "end_line": 123,
       "end_col": 48
     },
     {
       "kind": "string-dq",
-      "start_line": 120,
+      "start_line": 123,
       "start_col": 49,
-      "end_line": 120,
+      "end_line": 123,
       "end_col": 66
     },
     {
       "kind": "string-dq",
-      "start_line": 120,
+      "start_line": 123,
       "start_col": 67,
-      "end_line": 120,
+      "end_line": 123,
       "end_col": 93
     },
     {
       "kind": "string-dq",
-      "start_line": 120,
+      "start_line": 123,
       "start_col": 94,
-      "end_line": 120,
+      "end_line": 123,
       "end_col": 104
     },
     {
       "kind": "string-dq",
-      "start_line": 120,
+      "start_line": 123,
       "start_col": 105,
-      "end_line": 120,
-      "end_col": 113
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 120,
-      "start_col": 114,
-      "end_line": 120,
-      "end_col": 136
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 120,
-      "start_col": 137,
-      "end_line": 120,
-      "end_col": 167
+      "end_line": 123,
+      "end_col": 128
     },
     {
       "kind": "param-exp",
-      "start_line": 120,
-      "start_col": 140,
-      "end_line": 120,
-      "end_col": 151
-    },
-    {
-      "kind": "command",
-      "start_line": 122,
-      "start_col": 5,
-      "end_line": 122,
-      "end_col": 13
+      "start_line": 123,
+      "start_col": 106,
+      "end_line": 123,
+      "end_col": 127
     },
     {
       "kind": "string-dq",
-      "start_line": 122,
-      "start_col": 14,
-      "end_line": 122,
-      "end_col": 45
-    },
-    {
-      "kind": "command",
       "start_line": 123,
-      "start_col": 5,
+      "start_col": 129,
       "end_line": 123,
-      "end_col": 10
+      "end_col": 151
     },
     {
-      "kind": "command",
-      "start_line": 124,
-      "start_col": 5,
-      "end_line": 124,
-      "end_col": 7
+      "kind": "string-dq",
+      "start_line": 123,
+      "start_col": 152,
+      "end_line": 123,
+      "end_col": 182
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 123,
+      "start_col": 155,
+      "end_line": 123,
+      "end_col": 166
     },
     {
       "kind": "command",
       "start_line": 125,
       "start_col": 5,
       "end_line": 125,
-      "end_col": 7
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 125,
+      "start_col": 14,
+      "end_line": 125,
+      "end_col": 45
     },
     {
       "kind": "command",
       "start_line": 126,
       "start_col": 5,
       "end_line": 126,
+      "end_col": 10
+    },
+    {
+      "kind": "command",
+      "start_line": 127,
+      "start_col": 5,
+      "end_line": 127,
       "end_col": 7
     },
     {
       "kind": "command",
-      "start_line": 127,
+      "start_line": 128,
       "start_col": 5,
-      "end_line": 127,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 127,
-      "start_col": 12,
-      "end_line": 127,
-      "end_col": 39
+      "end_line": 128,
+      "end_col": 7
     },
     {
       "kind": "command",
       "start_line": 129,
       "start_col": 5,
       "end_line": 129,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 129,
-      "start_col": 14,
-      "end_line": 129,
-      "end_col": 31
+      "end_col": 7
     },
     {
       "kind": "command",
       "start_line": 130,
       "start_col": 5,
       "end_line": 130,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 130,
+      "start_col": 12,
+      "end_line": 130,
+      "end_col": 39
+    },
+    {
+      "kind": "command",
+      "start_line": 132,
+      "start_col": 5,
+      "end_line": 132,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 132,
+      "start_col": 14,
+      "end_line": 132,
+      "end_col": 31
+    },
+    {
+      "kind": "command",
+      "start_line": 133,
+      "start_col": 5,
+      "end_line": 133,
       "end_col": 14
     },
     {
       "kind": "command",
-      "start_line": 131,
+      "start_line": 134,
       "start_col": 5,
-      "end_line": 131,
+      "end_line": 134,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 131,
+      "start_line": 134,
       "start_col": 12,
-      "end_line": 131,
+      "end_line": 134,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 132,
+      "start_line": 135,
       "start_col": 5,
-      "end_line": 132,
+      "end_line": 135,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 132,
+      "start_line": 135,
       "start_col": 12,
-      "end_line": 132,
+      "end_line": 135,
       "end_col": 35
     },
     {
       "kind": "keyword",
-      "op": "fi",
-      "start_line": 133,
+      "op": "else",
+      "start_line": 136,
       "start_col": 3,
-      "end_line": 133,
+      "end_line": 136,
+      "end_col": 7
+    },
+    {
+      "kind": "keyword",
+      "op": "local",
+      "start_line": 137,
+      "start_col": 5,
+      "end_line": 137,
+      "end_col": 10
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 137,
+      "start_col": 11,
+      "end_line": 137,
+      "end_col": 28
+    },
+    {
+      "kind": "var-name",
+      "start_line": 137,
+      "start_col": 11,
+      "end_line": 137,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 137,
+      "start_col": 26,
+      "end_line": 137,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 138,
+      "start_col": 5,
+      "end_line": 138,
+      "end_col": 7
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 138,
+      "start_col": 8,
+      "end_line": 138,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 138,
+      "start_col": 9,
+      "end_line": 138,
+      "end_col": 24
+    },
+    {
+      "kind": "test-operator",
+      "op": "==",
+      "start_line": 138,
+      "start_col": 26,
+      "end_line": 138,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 138,
+      "start_col": 31,
+      "end_line": 138,
+      "end_col": 33
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 138,
+      "start_col": 34,
+      "end_line": 138,
+      "end_col": 36
+    },
+    {
+      "kind": "command",
+      "start_line": 138,
+      "start_col": 37,
+      "end_line": 138,
+      "end_col": 43
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 138,
+      "start_col": 44,
+      "end_line": 138,
+      "end_col": 61
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 138,
+      "start_col": 45,
+      "end_line": 138,
+      "end_col": 60
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 139,
+      "start_col": 3,
+      "end_line": 139,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 134,
+      "start_line": 140,
       "start_col": 3,
-      "end_line": 134,
+      "end_line": 140,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 135,
+      "start_line": 141,
       "start_col": 1,
-      "end_line": 135,
+      "end_line": 141,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 137,
+      "start_line": 143,
       "start_col": 1,
-      "end_line": 137,
+      "end_line": 143,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 138,
+      "start_line": 144,
       "start_col": 1,
-      "end_line": 138,
+      "end_line": 144,
       "end_col": 28
     },
     {
       "kind": "command",
-      "start_line": 139,
+      "start_line": 145,
       "start_col": 1,
-      "end_line": 139,
+      "end_line": 145,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 139,
+      "start_line": 145,
       "start_col": 8,
-      "end_line": 139,
+      "end_line": 145,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 139,
+      "start_line": 145,
       "start_col": 10,
-      "end_line": 139,
+      "end_line": 145,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 139,
+      "start_line": 145,
       "start_col": 21,
-      "end_line": 139,
+      "end_line": 145,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 139,
+      "start_line": 145,
       "start_col": 22,
-      "end_line": 139,
+      "end_line": 145,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 139,
+      "start_line": 145,
       "start_col": 66,
-      "end_line": 139,
+      "end_line": 145,
       "end_col": 74
     },
     {
       "kind": "string-dq",
-      "start_line": 139,
+      "start_line": 145,
       "start_col": 78,
-      "end_line": 139,
+      "end_line": 145,
       "end_col": 82
     },
     {
       "kind": "param-exp",
-      "start_line": 139,
+      "start_line": 145,
       "start_col": 79,
-      "end_line": 139,
+      "end_line": 145,
       "end_col": 81
     }
   ],
-  "bootstrap_line": 139,
+  "bootstrap_line": 145,
   "hooks": {
     "header_info": false,
     "install_script": true,

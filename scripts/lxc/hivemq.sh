@@ -70,7 +70,7 @@ function update_script() {
     ensure_dependencies rsync
     create_backup /opt/hivemq/conf
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "hivemq" "hivemq/hivemq-community-edition" "prebuild" "latest" "/opt/hivemq" "hivemq-ce-*.zip"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "hivemq" "hivemq/hivemq-community-edition" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/hivemq" "hivemq-ce-*.zip"
 
     restore_backup
 
@@ -78,6 +78,9 @@ function update_script() {
     systemctl start hivemq
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

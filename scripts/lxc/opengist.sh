@@ -59,7 +59,7 @@ function update_script() {
     msg_info "Creating backup"
     mv /opt/opengist /opt/opengist-backup
     msg_ok "Backup created"
-    fetch_and_deploy_gh_release "opengist" "thomiceli/opengist" "prebuild" "latest" "/opt/opengist" "opengist*linux-$(get_system_arch).tar.gz"
+    fetch_and_deploy_gh_release "opengist" "thomiceli/opengist" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/opengist" "opengist*linux-$(get_system_arch).tar.gz"
     msg_info "Restoring Configuration"
     mv /opt/opengist-backup/config.yml /opt/opengist/config.yml
     msg_ok "Configuration Restored"
@@ -67,6 +67,9 @@ function update_script() {
     systemctl start opengist
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -66,12 +66,15 @@ function update_script() {
     systemctl stop zoraxy
     msg_ok "Service stopped"
 
-    fetch_and_deploy_gh_release "zoraxy" "tobychui/zoraxy" "singlefile" "latest" "/opt/zoraxy" "zoraxy_linux_$(get_system_arch)"
+    fetch_and_deploy_gh_release "zoraxy" "tobychui/zoraxy" "singlefile" "$CHECK_UPDATE_RELEASE" "/opt/zoraxy" "zoraxy_linux_$(get_system_arch)"
 
     msg_info "Starting service"
     systemctl start zoraxy
     msg_ok "Service started"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

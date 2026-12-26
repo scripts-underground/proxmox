@@ -233,7 +233,9 @@ def migrate(label,kind):
  cmd('systemctl','daemon-reload')
  result=subprocess.run(['/bin/bash',str(P/'upgrade.sh')],env=dict(os.environ,CONFIG_FILE=str(selected)),capture_output=True,text=True,timeout=180)
  private_write(P/(label+'.procedure-log'),(result.stdout+result.stderr).encode())
- assert result.returncode==0 and (P/'checkpoint.result').exists() and not (P/'checkpoint.pending').exists(),'native documented migration failed'
+ # The refusal is a fixed text of the procedure; nothing else of its output is shown.
+ refusal=[line for line in result.stderr.splitlines() if line.startswith('Privacy upgrade refused during ')]
+ assert result.returncode==0 and (P/'checkpoint.result').exists() and not (P/'checkpoint.pending').exists(),'native documented migration failed: '+str((result.returncode,refusal,(P/'checkpoint.result').exists()))
  assert unit.read_bytes()==before_unit and operator.read_bytes()==before_operator
  if kind!='default':assert DEFAULT.read_bytes()==default_before
  reloaded();save(label+'-save-1');save(label+'-save-2');save(label+'-ordinary',False);observe(label+'-outcome')

@@ -120,11 +120,14 @@ function update_script() {
     msg_info "Stopping Service"
     systemctl stop traefik
     msg_ok "Stopped Service"
-    fetch_and_deploy_gh_release "traefik" "traefik/traefik" "prebuild" "latest" "/usr/bin" "traefik_v*_linux_$(get_system_arch).tar.gz"
+    fetch_and_deploy_gh_release "traefik" "traefik/traefik" "prebuild" "$CHECK_UPDATE_RELEASE" "/usr/bin" "traefik_v*_linux_$(get_system_arch).tar.gz"
     msg_info "Starting Service"
     systemctl start traefik
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

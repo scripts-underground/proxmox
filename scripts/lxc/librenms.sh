@@ -172,7 +172,7 @@ function update_script() {
     msg_ok "Stopped Services"
 
     create_backup /opt/librenms/.env /opt/librenms/config.php /opt/librenms/rrd
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "librenms" "librenms/librenms" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "librenms" "librenms/librenms" "tarball" "$CHECK_UPDATE_RELEASE"
     restore_backup
 
     msg_info "Updating LibreNMS"
@@ -190,6 +190,9 @@ function update_script() {
     systemctl start php8.4-fpm librenms-scheduler.timer
     msg_ok "Started Services"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

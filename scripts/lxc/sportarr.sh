@@ -92,12 +92,15 @@ function update_script() {
       SPORTARR_ARCH="arm64"
     fi
 
-    fetch_and_deploy_gh_release "sportarr" "Sportarr/Sportarr" "prebuild" "latest" "/opt/sportarr" "Sportarr-linux-${SPORTARR_ARCH}-*.tar.gz"
+    fetch_and_deploy_gh_release "sportarr" "Sportarr/Sportarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/sportarr" "Sportarr-linux-${SPORTARR_ARCH}-*.tar.gz"
 
     msg_info "Starting Service"
     systemctl start sportarr
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

@@ -95,7 +95,7 @@ function update_script() {
     elif [ "$ARCH" = "aarch64" ]; then
       TUN_ARCH="arm64"
     fi
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "tunarr" "chrisbenincasa/tunarr" "prebuild" "latest" "/opt/tunarr" "*linux-${TUN_ARCH}.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "tunarr" "chrisbenincasa/tunarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/tunarr" "*linux-${TUN_ARCH}.tar.gz"
     cd /opt/tunarr || exit
     mv tunarr* tunarr
     restore_backup
@@ -104,6 +104,9 @@ function update_script() {
     systemctl start tunarr
     msg_ok "Started Tunarr"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
 
   if check_for_gh_release "ersatztv-ffmpeg" "ErsatzTV/ErsatzTV-ffmpeg"; then
@@ -117,7 +120,7 @@ function update_script() {
     elif [ "$ARCH" = "aarch64" ]; then
       FFM_ARCH="linuxarm64"
     fi
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "ersatztv-ffmpeg" "ErsatzTV/ErsatzTV-ffmpeg" "prebuild" "latest" "/opt/ErsatzTV-ffmpeg" "*-${FFM_ARCH}-gpl-7.1.tar.xz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "ersatztv-ffmpeg" "ErsatzTV/ErsatzTV-ffmpeg" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/ErsatzTV-ffmpeg" "*-${FFM_ARCH}-gpl-7.1.tar.xz"
 
     msg_info "Setting ErsatzTV-ffmpeg links"
     chmod +x /opt/ErsatzTV-ffmpeg/bin/*
@@ -130,6 +133,9 @@ function update_script() {
     systemctl start tunarr
     msg_ok "Started Tunarr"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

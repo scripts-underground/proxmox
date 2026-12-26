@@ -73,7 +73,7 @@ function update_script() {
     if [[ -d /opt/shiori/data ]]; then
       cp -rp /opt/shiori/data /tmp/shiori_data
     fi
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "shiori" "$var_lxc_git_repo" "prebuild" "latest" "/opt/shiori" "shiori_Linux_$(get_system_arch)_*.tar.gz"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "shiori" "$var_lxc_git_repo" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/shiori" "shiori_Linux_$(get_system_arch)_*.tar.gz"
     chmod +x /opt/shiori/shiori
     if [[ -d /tmp/shiori_data ]]; then
       cp -rp /tmp/shiori_data /opt/shiori/data
@@ -84,6 +84,9 @@ function update_script() {
     systemctl start shiori
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

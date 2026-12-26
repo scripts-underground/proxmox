@@ -124,7 +124,7 @@ function update_script() {
   fi
 
   msg_info "Updating PiAlert"
-  bash -c "$(curl -fsSL https://github.com/leiweibau/Pi.Alert/raw/main/install/pialert_update.sh)" -s --lxc
+  run_downloaded_script https://github.com/leiweibau/Pi.Alert/raw/main/install/pialert_update.sh bash --lxc
   msg_ok "Updated PiAlert"
   msg_ok "Updated successfully!"
   exit

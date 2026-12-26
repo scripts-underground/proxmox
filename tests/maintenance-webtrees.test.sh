@@ -47,9 +47,10 @@ if [[ "${1:-}" == --hook ]]; then
     "$MAINTENANCE_CADDY" "$@"
   }
   check_for_gh_release() {
+    export CHECK_UPDATE_RELEASE=''
     [[ "$FAULT" != metadata ]] || return 37
     case "$CASE" in repair | simple-root | trailing-root | quoted-root | unrelated-root | ambiguous-root | validate) return 1 ;; esac
-    return 0
+    CHECK_UPDATE_RELEASE=2.2.6
   }
   curl() {
     [[ "$*" != *'http://127.0.0.1/'* ]] || return 0

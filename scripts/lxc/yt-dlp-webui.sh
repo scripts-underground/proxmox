@@ -121,13 +121,16 @@ function update_script() {
 
     local ytdlp_asset="yt-dlp_linux"
     [[ "$(get_system_arch)" == "arm64" ]] && ytdlp_asset="yt-dlp_linux_aarch64"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "yt-dlp-webui" "marcopiovanello/yt-dlp-web-ui" "singlefile" "latest" "/usr/local/bin" "yt-dlp-webui_linux-$(get_system_arch)"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "yt-dlp-webui" "marcopiovanello/yt-dlp-web-ui" "singlefile" "$CHECK_UPDATE_RELEASE" "/usr/local/bin" "yt-dlp-webui_linux-$(get_system_arch)"
     fetch_and_deploy_gh_release "yt-dlp" "yt-dlp/yt-dlp" "singlefile" "latest" "/usr/local/bin" "$ytdlp_asset"
 
     msg_info "Starting Service"
     systemctl start yt-dlp-webui
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }

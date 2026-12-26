@@ -122,7 +122,7 @@ function update_script() {
     systemctl stop fleet
     msg_ok "Stopped Service"
 
-    fetch_and_deploy_gh_release "fleet" "fleetdm/fleet" "prebuild" "latest" "/opt/fleet" "fleet_v*_linux.tar.gz"
+    fetch_and_deploy_gh_release "fleet" "fleetdm/fleet" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/fleet" "fleet_v*_linux.tar.gz"
     chmod +x /opt/fleet/fleet
 
     msg_info "Running Database Migrations"
@@ -134,6 +134,9 @@ function update_script() {
     systemctl start fleet
     msg_ok "Started Service"
     msg_ok "Updated successfully!"
+  else
+    local release_status=$?
+    [[ "$release_status" == 1 ]] || return "$release_status"
   fi
   exit
 }
