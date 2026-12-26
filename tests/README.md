@@ -7,7 +7,7 @@ space: `tests/standalone/`, the registered fixtures without external inputs, and
 `tests/runtime-hooks/` member. Some suites bind themselves to a prepared guest before
 they start; CI runs the body of those that need nothing else from it. Every pull request runs it, and a failure stops the
 deployment. It ends with the list of suites it did not run. Those need the prepared
-guest and `tests/run`.
+guest and `tests/run`, see [Guest suites](#guest-suites).
 
 New tests that need no guest context go in `tests/standalone/`.
 
@@ -48,6 +48,37 @@ A runner may offer no working KVM to VMs inside the guest. The job then says so,
 Assistant answer.
 
 A new script in `scripts/vm/` needs a line in `DEFAULTS` and a place in one of the groups.
+
+## Guest suites
+
+`.github/workflows/guest-suites.yml` runs the suites that `tests/ci` leaves out, unchanged
+and through `tests/run`, on pull requests that touch `misc/`, `scripts/` or `tests/`, or when
+started by hand. It uses the same Proxmox VE guest and cached disk as the VM installs.
+`tests/guest-suites/suites.py` has one group of suites per job, and the modes that do not run,
+with the reason. A new suite needs a line there; `tests/standalone/guest-suites.test.py` checks it.
+
+| # | File in `tests/guest-suites/` | Part |
+|---|---|---|
+| 1 | `run.sh` | Runs on the runner. Reports every suite by name, with the output of failed ones. |
+| 2 | `guest.sh` | Runs in the guest: packages, storages, the template, and the apps that a probe expects to find installed. |
+| 3 | `context.py` | Runs in the guest and writes one schema 1 context per suite. It reads every fact from the machine. |
+| 4 | `inputs.py` | Downloads the named inputs, see [Where the inputs come from](#where-the-inputs-come-from). |
+| 5 | `preserve.py` | Checks the evidence of a finished container on the runner and acknowledges it. |
+
+The checkout reaches the guest without its history, so the source under test is one new
+commit of exactly those files. The guest is made for one workflow run and lost afterwards.
+Nobody owns or inspected it, so the two provenance hashes of its target receipt belong to
+files that say this: `owner.json` names the workflow run, `readiness.json` has the versions,
+storages and volumes found before the first suite.
+
+A suite that made a container ends with status 75. `run.sh` then copies the evidence to the
+runner, `preserve.py` reads the copy back and compares every hash, and only then does
+`tests/run --finalize` remove the container. The copy lasts as long as the runner. It is not
+uploaded, because it can hold cookies and passwords of the test apps. A failed job uploads
+the logs and the small records of failed suites.
+
+The `romm` and `globnotes` jobs install their app first, with its normal command and a
+creation tag. Globnotes is the `custom` fixture: 2.3.3, updated by the suite.
 
 ## Per-app runtime hooks
 
@@ -395,6 +426,14 @@ then run `python3 -B tests/run --run --context "$CONTEXT" --suite maintenance-gp
 For a preserved template subject, admit `parameters.baseline` with the actual
 file path/hash, then use `--suite maintenance-template-lock --mode review-baseline`.
 The public CLI never takes the baseline path as an extra command-line argument.
+
+### Where the inputs come from
+
+`python3 -B tests/guest-suites/inputs.py <new directory>` downloads every input the suites require in their first mode and writes `<directory>/parameters.json`: suite name -> `parameters`. Run it as root on x86_64 with git, in a directory inside the target workspace. `tests/guest-suites/inputs.json` pins each public source by version or commit and by SHA256. Two inputs are made locally: pnpm's report of a stale lockfile is recorded from a real run of the pinned pnpm, and the LazyLibrarian fixture is packed from its pinned commit, uv and Python.
+
+With `--hooks` it only makes what `tests/runtime-hooks/` reads, and the directory itself is `MAINTENANCE_REFERENCES`. `tests/ci hooks` does this itself.
+
+To move a pin, change the version, commit or URL and the SHA256 together, and check the suite that reads it.
 
 ## Focused maintenance contracts
 

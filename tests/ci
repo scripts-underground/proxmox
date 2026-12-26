@@ -3,8 +3,9 @@
 
     sudo env PATH="$PATH" TMPDIR=/disk/scratch tests/ci [standalone] [fixtures] [hooks]
 
-Suites that need a prepared guest or downloaded inputs run through tests/run. They
-are listed here as not run, so a green result never claims more than it proved.
+Suites that need a prepared guest or downloaded inputs run through tests/run, in the
+guest-suites workflow. They are listed at the end as not run here, so a green result
+never claims more than it proved.
 """
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -15,7 +16,8 @@ import tempfile
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'tests/lib'))
+sys.path[:0] = [str(ROOT / 'tests/lib'), str(ROOT / 'tests/guest-suites')]
+from suites import in_guest
 from test_registry import INPUT_BINDINGS, REGISTRY
 
 # The hooks group runs its members one by one; the rest are steps of the workflow.
@@ -105,6 +107,14 @@ def run(item):
     return name, good
 
 
+def not_run_report(skipped):
+    """Where the skipped suites run instead, and any that would run nowhere."""
+    guest = [name for name in skipped if name in in_guest()]
+    nowhere = [name for name in skipped if name not in in_guest()]
+    return (f'Not run here, the guest-suites workflow runs them: {", ".join(guest) or "none"}\n'
+            f'Not run anywhere: {", ".join(nowhere) or "none"}')
+
+
 def main():
     groups = {'standalone': (standalone, 1), 'fixtures': (fixtures, 1), 'hooks': (hooks, os.cpu_count())}
     selected = sys.argv[1:] or list(groups)
@@ -120,7 +130,7 @@ def main():
         skipped += omitted
         with ThreadPoolExecutor(workers) as pool:
             failed += [name for name, good in pool.map(run, tests.items()) if not good]
-    print(f'Not run here, needs tests/run in the prepared guest: {", ".join(skipped) or "none"}')
+    print(not_run_report(skipped))
     print(f'Failed: {", ".join(failed) or "none"}')
     return bool(failed)
 
