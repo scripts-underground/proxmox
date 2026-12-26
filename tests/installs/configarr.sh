@@ -19,3 +19,8 @@ app_kept() {
   [[ "$(guest cat /opt/configarr/templates/own.yml)" == kept ]] &&
     guest systemctl start --wait configarr-task.service
 }
+
+app_interrupted() {
+  guest sh -c 'mkdir -p /opt/configarr.backup/files/opt/configarr &&
+    mv /opt/configarr/config.yml /opt/configarr/.env /opt/configarr.backup/files/opt/configarr/'
+}

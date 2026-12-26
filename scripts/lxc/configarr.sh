@@ -72,6 +72,16 @@ function update_script() {
     msg_info "Stopping Timer"
     systemctl stop configarr-task.timer
     msg_ok "Stopped Timer"
+    # An earlier version of this update emptied the folder and could stop before it put
+    # these back.
+    local file saved
+    for file in config.yml secrets.yml .env; do
+      saved=/opt/configarr.backup/files/opt/configarr/$file
+      if [[ ! -e "/opt/configarr/$file" && -f "$saved" ]]; then
+        cp -p "$saved" "/opt/configarr/$file"
+      fi
+    done
+
     # Copy the release over the install instead of wiping it, so the configuration and
     # the user's own templates stay in place.
     CLEAN_INSTALL=0 fetch_and_deploy_gh_release "configarr" "raydak-labs/configarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/configarr" "configarr-linux-$(get_system_arch both x64 arm64).tar.xz"
