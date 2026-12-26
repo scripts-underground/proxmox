@@ -551,7 +551,8 @@ main() {
   trap 'printf "Failed at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
   # Defines UNITS, app_serves, app_create and app_kept. NO_UPDATE_MESSAGE is what the
   # update prints for an app without a release check; NO_ADDRESS=1 is for an app that
-  # only works in the background.
+  # only works in the background. app_interrupted is optional: it leaves the app as a
+  # failed update did, for the forced update to recover.
   # shellcheck source=/dev/null
   source "$ROOT/tests/installs/$APP_NAME.sh"
 
@@ -575,6 +576,8 @@ main() {
   # Only updates that compare releases can be up to date, and then be forced.
   if [[ -z "${NO_UPDATE_MESSAGE:-}" ]]; then
     step 'Update by force'
+    # What an update that stopped halfway left behind, for an app that has to recover.
+    if declare -F app_interrupted > /dev/null; then app_interrupted; fi
     run_update 'Updated successfully' --clean
     check_working 'after the forced update'
     check_kept 'after the forced update'

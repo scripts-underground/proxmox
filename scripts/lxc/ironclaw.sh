@@ -77,6 +77,8 @@ function update_script() {
   if [[ ! -d /root/.ironclaw/reborn ]]; then
     msg_warn "IronClaw 1.x cannot take over the data of this 0.x installation, so it is not updated."
     msg_warn "Install IronClaw in a new container to move to 1.x."
+    # An earlier version of this update stopped it before a download that failed.
+    systemctl start ironclaw
     exit
   fi
 

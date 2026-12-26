@@ -16,3 +16,7 @@ app_kept() {
   fetch /api/v1/Token -H 'Content-Type: application/json' \
     --data '{"username":"tester","password":"Install-test-1"}' | jq -e '.access_token | length > 0' > /dev/null
 }
+
+app_interrupted() {
+  guest sh -c 'systemctl stop ombi && cd /opt/ombi && mv Ombi.db OmbiExternal.db OmbiSettings.db /opt'
+}

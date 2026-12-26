@@ -64,6 +64,18 @@ function update_script() {
     systemctl stop ombi
     msg_ok "Stopped Service"
 
+    # An earlier version of this update moved these to /opt, and left them there when
+    # its download failed.
+    local file
+    for file in Ombi.db OmbiExternal.db OmbiSettings.db database.json; do
+      [[ -f "/opt/$file" ]] || continue
+      if [[ -e "/opt/ombi/$file" ]]; then
+        msg_warn "Ombi uses /opt/ombi/$file; an earlier update left another copy in /opt/$file"
+      else
+        mv "/opt/$file" "/opt/ombi/$file"
+      fi
+    done
+
     # Copy the release over the install instead of wiping it, so the databases,
     # database.json and logs next to the app stay in place.
     CLEAN_INSTALL=0 fetch_and_deploy_gh_release "ombi" "Ombi-app/Ombi" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/ombi" "linux-$(get_system_arch both x64 arm64).tar.gz"
