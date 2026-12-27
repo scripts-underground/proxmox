@@ -3,7 +3,7 @@
   "slug": "configarr",
   "type": "lxc",
   "total_lines": 101,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: finkerle\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/raydak-labs/configarr\n\n# shellcheck disable=SC2034\nAPP=\"Configarr\"\nvar_tags=\"${var_tags:-arr}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y git\n  msg_ok \"Installed Dependencies\"\n  fetch_and_deploy_gh_release \"configarr\" \"raydak-labs/configarr\" \"prebuild\" \"latest\" \"/opt/configarr\" \"configarr-linux-$(get_system_arch both x64 arm64).tar.xz\"\n  cat \u003c\u003c 'EOF' \u003e /opt/configarr/.env\nROOT_PATH=/opt/configarr\nCUSTOM_REPO_ROOT=/opt/configarr/custom\nCONFIG_LOCATION=/opt/configarr/config.yml\nSECRETS_LOCATION=/opt/configarr/secrets.yml\nEOF\n  msg_info \"Creating Service\"\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/configarr-task.service\n[Unit]\nDescription=Configarr\n[Service]\nType=simple\nWorkingDirectory=/opt/configarr\nExecStart=/opt/configarr/configarr\nEOF\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/configarr-task.timer\n[Unit]\nDescription=Configarr Timer\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=5min\n[Install]\nWantedBy=timers.target\nEOF\n  systemctl enable -q --now configarr-task.timer\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Configarr has no web page. In the container, write your settings to:${CL}\"\n  echo -e \"${TAB}${BGN}/opt/configarr/config.yml${CL}\"\n  echo -e \"${INFO}${YW} It applies them every 5 minutes. See the last run with:${CL}\"\n  echo -e \"${TAB}${BGN}journalctl -u configarr-task${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/configarr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"configarr\" \"raydak-labs/configarr\"; then\n    msg_info \"Stopping Timer\"\n    systemctl stop configarr-task.timer\n    msg_ok \"Stopped Timer\"\n    # An earlier version of this update emptied the folder and could stop before it put\n    # these back.\n    local file saved\n    for file in config.yml secrets.yml .env; do\n      saved=/opt/configarr.backup/files/opt/configarr/$file\n      if [[ ! -e \"/opt/configarr/$file\" \u0026\u0026 -f \"$saved\" ]]; then\n        cp -p \"$saved\" \"/opt/configarr/$file\"\n      fi\n    done\n\n    # Copy the release over the install instead of wiping it, so the configuration and\n    # the user's own templates stay in place.\n    CLEAN_INSTALL=0 fetch_and_deploy_gh_release \"configarr\" \"raydak-labs/configarr\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/configarr\" \"configarr-linux-$(get_system_arch both x64 arm64).tar.xz\"\n    msg_info \"Starting Timer\"\n    systemctl start configarr-task.timer\n    msg_ok \"Started Timer\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"configarr\" -- \"$@\"\n",
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: finkerle\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://github.com/raydak-labs/configarr\n\n# shellcheck disable=SC2034\nAPP=\"Configarr\"\nvar_tags=\"${var_tags:-arr}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-512}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y git\n  msg_ok \"Installed Dependencies\"\n  fetch_and_deploy_gh_release \"configarr\" \"raydak-labs/configarr\" \"prebuild\" \"latest\" \"/opt/configarr\" \"configarr-linux-$(get_system_arch both x64 arm64).tar.xz\"\n  cat \u003c\u003c 'EOF' \u003e /opt/configarr/.env\nROOT_PATH=/opt/configarr\nCUSTOM_REPO_ROOT=/opt/configarr/custom\nCONFIG_LOCATION=/opt/configarr/config.yml\nSECRETS_LOCATION=/opt/configarr/secrets.yml\nEOF\n  msg_info \"Creating Service\"\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/configarr-task.service\n[Unit]\nDescription=Configarr\n[Service]\nType=simple\nWorkingDirectory=/opt/configarr\nExecStart=/opt/configarr/configarr\nEOF\n  cat \u003c\u003c 'EOF' \u003e /etc/systemd/system/configarr-task.timer\n[Unit]\nDescription=Configarr Timer\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=5min\n[Install]\nWantedBy=timers.target\nEOF\n  systemctl enable -q --now configarr-task.timer\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW} Configarr has no web page. In the container, write your settings to:${CL}\"\n  echo -e \"${TAB}${BGN}/opt/configarr/config.yml${CL}\"\n  echo -e \"${INFO}${YW} It applies them every 5 minutes. See the last run with:${CL}\"\n  echo -e \"${TAB}${BGN}journalctl -u configarr-task${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/configarr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"configarr\" \"raydak-labs/configarr\"; then\n    msg_info \"Stopping Timer\"\n    systemctl stop configarr-task.timer\n    msg_ok \"Stopped Timer\"\n    # An earlier version of this update emptied the folder and could stop before it put\n    # these back.\n    local file saved\n    for file in config.yml secrets.yml .env; do\n      saved=/opt/configarr.backup/files/opt/configarr/$file\n      if [[ ! -e \"/opt/configarr/$file\" \u0026\u0026 -f \"$saved\" ]]; then\n        mv \"$saved\" \"/opt/configarr/$file\"\n      fi\n    done\n\n    # Copy the release over the install instead of wiping it, so the configuration and\n    # the user's own templates stay in place.\n    CLEAN_INSTALL=0 fetch_and_deploy_gh_release \"configarr\" \"raydak-labs/configarr\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/configarr\" \"configarr-linux-$(get_system_arch both x64 arm64).tar.xz\"\n    msg_info \"Starting Timer\"\n    systemctl start configarr-task.timer\n    msg_ok \"Started Timer\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# shellcheck disable=SC1090\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"configarr\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -85,7 +85,7 @@
     "    for file in config.yml secrets.yml .env; do",
     "      saved=/opt/configarr.backup/files/opt/configarr/$file",
     "      if [[ ! -e \"/opt/configarr/$file\" \u0026\u0026 -f \"$saved\" ]]; then",
-    "        cp -p \"$saved\" \"/opt/configarr/$file\"",
+    "        mv \"$saved\" \"/opt/configarr/$file\"",
     "      fi",
     "    done",
     "",
@@ -1662,30 +1662,30 @@
     {
       "kind": "string-dq",
       "start_line": 81,
-      "start_col": 15,
+      "start_col": 12,
       "end_line": 81,
-      "end_col": 23
+      "end_col": 20
     },
     {
       "kind": "param-exp",
       "start_line": 81,
-      "start_col": 16,
+      "start_col": 13,
       "end_line": 81,
-      "end_col": 22
+      "end_col": 19
     },
     {
       "kind": "string-dq",
       "start_line": 81,
-      "start_col": 24,
+      "start_col": 21,
       "end_line": 81,
-      "end_col": 46
+      "end_col": 43
     },
     {
       "kind": "param-exp",
       "start_line": 81,
-      "start_col": 40,
+      "start_col": 37,
       "end_line": 81,
-      "end_col": 45
+      "end_col": 42
     },
     {
       "kind": "keyword",
