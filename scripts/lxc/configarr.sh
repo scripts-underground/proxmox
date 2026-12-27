@@ -78,7 +78,7 @@ function update_script() {
     for file in config.yml secrets.yml .env; do
       saved=/opt/configarr.backup/files/opt/configarr/$file
       if [[ ! -e "/opt/configarr/$file" && -f "$saved" ]]; then
-        cp -p "$saved" "/opt/configarr/$file"
+        mv "$saved" "/opt/configarr/$file"
       fi
     done
 
