@@ -11,6 +11,12 @@ on:
       - scripts/lxc/influxdb.sh
       - scripts/lxc/redis.sh
       - scripts/lxc/sftpgo.sh
+      - scripts/lxc/whisparr.sh
+      - scripts/lxc/ombi.sh
+      - scripts/lxc/shiori.sh
+      - scripts/lxc/configarr.sh
+      - scripts/lxc/recyclarr.sh
+      - scripts/lxc/ironclaw.sh
       - misc/**
       - tests/installs/**
       - .github/workflows/app-installs.yml
@@ -27,7 +33,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [hedgedoc, pingvin-share, storyteller, scrutiny, influxdb, redis, sftpgo]
+        app:
+          - hedgedoc
+          - pingvin-share
+          - storyteller
+          - scrutiny
+          - influxdb
+          - redis
+          - sftpgo
+          - whisparr
+          - ombi
+          - shiori
+          - configarr
+          - recyclarr
+          - ironclaw
     steps:
       - uses: actions/checkout@v6
         with:

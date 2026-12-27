@@ -349,6 +349,8 @@ configure_network() {
 }
 
 prepare_host() {
+  # GitHub's machines point this at the runner's home, and it reaches the container.
+  unset XDG_CONFIG_HOME
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
     lxc lxcfs uidmap dnsmasq-base nftables iptables zstd jq > /dev/null
@@ -459,6 +461,12 @@ install_app() {
     bash -c "$(curl -fsSL "$REPO_BASE/scripts/lxc/$APP_NAME.sh")" < /dev/null 2>&1 |
     tee "$EVIDENCE/install-output.log" || fail 'The install command failed'
 
+  # The test says so when the app has nothing to connect to.
+  if [[ -n "${NO_ADDRESS:-}" ]]; then
+    BASE=
+    return
+  fi
+
   address=$(guest_address)
   output=$(sed 's/\x1b\[[0-9;]*m//g' "$EVIDENCE/install-output.log")
   # Apps without a web page print only their address and port.
@@ -541,8 +549,10 @@ main() {
   mkdir -p "$EVIDENCE"
   trap finish EXIT
   trap 'printf "Failed at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
-  # Defines UNITS, app_serves, app_create and app_kept, and NO_UPDATE_MESSAGE for an
-  # app that is updated from its package repository every time.
+  # Defines UNITS, app_serves, app_create and app_kept. NO_UPDATE_MESSAGE is what the
+  # update prints for an app without a release check; NO_ADDRESS=1 is for an app that
+  # only works in the background. app_interrupted is optional: it leaves the app as a
+  # failed update did, for the forced update to recover.
   # shellcheck source=/dev/null
   source "$ROOT/tests/installs/$APP_NAME.sh"
 
@@ -566,6 +576,8 @@ main() {
   # Only updates that compare releases can be up to date, and then be forced.
   if [[ -z "${NO_UPDATE_MESSAGE:-}" ]]; then
     step 'Update by force'
+    # What an update that stopped halfway left behind, for an app that has to recover.
+    if declare -F app_interrupted > /dev/null; then app_interrupted; fi
     run_update 'Updated successfully' --clean
     check_working 'after the forced update'
     check_kept 'after the forced update'

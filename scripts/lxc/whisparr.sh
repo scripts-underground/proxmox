@@ -24,7 +24,7 @@ function install_script() {
   $STD apt install -y sqlite3 libicu-dev
   msg_ok "Installed Dependencies"
 
-  fetch_and_deploy_gh_release "Whisparr" "Whisparr/Whisparr" "prebuild" "latest" "/opt/Whisparr" "Whisparr.*.linux-$(get_system_arch).tar.gz"
+  fetch_and_deploy_gh_release "Whisparr" "Whisparr/Whisparr" "prebuild" "latest" "/opt/Whisparr" "Whisparr.*.linux-$(get_system_arch both x64 arm64).tar.gz"
 
   msg_info "Configuring Whisparr"
   mkdir -p /var/lib/whisparr/
