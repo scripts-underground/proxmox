@@ -1278,10 +1278,16 @@ get_system_arch() {
 # never silently let mktemp choose a RAM-backed default.
 _tools_mount_of() {
   # Prints the device, root, mount point and filesystem type behind a path, as
-  # findmnt -T does. Alpine has no findmnt.
-  local path device root target rest plain found='' best=0
+  # findmnt -rn -T does. Alpine has no findmnt.
+  local path device root target rest plain code found='' best=0
   path=$(readlink -f -- "$1") || return $?
   while read -r _ _ device root target rest; do
+    # The kernel writes these characters as three octal digits. printf %b would take a
+    # digit that follows for a fourth, so they become \xHH, as findmnt writes them.
+    for code in '040 20' '011 09' '012 0a' '134 5c'; do
+      root=${root//"\\${code% *}"/"\\x${code#* }"}
+      target=${target//"\\${code% *}"/"\\x${code#* }"}
+    done
     printf -v plain %b "$target"
     [[ "$plain" == / || "$path" == "$plain" || "$path" == "$plain/"* ]] || continue
     # The deepest mount point counts, and of several there the last one.

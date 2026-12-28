@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
 work=$(mktemp -d)
 cleanup() {
-  umount "$work/with a space" "$work/memory" 2> /dev/null || true
+  umount "$work/with a space" "$work/disk 1" "$work/back\\040slash" "$work/memory" 2> /dev/null || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -23,16 +23,17 @@ check() {
   fi
 }
 
-mkdir "$work/with a space" "$work/memory" "$work/memory-not" "$work/disk"
+mkdir "$work/with a space" "$work/memory" "$work/memory-not" "$work/disk" "$work/disk 1" "$work/back\\040slash"
 mount -t tmpfs none "$work/memory"
 mkdir "$work/memory/inside"
 mount --bind "$work/disk" "$work/with a space"
+mount --bind "$work/disk 1" "$work/disk 1"
+mount --bind "$work/disk" "$work/back\\040slash"
 ln -s "$work/memory/inside" "$work/link"
 
-for path in / /proc /dev/shm "$work" "$work/memory" "$work/memory/inside" "$work/memory-not" "$work/link" "$work/with a space"; do
+for path in / /proc /dev/shm "$work" "$work/memory" "$work/memory/inside" "$work/memory-not" "$work/link" "$work/with a space" "$work/disk 1" "$work/back\\040slash"; do
   expected=$(findmnt -rn -T "$path" -o MAJ:MIN,FSROOT,TARGET,FSTYPE | tail -n 1)
-  # findmnt writes a space as \x20, the kernel as \040.
-  check "$(printf %b "$(_tools_mount_of "$path")")" "$(printf %b "$expected")" "the mount of ${path/"$work"/<work>}"
+  check "$(_tools_mount_of "$path")" "$expected" "the mount of ${path/"$work"/<work>}"
 done
 if _tools_mount_of "$work/absent/deeper" 2> /dev/null; then
   printf 'FAIL a missing path has a mount\n' >&2
