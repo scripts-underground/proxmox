@@ -8,7 +8,7 @@ app_serves() {
 }
 
 app_create() {
-  guest sh -c 'printf "title: install-test\n" > /opt/mafl/data/config.yml && systemctl restart mafl' &&
+  guest sh -c 'printf "title: install-test\nservices: []\n" > /opt/mafl/data/config.yml && systemctl restart mafl' &&
     wait_for 'Mafl is back' 300 app_serves
 }
 
