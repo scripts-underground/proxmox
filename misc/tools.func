@@ -1279,26 +1279,19 @@ get_system_arch() {
 _tools_mount_of() {
   # Prints the device, root, mount point and filesystem type behind a path, as
   # findmnt -T does. Alpine has no findmnt.
-  local path
+  local path device root target rest plain found='' best=0
   path=$(readlink -f -- "$1") || return $?
-  SEARCHED_PATH="$path" awk '
-    {
-      target = $5
-      gsub(/\\040/, " ", target)
-      gsub(/\\011/, "\t", target)
-      gsub(/\\012/, "\n", target)
-      gsub(/\\134/, "\\", target)
-      path = ENVIRON["SEARCHED_PATH"]
-      if (target != "/" && path != target && index(path, target "/") != 1) next
-      if (length(target) < best) next
-      best = length(target)
-      for (i = 7; i < NF && $i != "-"; i++);
-      found = $3 " " $4 " " $5 " " $(i + 1)
-    }
-    END {
-      if (found == "") exit 1
-      print found
-    }' /proc/self/mountinfo
+  while read -r _ _ device root target rest; do
+    printf -v plain %b "$target"
+    [[ "$plain" == / || "$path" == "$plain" || "$path" == "$plain/"* ]] || continue
+    # The deepest mount point counts, and of several there the last one.
+    [[ ${#plain} -ge $best ]] || continue
+    best=${#plain}
+    rest=${rest#* - }
+    found="$device $root $target ${rest%% *}"
+  done < /proc/self/mountinfo
+  [[ -n "$found" ]] || return 1
+  printf '%s\n' "$found"
 }
 
 _tools_stage_dir() {
