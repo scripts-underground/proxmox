@@ -1276,6 +1276,30 @@ get_system_arch() {
 # Large source/download/build scratch. An explicitly selected receiving root is
 # authoritative, including tmpfs. Otherwise admit an existing writable disk root;
 # never silently let mktemp choose a RAM-backed default.
+_tools_mount_of() {
+  # Prints the device, root, mount point and filesystem type behind a path, as
+  # findmnt -rn -T does. Alpine has no findmnt.
+  local path device root target rest plain code found='' best=0
+  path=$(readlink -f -- "$1") || return $?
+  while read -r _ _ device root target rest; do
+    # The kernel writes these characters as three octal digits. printf %b would take a
+    # digit that follows for a fourth, so they become \xHH, as findmnt writes them.
+    for code in '040 20' '011 09' '012 0a' '134 5c'; do
+      root=${root//"\\${code% *}"/"\\x${code#* }"}
+      target=${target//"\\${code% *}"/"\\x${code#* }"}
+    done
+    printf -v plain %b "$target"
+    [[ "$plain" == / || "$path" == "$plain" || "$path" == "$plain/"* ]] || continue
+    # The deepest mount point counts, and of several there the last one.
+    [[ ${#plain} -ge $best ]] || continue
+    best=${#plain}
+    rest=${rest#* - }
+    found="$device $root $target ${rest%% *}"
+  done < /proc/self/mountinfo
+  [[ -n "$found" ]] || return 1
+  printf '%s\n' "$found"
+}
+
 _tools_stage_dir() {
   # Roots after the label replace the usual ones for callers that must avoid some.
   local label="${1:-tools-stage}" root kind
@@ -1288,7 +1312,7 @@ _tools_stage_dir() {
   [[ ${#roots[@]} -gt 0 ]] || roots=(/var/tmp /opt)
   for root in "${roots[@]}"; do
     [[ -d "$root" && -w "$root" && -x "$root" ]] || continue
-    kind=$(findmnt -rn -T "$root" -o FSTYPE) || continue
+    read -r _ _ _ kind <<< "$(_tools_mount_of "$root")"
     case "$kind" in '' | tmpfs | ramfs) continue ;; esac
     mktemp -d -- "$root/$label.XXXXXXXX"
     return $?
@@ -1979,8 +2003,8 @@ _backup_backing_path() {
   # Where a path really is: its filesystem and the path inside that, which a bind
   # mount does not change.
   local _backup_found _backup_device _backup_root _backup_target
-  _backup_found=$(findmnt -rn -T "$1" -o MAJ:MIN,FSROOT,TARGET) || return $?
-  read -r _backup_device _backup_root _backup_target <<< "$_backup_found"
+  _backup_found=$(_tools_mount_of "$1") || return $?
+  read -r _backup_device _backup_root _backup_target _ <<< "$_backup_found"
   printf -v _backup_root %b "$_backup_root"
   printf -v _backup_target %b "$_backup_target"
   printf '%s:%s%s' "$_backup_device" "${_backup_root%/}" "${1#"${_backup_target%/}"}"

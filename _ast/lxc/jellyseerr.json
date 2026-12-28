@@ -3,7 +3,7 @@
   "slug": "jellyseerr",
   "type": "lxc",
   "total_lines": 181,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://docs.jellyseerr.dev/ | Github: https://github.com/Fallenbagel/jellyseerr\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Jellyseerr\"\nvar_tags=\"${var_tags:-media}\"\nvar_cpu=\"${var_cpu:-4}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-12}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    build-essential \\\n    python3-setuptools\n  msg_ok \"Installed Dependencies\"\n\n  fetch_and_deploy_gh_release \"jellyseerr\" \"Fallenbagel/jellyseerr\" \"tarball\"\n  pnpm_desired=$(grep -Po '\"pnpm\":\\s*\"\\K[^\"]+' /opt/jellyseerr/package.json)\n  NODE_VERSION=\"22\" NODE_MODULE=\"pnpm@$pnpm_desired\" setup_nodejs\n\n  msg_info \"Installing Jellyseerr (Patience)\"\n  export CYPRESS_INSTALL_BINARY=0\n  cd /opt/jellyseerr || exit\n  $STD pnpm install --frozen-lockfile\n  export NODE_OPTIONS=\"--max-old-space-size=3072\"\n  $STD pnpm build\n  mkdir -p /etc/jellyseerr/\n  cat \u003c\u003c EOF \u003e /etc/jellyseerr/jellyseerr.conf\n## Jellyseerr's default port is 5055, if you want to use both, change this.\n## specify on which port to listen\nPORT=5055\n\n## specify on which interface to listen, by default Jellyseerr listens on all interfaces\nHOST=0.0.0.0\n\n## Uncomment if you want to force Node.js to resolve IPv4 before IPv6 (advanced users only)\n# FORCE_IPV4_FIRST=true\nEOF\n  msg_ok \"Installed Jellyseerr\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/jellyseerr.service\n[Unit]\nDescription=jellyseerr Service\nAfter=network.target\n\n[Service]\nEnvironmentFile=/etc/jellyseerr/jellyseerr.conf\nEnvironment=NODE_ENV=production\nType=exec\nWorkingDirectory=/opt/jellyseerr\nExecStart=/usr/bin/node dist/index.js\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now jellyseerr\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:5055${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/jellyseerr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if [[ -f \"/opt/jellyseerr/package.json\" ]] \u0026\u0026 [[ \"$(grep -m1 '\"version\"' /opt/jellyseerr/package.json | awk -F'\"' '{print $4}')\" == \"2.7.3\" ]]; then\n    echo\n    echo \"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\"\n    echo \"Jellyseerr v2.7.3 detected.\"\n    echo\n    echo \"Seerr is the new unified Jellyseerr and Overseerr.\"\n    echo \"More info: https://docs.seerr.dev/blog/seerr-release\"\n    echo\n    read -rp \"Do you want to migrate to Seerr now? (y/N): \" MIGRATE\n    echo\n    if [[ ! \"$MIGRATE\" =~ ^[Yy]$ ]]; then\n      msg_info \"Migration cancelled. Exiting.\"\n      exit 0\n    fi\n\n    msg_info \"Switching update script to Seerr\"\n    # /usr/local/sbin comes first in PATH and /usr/bin/update only links there. The\n    # rename leaves the open file of this running updater alone, so it still finishes.\n    jellyseerr_publish_updater() {\n      local command=/usr/local/sbin/update stage status\n      declare -F run_downloaded_script _tools_stage_dir \u003e /dev/null || return $?\n      stage=$(mktemp /usr/local/sbin/.update.XXXXXXXX) || return $?\n      if {\n        # \"Update Apps\" on the host reads the app from this line. Without a script ID it\n        # treats the requirements as unknown: they are those of the other project's script.\n        printf '#!/usr/bin/env bash\\ndeclare -- NSAPP=seerr\\n' \u0026\u0026\n          declare -f run_downloaded_script _tools_stage_dir \u0026\u0026\n          printf '%s\\n' 'msg_error() { builtin printf \"%s\\n\" \"$*\" \u003e\u00262; }' \u0026\u0026\n          printf 'run_downloaded_script %q %q\\nexit \"$?\"\\n' \\\n            https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/ct/seerr.sh bash\n      } \u003e \"$stage\"; then\n        if chmod 0755 \"$stage\" \u0026\u0026 mv -T -- \"$stage\" \"$command\" \u0026\u0026 ln -sfT -- \"$command\" /usr/bin/update; then\n          return 0\n        else\n          status=$?\n        fi\n      else\n        status=$?\n      fi\n      if ! rm -f -- \"$stage\"; then\n        builtin printf 'Unable to remove updater stage: %s\\n' \"$stage\" \u003e\u00262 || true\n      fi\n      return \"$status\"\n    }\n    jellyseerr_publish_updater\n    msg_ok \"Switched update script to Seerr\"\n    msg_warn \"Please type 'update' again to complete the migration\"\n    exit 0\n  fi\n\n  msg_info \"Updating Jellyseerr\"\n  cd /opt/jellyseerr || exit\n  systemctl stop jellyseerr\n  output=$(git pull --no-rebase)\n  pnpm_desired=$(grep -Po '\"pnpm\":\\s*\"\\K[^\"]+' /opt/jellyseerr/package.json)\n  NODE_VERSION=\"22\" NODE_MODULE=\"pnpm@$pnpm_desired\" setup_nodejs\n  if echo \"$output\" | grep -q \"Already up to date.\"; then\n    msg_ok \"$APP is already up to date.\"\n    exit\n  fi\n  rm -rf dist .next node_modules\n  export CYPRESS_INSTALL_BINARY=0\n  cd /opt/jellyseerr || exit\n  $STD pnpm install --frozen-lockfile\n  export NODE_OPTIONS=\"--max-old-space-size=3072\"\n  $STD pnpm build\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/jellyseerr.service\n[Unit]\nDescription=jellyseerr Service\nAfter=network.target\n\n[Service]\nEnvironmentFile=/etc/jellyseerr/jellyseerr.conf\nEnvironment=NODE_ENV=production\nType=exec\nWorkingDirectory=/opt/jellyseerr\nExecStart=/usr/bin/node dist/index.js\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl daemon-reload\n  systemctl start jellyseerr\n  msg_ok \"Updated Jellyseerr\"\n  msg_ok \"Updated successfully!\"\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"jellyseerr\" -- \"$@\"\n",
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://docs.jellyseerr.dev/ | Github: https://github.com/Fallenbagel/jellyseerr\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Jellyseerr\"\nvar_tags=\"${var_tags:-media}\"\nvar_cpu=\"${var_cpu:-4}\"\nvar_ram=\"${var_ram:-4096}\"\nvar_disk=\"${var_disk:-8}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-12}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y \\\n    build-essential \\\n    python3-setuptools\n  msg_ok \"Installed Dependencies\"\n\n  fetch_and_deploy_gh_release \"jellyseerr\" \"Fallenbagel/jellyseerr\" \"tarball\"\n  pnpm_desired=$(grep -Po '\"pnpm\":\\s*\"\\K[^\"]+' /opt/jellyseerr/package.json)\n  NODE_VERSION=\"22\" NODE_MODULE=\"pnpm@$pnpm_desired\" setup_nodejs\n\n  msg_info \"Installing Jellyseerr (Patience)\"\n  export CYPRESS_INSTALL_BINARY=0\n  cd /opt/jellyseerr || exit\n  $STD pnpm install --frozen-lockfile\n  export NODE_OPTIONS=\"--max-old-space-size=3072\"\n  $STD pnpm build\n  mkdir -p /etc/jellyseerr/\n  cat \u003c\u003c EOF \u003e /etc/jellyseerr/jellyseerr.conf\n## Jellyseerr's default port is 5055, if you want to use both, change this.\n## specify on which port to listen\nPORT=5055\n\n## specify on which interface to listen, by default Jellyseerr listens on all interfaces\nHOST=0.0.0.0\n\n## Uncomment if you want to force Node.js to resolve IPv4 before IPv6 (advanced users only)\n# FORCE_IPV4_FIRST=true\nEOF\n  msg_ok \"Installed Jellyseerr\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/jellyseerr.service\n[Unit]\nDescription=jellyseerr Service\nAfter=network.target\n\n[Service]\nEnvironmentFile=/etc/jellyseerr/jellyseerr.conf\nEnvironment=NODE_ENV=production\nType=exec\nWorkingDirectory=/opt/jellyseerr\nExecStart=/usr/bin/node dist/index.js\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now jellyseerr\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed Successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:5055${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n\n  if [[ ! -d /opt/jellyseerr ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n\n  if [[ -f \"/opt/jellyseerr/package.json\" ]] \u0026\u0026 [[ \"$(grep -m1 '\"version\"' /opt/jellyseerr/package.json | awk -F'\"' '{print $4}')\" == \"2.7.3\" ]]; then\n    echo\n    echo \"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\"\n    echo \"Jellyseerr v2.7.3 detected.\"\n    echo\n    echo \"Seerr is the new unified Jellyseerr and Overseerr.\"\n    echo \"More info: https://docs.seerr.dev/blog/seerr-release\"\n    echo\n    read -rp \"Do you want to migrate to Seerr now? (y/N): \" MIGRATE\n    echo\n    if [[ ! \"$MIGRATE\" =~ ^[Yy]$ ]]; then\n      msg_info \"Migration cancelled. Exiting.\"\n      exit 0\n    fi\n\n    msg_info \"Switching update script to Seerr\"\n    # /usr/local/sbin comes first in PATH and /usr/bin/update only links there. The\n    # rename leaves the open file of this running updater alone, so it still finishes.\n    jellyseerr_publish_updater() {\n      local command=/usr/local/sbin/update stage status\n      declare -F run_downloaded_script _tools_stage_dir _tools_mount_of \u003e /dev/null || return $?\n      stage=$(mktemp /usr/local/sbin/.update.XXXXXXXX) || return $?\n      if {\n        # \"Update Apps\" on the host reads the app from this line. Without a script ID it\n        # treats the requirements as unknown: they are those of the other project's script.\n        printf '#!/usr/bin/env bash\\ndeclare -- NSAPP=seerr\\n' \u0026\u0026\n          declare -f run_downloaded_script _tools_stage_dir _tools_mount_of \u0026\u0026\n          printf '%s\\n' 'msg_error() { builtin printf \"%s\\n\" \"$*\" \u003e\u00262; }' \u0026\u0026\n          printf 'run_downloaded_script %q %q\\nexit \"$?\"\\n' \\\n            https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/ct/seerr.sh bash\n      } \u003e \"$stage\"; then\n        if chmod 0755 \"$stage\" \u0026\u0026 mv -T -- \"$stage\" \"$command\" \u0026\u0026 ln -sfT -- \"$command\" /usr/bin/update; then\n          return 0\n        else\n          status=$?\n        fi\n      else\n        status=$?\n      fi\n      if ! rm -f -- \"$stage\"; then\n        builtin printf 'Unable to remove updater stage: %s\\n' \"$stage\" \u003e\u00262 || true\n      fi\n      return \"$status\"\n    }\n    jellyseerr_publish_updater\n    msg_ok \"Switched update script to Seerr\"\n    msg_warn \"Please type 'update' again to complete the migration\"\n    exit 0\n  fi\n\n  msg_info \"Updating Jellyseerr\"\n  cd /opt/jellyseerr || exit\n  systemctl stop jellyseerr\n  output=$(git pull --no-rebase)\n  pnpm_desired=$(grep -Po '\"pnpm\":\\s*\"\\K[^\"]+' /opt/jellyseerr/package.json)\n  NODE_VERSION=\"22\" NODE_MODULE=\"pnpm@$pnpm_desired\" setup_nodejs\n  if echo \"$output\" | grep -q \"Already up to date.\"; then\n    msg_ok \"$APP is already up to date.\"\n    exit\n  fi\n  rm -rf dist .next node_modules\n  export CYPRESS_INSTALL_BINARY=0\n  cd /opt/jellyseerr || exit\n  $STD pnpm install --frozen-lockfile\n  export NODE_OPTIONS=\"--max-old-space-size=3072\"\n  $STD pnpm build\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/jellyseerr.service\n[Unit]\nDescription=jellyseerr Service\nAfter=network.target\n\n[Service]\nEnvironmentFile=/etc/jellyseerr/jellyseerr.conf\nEnvironment=NODE_ENV=production\nType=exec\nWorkingDirectory=/opt/jellyseerr\nExecStart=/usr/bin/node dist/index.js\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl daemon-reload\n  systemctl start jellyseerr\n  msg_ok \"Updated Jellyseerr\"\n  msg_ok \"Updated successfully!\"\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime - shellcheck cannot follow\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"jellyseerr\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -113,13 +113,13 @@
     "    # rename leaves the open file of this running updater alone, so it still finishes.",
     "    jellyseerr_publish_updater() {",
     "      local command=/usr/local/sbin/update stage status",
-    "      declare -F run_downloaded_script _tools_stage_dir \u003e /dev/null || return $?",
+    "      declare -F run_downloaded_script _tools_stage_dir _tools_mount_of \u003e /dev/null || return $?",
     "      stage=$(mktemp /usr/local/sbin/.update.XXXXXXXX) || return $?",
     "      if {",
     "        # \"Update Apps\" on the host reads the app from this line. Without a script ID it",
     "        # treats the requirements as unknown: they are those of the other project's script.",
     "        printf '#!/usr/bin/env bash\\ndeclare -- NSAPP=seerr\\n' \u0026\u0026",
-    "          declare -f run_downloaded_script _tools_stage_dir \u0026\u0026",
+    "          declare -f run_downloaded_script _tools_stage_dir _tools_mount_of \u0026\u0026",
     "          printf '%s\\n' 'msg_error() { builtin printf \"%s\\n\" \"$*\" \u003e\u00262; }' \u0026\u0026",
     "          printf 'run_downloaded_script %q %q\\nexit \"$?\"\\n' \\",
     "            https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/ct/seerr.sh bash",
@@ -1954,15 +1954,15 @@
       "end_col": 20
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 108,
       "start_col": 44,
       "end_line": 108,
       "end_col": 49
     },
     {
-      "kind": "var-name",
+      "kind": "var-assign",
+      "op": "=",
       "start_line": 108,
       "start_col": 44,
       "end_line": 108,
@@ -1992,6 +1992,14 @@
       "end_col": 14
     },
     {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 109,
+      "start_col": 18,
+      "end_line": 109,
+      "end_col": 39
+    },
+    {
       "kind": "var-name",
       "start_line": 109,
       "start_col": 18,
@@ -1999,12 +2007,11 @@
       "end_col": 39
     },
     {
-      "kind": "var-assign",
-      "op": "=",
+      "kind": "var-name",
       "start_line": 109,
-      "start_col": 18,
+      "start_col": 40,
       "end_line": 109,
-      "end_col": 39
+      "end_col": 56
     },
     {
       "kind": "var-assign",
@@ -2017,39 +2024,47 @@
     {
       "kind": "var-name",
       "start_line": 109,
-      "start_col": 40,
+      "start_col": 57,
       "end_line": 109,
-      "end_col": 56
+      "end_col": 72
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 109,
+      "start_col": 57,
+      "end_line": 109,
+      "end_col": 72
     },
     {
       "kind": "operator",
       "op": "\u003e",
       "start_line": 109,
-      "start_col": 57,
+      "start_col": 73,
       "end_line": 109,
-      "end_col": 58
+      "end_col": 74
     },
     {
       "kind": "operator",
       "op": "||",
       "start_line": 109,
-      "start_col": 69,
+      "start_col": 85,
       "end_line": 109,
-      "end_col": 71
+      "end_col": 87
     },
     {
       "kind": "command",
       "start_line": 109,
-      "start_col": 72,
+      "start_col": 88,
       "end_line": 109,
-      "end_col": 78
+      "end_col": 94
     },
     {
       "kind": "param-exp",
       "start_line": 109,
-      "start_col": 79,
+      "start_col": 95,
       "end_line": 109,
-      "end_col": 81
+      "end_col": 97
     },
     {
       "kind": "var-assign",
@@ -2193,12 +2208,27 @@
       "end_col": 60
     },
     {
-      "kind": "operator",
-      "op": "\u0026\u0026",
+      "kind": "var-name",
       "start_line": 115,
       "start_col": 61,
       "end_line": 115,
-      "end_col": 63
+      "end_col": 76
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 115,
+      "start_col": 61,
+      "end_line": 115,
+      "end_col": 76
+    },
+    {
+      "kind": "operator",
+      "op": "\u0026\u0026",
+      "start_line": 115,
+      "start_col": 77,
+      "end_line": 115,
+      "end_col": 79
     },
     {
       "kind": "command",

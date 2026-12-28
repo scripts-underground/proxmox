@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs one app from this checkout in a real Debian 13 container and proves that
+# Installs one app from this checkout in a real Debian or Alpine container and proves that
 # it works, updates and survives a restart.
 #
 #     sudo --preserve-env=GITHUB_TOKEN tests/installs/run.sh <app> <evidence-dir>
@@ -10,7 +10,7 @@
 # and installed the way a Proxmox VE host does it. Proxmox VE itself is the only
 # model. Its containers are plain LXC, so the framework's own lxc-attach is the real
 # one, and the pve_* functions below stand in for pct, pvesh, pvesm, pveam and
-# pveversion. The container is unpacked from Proxmox's own Debian 13 template.
+# pveversion. The container is unpacked from Proxmox's own template.
 set -Eeuo pipefail
 
 SELF=$(readlink -f "${BASH_SOURCE[0]}")
@@ -117,7 +117,7 @@ guest_file() {
   install -D -o 100000 -g 100000 -m 0644 /dev/stdin "$1$2"
 }
 
-# The files Proxmox VE writes into a new Debian container.
+# The files Proxmox VE writes into a new container.
 pve_setup_guest() {
   local root=$1 hostname=$2 nameserver=$3
   rm -f "$root/etc/machine-id"
@@ -136,6 +136,7 @@ iface lo inet6 loopback
 auto eth0
 iface eth0 inet dhcp
 EOF
+  [[ -d "$root/etc/systemd" ]] || return 0
   guest_file "$root" /etc/systemd/system-preset/00-pve.preset << EOF
 enable container-getty@.service
 disable getty@.service
@@ -149,14 +150,16 @@ EOF
 # for and df shows it. The template is unpacked with the container's own user IDs.
 pve_pct_create() {
   local id=$1 template=$2 config=/etc/pve/lxc/$1.conf root=/var/lib/lxc/$1/rootfs
-  local storage rootfs image bridge
+  local storage rootfs image bridge ostype=debian unpack=(zstd -dc)
+  [[ "$template" != */alpine-* ]] || ostype=alpine
+  [[ "$template" != *.xz ]] || unpack=(xz -dc)
   shift 2
   storage=$(pve_storage_path)
   mkdir -p "${config%/*}" "$root" "$storage/images/$id"
   # The container's root user has to reach its own disk.
   chmod 0755 /var/lib/lxc "/var/lib/lxc/$id"
   {
-    printf 'arch: amd64\nostype: debian\nswap: 512\n'
+    printf 'arch: amd64\nostype: %s\nswap: 512\n' "$ostype"
     while (($#)); do
       if [[ "$1" == -rootfs ]]; then
         rootfs=$2
@@ -175,7 +178,7 @@ pve_pct_create() {
   truncate -s "${rootfs#*:}G" "$image"
   mkfs.ext4 -q -E root_owner=100000:100000 "$image"
   mount -o loop "$image" "$root"
-  zstd -dc "$storage/template/cache/${template#local:vztmpl/}" |
+  "${unpack[@]}" "$storage/template/cache/${template#local:vztmpl/}" |
     lxc-usernsexec -m u:0:100000:65536 -m g:0:100000:65536 -- \
       tar xpf - --sparse --numeric-owner --acls --xattrs '--xattrs-include=user.*' \
       --xattrs-include=security.capability --warning=no-xattr-write \
@@ -190,7 +193,9 @@ pve_lxc_bridge() {
 
 # Turns the Proxmox VE configuration into the LXC one, as pct start does.
 pve_lxc_config() {
-  local id=$1 cores memory swap
+  local id=$1 cores memory swap halt=SIGRTMIN+3
+  # Alpine's init is not systemd.
+  [[ ! -e "/var/lib/lxc/$id/rootfs/etc/alpine-release" ]] || halt=SIGUSR1
   cores=$(pve_config_value "$id" cores)
   memory=$(pve_config_value "$id" memory)
   swap=$(pve_config_value "$id" swap)
@@ -212,7 +217,7 @@ lxc.idmap = g 0 100000 65536
 lxc.mount.auto = sys:mixed
 lxc.tty.max = 2
 lxc.environment = TERM=linux
-lxc.signal.halt = SIGRTMIN+3
+lxc.signal.halt = $halt
 lxc.net.0.type = veth
 lxc.net.0.link = $(pve_lxc_bridge "$id")
 lxc.net.0.name = eth0
@@ -417,16 +422,26 @@ fetch() {
   curl -fsSL --max-time 60 "$@" "$BASE$path"
 }
 
+is_alpine() {
+  guest test -e /etc/alpine-release
+}
+
+unit_active() {
+  if is_alpine; then guest rc-service "$1" status; else guest systemctl is-active --quiet "$1"; fi
+}
+
 # is-active with several units succeeds when only one of them is active.
 units_active() {
   local unit
   for unit in "${UNITS[@]}"; do
-    guest systemctl is-active --quiet "$unit" || return 1
+    unit_active "$unit" || return 1
   done
 }
 
 check_no_restarts() {
   local unit restarts
+  # OpenRC does not restart a service that ended, so it would not be active.
+  if is_alpine; then return; fi
   for unit in "${UNITS[@]}"; do
     restarts=$(guest systemctl show -p NRestarts --value "$unit")
     [[ "$restarts" == 0 ]] || fail "$unit.service had to be restarted $restarts time(s)"
@@ -505,7 +520,7 @@ collect_evidence() {
   cp "/var/log/lxc-$CTID.log" "$EVIDENCE/lxc.log" || true
   [[ "$(pct status "$CTID")" == 'status: running' ]] || return 0
   # shellcheck disable=SC2016  # expanded by the container's shell
-  guest sh -c 'for f in /root/.install-*.log /tmp/build-*.log; do [ ! -f "$f" ] || { echo "== $f"; cat "$f"; }; done' > "$EVIDENCE/install.log" || true
+  guest sh -c 'for f in /root/.install-*.log /tmp/build-*.log /var/log/*.log; do [ ! -f "$f" ] || { echo "== $f"; cat "$f"; }; done' > "$EVIDENCE/install.log" || true
   guest journalctl --no-pager > "$EVIDENCE/journal.log" || true
   for unit in "${UNITS[@]}"; do
     guest systemctl status --no-pager --full -n 0 "$unit" || true
@@ -552,7 +567,8 @@ main() {
   # Defines UNITS, app_serves, app_create and app_kept. NO_UPDATE_MESSAGE is what the
   # update prints for an app without a release check; NO_ADDRESS=1 is for an app that
   # only works in the background. app_interrupted is optional: it leaves the app as a
-  # failed update did, for the forced update to recover.
+  # failed update did, for the forced update to recover. app_last is optional too: a
+  # check at the end that may change the installation.
   # shellcheck source=/dev/null
   source "$ROOT/tests/installs/$APP_NAME.sh"
 
@@ -587,6 +603,11 @@ main() {
   restart_container
   check_working 'after the restart'
   check_kept 'after the restart'
+
+  if declare -F app_last > /dev/null; then
+    step 'Check the special case of this app'
+    app_last || fail 'The special case of this app went wrong'
+  fi
 
   step "$APP_NAME passed"
 }
