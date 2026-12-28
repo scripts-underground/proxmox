@@ -67,7 +67,7 @@ printf() {
   builtin printf "$@"
 }
 declare() {
-  if [[ "$EMIT_FAULT" == definition && "$*" == '-f run_downloaded_script _tools_stage_dir' ]]; then
+  if [[ "$EMIT_FAULT" == definition && "$*" == '-f run_downloaded_script _tools_stage_dir _tools_mount_of' ]]; then
     builtin printf 'run_downloaded_script() { :; }\n'
     return 62
   fi
@@ -199,7 +199,7 @@ msg_warn() { :; }
             name = 'run_downloaded_script' if fault == 'missing-transport' else '_tools_stage_dir'
             model += '\nunset -f ' + name + '\n'
         # Compare the standalone closure with the actual loaded helper definitions.
-        model += '\nbuiltin declare -f run_downloaded_script _tools_stage_dir > "$CASE/expected-functions" || true\n'
+        model += '\nbuiltin declare -f run_downloaded_script _tools_stage_dir _tools_mount_of > "$CASE/expected-functions" || true\n'
         self.write_driver(case, block, model)
         return self.run_process(case, dict(env, EMIT_FAULT=fault),
                                 ['/bin/bash', str(case / 'driver.sh')], 'emission')

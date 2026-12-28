@@ -74,7 +74,7 @@ function install_script() {
 
   PYTHON_VERSION="3.13" setup_uv
 
-  fetch_and_deploy_gh_release "calibre-web-automated" "$var_lxc_git_repo" "tarball" "latest" "/app/calibre-web-automated"
+  fetch_and_deploy_gh_release "calibre-web-automated" "$var_lxc_git_repo" "tarball" "latest" "/app/calibre-web-automated" "" "v4."
 
   msg_info "Configuring Calibre-Web-Automated"
   INSTALL_DIR="/app/calibre-web-automated"
@@ -360,7 +360,15 @@ function update_script() {
 
   PYTHON_VERSION="3.13" setup_uv
 
-  if check_for_gh_release "calibre-web-automated" "$var_lxc_git_repo"; then
+  # 5.0 is a new application that this script cannot set up yet.
+  local installed=''
+  [[ ! -f ~/.calibre-web-automated ]] || installed=$(< ~/.calibre-web-automated)
+  if [[ "$installed" =~ ^v?([5-9]|[1-9][0-9]+)\. ]]; then
+    msg_warn "Calibre-Web-Automated ${installed} is installed; this script only updates 4.x."
+    exit
+  fi
+
+  if check_for_gh_release "calibre-web-automated" "$var_lxc_git_repo" "latest" "" "v4."; then
     msg_info "Stopping Services"
     systemctl stop calibre-web-automated cwa-metadata-detector cwa-ingest cwa-auto-zipper
     msg_ok "Stopped Services"

@@ -76,19 +76,22 @@ function update_script() {
     systemctl stop mafl
     msg_ok "Stopped Service"
 
-    msg_info "Backing up data"
-    mkdir -p /opt/mafl-backup/data
-    mv /opt/mafl/data /opt/mafl-backup/data
-    rm -rf /opt/mafl
-    msg_ok "Backup complete"
+    # An earlier version of this update put the data one folder deeper each time.
+    local data=/opt/mafl/data
+    while [[ ! -e "$data/config.yml" && -d "$data/data" ]]; do
+      mv "$data/data" "$data.inner"
+      cp -an "$data.inner/." "$data/"
+      rm -rf "$data.inner"
+    done
 
+    create_backup "$data"
     CLEAN_INSTALL=1 fetch_and_deploy_gh_release "mafl" "hywax/mafl" "tarball" "$CHECK_UPDATE_RELEASE"
+    restore_backup
 
     msg_info "Updating Mafl"
     cd /opt/mafl || exit
     $STD yarn install
     $STD yarn build
-    mv /opt/mafl-backup/data /opt/mafl/data
     msg_ok "Updated Mafl"
 
     msg_info "Starting Service"

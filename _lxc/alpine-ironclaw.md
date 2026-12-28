@@ -17,9 +17,11 @@ IronClaw is an Agent OS focused on privacy, security and extensibility.
 
 ## Notes
 
-- Complete initial setup by running: `/usr/local/bin/ironclaw onboard`
+- Choose an AI provider in the container: `ironclaw onboard --no-service && rc-service ironclaw restart`
 - Access the Web UI at `http://<ip>:3000`
-- Use the Gateway Authentication Token to log in: `cat /root/.ironclaw/gateway.creds`
+- Log in with the token from `cat /root/.ironclaw/reborn/webui-token`
+- Data and settings are in `/root/.ironclaw/reborn`
+- IronClaw 1.x does not read the data of 0.x, so `update` leaves a 0.x installation as it is
 
 ## Links
 

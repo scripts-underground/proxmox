@@ -1276,6 +1276,31 @@ get_system_arch() {
 # Large source/download/build scratch. An explicitly selected receiving root is
 # authoritative, including tmpfs. Otherwise admit an existing writable disk root;
 # never silently let mktemp choose a RAM-backed default.
+_tools_mount_of() {
+  # Prints the device, root, mount point and filesystem type behind a path, as
+  # findmnt -T does. Alpine has no findmnt.
+  local path
+  path=$(readlink -f -- "$1") || return $?
+  SEARCHED_PATH="$path" awk '
+    {
+      target = $5
+      gsub(/\\040/, " ", target)
+      gsub(/\\011/, "\t", target)
+      gsub(/\\012/, "\n", target)
+      gsub(/\\134/, "\\", target)
+      path = ENVIRON["SEARCHED_PATH"]
+      if (target != "/" && path != target && index(path, target "/") != 1) next
+      if (length(target) < best) next
+      best = length(target)
+      for (i = 7; i < NF && $i != "-"; i++);
+      found = $3 " " $4 " " $5 " " $(i + 1)
+    }
+    END {
+      if (found == "") exit 1
+      print found
+    }' /proc/self/mountinfo
+}
+
 _tools_stage_dir() {
   # Roots after the label replace the usual ones for callers that must avoid some.
   local label="${1:-tools-stage}" root kind
@@ -1288,7 +1313,7 @@ _tools_stage_dir() {
   [[ ${#roots[@]} -gt 0 ]] || roots=(/var/tmp /opt)
   for root in "${roots[@]}"; do
     [[ -d "$root" && -w "$root" && -x "$root" ]] || continue
-    kind=$(findmnt -rn -T "$root" -o FSTYPE) || continue
+    read -r _ _ _ kind <<< "$(_tools_mount_of "$root")"
     case "$kind" in '' | tmpfs | ramfs) continue ;; esac
     mktemp -d -- "$root/$label.XXXXXXXX"
     return $?
@@ -1979,8 +2004,8 @@ _backup_backing_path() {
   # Where a path really is: its filesystem and the path inside that, which a bind
   # mount does not change.
   local _backup_found _backup_device _backup_root _backup_target
-  _backup_found=$(findmnt -rn -T "$1" -o MAJ:MIN,FSROOT,TARGET) || return $?
-  read -r _backup_device _backup_root _backup_target <<< "$_backup_found"
+  _backup_found=$(_tools_mount_of "$1") || return $?
+  read -r _backup_device _backup_root _backup_target _ <<< "$_backup_found"
   printf -v _backup_root %b "$_backup_root"
   printf -v _backup_target %b "$_backup_target"
   printf '%s:%s%s' "$_backup_device" "${_backup_root%/}" "${1#"${_backup_target%/}"}"
