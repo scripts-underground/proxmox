@@ -23,7 +23,7 @@ runtime_hooks_model() {
     return 91
   }
   function declare {
-    if [[ "$APP_FAULT" == definition && "$*" == '-f run_downloaded_script _tools_stage_dir' ]]; then
+    if [[ "$APP_FAULT" == definition && "$*" == '-f run_downloaded_script _tools_stage_dir _tools_mount_of' ]]; then
       builtin printf '# partial definition\n'
       return 62
     fi

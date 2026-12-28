@@ -23,3 +23,13 @@ app_create() {
 app_kept() {
   api threads | jq -e --arg id "$THREAD" 'any(.. | .thread_id? // empty; . == $id)' > /dev/null
 }
+
+# An installation without 1.x data is a 0.x one, and update must not replace it.
+app_last() {
+  local before output
+  guest mv /root/.ironclaw/reborn /root/.ironclaw/away
+  before=$(guest sha256sum /usr/local/bin/ironclaw)
+  guest sh -c 'echo ironclaw-v0.29.1 > /root/.ironclaw-bin'
+  output=$(guest update --clean 2>&1) && printf '%s\n' "$output" && [[ "$output" == *'cannot take over the data'* ]] &&
+    [[ "$(guest sha256sum /usr/local/bin/ironclaw)" == "$before" ]]
+}

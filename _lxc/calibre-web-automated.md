@@ -17,6 +17,7 @@ Calibre-Web-Automated (CWA) is a heavily extended fork of Calibre-Web that turns
 
 ## Notes
 
+- This installs the newest 4.x and keeps it on 4.x. Version 5.0 is a new application and is not supported yet.
 - Access the web UI at `http://<ip>` to complete setup. Default admin login is `admin` / `admin123`.
 - The Calibre library lives at `/calibre-library`; drop new books into `/cwa-book-ingest` and they will be ingested automatically.
 - Configuration (including `app.db`) lives at `/config`.

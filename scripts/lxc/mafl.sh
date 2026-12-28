@@ -76,19 +76,26 @@ function update_script() {
     systemctl stop mafl
     msg_ok "Stopped Service"
 
-    msg_info "Backing up data"
-    mkdir -p /opt/mafl-backup/data
-    mv /opt/mafl/data /opt/mafl-backup/data
-    rm -rf /opt/mafl
-    msg_ok "Backup complete"
+    # An earlier version of this update put the data one folder deeper each time. Copy it
+    # back, the settings last, so that an interrupted copy is done again.
+    local data=/opt/mafl/data nested=/opt/mafl/data entry
+    while [[ ! -e "$nested/config.yml" && -d "$nested/data" ]]; do nested+=/data; done
+    if [[ "$nested" != "$data" && -e "$nested/config.yml" ]]; then
+      for entry in "$nested"/*; do
+        [[ "$entry" == "$nested/config.yml" ]] || cp -anx "$entry" "$data/"
+      done
+      cp -a "$nested/config.yml" "$data/config.yml.new"
+      mv "$data/config.yml.new" "$data/config.yml"
+    fi
 
+    create_backup "$data"
     CLEAN_INSTALL=1 fetch_and_deploy_gh_release "mafl" "hywax/mafl" "tarball" "$CHECK_UPDATE_RELEASE"
+    restore_backup
 
     msg_info "Updating Mafl"
     cd /opt/mafl || exit
     $STD yarn install
     $STD yarn build
-    mv /opt/mafl-backup/data /opt/mafl/data
     msg_ok "Updated Mafl"
 
     msg_info "Starting Service"
