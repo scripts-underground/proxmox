@@ -22,7 +22,7 @@ function install_script() {
   msg_info "Installing Dependencies"
   $STD apt install -y git
   msg_ok "Installed Dependencies"
-  fetch_and_deploy_gh_release "configarr" "raydak-labs/configarr" "prebuild" "latest" "/opt/configarr" "configarr-linux-$(get_system_arch).tar.xz"
+  fetch_and_deploy_gh_release "configarr" "raydak-labs/configarr" "prebuild" "latest" "/opt/configarr" "configarr-linux-$(get_system_arch both x64 arm64).tar.xz"
   cat << 'EOF' > /opt/configarr/.env
 ROOT_PATH=/opt/configarr
 CUSTOM_REPO_ROOT=/opt/configarr/custom
@@ -54,8 +54,10 @@ EOF
 function post_install_script() {
   msg_ok "Completed Successfully!\n"
   echo -e "${CREATING}${GN}${APP} setup has been successfully initialized!${CL}"
-  echo -e "${INFO}${YW} Access it using the following URL:${CL}"
-  echo -e "${TAB}${GATEWAY}${BGN}http://${IP}:8989${CL}"
+  echo -e "${INFO}${YW} Configarr has no web page. In the container, write your settings to:${CL}"
+  echo -e "${TAB}${BGN}/opt/configarr/config.yml${CL}"
+  echo -e "${INFO}${YW} It applies them every 5 minutes. See the last run with:${CL}"
+  echo -e "${TAB}${BGN}journalctl -u configarr-task${CL}"
 }
 
 function update_script() {
@@ -70,9 +72,19 @@ function update_script() {
     msg_info "Stopping Timer"
     systemctl stop configarr-task.timer
     msg_ok "Stopped Timer"
-    create_backup /opt/configarr/config.yml /opt/configarr/secrets.yml /opt/configarr/.env
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "configarr" "raydak-labs/configarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/configarr" "configarr-linux-$(get_system_arch).tar.xz"
-    restore_backup
+    # An earlier version of this update emptied the folder and could stop before it put
+    # these back.
+    local file saved
+    for file in config.yml secrets.yml .env; do
+      saved=/opt/configarr.backup/files/opt/configarr/$file
+      if [[ ! -e "/opt/configarr/$file" && -f "$saved" ]]; then
+        mv "$saved" "/opt/configarr/$file"
+      fi
+    done
+
+    # Copy the release over the install instead of wiping it, so the configuration and
+    # the user's own templates stay in place.
+    CLEAN_INSTALL=0 fetch_and_deploy_gh_release "configarr" "raydak-labs/configarr" "prebuild" "$CHECK_UPDATE_RELEASE" "/opt/configarr" "configarr-linux-$(get_system_arch both x64 arm64).tar.xz"
     msg_info "Starting Timer"
     systemctl start configarr-task.timer
     msg_ok "Started Timer"

@@ -2,8 +2,8 @@
   "schema_version": 2,
   "slug": "ombi",
   "type": "lxc",
-  "total_lines": 95,
-  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://ombi.io/ | Github: https://github.com/Ombi-app/Ombi\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Ombi\"\nvar_tags=\"${var_tags:-media}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y libicu-dev\n  msg_ok \"Installed Dependencies\"\n\n  fetch_and_deploy_gh_release \"ombi\" \"Ombi-app/Ombi\" \"prebuild\" \"latest\" \"/opt/ombi\" \"linux-$(get_system_arch).tar.gz\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/ombi.service\n[Unit]\nDescription=Ombi\nAfter=syslog.target network-online.target\n\n[Service]\nExecStart=/opt/ombi/./Ombi\nWorkingDirectory=/opt/ombi\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now ombi\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:5000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/ombi ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"ombi\" \"Ombi-app/Ombi\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop ombi\n    msg_ok \"Stopped Service\"\n\n    msg_info \"Creating backup\"\n    [[ -f /opt/ombi/Ombi.db ]] \u0026\u0026 mv /opt/ombi/Ombi.db /opt\n    [[ -f /opt/ombi/OmbiExternal.db ]] \u0026\u0026 mv /opt/ombi/OmbiExternal.db /opt\n    [[ -f /opt/ombi/OmbiSettings.db ]] \u0026\u0026 mv /opt/ombi/OmbiSettings.db /opt\n    [[ -f /opt/ombi/database.json ]] \u0026\u0026 mv /opt/ombi/database.json /opt\n    msg_ok \"Backup created\"\n\n    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"ombi\" \"Ombi-app/Ombi\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/ombi\" \"linux-$(get_system_arch).tar.gz\"\n    [[ -f /opt/Ombi.db ]] \u0026\u0026 mv /opt/Ombi.db /opt/ombi\n    [[ -f /opt/OmbiExternal.db ]] \u0026\u0026 mv /opt/OmbiExternal.db /opt/ombi\n    [[ -f /opt/OmbiSettings.db ]] \u0026\u0026 mv /opt/OmbiSettings.db /opt/ombi\n    [[ -f /opt/database.json ]] \u0026\u0026 mv /opt/database.json /opt/ombi\n\n    msg_info \"Starting Service\"\n    systemctl start ombi\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"ombi\" -- \"$@\"\n",
+  "total_lines": 98,
+  "source": "#!/usr/bin/env bash\nREPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"\n\n# Sourced by lxc.bootstrap — never executed directly\n# Copyright (c) 2021-2026 community-scripts ORG\n# Author: tteck (tteckster)\n# License: MIT | https://raw.githubusercontent.com/scripts-underground/proxmox/main/LICENSE\n# Source: https://ombi.io/ | Github: https://github.com/Ombi-app/Ombi\n\n# shellcheck disable=SC2034\n# Read by the framework - shellcheck cannot see the caller\nAPP=\"Ombi\"\nvar_tags=\"${var_tags:-media}\"\nvar_cpu=\"${var_cpu:-1}\"\nvar_ram=\"${var_ram:-1024}\"\nvar_disk=\"${var_disk:-4}\"\nvar_os=\"${var_os:-debian}\"\nvar_version=\"${var_version:-13}\"\nvar_arm64=\"${var_arm64:-yes}\"\nvar_unprivileged=\"${var_unprivileged:-1}\"\n\nfunction install_script() {\n  msg_info \"Installing Dependencies\"\n  $STD apt install -y libicu-dev\n  msg_ok \"Installed Dependencies\"\n\n  fetch_and_deploy_gh_release \"ombi\" \"Ombi-app/Ombi\" \"prebuild\" \"latest\" \"/opt/ombi\" \"linux-$(get_system_arch both x64 arm64).tar.gz\"\n\n  msg_info \"Creating Service\"\n  cat \u003c\u003c EOF \u003e /etc/systemd/system/ombi.service\n[Unit]\nDescription=Ombi\nAfter=syslog.target network-online.target\n\n[Service]\nExecStart=/opt/ombi/./Ombi\nWorkingDirectory=/opt/ombi\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF\n  systemctl enable -q --now ombi\n  msg_ok \"Created Service\"\n}\n\nfunction post_install_script() {\n  msg_ok \"Completed successfully!\\n\"\n  echo -e \"${CREATING}${GN}${APP} setup has been successfully initialized!${CL}\"\n  echo -e \"${INFO}${YW}Access it using the following URL:${CL}\"\n  echo -e \"${GATEWAY}${BGN}http://${IP}:5000${CL}\"\n}\n\nfunction update_script() {\n  header_info\n  check_container_storage\n  check_container_resources\n  if [[ ! -d /opt/ombi ]]; then\n    msg_error \"No ${APP} Installation Found!\"\n    exit\n  fi\n  if check_for_gh_release \"ombi\" \"Ombi-app/Ombi\"; then\n    msg_info \"Stopping Service\"\n    systemctl stop ombi\n    msg_ok \"Stopped Service\"\n\n    # An earlier version of this update moved these to /opt, and left them there when\n    # its download failed.\n    local file\n    for file in Ombi.db OmbiExternal.db OmbiSettings.db database.json; do\n      [[ -f \"/opt/$file\" ]] || continue\n      if [[ -e \"/opt/ombi/$file\" ]]; then\n        msg_warn \"Ombi uses /opt/ombi/$file; an earlier update left another copy in /opt/$file\"\n      else\n        mv \"/opt/$file\" \"/opt/ombi/$file\"\n      fi\n    done\n\n    # Copy the release over the install instead of wiping it, so the databases,\n    # database.json and logs next to the app stay in place.\n    CLEAN_INSTALL=0 fetch_and_deploy_gh_release \"ombi\" \"Ombi-app/Ombi\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/ombi\" \"linux-$(get_system_arch both x64 arm64).tar.gz\"\n\n    msg_info \"Starting Service\"\n    systemctl start ombi\n    msg_ok \"Started Service\"\n    msg_ok \"Updated successfully!\"\n  else\n    local release_status=$?\n    [[ \"$release_status\" == 1 ]] || return \"$release_status\"\n  fi\n  exit\n}\n\n# framework bootstrap\n# shellcheck disable=SC1090\n# Dynamic URL resolved at runtime\nsource \u003c(curl -fsSL \"$REPO_BASE/misc/bootstrap/lxc\") --script-id \"ombi\" -- \"$@\"\n",
   "source_lines": [
     "#!/usr/bin/env bash",
     "REPO_BASE=\"${REPO_BASE:-https://raw.githubusercontent.com/scripts-underground/proxmox/main}\"",
@@ -31,7 +31,7 @@
     "  $STD apt install -y libicu-dev",
     "  msg_ok \"Installed Dependencies\"",
     "",
-    "  fetch_and_deploy_gh_release \"ombi\" \"Ombi-app/Ombi\" \"prebuild\" \"latest\" \"/opt/ombi\" \"linux-$(get_system_arch).tar.gz\"",
+    "  fetch_and_deploy_gh_release \"ombi\" \"Ombi-app/Ombi\" \"prebuild\" \"latest\" \"/opt/ombi\" \"linux-$(get_system_arch both x64 arm64).tar.gz\"",
     "",
     "  msg_info \"Creating Service\"",
     "  cat \u003c\u003c EOF \u003e /etc/systemd/system/ombi.service",
@@ -71,18 +71,21 @@
     "    systemctl stop ombi",
     "    msg_ok \"Stopped Service\"",
     "",
-    "    msg_info \"Creating backup\"",
-    "    [[ -f /opt/ombi/Ombi.db ]] \u0026\u0026 mv /opt/ombi/Ombi.db /opt",
-    "    [[ -f /opt/ombi/OmbiExternal.db ]] \u0026\u0026 mv /opt/ombi/OmbiExternal.db /opt",
-    "    [[ -f /opt/ombi/OmbiSettings.db ]] \u0026\u0026 mv /opt/ombi/OmbiSettings.db /opt",
-    "    [[ -f /opt/ombi/database.json ]] \u0026\u0026 mv /opt/ombi/database.json /opt",
-    "    msg_ok \"Backup created\"",
+    "    # An earlier version of this update moved these to /opt, and left them there when",
+    "    # its download failed.",
+    "    local file",
+    "    for file in Ombi.db OmbiExternal.db OmbiSettings.db database.json; do",
+    "      [[ -f \"/opt/$file\" ]] || continue",
+    "      if [[ -e \"/opt/ombi/$file\" ]]; then",
+    "        msg_warn \"Ombi uses /opt/ombi/$file; an earlier update left another copy in /opt/$file\"",
+    "      else",
+    "        mv \"/opt/$file\" \"/opt/ombi/$file\"",
+    "      fi",
+    "    done",
     "",
-    "    CLEAN_INSTALL=1 fetch_and_deploy_gh_release \"ombi\" \"Ombi-app/Ombi\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/ombi\" \"linux-$(get_system_arch).tar.gz\"",
-    "    [[ -f /opt/Ombi.db ]] \u0026\u0026 mv /opt/Ombi.db /opt/ombi",
-    "    [[ -f /opt/OmbiExternal.db ]] \u0026\u0026 mv /opt/OmbiExternal.db /opt/ombi",
-    "    [[ -f /opt/OmbiSettings.db ]] \u0026\u0026 mv /opt/OmbiSettings.db /opt/ombi",
-    "    [[ -f /opt/database.json ]] \u0026\u0026 mv /opt/database.json /opt/ombi",
+    "    # Copy the release over the install instead of wiping it, so the databases,",
+    "    # database.json and logs next to the app stay in place.",
+    "    CLEAN_INSTALL=0 fetch_and_deploy_gh_release \"ombi\" \"Ombi-app/Ombi\" \"prebuild\" \"$CHECK_UPDATE_RELEASE\" \"/opt/ombi\" \"linux-$(get_system_arch both x64 arm64).tar.gz\"",
     "",
     "    msg_info \"Starting Service\"",
     "    systemctl start ombi",
@@ -129,7 +132,7 @@
     {
       "name": "update_script",
       "start_line": 54,
-      "end_line": 89,
+      "end_line": 92,
       "name_span": {
         "start_line": 54,
         "start_col": 10,
@@ -764,14 +767,14 @@
       "start_line": 27,
       "start_col": 86,
       "end_line": 27,
-      "end_col": 119
+      "end_col": 134
     },
     {
       "kind": "cmd-subst",
       "start_line": 27,
       "start_col": 93,
       "end_line": 27,
-      "end_col": 111
+      "end_col": 126
     },
     {
       "kind": "command",
@@ -1243,686 +1246,630 @@
       "end_col": 29
     },
     {
-      "kind": "command",
+      "kind": "comment",
       "start_line": 67,
       "start_col": 5,
       "end_line": 67,
-      "end_col": 13
+      "end_col": 86
     },
     {
-      "kind": "string-dq",
-      "start_line": 67,
-      "start_col": 14,
-      "end_line": 67,
-      "end_col": 31
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
+      "kind": "comment",
       "start_line": 68,
       "start_col": 5,
       "end_line": 68,
-      "end_col": 7
+      "end_col": 27
     },
     {
-      "kind": "test-operator",
-      "op": "-f",
-      "start_line": 68,
-      "start_col": 8,
-      "end_line": 68,
-      "end_col": 10
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 68,
-      "start_col": 29,
-      "end_line": 68,
-      "end_col": 31
-    },
-    {
-      "kind": "operator",
-      "op": "\u0026\u0026",
-      "start_line": 68,
-      "start_col": 32,
-      "end_line": 68,
-      "end_col": 34
-    },
-    {
-      "kind": "command",
-      "start_line": 68,
-      "start_col": 35,
-      "end_line": 68,
-      "end_col": 37
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
+      "kind": "keyword",
+      "op": "local",
       "start_line": 69,
       "start_col": 5,
-      "end_line": 69,
-      "end_col": 7
-    },
-    {
-      "kind": "test-operator",
-      "op": "-f",
-      "start_line": 69,
-      "start_col": 8,
       "end_line": 69,
       "end_col": 10
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 69,
-      "start_col": 37,
-      "end_line": 69,
-      "end_col": 39
-    },
-    {
-      "kind": "operator",
-      "op": "\u0026\u0026",
-      "start_line": 69,
-      "start_col": 40,
-      "end_line": 69,
-      "end_col": 42
-    },
-    {
-      "kind": "command",
-      "start_line": 69,
-      "start_col": 43,
-      "end_line": 69,
-      "end_col": 45
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 70,
-      "start_col": 5,
-      "end_line": 70,
-      "end_col": 7
-    },
-    {
-      "kind": "test-operator",
-      "op": "-f",
-      "start_line": 70,
-      "start_col": 8,
-      "end_line": 70,
-      "end_col": 10
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 70,
-      "start_col": 37,
-      "end_line": 70,
-      "end_col": 39
-    },
-    {
-      "kind": "operator",
-      "op": "\u0026\u0026",
-      "start_line": 70,
-      "start_col": 40,
-      "end_line": 70,
-      "end_col": 42
-    },
-    {
-      "kind": "command",
-      "start_line": 70,
-      "start_col": 43,
-      "end_line": 70,
-      "end_col": 45
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 71,
-      "start_col": 5,
-      "end_line": 71,
-      "end_col": 7
-    },
-    {
-      "kind": "test-operator",
-      "op": "-f",
-      "start_line": 71,
-      "start_col": 8,
-      "end_line": 71,
-      "end_col": 10
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 71,
-      "start_col": 35,
-      "end_line": 71,
-      "end_col": 37
-    },
-    {
-      "kind": "operator",
-      "op": "\u0026\u0026",
-      "start_line": 71,
-      "start_col": 38,
-      "end_line": 71,
-      "end_col": 40
-    },
-    {
-      "kind": "command",
-      "start_line": 71,
-      "start_col": 41,
-      "end_line": 71,
-      "end_col": 43
-    },
-    {
-      "kind": "command",
-      "start_line": 72,
-      "start_col": 5,
-      "end_line": 72,
-      "end_col": 11
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 72,
-      "start_col": 12,
-      "end_line": 72,
-      "end_col": 28
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 74,
+      "start_line": 69,
+      "start_col": 11,
+      "end_line": 69,
+      "end_col": 15
+    },
+    {
+      "kind": "var-name",
+      "start_line": 69,
+      "start_col": 11,
+      "end_line": 69,
+      "end_col": 15
+    },
+    {
+      "kind": "keyword",
+      "op": "for",
+      "start_line": 70,
       "start_col": 5,
+      "end_line": 70,
+      "end_col": 8
+    },
+    {
+      "kind": "var-name",
+      "start_line": 70,
+      "start_col": 9,
+      "end_line": 70,
+      "end_col": 13
+    },
+    {
+      "kind": "keyword",
+      "op": "in",
+      "start_line": 70,
+      "start_col": 14,
+      "end_line": 70,
+      "end_col": 16
+    },
+    {
+      "kind": "keyword",
+      "op": "do",
+      "start_line": 70,
+      "start_col": 72,
+      "end_line": 70,
+      "end_col": 74
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 71,
+      "start_col": 7,
+      "end_line": 71,
+      "end_col": 9
+    },
+    {
+      "kind": "test-operator",
+      "op": "-f",
+      "start_line": 71,
+      "start_col": 10,
+      "end_line": 71,
+      "end_col": 12
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 71,
+      "start_col": 13,
+      "end_line": 71,
+      "end_col": 25
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 71,
+      "start_col": 19,
+      "end_line": 71,
+      "end_col": 24
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 71,
+      "start_col": 26,
+      "end_line": 71,
+      "end_col": 28
+    },
+    {
+      "kind": "operator",
+      "op": "||",
+      "start_line": 71,
+      "start_col": 29,
+      "end_line": 71,
+      "end_col": 31
+    },
+    {
+      "kind": "command",
+      "start_line": 71,
+      "start_col": 32,
+      "end_line": 71,
+      "end_col": 40
+    },
+    {
+      "kind": "keyword",
+      "op": "if",
+      "start_line": 72,
+      "start_col": 7,
+      "end_line": 72,
+      "end_col": 9
+    },
+    {
+      "kind": "operator",
+      "op": "[[",
+      "start_line": 72,
+      "start_col": 10,
+      "end_line": 72,
+      "end_col": 12
+    },
+    {
+      "kind": "test-operator",
+      "op": "-e",
+      "start_line": 72,
+      "start_col": 13,
+      "end_line": 72,
+      "end_col": 15
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 72,
+      "start_col": 16,
+      "end_line": 72,
+      "end_col": 33
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 72,
+      "start_col": 27,
+      "end_line": 72,
+      "end_col": 32
+    },
+    {
+      "kind": "operator",
+      "op": "]]",
+      "start_line": 72,
+      "start_col": 34,
+      "end_line": 72,
+      "end_col": 36
+    },
+    {
+      "kind": "operator",
+      "op": ";",
+      "start_line": 72,
+      "start_col": 36,
+      "end_line": 72,
+      "end_col": 37
+    },
+    {
+      "kind": "keyword",
+      "op": "then",
+      "start_line": 72,
+      "start_col": 38,
+      "end_line": 72,
+      "end_col": 42
+    },
+    {
+      "kind": "command",
+      "start_line": 73,
+      "start_col": 9,
+      "end_line": 73,
+      "end_col": 17
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 73,
+      "start_col": 18,
+      "end_line": 73,
+      "end_col": 96
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 73,
+      "start_col": 39,
+      "end_line": 73,
+      "end_col": 44
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 73,
+      "start_col": 90,
+      "end_line": 73,
+      "end_col": 95
+    },
+    {
+      "kind": "keyword",
+      "op": "else",
+      "start_line": 74,
+      "start_col": 7,
       "end_line": 74,
+      "end_col": 11
+    },
+    {
+      "kind": "command",
+      "start_line": 75,
+      "start_col": 9,
+      "end_line": 75,
+      "end_col": 11
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 75,
+      "start_col": 12,
+      "end_line": 75,
+      "end_col": 24
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 75,
+      "start_col": 18,
+      "end_line": 75,
+      "end_col": 23
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 75,
+      "start_col": 25,
+      "end_line": 75,
+      "end_col": 42
+    },
+    {
+      "kind": "param-exp",
+      "start_line": 75,
+      "start_col": 36,
+      "end_line": 75,
+      "end_col": 41
+    },
+    {
+      "kind": "keyword",
+      "op": "fi",
+      "start_line": 76,
+      "start_col": 7,
+      "end_line": 76,
+      "end_col": 9
+    },
+    {
+      "kind": "keyword",
+      "op": "done",
+      "start_line": 77,
+      "start_col": 5,
+      "end_line": 77,
+      "end_col": 9
+    },
+    {
+      "kind": "comment",
+      "start_line": 79,
+      "start_col": 5,
+      "end_line": 79,
+      "end_col": 80
+    },
+    {
+      "kind": "comment",
+      "start_line": 80,
+      "start_col": 5,
+      "end_line": 80,
+      "end_col": 60
+    },
+    {
+      "kind": "var-assign",
+      "op": "=",
+      "start_line": 81,
+      "start_col": 5,
+      "end_line": 81,
       "end_col": 20
     },
     {
       "kind": "var-name",
-      "start_line": 74,
+      "start_line": 81,
       "start_col": 5,
-      "end_line": 74,
+      "end_line": 81,
       "end_col": 18
     },
     {
       "kind": "command",
-      "start_line": 74,
+      "start_line": 81,
       "start_col": 21,
-      "end_line": 74,
+      "end_line": 81,
       "end_col": 48
     },
     {
       "kind": "string-dq",
-      "start_line": 74,
+      "start_line": 81,
       "start_col": 49,
-      "end_line": 74,
+      "end_line": 81,
       "end_col": 55
     },
     {
       "kind": "string-dq",
-      "start_line": 74,
+      "start_line": 81,
       "start_col": 56,
-      "end_line": 74,
+      "end_line": 81,
       "end_col": 71
     },
     {
       "kind": "string-dq",
-      "start_line": 74,
+      "start_line": 81,
       "start_col": 72,
-      "end_line": 74,
+      "end_line": 81,
       "end_col": 82
     },
     {
       "kind": "string-dq",
-      "start_line": 74,
+      "start_line": 81,
       "start_col": 83,
-      "end_line": 74,
+      "end_line": 81,
       "end_col": 106
     },
     {
       "kind": "param-exp",
-      "start_line": 74,
+      "start_line": 81,
       "start_col": 84,
-      "end_line": 74,
+      "end_line": 81,
       "end_col": 105
     },
     {
       "kind": "string-dq",
-      "start_line": 74,
+      "start_line": 81,
       "start_col": 107,
-      "end_line": 74,
+      "end_line": 81,
       "end_col": 118
     },
     {
       "kind": "string-dq",
-      "start_line": 74,
+      "start_line": 81,
       "start_col": 119,
-      "end_line": 74,
-      "end_col": 152
+      "end_line": 81,
+      "end_col": 167
     },
     {
       "kind": "cmd-subst",
-      "start_line": 74,
+      "start_line": 81,
       "start_col": 126,
-      "end_line": 74,
-      "end_col": 144
-    },
-    {
-      "kind": "command",
-      "start_line": 74,
-      "start_col": 128,
-      "end_line": 74,
-      "end_col": 143
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 75,
-      "start_col": 5,
-      "end_line": 75,
-      "end_col": 7
-    },
-    {
-      "kind": "test-operator",
-      "op": "-f",
-      "start_line": 75,
-      "start_col": 8,
-      "end_line": 75,
-      "end_col": 10
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 75,
-      "start_col": 24,
-      "end_line": 75,
-      "end_col": 26
-    },
-    {
-      "kind": "operator",
-      "op": "\u0026\u0026",
-      "start_line": 75,
-      "start_col": 27,
-      "end_line": 75,
-      "end_col": 29
-    },
-    {
-      "kind": "command",
-      "start_line": 75,
-      "start_col": 30,
-      "end_line": 75,
-      "end_col": 32
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 76,
-      "start_col": 5,
-      "end_line": 76,
-      "end_col": 7
-    },
-    {
-      "kind": "test-operator",
-      "op": "-f",
-      "start_line": 76,
-      "start_col": 8,
-      "end_line": 76,
-      "end_col": 10
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 76,
-      "start_col": 32,
-      "end_line": 76,
-      "end_col": 34
-    },
-    {
-      "kind": "operator",
-      "op": "\u0026\u0026",
-      "start_line": 76,
-      "start_col": 35,
-      "end_line": 76,
-      "end_col": 37
-    },
-    {
-      "kind": "command",
-      "start_line": 76,
-      "start_col": 38,
-      "end_line": 76,
-      "end_col": 40
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 77,
-      "start_col": 5,
-      "end_line": 77,
-      "end_col": 7
-    },
-    {
-      "kind": "test-operator",
-      "op": "-f",
-      "start_line": 77,
-      "start_col": 8,
-      "end_line": 77,
-      "end_col": 10
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 77,
-      "start_col": 32,
-      "end_line": 77,
-      "end_col": 34
-    },
-    {
-      "kind": "operator",
-      "op": "\u0026\u0026",
-      "start_line": 77,
-      "start_col": 35,
-      "end_line": 77,
-      "end_col": 37
-    },
-    {
-      "kind": "command",
-      "start_line": 77,
-      "start_col": 38,
-      "end_line": 77,
-      "end_col": 40
-    },
-    {
-      "kind": "operator",
-      "op": "[[",
-      "start_line": 78,
-      "start_col": 5,
-      "end_line": 78,
-      "end_col": 7
-    },
-    {
-      "kind": "test-operator",
-      "op": "-f",
-      "start_line": 78,
-      "start_col": 8,
-      "end_line": 78,
-      "end_col": 10
-    },
-    {
-      "kind": "operator",
-      "op": "]]",
-      "start_line": 78,
-      "start_col": 30,
-      "end_line": 78,
-      "end_col": 32
-    },
-    {
-      "kind": "operator",
-      "op": "\u0026\u0026",
-      "start_line": 78,
-      "start_col": 33,
-      "end_line": 78,
-      "end_col": 35
-    },
-    {
-      "kind": "command",
-      "start_line": 78,
-      "start_col": 36,
-      "end_line": 78,
-      "end_col": 38
-    },
-    {
-      "kind": "command",
-      "start_line": 80,
-      "start_col": 5,
-      "end_line": 80,
-      "end_col": 13
-    },
-    {
-      "kind": "string-dq",
-      "start_line": 80,
-      "start_col": 14,
-      "end_line": 80,
-      "end_col": 32
+      "end_line": 81,
+      "end_col": 159
     },
     {
       "kind": "command",
       "start_line": 81,
-      "start_col": 5,
+      "start_col": 128,
       "end_line": 81,
+      "end_col": 143
+    },
+    {
+      "kind": "command",
+      "start_line": 83,
+      "start_col": 5,
+      "end_line": 83,
+      "end_col": 13
+    },
+    {
+      "kind": "string-dq",
+      "start_line": 83,
+      "start_col": 14,
+      "end_line": 83,
+      "end_col": 32
+    },
+    {
+      "kind": "command",
+      "start_line": 84,
+      "start_col": 5,
+      "end_line": 84,
       "end_col": 14
     },
     {
       "kind": "command",
-      "start_line": 82,
+      "start_line": 85,
       "start_col": 5,
-      "end_line": 82,
+      "end_line": 85,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 82,
+      "start_line": 85,
       "start_col": 12,
-      "end_line": 82,
+      "end_line": 85,
       "end_col": 29
     },
     {
       "kind": "command",
-      "start_line": 83,
+      "start_line": 86,
       "start_col": 5,
-      "end_line": 83,
+      "end_line": 86,
       "end_col": 11
     },
     {
       "kind": "string-dq",
-      "start_line": 83,
+      "start_line": 86,
       "start_col": 12,
-      "end_line": 83,
+      "end_line": 86,
       "end_col": 35
     },
     {
       "kind": "keyword",
       "op": "else",
-      "start_line": 84,
+      "start_line": 87,
       "start_col": 3,
-      "end_line": 84,
+      "end_line": 87,
       "end_col": 7
     },
     {
       "kind": "keyword",
       "op": "local",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 5,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 10
     },
     {
       "kind": "var-assign",
       "op": "=",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 11,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 28
     },
     {
       "kind": "var-name",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 11,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 25
     },
     {
       "kind": "param-exp",
-      "start_line": 85,
+      "start_line": 88,
       "start_col": 26,
-      "end_line": 85,
+      "end_line": 88,
       "end_col": 28
     },
     {
       "kind": "operator",
       "op": "[[",
-      "start_line": 86,
+      "start_line": 89,
       "start_col": 5,
-      "end_line": 86,
+      "end_line": 89,
       "end_col": 7
     },
     {
       "kind": "string-dq",
-      "start_line": 86,
+      "start_line": 89,
       "start_col": 8,
-      "end_line": 86,
+      "end_line": 89,
       "end_col": 25
     },
     {
       "kind": "param-exp",
-      "start_line": 86,
+      "start_line": 89,
       "start_col": 9,
-      "end_line": 86,
+      "end_line": 89,
       "end_col": 24
     },
     {
       "kind": "test-operator",
       "op": "==",
-      "start_line": 86,
+      "start_line": 89,
       "start_col": 26,
-      "end_line": 86,
+      "end_line": 89,
       "end_col": 28
     },
     {
       "kind": "operator",
       "op": "]]",
-      "start_line": 86,
+      "start_line": 89,
       "start_col": 31,
-      "end_line": 86,
+      "end_line": 89,
       "end_col": 33
     },
     {
       "kind": "operator",
       "op": "||",
-      "start_line": 86,
+      "start_line": 89,
       "start_col": 34,
-      "end_line": 86,
+      "end_line": 89,
       "end_col": 36
     },
     {
       "kind": "command",
-      "start_line": 86,
+      "start_line": 89,
       "start_col": 37,
-      "end_line": 86,
+      "end_line": 89,
       "end_col": 43
     },
     {
       "kind": "string-dq",
-      "start_line": 86,
+      "start_line": 89,
       "start_col": 44,
-      "end_line": 86,
+      "end_line": 89,
       "end_col": 61
     },
     {
       "kind": "param-exp",
-      "start_line": 86,
+      "start_line": 89,
       "start_col": 45,
-      "end_line": 86,
+      "end_line": 89,
       "end_col": 60
     },
     {
       "kind": "keyword",
       "op": "fi",
-      "start_line": 87,
+      "start_line": 90,
       "start_col": 3,
-      "end_line": 87,
+      "end_line": 90,
       "end_col": 5
     },
     {
       "kind": "command",
-      "start_line": 88,
+      "start_line": 91,
       "start_col": 3,
-      "end_line": 88,
+      "end_line": 91,
       "end_col": 7
     },
     {
       "kind": "operator",
       "op": "}",
-      "start_line": 89,
+      "start_line": 92,
       "start_col": 1,
-      "end_line": 89,
+      "end_line": 92,
       "end_col": 2
     },
     {
       "kind": "comment",
-      "start_line": 91,
+      "start_line": 94,
       "start_col": 1,
-      "end_line": 91,
+      "end_line": 94,
       "end_col": 22
     },
     {
       "kind": "comment",
-      "start_line": 92,
+      "start_line": 95,
       "start_col": 1,
-      "end_line": 92,
+      "end_line": 95,
       "end_col": 28
     },
     {
       "kind": "comment",
-      "start_line": 93,
+      "start_line": 96,
       "start_col": 1,
-      "end_line": 93,
+      "end_line": 96,
       "end_col": 34
     },
     {
       "kind": "command",
-      "start_line": 94,
+      "start_line": 97,
       "start_col": 1,
-      "end_line": 94,
+      "end_line": 97,
       "end_col": 7
     },
     {
       "kind": "proc-subst",
-      "start_line": 94,
+      "start_line": 97,
       "start_col": 8,
-      "end_line": 94,
+      "end_line": 97,
       "end_col": 53
     },
     {
       "kind": "command",
-      "start_line": 94,
+      "start_line": 97,
       "start_col": 10,
-      "end_line": 94,
+      "end_line": 97,
       "end_col": 14
     },
     {
       "kind": "string-dq",
-      "start_line": 94,
+      "start_line": 97,
       "start_col": 21,
-      "end_line": 94,
+      "end_line": 97,
       "end_col": 52
     },
     {
       "kind": "param-exp",
-      "start_line": 94,
+      "start_line": 97,
       "start_col": 22,
-      "end_line": 94,
+      "end_line": 97,
       "end_col": 32
     },
     {
       "kind": "string-dq",
-      "start_line": 94,
+      "start_line": 97,
       "start_col": 66,
-      "end_line": 94,
+      "end_line": 97,
       "end_col": 72
     },
     {
       "kind": "string-dq",
-      "start_line": 94,
+      "start_line": 97,
       "start_col": 76,
-      "end_line": 94,
+      "end_line": 97,
       "end_col": 80
     },
     {
       "kind": "param-exp",
-      "start_line": 94,
+      "start_line": 97,
       "start_col": 77,
-      "end_line": 94,
+      "end_line": 97,
       "end_col": 79
     }
   ],
-  "bootstrap_line": 94,
+  "bootstrap_line": 97,
   "hooks": {
     "header_info": false,
     "install_script": true,
