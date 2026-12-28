@@ -21,6 +21,11 @@ var_unprivileged="${var_unprivileged:-1}"
 var_lxc_git_repo="${var_lxc_git_repo:-crocodilestick/Calibre-Web-Automated}"
 
 function install_script() {
+  if [[ ! "${var_appversion:-latest}" =~ ^(latest|v?4\..*)$ ]]; then
+    msg_error "Only 4.x is supported, not ${var_appversion}"
+    return 65
+  fi
+
   msg_info "Installing Dependencies"
   $STD apt install -y --no-install-recommends \
     build-essential \
@@ -369,6 +374,10 @@ function update_script() {
   fi
 
   if check_for_gh_release "calibre-web-automated" "$var_lxc_git_repo" "latest" "" "v4."; then
+    if [[ ! "$CHECK_UPDATE_RELEASE" =~ ^v?4\. ]]; then
+      msg_error "Only 4.x is supported, not ${CHECK_UPDATE_RELEASE}"
+      return 65
+    fi
     msg_info "Stopping Services"
     systemctl stop calibre-web-automated cwa-metadata-detector cwa-ingest cwa-auto-zipper
     msg_ok "Stopped Services"
