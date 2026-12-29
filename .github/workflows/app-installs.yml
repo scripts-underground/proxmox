@@ -17,6 +17,8 @@ on:
       - scripts/lxc/configarr.sh
       - scripts/lxc/recyclarr.sh
       - scripts/lxc/ironclaw.sh
+      - scripts/lxc/alpine-ironclaw.sh
+      - scripts/lxc/mafl.sh
       - misc/**
       - tests/installs/**
       - .github/workflows/app-installs.yml
@@ -47,6 +49,8 @@ jobs:
           - configarr
           - recyclarr
           - ironclaw
+          - alpine-ironclaw
+          - mafl
     steps:
       - uses: actions/checkout@v6
         with:

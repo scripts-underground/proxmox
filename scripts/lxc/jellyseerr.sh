@@ -106,13 +106,13 @@ function update_script() {
     # rename leaves the open file of this running updater alone, so it still finishes.
     jellyseerr_publish_updater() {
       local command=/usr/local/sbin/update stage status
-      declare -F run_downloaded_script _tools_stage_dir > /dev/null || return $?
+      declare -F run_downloaded_script _tools_stage_dir _tools_mount_of > /dev/null || return $?
       stage=$(mktemp /usr/local/sbin/.update.XXXXXXXX) || return $?
       if {
         # "Update Apps" on the host reads the app from this line. Without a script ID it
         # treats the requirements as unknown: they are those of the other project's script.
         printf '#!/usr/bin/env bash\ndeclare -- NSAPP=seerr\n' &&
-          declare -f run_downloaded_script _tools_stage_dir &&
+          declare -f run_downloaded_script _tools_stage_dir _tools_mount_of &&
           printf '%s\n' 'msg_error() { builtin printf "%s\n" "$*" >&2; }' &&
           printf 'run_downloaded_script %q %q\nexit "$?"\n' \
             https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/ct/seerr.sh bash
