@@ -19,6 +19,7 @@ on:
       - scripts/lxc/ironclaw.sh
       - scripts/lxc/alpine-ironclaw.sh
       - scripts/lxc/mafl.sh
+      - scripts/lxc/communico.sh
       - misc/**
       - tests/installs/**
       - .github/workflows/app-installs.yml
@@ -51,15 +52,21 @@ jobs:
           - ironclaw
           - alpine-ironclaw
           - mafl
+          - communico
+        include:
+          - app: communico-upgrade
+            target: communico
+            initial_release: v0.1.3
     steps:
       - uses: actions/checkout@v6
         with:
           # The checkout is served to the container.
           persist-credentials: false
       - name: Install, use, update and restart ${{ matrix.app }}
-        run: sudo --preserve-env=GITHUB_TOKEN tests/installs/run.sh "$APP" "$RUNNER_TEMP/evidence"
+        run: sudo --preserve-env=GITHUB_TOKEN,COMMUNICO_INITIAL_RELEASE tests/installs/run.sh "$APP" "$RUNNER_TEMP/evidence"
         env:
-          APP: ${{ matrix.app }}
+          APP: ${{ matrix.target || matrix.app }}
+          COMMUNICO_INITIAL_RELEASE: ${{ matrix.initial_release }}
           # Release lookups share one small limit per address without it.
           GITHUB_TOKEN: ${{ github.token }}
       - name: Keep the logs
