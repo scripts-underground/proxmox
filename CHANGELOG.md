@@ -14,7 +14,7 @@ Everything since 2026-07-16. The catalogue now has 607 containers, 29 addons, 12
 ### Feature
 
 - Most of the catalogue was ported from community-scripts, including 23 addons (#40). Among the scripts written here are Calibre-Web Automated, Communico, Globnotes, HedgeDoc, Kanboard, Kosmozoo, LocalSend-NAS, Netdata, Open WebUI, Pingvin Share, REA, Scrutiny and Strata.
-- `update --clean` installs the selected release again, also when nothing is newer. In most apps, an update that stopped halfway is done again the next time (#48).
+- In most apps, `update --clean` installs the selected release again, also when nothing is newer, and an update that stopped halfway is done again the next time (#48).
 - Containers can start with the host, and the installer checks the chosen network bridge (#142).
 - Many apps can be installed from a fork, a branch, a tag or a commit, also from the website (#18, #189).
 - A read-only MCP server lets AI assistants search the catalogue and plan an installation (#136). It can be installed on the Proxmox VE host or in a container (#175).
@@ -32,7 +32,7 @@ Everything since 2026-07-16. The catalogue now has 607 containers, 29 addons, 12
 
 ### Known limits
 
-- An existing container keeps the `update` command it was installed with, without the fixes above. To update with them, run the command from the website inside the container instead of `update`.
+- An existing container keeps the `update` command it was installed with, without the fixes above. To update with them, run the command from the website inside the container instead of `update`. If the app was installed from a fork, a branch or a commit, choose the same one on the website first.
 - A new privileged container gets access to all devices for USB passthrough. Unprivileged ones, the default, do not.
 - About 20 apps may not install or update with the newest version of their project, because it changed its files or its Node.js version.
 - Zammad cannot be installed on Debian 13, which rejects the key of its package source. Use the default, Debian 12.
