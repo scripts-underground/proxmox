@@ -95,6 +95,15 @@ def binary_version(ctid):
     return version
 
 
+def require_current_release(ctid):
+    release = request(
+        "https://api.github.com", "/repos/thrudhame/communico/releases/latest",
+        token=os.environ.get("GITHUB_TOKEN"),
+    )
+    require(binary_version(ctid) == "communico " + release["tag_name"].removeprefix("v"),
+            "Installed executable matches the independently queried latest release")
+
+
 def check_backups(base, ctid):
     token = login(base)
     discovery = request(base, "/api/v1/discovery")
@@ -184,6 +193,7 @@ def create(base, state, ctid):
     }))
     os.chmod(state / "fixture.json", 0o600)
     if not legacy:
+        require_current_release(ctid)
         check_backups(base, ctid)
     print("ok: wizard, first account and Matrix room are usable")
 
@@ -223,7 +233,7 @@ def final(base, state, ctid):
         result = guest(ctid, "update", "--clean")
         require("Updated successfully!" in result.stdout, "Forced upgrade completes")
         require(snapshot(ctid) == before, "Upgrade preserves unit, override and config")
-        require(binary_version(ctid) != "communico 0.1.3", "Upgrade installs the current executable")
+        require_current_release(ctid)
         kept(base, state, ctid)
         print("ok: real v0.1.3 Home upgrades with its port, account, room and settings intact")
     else:

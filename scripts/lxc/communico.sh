@@ -63,7 +63,16 @@ function install_script() {
     fi
   }
 
-  local stage requested version service_tmpdir status=0
+  communico_setup_environment() {
+    # Older releases reject unknown COMMUNICO_* names before starting setup.
+    if dpkg --compare-versions "$1" ge 0.2.0; then
+      printf '%s\n' COMMUNICO_SETUP_DEFAULT_ADMIN_BIND=0.0.0.0
+    else
+      printf '%s\n' COMMUNICO_ADMIN_HTTP_PORT=80
+    fi
+  }
+
+  local stage requested version service_tmpdir setup_environment status=0
   # The LXC creator passes its version override as APPLICATION_VERSION.
   requested=$(var_appversion="${var_appversion:-${APPLICATION_VERSION:-}}" _app_release_version communico latest) || return $?
 
@@ -84,6 +93,7 @@ function install_script() {
   service_tmpdir=${var_lxc_tmpdir//\\/\\\\}
   service_tmpdir=${service_tmpdir//\"/\\\"}
   service_tmpdir=${service_tmpdir//%/%%}
+  setup_environment=$(communico_setup_environment "$version") || return $?
   cat << EOF > /etc/systemd/system/communico.service
 [Unit]
 Description=Communico Matrix homeserver
@@ -96,7 +106,7 @@ StateDirectory=communico
 StateDirectoryMode=0750
 WorkingDirectory=/var/lib/communico
 Environment="TMPDIR=$service_tmpdir"
-Environment=COMMUNICO_SETUP_DEFAULT_ADMIN_BIND=0.0.0.0
+Environment=$setup_environment
 ExecStart=/usr/local/bin/communico serve
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE

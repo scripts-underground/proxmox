@@ -298,12 +298,18 @@ communico_assert_install() {
   check "$(stat -c '%a %u:%g' "$unit")" '644 0:0' 'Unit ownership and mode'
   for line in User=communico Group=communico StateDirectory=communico StateDirectoryMode=0750 \
     "WorkingDirectory=$c/app-state" "ExecStart=$c/local/bin/communico serve" \
-    "Environment=\"TMPDIR=$c/tmp\"" Environment=COMMUNICO_SETUP_DEFAULT_ADMIN_BIND=0.0.0.0 AmbientCapabilities=CAP_NET_BIND_SERVICE \
+    "Environment=\"TMPDIR=$c/tmp\"" AmbientCapabilities=CAP_NET_BIND_SERVICE \
     CapabilityBoundingSet=CAP_NET_BIND_SERVICE NoNewPrivileges=yes Restart=on-failure RestartSec=2 \
     TimeoutStopSec=60 WantedBy=multi-user.target; do
     check "$(grep -Fx "$line" "$unit" || true)" "$line" "Unit sets $line"
   done
-  check "$(grep -c '^Environment=COMMUNICO_ADMIN_HTTP_PORT=' "$unit" || true)" 0 'Wizard owns the saved Admin port, without a permanent environment override'
+  if [[ "$variant" == fresh-pin* ]]; then
+    check "$(grep -c '^Environment=COMMUNICO_ADMIN_HTTP_PORT=80$' "$unit" || true)" 1 'Pre-0.2 pinned installs retain their supported port setting'
+    check "$(grep -c '^Environment=COMMUNICO_SETUP_DEFAULT_ADMIN_BIND=' "$unit" || true)" 0 'Pre-0.2 pins do not receive an unsupported environment name'
+  else
+    check "$(grep -c '^Environment=COMMUNICO_SETUP_DEFAULT_ADMIN_BIND=0.0.0.0$' "$unit" || true)" 1 'Current setup suggests the LAN Admin bind'
+    check "$(grep -c '^Environment=COMMUNICO_ADMIN_HTTP_PORT=' "$unit" || true)" 0 'Wizard owns the saved Admin port, without a permanent environment override'
+  fi
   check "$(test -e "$c/app-state" && printf present || printf absent)" absent 'Leaves application setup and data to Communico'
   check "$(cat "$c/start-observations")" "$(communico_digest "$c/payload/consumer") absent" 'First start sees verified binary before marker publication'
   check "$(cat "$c/root/.communico")" "$version" 'Install marks the normalized release after start'
