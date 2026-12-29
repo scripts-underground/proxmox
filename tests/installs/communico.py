@@ -138,13 +138,23 @@ def create(base, state, ctid):
         status = request(base, "/api/v1/setup/status")
         require(status["listenPort"] == 80 and status["adminPort"] == 80, "Setup and proposed Admin use port80")
         require(status["adminBind"] == "0.0.0.0", "Setup suggests LAN-accessible Admin bind")
-        # Missing recovery code must refuse before reading any backup inputs.
+        # Recovery requires protected transport; LAN HTTP is not sufficient.
         try:
             request(base, "/api/v1/setup/restore/inspect", "POST", {})
         except HTTPError as error:
-            require(error.code == 403, "Restore route requires the private recovery code")
+            require(error.code == 403 and json.load(error)["code"] == "trusted_transport_required",
+                    "Restore refuses plain LAN HTTP")
         else:
-            raise AssertionError("Restore accepted a request without its recovery code")
+            raise AssertionError("Restore accepted plain LAN HTTP")
+        # Loopback passes the transport check, but still needs the console code.
+        refusal = guest(
+            ctid, "curl", "-sS", "-w", "\n%{http_code}",
+            "-H", "Origin: http://127.0.0.1", "-H", "Content-Type: application/json",
+            "--data", "{}", "http://127.0.0.1/api/v1/setup/restore/inspect",
+        ).stdout
+        body, status_code = refusal.rsplit("\n", 1)
+        require(status_code == "401" and json.loads(body)["code"] == "recovery_code_invalid",
+                "Loopback restore still requires the private recovery code")
     result = request(base, "/api/v1/setup/home", "POST", {
         "serverName": "communico-install.invalid",
         "publicUrl": "https://communico-install.invalid",

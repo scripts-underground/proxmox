@@ -26,6 +26,8 @@ Optional ports include `443` for HTTPS, `8448` for federation TLS, and `8443` fo
 
 In v0.2.0, open **Admin > Backups** to create a recovery kit and configure encrypted incremental backups. Destinations include local folders, mounted SMB/NFS storage, S3-compatible services, SFTP and WebDAV, with schedules as often as every 15 minutes, retention, storage checks and restore drills. The installer does not choose destinations, generate recovery keys or start backups for you.
 
+Recovery-kit creation/export and initial Restore require HTTPS or loopback HTTP, not plain LAN HTTP. If SSH access to the container is configured, forward its Admin port with `ssh -N -L 8080:127.0.0.1:80 <ssh-user>@<container-ip>` and open `http://127.0.0.1:8080/`. Substitute your saved Admin port for `80` after setup.
+
 Keep the recovery kit off-server, separately from the backups. A folder on the LXC's own disk is not protection against losing that disk. Each person should also save their Matrix chat recovery key: a server backup cannot decrypt their encrypted chat history.
 
 SMB/NFS destinations must already be mounted and writable by the `communico` service user. In an unprivileged LXC, arrange the Proxmox host-side mount/bind mount and UID/GID mapping accordingly; do not make the container privileged just to mount a NAS. The script does not mount shares, change NAS permissions or install backup schedules outside Communico.
