@@ -15,7 +15,7 @@ New tests that need no guest context go in `tests/standalone/`.
 
 `.github/workflows/app-installs.yml` installs HedgeDoc, Pingvin Share, Storyteller,
 Scrutiny, InfluxDB, Redis, SFTPGo, Whisparr, Ombi, Shiori, Configarr, Recyclarr,
-IronClaw (Debian and Alpine) and Mafl for real, on pull requests that touch them or `misc/`, or when started by hand.
+IronClaw (Debian and Alpine), Mafl and Communico for real, on pull requests that touch them or `misc/`, or when started by hand.
 For each app `tests/installs/run.sh` runs the normal install command from the checkout,
 uses the app, runs `update` and, where supported, `update --clean`, restarts the container, and
 checks after each step that the app answers and the stored data is still there.

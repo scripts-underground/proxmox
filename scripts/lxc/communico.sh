@@ -96,7 +96,7 @@ StateDirectory=communico
 StateDirectoryMode=0750
 WorkingDirectory=/var/lib/communico
 Environment="TMPDIR=$service_tmpdir"
-Environment=COMMUNICO_ADMIN_HTTP_PORT=80
+Environment=COMMUNICO_SETUP_DEFAULT_ADMIN_BIND=0.0.0.0
 ExecStart=/usr/local/bin/communico serve
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
@@ -118,8 +118,11 @@ EOF
 function post_install_script() {
   msg_ok "Completed successfully!\n"
   echo -e "${CREATING}${GN}${APP} setup has been successfully initialized!${CL}"
-  echo -e "${INFO}${YW}Open the Setup Wizard from your trusted network:${CL}"
+  echo -e "${INFO}${YW}Open the Setup Wizard from your trusted network to create Home, pair a Facade, or restore Home:${CL}"
   echo -e "${GATEWAY}${BGN}http://${IP}/${CL}"
+  echo -e "${INFO}${YW}For restore, read the recovery code inside the container: journalctl -u communico${CL}"
+  echo -e "${INFO}${YW}Restore and recovery-kit operations require HTTPS or an SSH loopback tunnel; see the catalogue guide.${CL}"
+  echo -e "${INFO}${YW}After Home setup, configure encrypted backups in Admin > Backups and save the recovery kit off-server.${CL}"
 }
 
 function update_script() {
@@ -268,6 +271,7 @@ function update_script() {
     rm -rf -- "$stage" || { [[ $status != 0 ]] || status=252; }
     [[ $status == 0 ]] || return "$status"
     printf '%s\n' "$version" > "$HOME/.communico"
+    msg_ok "Updated successfully!"
   else
     status=$?
     [[ "$status" == 1 ]] || return "$status"
