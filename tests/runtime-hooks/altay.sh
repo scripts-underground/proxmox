@@ -442,11 +442,14 @@ runtime_hooks_assert() {
 runtime_hooks_retry_needed() {
   [[ "$variant" == start || "$variant" == health ]] || return 1
   sha256sum "$c/local/sbin/update" > "$c/frozen-update"
+  : > "$c/requests"
   : > "$c/order"
 }
 
 runtime_hooks_retry_assert() {
   altay_assert_published
+  check "$(grep -c '/releases/latest$' "$c/requests" || true)" 1 'Fresh retry resolves latest exactly once'
+  check "$(grep '/releases/tags/' "$c/requests" || true)" 'https://api.github.com/repos/alexindigo/altay/releases/tags/v0.1.0' 'Fresh retry fetches the selected raw tag'
   check "$(cat "$c/root/.altay")" 0.1.0 'Fresh retry marks admitted release'
   check "$(sha256sum "$c/local/sbin/update")" "$(cat "$c/frozen-update")" 'Retry executes same frozen updater'
   check "$(cat "$c/recovery-state")" active 'Retry fulfills restart obligation'
