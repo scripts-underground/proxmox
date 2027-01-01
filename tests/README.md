@@ -15,7 +15,7 @@ New tests that need no guest context go in `tests/standalone/`.
 
 `.github/workflows/app-installs.yml` installs HedgeDoc, Pingvin Share, Storyteller,
 Scrutiny, InfluxDB, Redis, SFTPGo, Whisparr, Ombi, Shiori, Configarr, Recyclarr,
-IronClaw (Debian and Alpine), Mafl and Communico for real, on pull requests that touch them or `misc/`, or when started by hand.
+IronClaw (Debian and Alpine), Mafl, Communico and Altay for real, on pull requests that touch them or `misc/`, or when started by hand.
 For each app `tests/installs/run.sh` runs the normal install command from the checkout,
 uses the app, runs `update` and, where supported, `update --clean`, restarts the container, and
 checks after each step that the app answers and the stored data is still there.
@@ -28,6 +28,18 @@ throwaway one.
 
 To add an app, add `tests/installs/<slug>.sh` with `UNITS`, `app_serves`, `app_create`
 and `app_kept`, and list it in the workflow.
+
+Altay's real published executable serves its embedded setup page and health
+endpoint as a non-root service. The case creates the first admin, calendar and
+address book through the public API, configures fixture-CA-trusted native HTTPS
+(hostname verification stays enabled), and writes/reads CalDAV and CardDAV data.
+An operator-selected TOML file, environment file and working directory select a
+different database and HTTP health port before no-op/forced updates and reboot.
+The consumer checks retained settings/unit/certificate metadata, then restores
+both an updater backup and a separate active native backup after changing the
+records, proving the earlier values return and before-restore data is retained.
+Only disposable synthetic fixture credentials are used. This is Home packaging
+qualification, not real phone sync, public Facade or live ACME qualification.
 
 ## Real VM installs
 
