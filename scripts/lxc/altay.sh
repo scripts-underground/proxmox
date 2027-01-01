@@ -449,7 +449,7 @@ function update_script() {
         *) frozen+=("$record") ;;
       esac
     done
-    properties=$(jq -Rsc 'split("\u0000") | .[:-1] | map(@json) | join(" ")' "$stage/context.env") || return 65
+    properties=$(jq -Rrsc 'split("\u0000") | .[:-1] | map(@json) | join(" ")' "$stage/context.env") || return 65
     cli_context=("${frozen[@]}" "--property=Environment=$properties")
     altay_context_unchanged
   }

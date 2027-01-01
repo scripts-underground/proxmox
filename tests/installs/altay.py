@@ -399,6 +399,12 @@ def refuse_drift(base, state, ctid, fixture):
         # Restoring bytes does not establish the old process loaded them.
         guest(ctid, "systemctl", "restart", "altay")
         wait_ready(base)
+    # Refused updates deliberately retain the framework's pending flag. Fulfil
+    # that real retry before the runner checks the ordinary no-update path.
+    guest(ctid, "update", "--clean")
+    client, https = tls_client(state, base)
+    login(client, https)
+    read_items(client, https, fixture)
     fixture["snapshot"] = snapshot(ctid)
     (state / "fixture.json").write_text(json.dumps(fixture))
     print("ok: active EnvironmentFile, TOML and loaded-unit drift refuse before update effects")

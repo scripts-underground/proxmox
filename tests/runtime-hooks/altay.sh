@@ -179,9 +179,10 @@ runtime_hooks_model() {
     command mv "$@"
   }
   systemd-run() {
-    local command_args=() argument after=0
+    local command_args=() argument after=0 environment=''
     printf '%s\n' "$@" >> "$c/cli-properties"
     for argument in "$@"; do
+      case "$argument" in --property=Environment=*) environment=${argument#--property=Environment=} ;; esac
       if [[ "$after" == 1 ]]; then command_args+=("$argument"); fi
       if [[ "$argument" == -- ]]; then after=1; fi
     done
@@ -191,6 +192,7 @@ runtime_hooks_model() {
     fi
     case "${command_args[1]}" in
       backup)
+        [[ "$environment" == '"ALTAY_INSTALLATION=service" '* ]] || return 64
         printf 'backup\n' >> "$c/order"
         [[ "$APP_FAULT" != backup ]] || return 51
         command cp "$c/app-state/selected/altay.sqlite" "${command_args[2]}"
