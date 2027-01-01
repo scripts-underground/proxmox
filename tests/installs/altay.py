@@ -274,7 +274,8 @@ def create(base, state, ctid):
     guest(ctid, "sh", "-c",
           'for f in /var/lib/altay/altay.sqlite* /var/lib/altay/altay.lock; do '
           '[ ! -e "$f" ] || mv "$f" "$1/"; done', "_", DATA)
-    guest(ctid, "mkdir", "-p", "/etc/altay/operator", "/etc/systemd/system/altay.service.d")
+    guest(ctid, "install", "-d", "-m", "0755", "-o", "root", "-g", "root",
+          "/etc/altay/operator", "/etc/systemd/system/altay.service.d")
     write_guest(ctid, CONFIG, settings(DATA))
     write_guest(ctid, ENVIRONMENT, 'ALTAY_HTTP_PORT="8097"\nUNRELATED_FILE="a b $literal"\n',
                 "root:altay", "0640")
