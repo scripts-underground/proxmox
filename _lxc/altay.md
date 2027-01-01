@@ -103,6 +103,17 @@ only the executable. Config, units/drop-ins, certificates and data stay in place
 the application owns database migrations. An initially stopped service stays
 stopped. `update --clean` forces same-release redeployment.
 
+If the service uses another non-root numeric UID, its private backup root is
+`/var/backups/altay-<uid>` instead. Existing `/var/backups/altay` permissions and
+earlier backups are not changed. An existing root with unsafe type, ownership or
+permissions is refused, not repaired automatically.
+
+For an active service, the updater compares its actual process environment with
+the next CLI context and checks settings/EnvironmentFile identities and precise
+change times against startup. Edited inputs or a unit reload without a matching
+service restart refuse before backup or stop. Reconcile settings and deliberately
+restart Altay first; then retry. These drift checks do not lock out other editors.
+
 Keep those private backups and recovery files, including after a failure. A failed
 restart/health check leaves the update pending for a fresh `update` retry; it does
 not automatically restore a database or downgrade a running application. Going

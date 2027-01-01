@@ -214,6 +214,102 @@ function update_script() {
     fi
   }
 
+  altay_context_refused() {
+    msg_error "Altay context is unproven or changed ($1). Reconcile settings and deliberately restart Altay before updating."
+    return 65
+  }
+
+  altay_loaded_identity() {
+    jq -ec '.data[0] | with_entries(select(.key |
+      IN("User", "Group", "WorkingDirectory", "SupplementaryGroups", "UMask",
+         "Environment", "EnvironmentFiles", "PassEnvironment", "UnsetEnvironment",
+         "ExecStart", "ExecStartEx", "MainPID", "ExecMainStartTimestamp",
+         "ExecMainStartTimestampMonotonic")))' <<< "$1"
+  }
+
+  altay_process_identity() {
+    local proc="/proc/$cli_pid" record ticks credentials cwd executable command_line
+    record=$(cat "$proc/stat") || return 65
+    record=${record##*) }
+    ticks=$(awk '{print $20}' <<< "$record") || return 65
+    [[ "$ticks" =~ ^[0-9]+$ ]] || return 65
+    credentials=$(awk '/^(Uid|Gid):/ {print $2 ":" $3 ":" $4 ":" $5}' "$proc/status") || return 65
+    [[ "$credentials" == "$cli_uid:$cli_uid:$cli_uid:$cli_uid"$'\n'"$cli_gid:$cli_gid:$cli_gid:$cli_gid" ]] || return 65
+    cwd=$(readlink -e -- "$proc/cwd") || return 65
+    [[ "$cwd" == "$cli_cwd" ]] || return 65
+    executable=$(stat -Lc '%d:%i' -- "$proc/exe") || return 65
+    [[ "$executable" == "$(stat -Lc '%d:%i' -- /usr/local/bin/altay)" ]] || return 65
+    command_line=$(jq -Rsc 'split("\u0000") | .[:-1]' "$proc/cmdline") || return 65
+    [[ "$command_line" == '["/usr/local/bin/altay","serve"]' ]] || return 65
+    printf '%s\n%s\n%s\n%s\n' "$ticks" "$credentials" "$cwd" "$executable"
+  }
+
+  altay_input_identity() {
+    local path target metadata modified changed ns
+    for path in "${cli_inputs[@]}"; do
+      [[ -f "$path" ]] || return 65
+      target=$(readlink -e -- "$path") || return 65
+      metadata=$(stat -c '%d:%i:%f:%u:%g:%s:%y:%z' -- "$path") || return 65
+      printf '%s\n%s\n%s\n' "$path" "$target" "$metadata"
+      metadata=$(stat -Lc '%d:%i:%f:%u:%g:%s:%y:%z' -- "$path") || return 65
+      printf '%s\n' "$metadata"
+      if [[ "$previous_state" == active ]]; then
+        # GNU stat/date retain nanoseconds; systemd's native timestamp is usec.
+        # Both the symlink itself and its effective target must predate startup.
+        for changed in "$(stat -c '%y' -- "$path")" "$(stat -c '%z' -- "$path")" \
+          "$(stat -Lc '%y' -- "$path")" "$(stat -Lc '%z' -- "$path")"; do
+          modified=$(date -d "$changed" +%s%N) || return 65
+          [[ "$modified" =~ ^[0-9]{19}$ ]] || return 65
+          ns=$((cli_started * 1000))
+          ((modified <= ns)) || return 65
+        done
+      fi
+    done
+  }
+
+  altay_context_unchanged() {
+    local json observed
+    [[ "$(systemctl show --property=NeedDaemonReload --value altay)" == no ]] ||
+      {
+        altay_context_refused "unit reload required"
+        return $?
+      }
+    [[ "$(systemctl show --property=ActiveState --value altay)" == "$previous_state" ]] ||
+      {
+        altay_context_refused "service state"
+        return $?
+      }
+    json=$(busctl --json=short --timeout=30 call org.freedesktop.systemd1 \
+      /org/freedesktop/systemd1/unit/altay_2eservice \
+      org.freedesktop.DBus.Properties GetAll s org.freedesktop.systemd1.Service) || return $?
+    observed=$(altay_loaded_identity "$json") || return 65
+    [[ "$observed" == "$cli_loaded" ]] ||
+      {
+        altay_context_refused "loaded service properties"
+        return $?
+      }
+    if [[ "$previous_state" == active ]]; then
+      observed=$(altay_process_identity) || {
+        altay_context_refused "running process"
+        return $?
+      }
+      [[ "$observed" == "$cli_process" ]] ||
+        {
+          altay_context_refused "running process identity"
+          return $?
+        }
+    fi
+    observed=$(altay_input_identity) || {
+      altay_context_refused "settings file identity or timestamp"
+      return $?
+    }
+    [[ "$observed" == "$cli_files" ]] ||
+      {
+        altay_context_refused "settings file drift"
+        return $?
+      }
+  }
+
   altay_service_context() {
     local json properties record
     [[ "$(systemctl show --property=NeedDaemonReload --value altay)" == no ]] || {
@@ -275,7 +371,8 @@ function update_script() {
         ("UnsetEnvironment=" + (value("UnsetEnvironment") | map(@json) | join(" "))),
         (value("EnvironmentFiles")[] | "EnvironmentFile=" + (if .[1] then "-" else "" end) + .[0])
       ] |
-      if any(.[]; test("[\\n\\r\\u0000]")) then error("unsupported control byte in context") else .[] end
+      if any(.[]; explode | any(. == 0 or . == 10 or . == 13))
+      then error("unsupported control byte in context") else .[] end
     ' <<< "$json") || {
       msg_error "Cannot reproduce Altay User/Group/WorkingDirectory/environment/ExecStart context"
       return 65
@@ -289,12 +386,88 @@ function update_script() {
     mask=$(jq -er '.data[0].UMask.data | numbers' <<< "$json") || return 65
     printf -v mask '%04o' "$mask"
     cli_context+=("--property=UMask=$mask")
+    cli_uid=$(id -u "$cli_user") || return 65
+    record=$(getent group "$cli_group") || return 65
+    IFS=: read -r _ _ cli_gid _ <<< "$record"
+    [[ "$cli_uid" =~ ^[1-9][0-9]*$ && "$cli_gid" =~ ^[0-9]+$ ]] || return 65
+    cli_cwd=$(jq -er '.data[0].WorkingDirectory.data' <<< "$json") || return 65
+    cli_loaded=$(altay_loaded_identity "$json") || return 65
+    local live_environment probe_environment config
+    if [[ "$previous_state" == active ]]; then
+      cli_pid=$(jq -er '.data[0].MainPID.data | numbers | select(. > 0)' <<< "$json") || return 65
+      cli_started=$(jq -er '.data[0].ExecMainStartTimestamp.data | numbers | select(. > 0)' <<< "$json") || return 65
+      cli_process=$(altay_process_identity) || {
+        altay_context_refused "running executable/credentials/cwd"
+        return $?
+      }
+      live_environment=$(altay_environment "/proc/$cli_pid/environ") || return 65
+      config=$(jq -er --arg cwd "$cli_cwd" '
+        if has("ALTAY_CONFIG") then .ALTAY_CONFIG else $cwd + "/altay.toml" end |
+        select(length > 0) | if startswith("/") then . else $cwd + "/" + . end
+      ' <<< "$live_environment") || {
+        altay_context_refused "running settings path"
+        return $?
+      }
+    fi
+    # Never expose environment values to the update log.
+    (
+      umask 077
+      systemd-run --quiet --wait --pipe --collect --expand-environment=no \
+        --property=Type=exec --property=NoNewPrivileges=yes \
+        "${cli_context[@]}" -- /usr/bin/env -0 > "$stage/context.env"
+    ) || return $?
+    probe_environment=$(altay_environment "$stage/context.env") || return 65
+    if [[ "$previous_state" == active ]]; then
+      [[ "$probe_environment" == "$live_environment" ]] ||
+        {
+          altay_context_refused "live and next-start ALTAY_* or TMPDIR differ"
+          return $?
+        }
+    else
+      config=$(jq -er --arg cwd "$cli_cwd" '
+        if has("ALTAY_CONFIG") then .ALTAY_CONFIG else $cwd + "/altay.toml" end |
+        select(length > 0) | if startswith("/") then . else $cwd + "/" + . end
+      ' <<< "$probe_environment") || return 65
+    fi
+    cli_inputs=("$config")
+    properties=$(jq -er '.data[0].EnvironmentFiles.data | map(.[0]) | .[]' <<< "$json") || {
+      [[ "$properties" == '' ]] || return 65
+    }
+    if [[ -n "$properties" ]]; then
+      while IFS= read -r record; do cli_inputs+=("$record"); done <<< "$properties"
+    fi
+    cli_files=$(altay_input_identity) || {
+      altay_context_refused "settings file identity or timestamp"
+      return $?
+    }
+    # Freeze the probed environment rather than reading mutable files again for
+    # backup/health. systemd still owns parsing; no TOML or shell-like evaluation.
+    local -a frozen=()
+    for record in "${cli_context[@]}"; do
+      case "$record" in
+        --property=Environment=* | --property=EnvironmentFile=* | --property=PassEnvironment=* | --property=UnsetEnvironment=*) ;;
+        *) frozen+=("$record") ;;
+      esac
+    done
+    properties=$(jq -Rsc 'split("\u0000") | .[:-1] | map(@json) | join(" ")' "$stage/context.env") || return 65
+    cli_context=("${frozen[@]}" "--property=Environment=$properties")
+    altay_context_unchanged
+  }
+
+  altay_environment() {
+    jq -eRsc '
+      split("\u0000") | if .[-1] != "" then error("incomplete environment") else .[:-1] end |
+      map(capture("^(?<key>[^=]+)=(?<value>.*)$"; "s") |
+        select(.key | startswith("ALTAY_") or . == "TMPDIR")) |
+      if (map(.key) | unique | length) != length then error("duplicate input") else . end |
+      sort_by(.key) | from_entries
+    ' "$1"
   }
 
   altay_service_cli() {
     systemd-run --quiet --wait --pipe --collect --expand-environment=no \
       --property=Type=exec --property=NoNewPrivileges=yes \
-      --property=RuntimeMaxSec=300 --property=TimeoutStopSec=30 \
+      --property=TimeoutStopSec=30 \
       "${cli_context[@]}" -- /usr/local/bin/altay "$@"
   }
 
@@ -349,10 +522,28 @@ function update_script() {
     rm -- "$restart_marker" || return 252
   }
 
+  altay_backup_root() {
+    local default_uid metadata
+    default_uid=$(id -u altay) || return 65
+    backup_root=/var/backups/altay
+    [[ "$cli_uid" == "$default_uid" ]] || backup_root="${backup_root}-$cli_uid"
+    if [[ ! -e "$backup_root" && ! -L "$backup_root" ]]; then
+      mkdir -m 0700 -- "$backup_root" || return $?
+      chown "$cli_uid:$cli_gid" "$backup_root" || return $?
+    fi
+    metadata=$(stat -c '%u:%g:%a' -- "$backup_root") || return 252
+    if [[ -L "$backup_root" || ! -d "$backup_root" || "$metadata" != "$cli_uid:$cli_gid:700" ]]; then
+      msg_error "Unsafe Altay backup directory (not modified): $backup_root"
+      return 252
+    fi
+  }
+
   altay_publish_update() {
     local stage="$1" status
-    backup=$(mktemp -d /var/backups/altay/pre-update.XXXXXXXX) || return $?
-    chown "$cli_user:$cli_group" "$backup" || return $?
+    altay_context_unchanged || return $?
+    altay_backup_root || return $?
+    backup=$(mktemp -d "$backup_root/pre-update.XXXXXXXX") || return $?
+    chown "$cli_uid:$cli_gid" "$backup" || return $?
     altay_service_cli backup "$backup/home.sqlite" || return $?
     [[ -s "$backup/home.sqlite" ]] || return 252
     install -d -m 0700 -o root -g root "$operations" || return $?
@@ -360,6 +551,7 @@ function update_script() {
     cp -pL -- /usr/local/bin/altay "$recovery/executable" || return $?
     cmp -s -- /usr/local/bin/altay "$recovery/executable" || return 252
     msg_info "Native backup: $backup/home.sqlite; previous executable: $recovery/executable"
+    altay_context_unchanged || return $?
     if [[ "$previous_state" == active ]]; then
       altay_record_restart || return $?
       restart_owed=1
@@ -387,8 +579,9 @@ function update_script() {
   fi
   local HOME=/root stage version status=0 restart_owed=0 force=${UPDATE_FORCE:-0}
   local operations_root=/var/lib/scripts-underground operations restart_marker
-  local cli_user cli_group previous_state backup='' recovery=''
-  local -a cli_context=()
+  local cli_user cli_group cli_uid cli_gid cli_cwd cli_pid cli_started cli_loaded cli_process cli_files
+  local previous_state backup_root backup='' recovery=''
+  local -a cli_context=() cli_inputs=()
   operations="$operations_root/altay-update"
   restart_marker="$operations/restart-required"
   altay_validate_operations || return $?
@@ -405,9 +598,9 @@ function update_script() {
         return 1
         ;;
     esac
-    altay_service_context || return $?
     stage=$(mktemp -d "${TMPDIR:?}/altay.XXXXXX") || return $?
-    altay_stage_release "$stage" "$CHECK_UPDATE_RELEASE" version &&
+    altay_service_context &&
+      altay_stage_release "$stage" "$CHECK_UPDATE_RELEASE" version &&
       altay_publish_update "$stage" || status=$?
     rm -rf -- "$stage" || { [[ $status != 0 ]] || status=252; }
     [[ $status == 0 ]] || return "$status"

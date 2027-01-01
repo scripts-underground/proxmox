@@ -145,17 +145,17 @@ def settings(data):
     )
 
 
-def service_cli(ctid, *args):
+def service_cli(ctid, *args, account="altay"):
     return guest(
         ctid, "systemd-run", "--quiet", "--wait", "--pipe", "--collect",
         "--expand-environment=no", "--property=Type=exec",
-        "--property=User=altay", "--property=Group=altay",
+        "--property=User=" + account, "--property=Group=" + account,
         "--property=WorkingDirectory=/etc/altay/operator",
         "--property=Environment=ALTAY_INSTALLATION=service",
         f'--property=Environment="ALTAY_CONFIG={CONFIG}"',
         "--property=Environment=TMPDIR=/var/cache/altay/tmp",
         "--property=EnvironmentFile=" + ENVIRONMENT,
-        "--property=UMask=0077", "--property=RuntimeMaxSec=300",
+        "--property=UMask=0077",
         "--", "/usr/local/bin/altay", *args,
     )
 
@@ -173,15 +173,15 @@ def snapshot(ctid):
     return result
 
 
-def require_service(ctid):
-    uid = guest(ctid, "id", "-u", "altay").stdout.strip()
+def require_service(ctid, account="altay"):
+    uid = guest(ctid, "id", "-u", account).stdout.strip()
     pid = guest(ctid, "systemctl", "show", "-p", "MainPID", "--value", "altay").stdout.strip()
     require(uid not in ("0", "") and int(pid) > 0, "Altay has a non-root service process")
     proc = guest(ctid, "cat", f"/proc/{pid}/status").stdout
     require(re.search(rf"(?m)^Uid:\s+{uid}\s+{uid}\s+{uid}\s+{uid}$", proc),
             "Actual process uses the dedicated service UID")
     require(guest(ctid, "stat", "-c", "%a:%U:%G", "/var/lib/altay").stdout.strip()
-            == "700:altay:altay", "Private state owner and mode")
+             == f"700:{account}:{account}", "Private state owner and mode")
     require(guest(ctid, "systemctl", "is-enabled", "altay").stdout.strip() == "enabled",
             "Service starts at boot")
 
@@ -295,37 +295,145 @@ def create(base, state, ctid):
     (state / "fixture.json").write_text(json.dumps(fixture))
     os.chmod(state / "fixture.json", 0o600)
     kept(changed, state, ctid)
+    refuse_drift(changed, state, ctid, fixture)
     print("ok: real setup, trusted HTTPS, device DAV and operator service context")
 
 
 def kept(base, state, ctid):
     fixture = json.loads((state / "fixture.json").read_text())
     wait_ready(base)
-    require_service(ctid)
+    require_service(ctid, fixture.get("account", "altay"))
     client, https = tls_client(state, base)
     login(client, https)
     read_items(client, https, fixture)
-    service_cli(ctid, "health")
+    service_cli(ctid, "health", account=fixture.get("account", "altay"))
     require(snapshot(ctid) == fixture["snapshot"], "Config, units, drop-in and certificates retain bytes/metadata")
     print("ok: admin, calendar event, contact and operator context survive")
 
 
-def restore_proof(base, state, ctid, fixture, backup):
-    client, https = tls_client(state, base)
-    login(client, https)
-    put_items(client, https, fixture, "Changed after backup", "Changed After Backup")
-    read_items(client, https, fixture, "Changed after backup", "Changed After Backup")
+def retained_inventory(ctid):
+    return set(guest(ctid, "find", DATA, "-maxdepth", "1", "-name",
+                     "before-restore-*.sqlite", "-type", "f").stdout.splitlines())
+
+
+def restore_database(base, state, ctid, fixture, backup, event, contact):
     guest(ctid, "systemctl", "stop", "altay")
-    service_cli(ctid, "restore", backup)
+    before = retained_inventory(ctid)
+    service_cli(ctid, "restore", backup, account=fixture.get("account", "altay"))
+    added = retained_inventory(ctid) - before
+    require(len(added) == 1, "This restore retains a newly named prior database")
+    retained = added.pop()
+    require(int(guest(ctid, "stat", "-c", "%s", retained).stdout) > 0,
+            "This restore retains a nonempty database")
     guest(ctid, "systemctl", "start", "altay")
     wait_ready(base)
     client, https = tls_client(state, base)
     login(client, https)
-    read_items(client, https, fixture)
-    before = guest(ctid, "find", DATA, "-maxdepth", "1", "-name", "before-restore-*.sqlite",
-                   "-type", "f").stdout.splitlines()
-    require(bool(before), "Native restore keeps the before-restore database")
+    read_items(client, https, fixture, event, contact)
+    return retained
+
+
+def restore_proof(base, state, ctid, fixture, backup):
+    fixture["restore_round"] = fixture.get("restore_round", 0) + 1
+    event = f"Changed after backup {fixture['restore_round']}"
+    contact = f"Changed After Backup {fixture['restore_round']}"
+    client, https = tls_client(state, base)
+    login(client, https)
+    put_items(client, https, fixture, event, contact)
+    read_items(client, https, fixture, event, contact)
+    retained = restore_database(base, state, ctid, fixture, backup, EVENT, CONTACT)
+    # A real native restore of that exact retained file proves it is readable
+    # and contains this call's changed records, not an earlier matching filename.
+    restore_database(base, state, ctid, fixture, retained, event, contact)
+    restore_database(base, state, ctid, fixture, backup, EVENT, CONTACT)
     require(snapshot(ctid) == fixture["snapshot"], "Restore leaves settings and certificate files unchanged")
+
+
+def backup_inventory(ctid, root="/var/backups/altay"):
+    metadata = guest(ctid, "find", root, "-printf",
+                     "%P|%y|%m|%U|%G|%s|%i|%T@|%C@\n").stdout
+    contents = guest(ctid, "find", root, "-type", "f", "-exec",
+                     "sha256sum", "{}", ";").stdout
+    return sorted(metadata.splitlines()), sorted(contents.splitlines())
+
+
+def update_identity(ctid):
+    return (
+        guest(ctid, "systemctl", "show", "-p", "MainPID", "--value", "altay").stdout,
+        guest(ctid, "sha256sum", "/usr/local/bin/altay").stdout,
+        backup_inventory(ctid),
+    )
+
+
+def refuse_drift(base, state, ctid, fixture):
+    # A second valid native database makes a mistaken selector look plausible.
+    other = "/var/lib/altay/second-valid"
+    guest(ctid, "install", "-d", "-m", "0700", "-o", "altay", "-g", "altay", other)
+    service_cli(ctid, "backup", other + "/altay.sqlite")
+    original_env = guest(ctid, "cat", ENVIRONMENT).stdout
+    original_config = guest(ctid, "cat", CONFIG).stdout
+    original_dropin = guest(ctid, "cat", DROPIN).stdout
+    edits = (
+        (ENVIRONMENT, original_env + f'ALTAY_DATA="{other}"\n', "root:altay", "0640", False),
+        (CONFIG, settings(other), "root:root", "0644", False),
+        (DROPIN, original_dropin + f'Environment="ALTAY_DATA={other}"\n',
+         "root:root", "0644", True),
+    )
+    for path, content, owner, mode, reload_unit in edits:
+        write_guest(ctid, path, content, owner, mode)
+        if reload_unit:
+            guest(ctid, "systemctl", "daemon-reload")
+        before = update_identity(ctid)
+        result = guest(ctid, "update", "--clean", check=False)
+        require(result.returncode != 0 and "Reconcile settings" in result.stdout + result.stderr,
+                "Active settings drift refuses with deliberate-restart guidance")
+        require(update_identity(ctid) == before,
+                "Refusal preserves MainPID, executable and all update backups")
+        client, https = tls_client(state, base)
+        login(client, https)
+        read_items(client, https, fixture)
+        original = {ENVIRONMENT: original_env, CONFIG: original_config, DROPIN: original_dropin}[path]
+        write_guest(ctid, path, original, owner, mode)
+        if reload_unit:
+            guest(ctid, "systemctl", "daemon-reload")
+        # Restoring bytes does not establish the old process loaded them.
+        guest(ctid, "systemctl", "restart", "altay")
+        wait_ready(base)
+    fixture["snapshot"] = snapshot(ctid)
+    (state / "fixture.json").write_text(json.dumps(fixture))
+    print("ok: active EnvironmentFile, TOML and loaded-unit drift refuse before update effects")
+
+
+def custom_account(base, state, ctid, fixture):
+    original_backups = backup_inventory(ctid)
+    account = "altay-fixture"
+    guest(ctid, "useradd", "--system", "--user-group", "--home-dir", "/var/lib/altay",
+          "--shell", "/usr/sbin/nologin", account)
+    uid = guest(ctid, "id", "-u", account).stdout.strip()
+    gid = guest(ctid, "id", "-g", account).stdout.strip()
+    guest(ctid, "systemctl", "stop", "altay")
+    guest(ctid, "chown", "-R", account + ":" + account, "/var/lib/altay", CERT)
+    dropin = guest(ctid, "cat", DROPIN).stdout
+    write_guest(ctid, DROPIN, dropin + f"User={account}\nGroup={account}\n")
+    guest(ctid, "systemctl", "daemon-reload")
+    guest(ctid, "systemctl", "start", "altay")
+    wait_ready(base)
+    fixture["account"] = account
+    fixture["snapshot"] = snapshot(ctid)
+    (state / "fixture.json").write_text(json.dumps(fixture))
+    kept(base, state, ctid)
+    guest(ctid, "update", "--clean")
+    root = "/var/backups/altay-" + uid
+    require(guest(ctid, "stat", "-c", "%a:%u:%g", root).stdout.strip() == f"700:{uid}:{gid}",
+            "Custom service account receives its own private backup root")
+    backups = guest(ctid, "find", root, "-mindepth", "2", "-name", "home.sqlite",
+                    "-type", "f").stdout.splitlines()
+    require(len(backups) == 1, "Custom account forced update creates one native backup")
+    restore_proof(base, state, ctid, fixture, backups[0])
+    require(backup_inventory(ctid) == original_backups,
+            "Original account backup root and all prior backups retain bytes and metadata")
+    kept(base, state, ctid)
+    print("ok: custom non-root service account updates and restores without changing earlier backups")
 
 
 def final(base, state, ctid):
@@ -340,6 +448,7 @@ def final(base, state, ctid):
             == "600:altay:altay", "Active native backup is private and service-owned")
     restore_proof(base, state, ctid, fixture, manual)
     kept(base, state, ctid)
+    custom_account(base, state, ctid, fixture)
     print("ok: updater-selected and active native backups restore earlier event/contact values")
 
 
