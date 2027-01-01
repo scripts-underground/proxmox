@@ -375,9 +375,9 @@ runtime_hooks_setup() {
       MainPID: 12, ExecMainStartTimestamp: 1893456000123456, ExecMainStartTimestampMonotonic: 1230000,
       Environment: ["ALTAY_INSTALLATION=service", ("ALTAY_CONFIG=" + $config),
                     "UNRELATED_VALUE=space \"quote\" \\slash $literal"],
-      EnvironmentFiles: [[($c + "/etc/altay/environment"), false]] +
+      EnvironmentFiles: ([[($c + "/etc/altay/environment"), false]] +
         (if ($fault | startswith("context-optional-")) or $fault == "optional-absent"
-         then [[($c + "/etc/altay/operator/optional.env"), true]] else [] end),
+         then [[($c + "/etc/altay/operator/optional.env"), true]] else [] end)),
       PassEnvironment: [], UnsetEnvironment: [], SupplementaryGroups: [], UMask: 63,
       ExecStart: [[($c + "/local/bin/altay"),
                   [($c + "/local/bin/altay"), (if $fault == "context-exec" then "other" else "serve" end)], false]],
