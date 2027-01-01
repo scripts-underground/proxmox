@@ -244,26 +244,104 @@ function update_script() {
     printf '%s\n%s\n%s\n%s\n' "$ticks" "$credentials" "$cwd" "$executable"
   }
 
-  altay_input_identity() {
-    local path target metadata modified changed ns
-    for path in "${cli_inputs[@]}"; do
-      [[ -f "$path" ]] || return 65
-      target=$(readlink -e -- "$path") || return 65
-      metadata=$(stat -c '%d:%i:%f:%u:%g:%s:%y:%z' -- "$path") || return 65
-      printf '%s\n%s\n%s\n' "$path" "$target" "$metadata"
-      metadata=$(stat -Lc '%d:%i:%f:%u:%g:%s:%y:%z' -- "$path") || return 65
-      printf '%s\n' "$metadata"
+  altay_path_identity() (
+    local path="$1" optional="$2" pending="$1" directory=/ component candidate
+    local target metadata changed modified more links=0 ns
+    [[ "$path" == /* && "$path" != *[$'\n\r\t']* ]] ||
+      {
+        altay_context_refused "unsupported input path"
+        return $?
+      }
+    cd -P -- / || return 65
+    metadata=$(stat -c '%d:%i:%f:%u:%g' -- /) || return 65
+    printf 'directory:%q:%s\n' / "$metadata"
+    while [[ -n "$pending" ]]; do
+      component=${pending%%/*}
+      more=0
+      if [[ "$pending" == */* ]]; then
+        pending=${pending#*/}
+        more=1
+      else pending=''; fi
+      case "$component" in
+        '' | .) continue ;;
+        ..)
+          cd -P -- .. || return 65
+          directory=${directory%/*}
+          [[ -n "$directory" ]] || directory=/
+          continue
+          ;;
+      esac
+      candidate="${directory%/}/$component"
+      if [[ ! -e "$candidate" && ! -L "$candidate" ]]; then
+        [[ "$optional" == true ]] ||
+          {
+            altay_context_refused "required input missing: $path"
+            return $?
+          }
+        printf 'absent:%q:%q\n' "$candidate" "$pending"
+        return 0
+      fi
+      metadata=$(stat -c '%d:%i:%f:%u:%g' -- "$candidate") || return 65
+      if [[ -L "$candidate" ]]; then
+        # Linux pathname resolution follows at most 40 links, including targets.
+        links=$((links + 1))
+        ((links <= 40)) ||
+          {
+            altay_context_refused "cyclic or excessive symlinks: $path"
+            return $?
+          }
+        target=$(readlink -n -- "$candidate" && printf '.') || return 65
+        target=${target%.}
+        [[ -n "$target" && "$target" != *[$'\n\r\t']* ]] ||
+          {
+            altay_context_refused "unsupported symlink target: $candidate"
+            return $?
+          }
+        printf 'link:%q:%q\n' "$candidate" "$target"
+      elif [[ -d "$candidate" ]]; then
+        # Directory content timestamps change on unrelated sibling writes.
+        # Its identity/type/permissions matter, not its mtime/ctime/size.
+        printf 'directory:%q:%s\n' "$candidate" "$metadata"
+        cd -P -- "$candidate" || return 65
+        directory=$candidate
+        continue
+      elif [[ ! -f "$candidate" || "$more" == 1 ]]; then
+        altay_context_refused "nonregular input or nondirectory component: $candidate"
+        return $?
+      fi
+      metadata=$(stat -c '%d:%i:%f:%u:%g:%s:%y:%z' -- "$candidate") || return 65
+      printf 'input:%q:%s\n' "$candidate" "$metadata"
       if [[ "$previous_state" == active ]]; then
-        # GNU stat/date retain nanoseconds; systemd's native timestamp is usec.
-        # Both the symlink itself and its effective target must predate startup.
-        for changed in "$(stat -c '%y' -- "$path")" "$(stat -c '%z' -- "$path")" \
-          "$(stat -Lc '%y' -- "$path")" "$(stat -Lc '%z' -- "$path")"; do
+        # Native nanosecond file/link times versus systemd's usec start time.
+        for changed in "$(stat -c '%y' -- "$candidate")" "$(stat -c '%z' -- "$candidate")"; do
           modified=$(date -d "$changed" +%s%N) || return 65
           [[ "$modified" =~ ^[0-9]{19}$ ]] || return 65
           ns=$((cli_started * 1000))
-          ((modified <= ns)) || return 65
+          ((modified <= ns)) ||
+            {
+              altay_context_refused "input changed after service start: $candidate"
+              return $?
+            }
         done
       fi
+      if [[ -L "$candidate" ]]; then
+        if [[ "$more" == 1 ]]; then target="$target/$pending"; fi
+        pending=$target
+        if [[ "$target" == /* ]]; then
+          directory=/
+          cd -P -- / || return 65
+        fi
+      else return 0; fi
+    done
+    altay_context_refused "input does not resolve to a regular file: $path"
+  )
+
+  altay_input_identity() {
+    local input path optional
+    for input in "${cli_inputs[@]}"; do
+      path=$(jq -er '.[0] | strings' <<< "$input") || return 65
+      optional=$(jq -er '.[1] | if type == "boolean" then tostring else error("optional flag") end' <<< "$input") || return 65
+      altay_path_identity "$path" "$optional" || return $?
     done
   }
 
@@ -299,6 +377,7 @@ function update_script() {
           return $?
         }
     fi
+    # Point-in-time consistency checks, not exclusion of concurrent root edits.
     observed=$(altay_input_identity) || {
       altay_context_refused "settings file identity or timestamp"
       return $?
@@ -403,7 +482,10 @@ function update_script() {
       live_environment=$(altay_environment "/proc/$cli_pid/environ") || return 65
       config=$(jq -er --arg cwd "$cli_cwd" '
         if has("ALTAY_CONFIG") then .ALTAY_CONFIG else $cwd + "/altay.toml" end |
-        select(length > 0) | if startswith("/") then . else $cwd + "/" + . end
+        select(length > 0) |
+        if explode | any(. == 0 or . == 9 or . == 10 or . == 13)
+        then error("unsupported settings path") else . end |
+        if startswith("/") then . else $cwd + "/" + . end
       ' <<< "$live_environment") || {
         altay_context_refused "running settings path"
         return $?
@@ -426,11 +508,15 @@ function update_script() {
     else
       config=$(jq -er --arg cwd "$cli_cwd" '
         if has("ALTAY_CONFIG") then .ALTAY_CONFIG else $cwd + "/altay.toml" end |
-        select(length > 0) | if startswith("/") then . else $cwd + "/" + . end
+        select(length > 0) |
+        if explode | any(. == 0 or . == 9 or . == 10 or . == 13)
+        then error("unsupported settings path") else . end |
+        if startswith("/") then . else $cwd + "/" + . end
       ' <<< "$probe_environment") || return 65
     fi
-    cli_inputs=("$config")
-    properties=$(jq -er '.data[0].EnvironmentFiles.data | map(.[0]) | .[]' <<< "$json") || {
+    record=$(jq -cn --arg path "$config" '[$path, false]') || return 65
+    cli_inputs=("$record")
+    properties=$(jq -ec '.data[0].EnvironmentFiles.data | .[]' <<< "$json") || {
       [[ "$properties" == '' ]] || return 65
     }
     if [[ -n "$properties" ]]; then
@@ -465,10 +551,12 @@ function update_script() {
   }
 
   altay_service_cli() {
+    local -a limits=()
+    [[ "${1:-}" != health ]] || limits+=(--property=RuntimeMaxSec=15)
     systemd-run --quiet --wait --pipe --collect --expand-environment=no \
       --property=Type=exec --property=NoNewPrivileges=yes \
       --property=TimeoutStopSec=30 \
-      "${cli_context[@]}" -- /usr/local/bin/altay "$@"
+      "${limits[@]}" "${cli_context[@]}" -- /usr/local/bin/altay "$@"
   }
 
   altay_wait_health() {

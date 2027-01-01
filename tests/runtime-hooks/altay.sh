@@ -9,11 +9,13 @@ app=altay
 script_type=lxc
 variants=(fresh fresh-arm64 fresh-pin fresh-mismatch fresh-version fresh-download
   fresh-sums-download fresh-missing-sums fresh-malformed-entry fresh-duplicate-entry
-  unsupported selected no-update force stopped
+  unsupported selected no-update force stopped ancestor-symlink nested-links optional-absent directory-content
   checker download sums-download missing-sums duplicate-sums missing-entry duplicate-entry
   malformed-entry mismatch version selected-tag backup publication start state-query
   context-query context-reload context-root context-network context-exec context-user context-missing
   context-env context-env-empty context-unit-environment context-toml context-env-timestamp
+  context-ancestor-repoint context-link-drift-before-backup context-link-drift-before-stop
+  context-optional-appears context-optional-disappears context-cycle context-nonregular
   context-missing-file context-process context-drift-before-backup context-drift-before-stop
   custom-user unsafe-backups backup-symlink
   marker-write unsafe-parent marker-symlink missing-binary missing-unit missing-state)
@@ -23,7 +25,7 @@ hook_paths=(/var/lib/altay app-state /var/backups/altay backups
 runtime_hooks_variant() {
   case "$variant" in fresh-* | unsupported) role=install ;; esac
   case "$variant" in
-    fresh* | selected | no-update | force | stopped | custom-user | unsupported | missing-* | unsafe-parent | marker-symlink) ;;
+    fresh* | selected | no-update | force | stopped | ancestor-symlink | nested-links | optional-absent | custom-user | unsupported | missing-* | unsafe-parent | marker-symlink) ;;
     *) fault=$variant ;;
   esac
   case "$variant" in missing-sums | missing-entry) fault=$variant ;; esac
@@ -96,6 +98,12 @@ altay_download() {
       if [[ "$APP_FAULT" == context-process ]]; then
         printf '12 (altay) S %s 999\n' "$(printf '0 %.0s' {1..18})" > "$c/proc/12/stat"
       fi
+      case "$APP_FAULT" in
+        context-link-drift-before-backup) altay_repoint_fixture ;;
+        context-optional-appears) printf '# newly present\n' > "$c/etc/altay/operator/optional.env" ;;
+        context-optional-disappears) rm "$c/etc/altay/operator/optional.env" ;;
+        directory-content) printf 'unrelated sibling\n' > "$c/etc/altay/operator/unrelated" ;;
+      esac
       ;;
     SHA256SUMS)
       printf 'checksums\n' >> "$c/order"
@@ -112,6 +120,10 @@ altay_download() {
       ;;
     *) return 22 ;;
   esac
+}
+
+altay_repoint_fixture() {
+  ln -sfn old-b "$c/etc/altay/operator/current"
 }
 
 runtime_hooks_model() {
@@ -145,7 +157,8 @@ runtime_hooks_model() {
   chown() { command chown "$@"; }
   stat() {
     if [[ "$APP_FAULT" == context-toml && "${!#}" == "$c/etc/altay/operator/settings file.toml" ||
-      "$APP_FAULT" == context-env-timestamp && "${!#}" == "$c/etc/altay/environment" ]]; then
+      "$APP_FAULT" == context-env-timestamp && "${!#}" == "$c/etc/altay/environment" ||
+      "$APP_FAULT" == context-ancestor-repoint && "${!#}" == "$c/etc/altay/operator/current" ]]; then
       case "$2" in
         %y | %z)
           printf '2030-01-01 00:00:00.123456001 +0000\n'
@@ -180,6 +193,7 @@ runtime_hooks_model() {
   }
   systemd-run() {
     local command_args=() argument after=0 environment=''
+    printf 'invocation\n' >> "$c/cli-properties"
     printf '%s\n' "$@" >> "$c/cli-properties"
     for argument in "$@"; do
       case "$argument" in --property=Environment=*) environment=${argument#--property=Environment=} ;; esac
@@ -192,6 +206,7 @@ runtime_hooks_model() {
     fi
     case "${command_args[1]}" in
       backup)
+        [[ "$*" != *--property=RuntimeMaxSec=* ]] || return 64
         [[ "$environment" == '"ALTAY_INSTALLATION=service" '* ]] || return 64
         printf 'backup\n' >> "$c/order"
         [[ "$APP_FAULT" != backup ]] || return 51
@@ -199,8 +214,10 @@ runtime_hooks_model() {
         if [[ "$APP_FAULT" == context-drift-before-stop ]]; then
           printf '# concurrent edit\n' >> "$c/etc/altay/operator/settings file.toml"
         fi
+        if [[ "$APP_FAULT" == context-link-drift-before-stop ]]; then altay_repoint_fixture; fi
         ;;
       health)
+        [[ " $* " == *' --property=RuntimeMaxSec=15 '* ]] || return 64
         printf 'health\n' >> "$c/order"
         if [[ "$APP_FAULT" == health ]]; then
           printf 'inactive\n' > "$c/recovery-state"
@@ -268,7 +285,7 @@ altay_saved_state() {
 }
 
 runtime_hooks_setup() {
-  local arch=amd64 version=0.1.0 initial=active
+  local arch=amd64 version=0.1.0 initial=active config="$c/etc/altay/operator/settings file.toml"
   case "$variant" in fresh-arm64) arch=arm64 ;; unsupported) arch=i386 ;; version | fresh-version) version=9.0.0 ;; stopped) initial=inactive ;; esac
   for log in requests downloads order cli-properties install-pin; do : > "$c/$log"; done
   printf '%s\n' "$arch" > "$c/architecture"
@@ -297,6 +314,30 @@ runtime_hooks_setup() {
   command cp "$c/root/.altay" "$c/old-marker"
   [[ "$variant" != force ]] || printf interrupted > "$c/state/altay"
   case "$variant" in
+    ancestor-symlink | nested-links | context-ancestor-repoint | context-link-drift-before-*)
+      mkdir "$c/etc/altay/operator/old-a" "$c/etc/altay/operator/old-b"
+      command cp "$config" "$c/etc/altay/operator/old-a/settings file.toml"
+      command cp "$config" "$c/etc/altay/operator/old-b/settings file.toml"
+      ln -s old-a "$c/etc/altay/operator/current"
+      config="$c/etc/altay/operator/current/settings file.toml"
+      if [[ "$variant" == nested-links ]]; then
+        ln -s current "$c/etc/altay/operator/nested link"
+        ln -s '../nested link/settings file.toml' "$c/etc/altay/operator/old-a/indirect.toml"
+        config="$c/etc/altay/operator/old-a/indirect.toml"
+      fi
+      [[ "$variant" != context-ancestor-repoint ]] || altay_repoint_fixture
+      ;;
+    context-cycle)
+      ln -s cycle "$c/etc/altay/operator/cycle"
+      config="$c/etc/altay/operator/cycle/settings.toml"
+      ;;
+    context-nonregular)
+      mkfifo "$c/etc/altay/operator/pipe.toml"
+      config="$c/etc/altay/operator/pipe.toml"
+      ;;
+    context-optional-disappears) printf '# initially present\n' > "$c/etc/altay/operator/optional.env" ;;
+  esac
+  case "$variant" in
     missing-binary) mv "$c/local/bin/altay" "$c/absent-binary" ;;
     missing-unit) mv "$c/etc/systemd/system/altay.service" "$c/absent-unit" ;;
     missing-state) mv "$c/app-state" "$c/absent-state" ;;
@@ -314,7 +355,7 @@ runtime_hooks_setup() {
   ln -s "$c/local/bin/altay" "$c/proc/12/exe"
   ln -s "$c/etc/altay/operator" "$c/proc/12/cwd"
   printf '%s\0' "$c/local/bin/altay" serve > "$c/proc/12/cmdline"
-  printf '%s\0' ALTAY_INSTALLATION=service "ALTAY_CONFIG=$c/etc/altay/operator/settings file.toml" \
+  printf '%s\0' ALTAY_INSTALLATION=service "ALTAY_CONFIG=$config" \
     ALTAY_HTTP_PORT=8097 "TMPDIR=$c/tmp" > "$c/proc/12/environ"
   command cp "$c/proc/12/environ" "$c/probe.env"
   case "$variant" in
@@ -327,14 +368,16 @@ runtime_hooks_setup() {
       ln -s "$c/old-backups" "$c/backups"
       ;;
   esac
-  jq -n --arg c "$c" --arg fault "$variant" '
+  jq -n --arg c "$c" --arg config "$config" --arg fault "$variant" '
     {type: "a{sv}", data: [{
       User: (if $fault == "context-user" then "root" elif $fault == "custom-user" then "alternate" else "altay" end),
       Group: (if $fault == "custom-user" then "alternate" else "altay" end), WorkingDirectory: ($c + "/etc/altay/operator"),
       MainPID: 12, ExecMainStartTimestamp: 1893456000123456, ExecMainStartTimestampMonotonic: 1230000,
-      Environment: ["ALTAY_INSTALLATION=service", ("ALTAY_CONFIG=" + $c + "/etc/altay/operator/settings file.toml"),
+      Environment: ["ALTAY_INSTALLATION=service", ("ALTAY_CONFIG=" + $config),
                     "UNRELATED_VALUE=space \"quote\" \\slash $literal"],
-      EnvironmentFiles: [[($c + "/etc/altay/environment"), false]],
+      EnvironmentFiles: [[($c + "/etc/altay/environment"), false]] +
+        (if ($fault | startswith("context-optional-")) or $fault == "optional-absent"
+         then [[($c + "/etc/altay/operator/optional.env"), true]] else [] end),
       PassEnvironment: [], UnsetEnvironment: [], SupplementaryGroups: [], UMask: 63,
       ExecStart: [[($c + "/local/bin/altay"),
                   [($c + "/local/bin/altay"), (if $fault == "context-exec" then "other" else "serve" end)], false]],
@@ -408,7 +451,7 @@ runtime_hooks_assert() {
     case "$variant" in
       context-*)
         check "$(grep -Ec '^(backup|stop|publish|start)$' "$c/order" || true)" \
-          "$([[ "$variant" == context-drift-before-stop ]] && printf 1 || printf 0)" 'Unproven active context refuses before effects (except completed backup before later drift)'
+          "$([[ "$variant" == context-drift-before-stop || "$variant" == context-link-drift-before-stop ]] && printf 1 || printf 0)" 'Unproven active context refuses before effects (except completed backup before later drift)'
         ;;
       start | health) altay_assert_published ;;
       missing-binary) ;;
@@ -436,6 +479,15 @@ runtime_hooks_assert() {
       "--property=Environment=\"ALTAY_INSTALLATION=service\" \"ALTAY_CONFIG=$c/etc/altay/operator/settings file.toml\" \"UNRELATED_VALUE=space \\\"quote\\\" \\\\slash \$literal\"" 'Environment quoting is data, not shell evaluation'
     check "$(grep -Fx -- --property=UMask=0077 "$c/cli-properties" | head -1)" --property=UMask=0077 'D-Bus integer mask is converted to native octal'
     check "$(grep -c -- --property=RuntimeMaxSec=300 "$c/cli-properties" || true)" 0 'Production backup has no arbitrary duration cap'
+    check "$(awk '/^invocation$/ {bounded=0} /^--property=RuntimeMaxSec=15$/ {bounded=1} /^health$/ {print bounded}' "$c/cli-properties" | sort -u)" \
+      "$([[ "$variant" == stopped ]] && printf '' || printf 1)" 'Every health command is bounded, unlike native backup'
+    check "$(awk '/^invocation$/ {bounded=0} /^--property=RuntimeMaxSec=/ {bounded=1} /^backup$/ {print bounded}' "$c/cli-properties" | sort -u)" \
+      0 'Every native backup command remains uncapped'
+  fi
+  if [[ "$variant" == optional-absent ]]; then
+    check "$(grep -Fx -- "--property=EnvironmentFile=-$c/etc/altay/operator/optional.env" "$c/cli-properties" | head -1)" \
+      "--property=EnvironmentFile=-$c/etc/altay/operator/optional.env" 'Native optional EnvironmentFile flag survives context capture'
+    check "$(test -e "$c/etc/altay/operator/optional.env" && printf present || printf absent)" absent 'Absent optional file permits successful update without creation'
   fi
 }
 

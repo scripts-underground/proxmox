@@ -24,6 +24,7 @@ USER = "tester"
 DATA = "/var/lib/altay/selected"
 CONFIG = "/etc/altay/operator/settings file.toml"
 ENVIRONMENT = "/etc/altay/operator/environment"
+OPTIONAL_ENVIRONMENT = "/etc/altay/operator/optional.env"
 DROPIN = "/etc/systemd/system/altay.service.d/operator.conf"
 CERT = "/etc/altay/certificates"
 EVENT = "Altay event kept"
@@ -282,6 +283,7 @@ def create(base, state, ctid):
     write_guest(ctid, DROPIN,
                 '[Service]\nWorkingDirectory=/etc/altay/operator\n'
                 f'EnvironmentFile={ENVIRONMENT}\n'
+                f'EnvironmentFile=-{OPTIONAL_ENVIRONMENT}\n'
                 f'Environment="ALTAY_CONFIG={CONFIG}"\n'
                 'Environment="UNRELATED_VALUE=space \\"quote\\" and \\\\slash $literal"\n')
     guest(ctid, "systemctl", "daemon-reload")
@@ -307,6 +309,8 @@ def kept(base, state, ctid):
     login(client, https)
     read_items(client, https, fixture)
     service_cli(ctid, "health", account=fixture.get("account", "altay"))
+    require(guest(ctid, "test", "-e", OPTIONAL_ENVIRONMENT, check=False).returncode == 1,
+            "Optional EnvironmentFile remains absent across successful updates")
     require(snapshot(ctid) == fixture["snapshot"], "Config, units, drop-in and certificates retain bytes/metadata")
     print("ok: admin, calendar event, contact and operator context survive")
 
@@ -365,6 +369,35 @@ def update_identity(ctid):
     )
 
 
+def refuse_ancestor_drift(base, state, ctid, fixture, other):
+    original_env = guest(ctid, "cat", ENVIRONMENT).stdout
+    parent = "/etc/altay/operator"
+    guest(ctid, "systemctl", "stop", "altay")
+    for name, data in (("old-a", DATA), ("old-b", other)):
+        guest(ctid, "install", "-d", "-m", "0755", parent + "/" + name)
+        write_guest(ctid, parent + "/" + name + "/settings file.toml", settings(data))
+    guest(ctid, "ln", "-s", "old-a", parent + "/current")
+    write_guest(ctid, ENVIRONMENT,
+                original_env + f'ALTAY_CONFIG="{parent}/current/settings file.toml"\n',
+                "root:altay", "0640")
+    # Both valid targets and the original selector exist before this start.
+    guest(ctid, "systemctl", "start", "altay")
+    wait_ready(base)
+    before = update_identity(ctid)
+    guest(ctid, "ln", "-sfn", "old-b", parent + "/current")
+    result = guest(ctid, "update", "--clean", check=False)
+    require(result.returncode != 0 and "Reconcile settings" in result.stdout + result.stderr,
+            "Repointed ancestor of old TOML targets refuses with restart guidance")
+    require(update_identity(ctid) == before,
+            "Ancestor refusal preserves PID, binary and exact backup inventory")
+    client, https = tls_client(state, base)
+    login(client, https)
+    read_items(client, https, fixture)
+    write_guest(ctid, ENVIRONMENT, original_env, "root:altay", "0640")
+    guest(ctid, "systemctl", "restart", "altay")
+    wait_ready(base)
+
+
 def refuse_drift(base, state, ctid, fixture):
     # A second valid native database makes a mistaken selector look plausible.
     other = "/var/lib/altay/second-valid"
@@ -399,6 +432,7 @@ def refuse_drift(base, state, ctid, fixture):
         # Restoring bytes does not establish the old process loaded them.
         guest(ctid, "systemctl", "restart", "altay")
         wait_ready(base)
+    refuse_ancestor_drift(base, state, ctid, fixture, other)
     # Refused updates deliberately retain the framework's pending flag. Fulfil
     # that real retry before the runner checks the ordinary no-update path.
     guest(ctid, "update", "--clean")
@@ -407,7 +441,20 @@ def refuse_drift(base, state, ctid, fixture):
     read_items(client, https, fixture)
     fixture["snapshot"] = snapshot(ctid)
     (state / "fixture.json").write_text(json.dumps(fixture))
-    print("ok: active EnvironmentFile, TOML and loaded-unit drift refuse before update effects")
+    print("ok: active EnvironmentFile, TOML, ancestor-link and loaded-unit drift refuse before effects")
+
+
+def update_backups(ctid):
+    return set(guest(ctid, "find", "/var/backups/altay", "-mindepth", "2",
+                     "-name", "home.sqlite", "-type", "f").stdout.splitlines())
+
+
+def pre_force(base, state, ctid):
+    fixture = json.loads((state / "fixture.json").read_text())
+    kept(base, state, ctid)
+    fixture["pre_force_backups"] = sorted(update_backups(ctid))
+    (state / "fixture.json").write_text(json.dumps(fixture))
+    print("ok: captured the private backup inventory immediately before forced update")
 
 
 def custom_account(base, state, ctid, fixture):
@@ -444,10 +491,13 @@ def custom_account(base, state, ctid, fixture):
 
 def final(base, state, ctid):
     fixture = json.loads((state / "fixture.json").read_text())
-    backups = guest(ctid, "find", "/var/backups/altay", "-mindepth", "2",
-                    "-name", "home.sqlite", "-type", "f").stdout.splitlines()
-    require(bool(backups), "Forced updater created a native backup")
-    restore_proof(base, state, ctid, fixture, backups[-1])
+    added = update_backups(ctid) - set(fixture["pre_force_backups"])
+    require(len(added) == 1, "This forced update creates exactly one new native backup")
+    fixture["forced_backup"] = added.pop()
+    require(int(guest(ctid, "stat", "-c", "%s", fixture["forced_backup"]).stdout) > 0,
+            "The exact forced-update backup is nonempty")
+    (state / "fixture.json").write_text(json.dumps(fixture))
+    restore_proof(base, state, ctid, fixture, fixture["forced_backup"])
     manual = "/var/backups/altay/manual-install-test.sqlite"
     service_cli(ctid, "backup", manual)
     require(guest(ctid, "stat", "-c", "%a:%U:%G", manual).stdout.strip()
@@ -460,7 +510,9 @@ def final(base, state, ctid):
 
 def main():
     action, base, directory, ctid = sys.argv[1:]
-    {"create": create, "kept": kept, "final": final}[action](base, Path(directory), ctid)
+    {"create": create, "kept": kept, "pre-force": pre_force, "final": final}[action](
+        base, Path(directory), ctid,
+    )
 
 
 if __name__ == "__main__":
