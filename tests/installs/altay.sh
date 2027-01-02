@@ -31,6 +31,6 @@ app_last() {
   altay_probe maintenance || return $?
   # Reuse the runner's real shutdown/start owner after this app-owned update.
   restart_container || return $?
-  altay_probe kept || return $?
+  altay_probe rebooted || return $?
   altay_probe final
 }

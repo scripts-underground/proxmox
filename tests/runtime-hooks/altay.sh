@@ -16,14 +16,14 @@ variants=(fresh fresh-arm64 fresh-pin fresh-mismatch fresh-version fresh-downloa
   state-unknown state-empty state-live-inactive state-live-failed state-missing-pid state-bad-pid state-duplicate
   context-query context-reload context-reload-query context-root context-network context-exec context-user context-missing
   context-capture context-required-file context-incomplete freeze-environment
-  custom-user unsafe-backups backup-symlink unsafe-parent missing-binary missing-unit missing-state)
+  custom-user alternate-group unsafe-backups backup-owner backup-file backup-symlink unsafe-parent missing-binary missing-unit missing-state)
 hook_paths=(/var/lib/altay app-state /var/backups/altay backups
   /usr/local/bin/altay local/bin/altay /var/lib/scripts-underground operations)
 
 runtime_hooks_variant() {
   case "$variant" in fresh-* | unsupported) role=install ;; esac
   case "$variant" in
-    fresh* | selected | no-update | force | stopped | failed | ancestor-symlink | nested-links | optional-absent | custom-user | unsupported | missing-* | unsafe-parent) ;;
+    fresh* | selected | no-update | force | stopped | failed | ancestor-symlink | nested-links | optional-absent | custom-user | alternate-group | unsupported | missing-* | unsafe-parent) ;;
     *) fault=$variant ;;
   esac
   case "$variant" in missing-sums | missing-entry) fault=$variant ;; esac
@@ -42,7 +42,7 @@ runtime_hooks_expected() {
     sums-download) expected=22 ;;
     missing-sums | duplicate-sums | missing-entry | duplicate-entry | malformed-entry | mismatch | version | selected-tag) expected=250 ;;
     backup) expected=51 ;;
-    publication | unsafe-parent | unsafe-backups | backup-symlink) expected=252 ;;
+    publication | unsafe-parent | unsafe-backups | backup-owner | backup-file | backup-symlink) expected=252 ;;
     missing-binary | missing-unit | missing-state) expected=1 ;;
   esac
 }
@@ -311,11 +311,19 @@ runtime_hooks_setup() {
     missing-state) mv "$c/app-state" "$c/absent-state" ;;
     unsafe-parent) chmod 0777 "$c/operations" ;;
     unsafe-backups) chmod 0755 "$c/backups" ;;
+    backup-owner) command chown 106:105 "$c/backups" ;;
+    backup-file)
+      rmdir "$c/backups"
+      printf 'not a directory\n' > "$c/backups"
+      command chown 105:105 "$c/backups"
+      chmod 0700 "$c/backups"
+      ;;
     backup-symlink)
       mv "$c/backups" "$c/old-backups"
       ln -s "$c/old-backups" "$c/backups"
       ;;
   esac
+  stat -c '%d:%i:%F:%u:%g:%a:%h' "$c/backups" > "$c/backup-root-metadata"
   printf '%s\0' ALTAY_INSTALLATION=service "ALTAY_CONFIG=$config" \
     ALTAY_HTTP_PORT=8097 "TMPDIR=$c/tmp" 'UNRELATED_VALUE=space "quote" \slash $literal' > "$c/probe.env"
   case "$variant" in
@@ -325,7 +333,7 @@ runtime_hooks_setup() {
   jq -n --arg c "$c" --arg config "$config" --arg fault "$variant" '
     {type: "a{sv}", data: [{
       User: (if $fault == "context-user" then "root" elif $fault == "custom-user" then "alternate" else "altay" end),
-      Group: (if $fault == "custom-user" then "alternate" else "altay" end), WorkingDirectory: ($c + "/etc/altay/operator"),
+      Group: (if $fault == "custom-user" or $fault == "alternate-group" then "alternate" else "altay" end), WorkingDirectory: ($c + "/etc/altay/operator"),
       Environment: ["ALTAY_INSTALLATION=service", ("ALTAY_CONFIG=" + $config),
                     "UNRELATED_VALUE=space \"quote\" \\slash $literal"],
       EnvironmentFiles: ([[($c + "/etc/altay/environment"), false]] +
@@ -351,9 +359,10 @@ altay_assert_published() {
 }
 
 altay_assert_guidance() {
-  local command
+  local command presence
   for command in 'systemctl stop altay' 'stop altay; update;' 'systemctl start altay'; do
-    check "$(grep -Foc "$command" "$c/output" || true)" 1 "Refusal explains $command"
+    if grep -Fq "$command" "$c/output"; then presence=present; else presence=absent; fi
+    check "$presence" present "Refusal explains $command"
   done
 }
 
@@ -392,14 +401,23 @@ runtime_hooks_assert() {
     altay_assert_published
     check "$(cat "$c/root/.altay")" 0.1.0 'Successful update advances marker'
     check "$(cat "$c/downloads")" $'https://fixture.invalid/v0.1.0/altay-linux-x86_64\nhttps://fixture.invalid/v0.1.0/SHA256SUMS' 'Deploys checked release without resolving latest again'
-    local backup root="$c/backups" uid=105
+    local backup root="$c/backups" uid=105 gid=105
     [[ "$variant" != custom-user ]] || {
       root="$c/backups-106"
       uid=106
+      gid=106
     }
+    [[ "$variant" != alternate-group ]] || gid=106
     backup=$(find "$root" -name home.sqlite)
     check "$(stat -c '%a:%u:%g' "$root")" "700:$uid:$uid" 'Private root is traversable by selected service UID/GID'
     check "$(stat -c '%a:%u:%g' "$c/backups")" 700:105:105 'Original backups root stays private and unchanged'
+    check "$(stat -c '%a:%u:%g' "$(dirname "$backup")")" "700:$uid:$gid" 'New backup directory uses selected service UID/GID'
+    if [[ "$variant" == alternate-group ]]; then
+      check "$(stat -c '%d:%i:%F:%u:%g:%a:%h' "$c/backups" | cut -d: -f1-6)" \
+        "$(cut -d: -f1-6 "$c/backup-root-metadata")" 'Same UID with new Group preserves existing root identity and permissions'
+      check "$(grep -Fx -- --property=Group=alternate "$c/cli-properties" | head -1)" \
+        --property=Group=alternate 'Backup uses the changed service Group'
+    fi
     check "$(cat "$backup")" "$(cat "$c/app-state/selected/altay.sqlite")" 'Native backup consumes selected database'
     check "$(find "$c/operations/altay-update" -name executable -exec sha256sum {} \; | cut -d" " -f1)" "$(cat "$c/old-digest")" 'Keeps exact old executable privately'
     check "$(cat "$c/order")" $'context\nbinary\nchecksums\nversion\nbackup\npublish' 'Stopped update stages and backs up before publishing without activation'
@@ -429,6 +447,13 @@ runtime_hooks_assert() {
         check "$(cat "$(find "$c/backups" -name home.sqlite)")" "$(cat "$c/app-state/selected/altay.sqlite")" 'Failed publication retains native backup'
         ;;
       context-*) check "$(grep -Ec '^(binary|backup|publish)$' "$c/order" || true)" 0 'Unsupported context refuses before payload and mutations' ;;
+    esac
+    case "$variant" in
+      unsafe-backups | backup-owner | backup-file | backup-symlink)
+        check "$(stat -c '%d:%i:%F:%u:%g:%a:%h' "$c/backups")" \
+          "$(cat "$c/backup-root-metadata")" 'Unsafe backup root is refused without metadata repair'
+        check "$(grep -Ec '^(backup|publish)$' "$c/order" || true)" 0 'Unsafe backup root refuses before backup or publication'
+        ;;
     esac
   fi
   case "$variant" in

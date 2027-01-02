@@ -36,6 +36,35 @@ def require(condition, description):
         raise AssertionError(description)
 
 
+def parse_init_identity(record, namespace):
+    """Parse the native PID1 namespace inode and creation ticks, not boot_id."""
+    require(isinstance(record, str) and isinstance(namespace, str),
+            "Container init observation is text")
+    # comm may itself contain spaces and right parentheses.
+    command, boundary, remaining = record.rstrip("\n").rpartition(") ")
+    require(boundary and command.startswith("1 ("),
+            "Container init stat has PID1 and a parenthesized command")
+    fields = remaining.split()
+    require(len(fields) >= 20 and re.fullmatch(r"[A-Za-z]", fields[0]),
+            "Container init stat contains native fields through starttime")
+    ticks = fields[19]  # Remaining begins at field3; starttime is field22.
+    require(re.fullmatch(r"[0-9]+", ticks) and int(ticks) > 0,
+            "Container init starttime is positive numeric ticks")
+    identity = re.fullmatch(r"pid:\[([0-9]+)\]", namespace.rstrip("\n"))
+    require(identity is not None and int(identity[1]) > 0,
+            "Container init has a native positive PID namespace identity")
+    return int(identity[1]), int(ticks)
+
+
+def require_new_init(previous, observed):
+    for identity in (previous, observed):
+        require(isinstance(identity, (tuple, list)) and len(identity) == 2
+                and all(type(value) is int and value > 0 for value in identity),
+                "Container init identity is a valid namespace/starttime pair")
+    require(tuple(previous) != tuple(observed),
+            "Post-update container reboot creates a new PID1 instance")
+
+
 def guest(ctid, *args, input=None, check=True, binary=False):
     result = subprocess.run(
         ["pct", "exec", ctid, "--", *args], input=input, capture_output=True,
@@ -45,6 +74,13 @@ def guest(ctid, *args, input=None, check=True, binary=False):
         # Never print command arguments, setup journals, credentials or responses.
         raise RuntimeError(f"guest {args[0]} failed: status {result.returncode}")
     return result
+
+
+def init_identity(ctid):
+    return parse_init_identity(
+        guest(ctid, "cat", "/proc/1/stat").stdout,
+        guest(ctid, "readlink", "/proc/1/ns/pid").stdout,
+    )
 
 
 def write_guest(ctid, path, text, owner="root:root", mode="0644"):
@@ -483,6 +519,16 @@ def maintenance(base, state, ctid):
     fixture = json.loads((state / "fixture.json").read_text())
     refuse_drift(base, state, ctid, fixture)
     manual_update(base, state, ctid, fixture)
+    # manual_update has already started Altay and read the kept native consumers.
+    fixture["init_before_reboot"] = init_identity(ctid)
+    (state / "fixture.json").write_text(json.dumps(fixture))
+
+
+def rebooted(base, state, ctid):
+    fixture = json.loads((state / "fixture.json").read_text())
+    require_new_init(fixture.get("init_before_reboot"), init_identity(ctid))
+    kept(base, state, ctid)
+    print("ok: changed container PID1 instance after update/start and reboot, health/TLS/DAV readback")
 
 
 def custom_account(base, state, ctid, fixture):
@@ -529,7 +575,8 @@ def final(base, state, ctid):
 
 def main():
     action, base, directory, ctid = sys.argv[1:]
-    {"create": create, "kept": kept, "maintenance": maintenance, "final": final}[action](
+    {"create": create, "kept": kept, "maintenance": maintenance,
+     "rebooted": rebooted, "final": final}[action](
         base, Path(directory), ctid,
     )
 

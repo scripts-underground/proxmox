@@ -372,8 +372,8 @@ function update_script() {
       mkdir -m 0700 -- "$backup_root" || return $?
       chown "$cli_uid:$cli_gid" "$backup_root" || return $?
     fi
-    metadata=$(stat -c '%u:%g:%a' -- "$backup_root") || return 252
-    if [[ -L "$backup_root" || ! -d "$backup_root" || "$metadata" != "$cli_uid:$cli_gid:700" ]]; then
+    metadata=$(stat -c '%u:%a' -- "$backup_root") || return 252
+    if [[ -L "$backup_root" || ! -d "$backup_root" || "$metadata" != "$cli_uid:700" ]]; then
       msg_error "Unsafe Altay backup directory (not modified): $backup_root"
       return 252
     fi
