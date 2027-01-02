@@ -15,7 +15,7 @@ New tests that need no guest context go in `tests/standalone/`.
 
 `.github/workflows/app-installs.yml` installs HedgeDoc, Pingvin Share, Storyteller,
 Scrutiny, InfluxDB, Redis, SFTPGo, Whisparr, Ombi, Shiori, Configarr, Recyclarr,
-IronClaw (Debian and Alpine), Mafl and Communico for real, on pull requests that touch them or `misc/`, or when started by hand.
+IronClaw (Debian and Alpine), Mafl, Communico and Altay for real, on pull requests that touch them or `misc/`, or when started by hand.
 For each app `tests/installs/run.sh` runs the normal install command from the checkout,
 uses the app, runs `update` and, where supported, `update --clean`, restarts the container, and
 checks after each step that the app answers and the stored data is still there.
@@ -28,6 +28,24 @@ throwaway one.
 
 To add an app, add `tests/installs/<slug>.sh` with `UNITS`, `app_serves`, `app_create`
 and `app_kept`, and list it in the workflow.
+
+Altay's real published executable serves its embedded setup page and health
+endpoint as a non-root service. The case creates the first admin, calendar and
+address book through the public API, configures fixture-CA-trusted native HTTPS
+(hostname verification stays enabled), and writes/reads CalDAV and CardDAV data.
+An operator-selected TOML file, environment file and working directory select a
+different database and HTTP health port. An ordinary no-update remains harmless
+while running. App-owned acceptance then forces running refusals (including edited
+selectors), explicitly stops Altay, updates while stopped, checks exactly one new
+native backup and no automatic start, and starts Altay manually. After another
+real container reboot, trusted HTTPS, health, login and DAV consumers read the
+same records and retained settings/unit/certificate metadata. Restoring that
+exact update backup and a separate active native backup proves earlier values
+return; restoring each call's newly retained before-restore database proves its
+changed values too. A custom non-root account repeats stopped maintenance,
+private backup-root and restore/privacy checks without altering prior backups.
+Only disposable synthetic fixture credentials are used. This is Home packaging
+qualification, not real phone sync, public Facade or live ACME qualification.
 
 ## Real VM installs
 
