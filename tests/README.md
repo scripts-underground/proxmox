@@ -34,10 +34,16 @@ endpoint as a non-root service. The case creates the first admin, calendar and
 address book through the public API, configures fixture-CA-trusted native HTTPS
 (hostname verification stays enabled), and writes/reads CalDAV and CardDAV data.
 An operator-selected TOML file, environment file and working directory select a
-different database and HTTP health port before no-op/forced updates and reboot.
-The consumer checks retained settings/unit/certificate metadata, then restores
-both an updater backup and a separate active native backup after changing the
-records, proving the earlier values return and before-restore data is retained.
+different database and HTTP health port. An ordinary no-update remains harmless
+while running. App-owned acceptance then forces running refusals (including edited
+selectors), explicitly stops Altay, updates while stopped, checks exactly one new
+native backup and no automatic start, and starts Altay manually. After another
+real container reboot, trusted HTTPS, health, login and DAV consumers read the
+same records and retained settings/unit/certificate metadata. Restoring that
+exact update backup and a separate active native backup proves earlier values
+return; restoring each call's newly retained before-restore database proves its
+changed values too. A custom non-root account repeats stopped maintenance,
+private backup-root and restore/privacy checks without altering prior backups.
 Only disposable synthetic fixture credentials are used. This is Home packaging
 qualification, not real phone sync, public Facade or live ACME qualification.
 

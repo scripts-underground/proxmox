@@ -94,29 +94,47 @@ device removals. With a Facade, read the upstream restore guidance before acting
 
 ## Updates and recovery
 
-Run `update` inside the container. No-update does not back up, publish or restart
-the app. For an update, the script verifies the selected release checksum and
-version, makes a native backup under `/var/backups/altay/pre-update.*/home.sqlite`
-using the existing service context, retains the previous executable under
+Inside the container, stop Altay yourself before installing an update, then start
+it yourself afterward:
+
+```sh
+systemctl stop altay
+update
+systemctl start altay
+```
+
+Run each command separately and check its result before continuing. A due or
+forced update refuses while Altay is running, transitioning or has a live process,
+or when its stopped state cannot be confirmed. An ordinary `update` that finds
+no newer release remains harmless while running: no backup, publication or
+service control. `update --clean` forces same-release redeployment and requires
+the same manual stop/start.
+
+While stopped, the script verifies the selected release checksum and version,
+makes a native backup under `/var/backups/altay/pre-update.*/home.sqlite` using
+the loaded service's intended User/Group, working directory and environment
+(including EnvironmentFiles), and retains the previous executable under
 `/var/lib/scripts-underground/altay-update/recovery.*/executable`, then replaces
 only the executable. Config, units/drop-ins, certificates and data stay in place;
-the application owns database migrations. An initially stopped service stays
-stopped. `update --clean` forces same-release redeployment.
+the application owns database migrations. The updater never stops, starts or
+restarts Altay, including on failure. After a successful update, start it and use
+the matching native `health` command above and `journalctl -u altay` to check it.
 
 If the service uses another non-root numeric UID, its private backup root is
 `/var/backups/altay-<uid>` instead. Existing `/var/backups/altay` permissions and
 earlier backups are not changed. An existing root with unsafe type, ownership or
 permissions is refused, not repaired automatically.
 
-For an active service, the updater compares its actual process environment with
-the next CLI context and checks settings/EnvironmentFile identities and precise
-change times against startup. Edited inputs or a unit reload without a matching
-service restart refuse before backup or stop. Reconcile settings and deliberately
-restart Altay first; then retry. These drift checks do not lock out other editors.
+If you edit the unit, run `systemctl daemon-reload` deliberately before updating;
+the updater refuses a stale loaded unit rather than reloading it. Settings and
+EnvironmentFiles select the stopped maintenance context, not a previous process's
+historical selection. Stopped-state checks run before backup and publication too,
+but do not lock out another administrator starting Altay.
 
 Keep those private backups and recovery files, including after a failure. A failed
-restart/health check leaves the update pending for a fresh `update` retry; it does
-not automatically restore a database or downgrade a running application. Going
+update leaves the framework's update pending for a fresh stopped `update` retry.
+Review its error and retained recovery paths before deciding to start Altay; the
+updater does not automatically restore a database or downgrade an application. Going
 back to an older release may need its matching backup and loses later writes.
 If the updater reports unsupported custom execution context, correct or reproduce
 that context deliberately before trying again; it must not back up an empty

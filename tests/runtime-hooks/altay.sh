@@ -9,23 +9,21 @@ app=altay
 script_type=lxc
 variants=(fresh fresh-arm64 fresh-pin fresh-mismatch fresh-version fresh-download
   fresh-sums-download fresh-missing-sums fresh-malformed-entry fresh-duplicate-entry
-  unsupported selected no-update force stopped ancestor-symlink nested-links optional-absent directory-content
+  unsupported selected no-update force stopped failed ancestor-symlink nested-links optional-absent directory-content
   checker download sums-download missing-sums duplicate-sums missing-entry duplicate-entry
-  malformed-entry mismatch version selected-tag backup publication start state-query
-  context-query context-reload context-root context-network context-exec context-user context-missing
-  context-env context-env-empty context-unit-environment context-toml context-env-timestamp
-  context-ancestor-repoint context-link-drift-before-backup context-link-drift-before-stop
-  context-optional-appears context-optional-disappears context-cycle context-nonregular
-  context-missing-file context-process context-drift-before-backup context-drift-before-stop
-  custom-user unsafe-backups backup-symlink
-  marker-write unsafe-parent marker-symlink missing-binary missing-unit missing-state)
+  malformed-entry mismatch version selected-tag backup publication state-query
+  running-active running-activating running-deactivating running-reloading
+  state-unknown state-empty state-live-inactive state-live-failed state-missing-pid state-bad-pid state-duplicate
+  context-query context-reload context-reload-query context-root context-network context-exec context-user context-missing
+  context-capture context-required-file context-incomplete freeze-environment
+  custom-user unsafe-backups backup-symlink unsafe-parent missing-binary missing-unit missing-state)
 hook_paths=(/var/lib/altay app-state /var/backups/altay backups
-  /usr/local/bin/altay local/bin/altay /var/lib/scripts-underground operations /proc proc)
+  /usr/local/bin/altay local/bin/altay /var/lib/scripts-underground operations)
 
 runtime_hooks_variant() {
   case "$variant" in fresh-* | unsupported) role=install ;; esac
   case "$variant" in
-    fresh* | selected | no-update | force | stopped | ancestor-symlink | nested-links | optional-absent | custom-user | unsupported | missing-* | unsafe-parent | marker-symlink) ;;
+    fresh* | selected | no-update | force | stopped | failed | ancestor-symlink | nested-links | optional-absent | custom-user | unsupported | missing-* | unsafe-parent) ;;
     *) fault=$variant ;;
   esac
   case "$variant" in missing-sums | missing-entry) fault=$variant ;; esac
@@ -38,16 +36,14 @@ runtime_hooks_variant() {
 
 runtime_hooks_expected() {
   case "${variant#fresh-}" in
-    context-query) expected=54 ;;
-    unsupported | context-*) expected=65 ;;
+    context-query | context-reload-query | context-capture | state-query) expected=54 ;;
+    unsupported | context-* | running-* | state-* | external-*) expected=65 ;;
     checker) expected=17 ;;
     sums-download) expected=22 ;;
     missing-sums | duplicate-sums | missing-entry | duplicate-entry | malformed-entry | mismatch | version | selected-tag) expected=250 ;;
     backup) expected=51 ;;
-    publication | marker-write | unsafe-parent | marker-symlink | unsafe-backups | backup-symlink) expected=252 ;;
-    start) expected=53 ;;
-    state-query) expected=54 ;;
-    health | missing-binary | missing-unit | missing-state) expected=1 ;;
+    publication | unsafe-parent | unsafe-backups | backup-symlink) expected=252 ;;
+    missing-binary | missing-unit | missing-state) expected=1 ;;
   esac
 }
 
@@ -92,17 +88,10 @@ altay_download() {
       printf 'binary\n' >> "$c/order"
       [[ "$APP_FAULT" != download ]] || return 22
       command cp "$c/payload/consumer" "$destination"
-      if [[ "$APP_FAULT" == context-drift-before-backup ]]; then
-        printf '# concurrent edit\n' >> "$c/etc/altay/operator/settings file.toml"
-      fi
-      if [[ "$APP_FAULT" == context-process ]]; then
-        printf '12 (altay) S %s 999\n' "$(printf '0 %.0s' {1..18})" > "$c/proc/12/stat"
-      fi
       case "$APP_FAULT" in
-        context-link-drift-before-backup) altay_repoint_fixture ;;
-        context-optional-appears) printf '# newly present\n' > "$c/etc/altay/operator/optional.env" ;;
-        context-optional-disappears) rm "$c/etc/altay/operator/optional.env" ;;
+        external-before-backup) printf 'active\n' > "$c/recovery-state" ;;
         directory-content) printf 'unrelated sibling\n' > "$c/etc/altay/operator/unrelated" ;;
+        freeze-environment) printf 'ALTAY_HTTP_PORT=9999\n' > "$c/etc/altay/environment" ;;
       esac
       ;;
     SHA256SUMS)
@@ -122,12 +111,7 @@ altay_download() {
   esac
 }
 
-altay_repoint_fixture() {
-  ln -sfn old-b "$c/etc/altay/operator/current"
-}
-
 runtime_hooks_model() {
-  restart_marker="$c/operations/altay-update/restart-required"
   asset=altay-linux-x86_64
   [[ "$(cat "$c/architecture")" != arm64 ]] || asset=altay-linux-arm64
   if [[ -s "$c/install-pin" ]]; then export APPLICATION_VERSION=v0.1.0; fi
@@ -155,19 +139,6 @@ runtime_hooks_model() {
     esac
   }
   chown() { command chown "$@"; }
-  stat() {
-    if [[ "$APP_FAULT" == context-toml && "${!#}" == "$c/etc/altay/operator/settings file.toml" ||
-      "$APP_FAULT" == context-env-timestamp && "${!#}" == "$c/etc/altay/environment" ||
-      "$APP_FAULT" == context-ancestor-repoint && "${!#}" == "$c/etc/altay/operator/current" ]]; then
-      case "$2" in
-        %y | %z)
-          printf '2030-01-01 00:00:00.123456001 +0000\n'
-          return
-          ;;
-      esac
-    fi
-    command stat "$@"
-  }
   install() {
     local argument mapped=()
     for argument in "$@"; do
@@ -176,10 +147,7 @@ runtime_hooks_model() {
     command install "${mapped[@]}"
   }
   busctl() {
-    if [[ ! -e "$c/queried" ]]; then
-      printf 'context\n' >> "$c/order"
-      : > "$c/queried"
-    fi
+    printf 'context\n' >> "$c/order"
     [[ "$APP_FAULT" != context-query ]] || return 54
     cat "$c/context.json"
   }
@@ -188,7 +156,6 @@ runtime_hooks_model() {
       printf 'publish\n' >> "$c/order"
       [[ "$APP_FAULT" != publication ]] || return 54
     fi
-    if [[ "${!#}" == "$restart_marker" && "$APP_FAULT" == marker-write ]]; then return 54; fi
     command mv "$@"
   }
   systemd-run() {
@@ -201,6 +168,8 @@ runtime_hooks_model() {
       if [[ "$argument" == -- ]]; then after=1; fi
     done
     if [[ "${command_args[0]}" == /usr/bin/env ]]; then
+      [[ "$APP_FAULT" != context-capture ]] || return 54
+      [[ "$APP_FAULT" != context-required-file ]] || return 65
       cat "$c/probe.env"
       return
     fi
@@ -211,19 +180,11 @@ runtime_hooks_model() {
         printf 'backup\n' >> "$c/order"
         [[ "$APP_FAULT" != backup ]] || return 51
         command cp "$c/app-state/selected/altay.sqlite" "${command_args[2]}"
-        if [[ "$APP_FAULT" == context-drift-before-stop ]]; then
-          printf '# concurrent edit\n' >> "$c/etc/altay/operator/settings file.toml"
-        fi
-        if [[ "$APP_FAULT" == context-link-drift-before-stop ]]; then altay_repoint_fixture; fi
+        [[ "$APP_FAULT" != external-before-publication ]] || printf 'active\n' > "$c/recovery-state"
         ;;
       health)
         [[ " $* " == *' --property=RuntimeMaxSec=15 '* ]] || return 64
         printf 'health\n' >> "$c/order"
-        if [[ "$APP_FAULT" == health ]]; then
-          printf 'inactive\n' > "$c/recovery-state"
-          SECONDS=$((SECONDS + 121))
-          return 1
-        fi
         ;;
       *) return 64 ;;
     esac
@@ -233,29 +194,47 @@ runtime_hooks_model() {
       show)
         case "$2" in
           --property=NeedDaemonReload)
+            [[ "$APP_FAULT" != context-reload-query ]] || return 54
             if [[ "$APP_FAULT" == context-reload ]]; then printf yes; else printf no; fi
             ;;
           --property=JoinsNamespaceOf) ;;
           --property=ActiveState)
+            printf 'query\n' >> "$c/state-checks"
             [[ "$APP_FAULT" != state-query ]] || return 54
-            cat "$c/recovery-state"
+            local state pid=0
+            state=$(cat "$c/recovery-state")
+            [[ "$state" != active ]] || pid=12
+            case "$APP_FAULT" in
+              running-*)
+                state=${APP_FAULT#running-}
+                # Refuse a transition even before a live MainPID exists.
+                [[ "$state" == active ]] || pid=0
+                ;;
+              state-unknown) state=unknown ;;
+              state-empty) state='' ;;
+              state-live-inactive)
+                state=inactive
+                pid=12
+                ;;
+              state-live-failed)
+                state=failed
+                pid=12
+                ;;
+              state-missing-pid)
+                printf 'ActiveState=inactive\n'
+                return
+                ;;
+              state-bad-pid) pid=garbage ;;
+              state-duplicate) printf 'ActiveState=inactive\n' ;;
+            esac
+            printf 'MainPID=%s\nActiveState=%s\n' "$pid" "$state"
             ;;
           *) return 64 ;;
         esac
         return
         ;;
-      stop)
-        printf 'stop\n' >> "$c/order"
-        [[ -f "$restart_marker" ]] || return 55
-        stat -c '%u:%a:%h' "$restart_marker" > "$c/stop-marker"
-        runtime_hooks_recovery_service "$@"
-        ;;
-      start)
-        printf 'start\n' >> "$c/order"
-        if [[ "$APP_FAULT" == start ]]; then
-          printf 'inactive\n' > "$c/recovery-state"
-          return 53
-        fi
+      stop | start | restart)
+        printf '%s\n' "$1" >> "$c/order"
         runtime_hooks_recovery_service "$@"
         ;;
       is-active) runtime_hooks_recovery_service "$@" ;;
@@ -279,15 +258,17 @@ altay_saved_state() {
     "$c/etc/altay/operator/settings file.toml" "$c/etc/altay/environment" "$c/app-state/selected/altay.sqlite" \
     "$c/etc/altay/certificate.pem"; do
     [[ -f "$path" ]] || continue
+    [[ "$variant" != freeze-environment || "$path" != "$c/etc/altay/environment" ]] || continue
     stat -c '%a %u:%g %i %n' "$path"
     sha256sum "$path"
   done
 }
 
 runtime_hooks_setup() {
-  local arch=amd64 version=0.1.0 initial=active config="$c/etc/altay/operator/settings file.toml"
-  case "$variant" in fresh-arm64) arch=arm64 ;; unsupported) arch=i386 ;; version | fresh-version) version=9.0.0 ;; stopped) initial=inactive ;; esac
-  for log in requests downloads order cli-properties install-pin; do : > "$c/$log"; done
+  local arch=amd64 version=0.1.0 initial=inactive config="$c/etc/altay/operator/settings file.toml"
+  case "$variant" in fresh-arm64) arch=arm64 ;; unsupported) arch=i386 ;; version | fresh-version) version=9.0.0 ;; esac
+  case "$variant" in no-update | running-active) initial=active ;; esac
+  for log in requests downloads order cli-properties install-pin state-checks; do : > "$c/$log"; done
   printf '%s\n' "$arch" > "$c/architecture"
   [[ "$variant" != fresh-pin ]] || printf 'v0.1.0\n' > "$c/install-pin"
   printf '#!/usr/bin/env bash\n[[ "$*" == --version ]] || exit 64\nprintf "version\\n" >> %q\nprintf "altay %%s\\n" %q\n' \
@@ -300,7 +281,7 @@ runtime_hooks_setup() {
   command chown 105:105 "$c/backups"
   printf 'existing unit\n' > "$c/etc/systemd/system/altay.service"
   printf '[Service]\nEnvironmentFile=%s/etc/altay/environment\n' "$c" > "$c/etc/systemd/system/altay.service.d/operator.conf"
-  printf 'data = "%s/app-state/selected"\n' "$c" > "$c/etc/altay/operator/settings file.toml"
+  printf 'data = "%s/app-state/selected"\n' "$c" > "$config"
   printf 'ALTAY_HTTP_PORT=8097\n' > "$c/etc/altay/environment"
   printf 'private database with operator values\n' > "$c/app-state/selected/altay.sqlite"
   printf 'operator certificate\n' > "$c/etc/altay/certificate.pem"
@@ -309,15 +290,14 @@ runtime_hooks_setup() {
   chmod 0755 "$c/local/bin/altay"
   altay_digest "$c/local/bin/altay" > "$c/old-digest"
   stat -c '%a %u:%g %i' "$c/local/bin/altay" > "$c/old-metadata"
-  # Version markers are selection fixtures, not historical native releases.
-  case "$variant" in no-update | force) printf '0.1.0\n' ;; *) printf 'fixture-old\n' ;; esac > "$c/root/.altay"
+  # Same-release failure/retry must use framework pending, not a restart marker.
+  case "$variant" in no-update | force | backup | publication) printf '0.1.0\n' ;; *) printf 'fixture-old\n' ;; esac > "$c/root/.altay"
   command cp "$c/root/.altay" "$c/old-marker"
-  [[ "$variant" != force ]] || printf interrupted > "$c/state/altay"
+  case "$variant" in force | backup | publication) printf interrupted > "$c/state/altay" ;; esac
   case "$variant" in
-    ancestor-symlink | nested-links | context-ancestor-repoint | context-link-drift-before-*)
-      mkdir "$c/etc/altay/operator/old-a" "$c/etc/altay/operator/old-b"
+    ancestor-symlink | nested-links)
+      mkdir "$c/etc/altay/operator/old-a"
       command cp "$config" "$c/etc/altay/operator/old-a/settings file.toml"
-      command cp "$config" "$c/etc/altay/operator/old-b/settings file.toml"
       ln -s old-a "$c/etc/altay/operator/current"
       config="$c/etc/altay/operator/current/settings file.toml"
       if [[ "$variant" == nested-links ]]; then
@@ -325,59 +305,31 @@ runtime_hooks_setup() {
         ln -s '../nested link/settings file.toml' "$c/etc/altay/operator/old-a/indirect.toml"
         config="$c/etc/altay/operator/old-a/indirect.toml"
       fi
-      [[ "$variant" != context-ancestor-repoint ]] || altay_repoint_fixture
       ;;
-    context-cycle)
-      ln -s cycle "$c/etc/altay/operator/cycle"
-      config="$c/etc/altay/operator/cycle/settings.toml"
-      ;;
-    context-nonregular)
-      mkfifo "$c/etc/altay/operator/pipe.toml"
-      config="$c/etc/altay/operator/pipe.toml"
-      ;;
-    context-optional-disappears) printf '# initially present\n' > "$c/etc/altay/operator/optional.env" ;;
-  esac
-  case "$variant" in
     missing-binary) mv "$c/local/bin/altay" "$c/absent-binary" ;;
     missing-unit) mv "$c/etc/systemd/system/altay.service" "$c/absent-unit" ;;
     missing-state) mv "$c/app-state" "$c/absent-state" ;;
     unsafe-parent) chmod 0777 "$c/operations" ;;
-    marker-symlink)
-      mkdir -m 0700 "$c/operations/altay-update"
-      ln -s "$c/external/absent" "$c/operations/altay-update/restart-required"
-      ;;
-  esac
-  local uid=105
-  [[ "$variant" != custom-user ]] || uid=106
-  mkdir -p "$c/proc/12"
-  printf '12 (altay) S %s 123\n' "$(printf '0 %.0s' {1..18})" > "$c/proc/12/stat"
-  printf 'Uid:\t%s\t%s\t%s\t%s\nGid:\t%s\t%s\t%s\t%s\n' "$uid" "$uid" "$uid" "$uid" "$uid" "$uid" "$uid" "$uid" > "$c/proc/12/status"
-  ln -s "$c/local/bin/altay" "$c/proc/12/exe"
-  ln -s "$c/etc/altay/operator" "$c/proc/12/cwd"
-  printf '%s\0' "$c/local/bin/altay" serve > "$c/proc/12/cmdline"
-  printf '%s\0' ALTAY_INSTALLATION=service "ALTAY_CONFIG=$config" \
-    ALTAY_HTTP_PORT=8097 "TMPDIR=$c/tmp" > "$c/proc/12/environ"
-  command cp "$c/proc/12/environ" "$c/probe.env"
-  case "$variant" in
-    context-env | context-unit-environment) printf '%s\0' "ALTAY_DATA=$c/second-valid-data" >> "$c/probe.env" ;;
-    context-env-empty) printf '%s\0' ALTAY_OPTIONAL= >> "$c/probe.env" ;;
-    context-missing-file) rm "$c/etc/altay/environment" ;;
     unsafe-backups) chmod 0755 "$c/backups" ;;
     backup-symlink)
       mv "$c/backups" "$c/old-backups"
       ln -s "$c/old-backups" "$c/backups"
       ;;
   esac
+  printf '%s\0' ALTAY_INSTALLATION=service "ALTAY_CONFIG=$config" \
+    ALTAY_HTTP_PORT=8097 "TMPDIR=$c/tmp" 'UNRELATED_VALUE=space "quote" \slash $literal' > "$c/probe.env"
+  case "$variant" in
+    context-incomplete) printf incomplete >> "$c/probe.env" ;;
+    context-required-file) rm "$c/etc/altay/environment" ;;
+  esac
   jq -n --arg c "$c" --arg config "$config" --arg fault "$variant" '
     {type: "a{sv}", data: [{
       User: (if $fault == "context-user" then "root" elif $fault == "custom-user" then "alternate" else "altay" end),
       Group: (if $fault == "custom-user" then "alternate" else "altay" end), WorkingDirectory: ($c + "/etc/altay/operator"),
-      MainPID: 12, ExecMainStartTimestamp: 1893456000123456, ExecMainStartTimestampMonotonic: 1230000,
       Environment: ["ALTAY_INSTALLATION=service", ("ALTAY_CONFIG=" + $config),
                     "UNRELATED_VALUE=space \"quote\" \\slash $literal"],
       EnvironmentFiles: ([[($c + "/etc/altay/environment"), false]] +
-        (if ($fault | startswith("context-optional-")) or $fault == "optional-absent"
-         then [[($c + "/etc/altay/operator/optional.env"), true]] else [] end)),
+        (if $fault == "optional-absent" then [[($c + "/etc/altay/operator/optional.env"), true]] else [] end)),
       PassEnvironment: [], UnsetEnvironment: [], SupplementaryGroups: [], UMask: 63,
       ExecStart: [[($c + "/local/bin/altay"),
                   [($c + "/local/bin/altay"), (if $fault == "context-exec" then "other" else "serve" end)], false]],
@@ -390,6 +342,7 @@ runtime_hooks_setup() {
   ' > "$c/context.json"
   altay_saved_state > "$c/saved-state"
   runtime_hooks_recovery_setup altay "$initial" "$c/local/bin"
+  [[ "$variant" != failed ]] || printf 'failed\n' > "$c/recovery-state"
 }
 
 altay_assert_published() {
@@ -397,11 +350,18 @@ altay_assert_published() {
   check "$(stat -c '%a %u:%g' "$c/local/bin/altay")" '755 0:0' 'Executable stays root-owned'
 }
 
+altay_assert_guidance() {
+  local command
+  for command in 'systemctl stop altay' 'stop altay; update;' 'systemctl start altay'; do
+    check "$(grep -Foc "$command" "$c/output" || true)" 1 "Refusal explains $command"
+  done
+}
+
 runtime_hooks_assert() {
   check "$(find "$c/tmp" -maxdepth 1 -type d -name 'altay.*')" '' 'Owned stage is removed'
   if [[ "$role" == install ]]; then
     if [[ "$expected" != 0 ]]; then
-      check "$(find "$c/local/bin" -name altay)" '' 'Rejected architecture has no executable'
+      check "$(find "$c/local/bin" -name altay)" '' 'Rejected install has no executable'
       return
     fi
     altay_assert_published
@@ -423,76 +383,77 @@ runtime_hooks_assert() {
     fi
     return
   fi
-  case "$variant" in
-    context-drift-before-backup | context-drift-before-stop) ;;
-    *) check "$(altay_saved_state)" "$(cat "$c/saved-state")" 'Preserves all config/unit/certificate/data bytes and metadata' ;;
-  esac
+  check "$(altay_saved_state)" "$(cat "$c/saved-state")" 'Preserves all config/unit/certificate/data bytes and metadata, excluding injected admin edit'
+  check "$(grep -Ec '^(stop|start|restart|health)$' "$c/order" || true)" 0 'Updater never stops, starts, restarts or probes live health'
+  local final=inactive
+  case "$variant" in no-update | running-active | external-*) final=active ;; failed) final=failed ;; esac
+  check "$(cat "$c/recovery-state")" "$final" 'No updater lifecycle effect, including an independent admin start'
   if [[ "$expected" == 0 && "$variant" != no-update ]]; then
     altay_assert_published
     check "$(cat "$c/root/.altay")" 0.1.0 'Successful update advances marker'
-    check "$(cat "$c/downloads")" $'https://fixture.invalid/v0.1.0/altay-linux-x86_64\nhttps://fixture.invalid/v0.1.0/SHA256SUMS' 'Deploys the checked release without resolving latest again'
-    local backup
-    local root="$c/backups"
-    [[ "$variant" != custom-user ]] || root="$c/backups-106"
+    check "$(cat "$c/downloads")" $'https://fixture.invalid/v0.1.0/altay-linux-x86_64\nhttps://fixture.invalid/v0.1.0/SHA256SUMS' 'Deploys checked release without resolving latest again'
+    local backup root="$c/backups" uid=105
+    [[ "$variant" != custom-user ]] || {
+      root="$c/backups-106"
+      uid=106
+    }
     backup=$(find "$root" -name home.sqlite)
-    check "$(stat -c '%a:%u:%g' "$root")" "700:$([[ "$variant" == custom-user ]] && echo 106 || echo 105):$([[ "$variant" == custom-user ]] && echo 106 || echo 105)" 'Private root is traversable by selected service UID/GID'
+    check "$(stat -c '%a:%u:%g' "$root")" "700:$uid:$uid" 'Private root is traversable by selected service UID/GID'
     check "$(stat -c '%a:%u:%g' "$c/backups")" 700:105:105 'Original backups root stays private and unchanged'
     check "$(cat "$backup")" "$(cat "$c/app-state/selected/altay.sqlite")" 'Native backup consumes selected database'
     check "$(find "$c/operations/altay-update" -name executable -exec sha256sum {} \; | cut -d" " -f1)" "$(cat "$c/old-digest")" 'Keeps exact old executable privately'
-    if [[ "$variant" == stopped ]]; then
-      check "$(cat "$c/order")" $'context\nbinary\nchecksums\nversion\nbackup\npublish' 'Initially stopped stays stopped, without health/start'
-    else
-      check "$(cat "$c/order")" $'context\nbinary\nchecksums\nversion\nbackup\nstop\npublish\nstart\nhealth' 'Stages and native backup precede stop; health precedes success'
-      check "$(cat "$c/stop-marker")" 0:600:1 'Private obligation exists before stop'
-    fi
-    check "$(test -e "$c/operations/altay-update/restart-required" && printf present || printf absent)" absent 'Success retires restart obligation'
+    check "$(cat "$c/order")" $'context\nbinary\nchecksums\nversion\nbackup\npublish' 'Stopped update stages and backs up before publishing without activation'
+    check "$(wc -l < "$c/state-checks")" 3 'Same stopped-state owner admits entry, backup and publication'
+    check "$(grep -Fc 'Altay is still stopped' "$c/output")" 1 'Success states that manual start remains necessary'
+    check "$(grep -Fc 'systemctl start altay' "$c/output")" 1 'Success explains manual start and health/journal checks'
   else
     check "$(cat "$c/root/.altay")" "$(cat "$c/old-marker")" 'Failure/no-op retains old release marker'
+    [[ "$variant" == missing-binary ]] ||
+      check "$(altay_digest "$c/local/bin/altay")" "$(cat "$c/old-digest")" 'Failed update retains old executable'
     case "$variant" in
-      context-*)
-        check "$(grep -Ec '^(backup|stop|publish|start)$' "$c/order" || true)" \
-          "$([[ "$variant" == context-drift-before-stop || "$variant" == context-link-drift-before-stop ]] && printf 1 || printf 0)" 'Unproven active context refuses before effects (except completed backup before later drift)'
+      running-* | state-*)
+        check "$(cat "$c/order")" '' 'State refusal precedes payload, context, backup and publication'
+        check "$(cat "$c/downloads")" '' 'State refusal downloads no payload'
+        altay_assert_guidance
         ;;
-      start | health) altay_assert_published ;;
-      missing-binary) ;;
-      *) check "$(altay_digest "$c/local/bin/altay")" "$(cat "$c/old-digest")" 'Preactivation failure retains old executable' ;;
-    esac
-    if [[ "$variant" == no-update ]]; then check "$(cat "$c/order")" '' 'No-update has no context, backup, publication or restart'; fi
-    case "$variant" in
-      start | health | marker-write)
-        check "$(test -f "$c/operations/altay-update/restart-required" && printf present || printf absent)" "$([[ "$variant" == marker-write ]] && printf absent || printf present)" 'Activation failures retain obligation'
+      external-*)
+        check "$(grep -c '^publish$' "$c/order" || true)" 0 'Independent activation prevents publication'
+        check "$(grep -c '^backup$' "$c/order" || true)" "$([[ "$variant" == external-before-backup ]] && echo 0 || echo 1)" 'Independent activation refuses at next maintenance boundary'
+        altay_assert_guidance
         ;;
-      backup)
-        check "$(cat "$c/order")" $'context\nbinary\nchecksums\nversion\nbackup' 'Backup failure leaves running app untouched'
-        ;;
+      no-update) check "$(cat "$c/order")" '' 'Running no-update has no context, backup, publication or lifecycle effect' ;;
+      backup) check "$(cat "$c/order")" $'context\nbinary\nchecksums\nversion\nbackup' 'Backup failure leaves service stopped' ;;
       publication)
-        check "$(cat "$c/order")" $'context\nbinary\nchecksums\nversion\nbackup\nstop\npublish\nstart\nhealth' 'Failed publication restores only verified original executable'
+        check "$(cat "$c/order")" $'context\nbinary\nchecksums\nversion\nbackup\npublish' 'Publication failure leaves service stopped and recovery retained'
+        check "$(find "$c/operations/altay-update" -name executable -exec sha256sum {} \; | cut -d" " -f1)" "$(cat "$c/old-digest")" 'Failed publication retains exact recovery executable'
+        check "$(cat "$(find "$c/backups" -name home.sqlite)")" "$(cat "$c/app-state/selected/altay.sqlite")" 'Failed publication retains native backup'
         ;;
+      context-*) check "$(grep -Ec '^(binary|backup|publish)$' "$c/order" || true)" 0 'Unsupported context refuses before payload and mutations' ;;
     esac
   fi
-  if [[ "$variant" == selected || "$variant" == force || "$variant" == stopped ]]; then
-    check "$(grep -Fx -- "--property=WorkingDirectory=$c/etc/altay/operator" "$c/cli-properties" | head -1)" \
-      "--property=WorkingDirectory=$c/etc/altay/operator" 'CLI gets actual working directory'
-    check "$(grep -Fx -- "--property=EnvironmentFile=$c/etc/altay/environment" "$c/cli-properties" | head -1)" \
-      "--property=EnvironmentFile=$c/etc/altay/environment" 'Systemd reads the service environment file'
-    check "$(grep -F -- "--property=Environment=" "$c/cli-properties" | head -1)" \
-      "--property=Environment=\"ALTAY_INSTALLATION=service\" \"ALTAY_CONFIG=$c/etc/altay/operator/settings file.toml\" \"UNRELATED_VALUE=space \\\"quote\\\" \\\\slash \$literal\"" 'Environment quoting is data, not shell evaluation'
-    check "$(grep -Fx -- --property=UMask=0077 "$c/cli-properties" | head -1)" --property=UMask=0077 'D-Bus integer mask is converted to native octal'
-    check "$(grep -c -- --property=RuntimeMaxSec=300 "$c/cli-properties" || true)" 0 'Production backup has no arbitrary duration cap'
-    check "$(awk '/^invocation$/ {bounded=0} /^--property=RuntimeMaxSec=15$/ {bounded=1} /^health$/ {print bounded}' "$c/cli-properties" | sort -u)" \
-      "$([[ "$variant" == stopped ]] && printf '' || printf 1)" 'Every health command is bounded, unlike native backup'
-    check "$(awk '/^invocation$/ {bounded=0} /^--property=RuntimeMaxSec=/ {bounded=1} /^backup$/ {print bounded}' "$c/cli-properties" | sort -u)" \
-      0 'Every native backup command remains uncapped'
-  fi
+  case "$variant" in
+    selected | force | stopped | freeze-environment)
+      check "$(grep -Fx -- "--property=WorkingDirectory=$c/etc/altay/operator" "$c/cli-properties" | head -1)" \
+        "--property=WorkingDirectory=$c/etc/altay/operator" 'CLI gets intended working directory'
+      check "$(grep -Fx -- "--property=EnvironmentFile=$c/etc/altay/environment" "$c/cli-properties" | head -1)" \
+        "--property=EnvironmentFile=$c/etc/altay/environment" 'Systemd reads service environment file'
+      check "$(grep -F -- "--property=Environment=" "$c/cli-properties" | head -1)" \
+        "--property=Environment=\"ALTAY_INSTALLATION=service\" \"ALTAY_CONFIG=$c/etc/altay/operator/settings file.toml\" \"UNRELATED_VALUE=space \\\"quote\\\" \\\\slash \$literal\"" 'Environment quoting is data, not shell evaluation'
+      check "$(grep -Fx -- --property=UMask=0077 "$c/cli-properties" | head -1)" --property=UMask=0077 'D-Bus integer mask is converted to native octal'
+      check "$(grep -c -- --property=RuntimeMaxSec= "$c/cli-properties" || true)" 0 'Native backup remains uncapped'
+      check "$(grep -Fc -- '"ALTAY_HTTP_PORT=8097"' "$c/cli-properties")" 1 'Backup consumes frozen environment, not a second envfile read'
+      check "$(grep -c '^--property=EnvironmentFile=' "$c/cli-properties")" 1 'Only capture reads mutable EnvironmentFiles'
+      ;;
+  esac
   if [[ "$variant" == optional-absent ]]; then
     check "$(grep -Fx -- "--property=EnvironmentFile=-$c/etc/altay/operator/optional.env" "$c/cli-properties" | head -1)" \
       "--property=EnvironmentFile=-$c/etc/altay/operator/optional.env" 'Native optional EnvironmentFile flag survives context capture'
-    check "$(test -e "$c/etc/altay/operator/optional.env" && printf present || printf absent)" absent 'Absent optional file permits successful update without creation'
+    check "$(test -e "$c/etc/altay/operator/optional.env" && printf present || printf absent)" absent 'Absent optional file permits update without creation'
   fi
 }
 
 runtime_hooks_retry_needed() {
-  [[ "$variant" == start || "$variant" == health ]] || return 1
+  [[ "$variant" == backup || "$variant" == publication ]] || return 1
   sha256sum "$c/local/sbin/update" > "$c/frozen-update"
   : > "$c/requests"
   : > "$c/order"
@@ -501,39 +462,33 @@ runtime_hooks_retry_needed() {
 runtime_hooks_retry_assert() {
   altay_assert_published
   check "$(grep -c '/releases/latest$' "$c/requests" || true)" 1 'Fresh retry resolves latest exactly once'
-  check "$(grep '/releases/tags/' "$c/requests" || true)" 'https://api.github.com/repos/alexindigo/altay/releases/tags/v0.1.0' 'Fresh retry fetches the selected raw tag'
+  check "$(grep '/releases/tags/' "$c/requests" || true)" 'https://api.github.com/repos/alexindigo/altay/releases/tags/v0.1.0' 'Pending forces same-release retry'
   check "$(cat "$c/root/.altay")" 0.1.0 'Fresh retry marks admitted release'
   check "$(sha256sum "$c/local/sbin/update")" "$(cat "$c/frozen-update")" 'Retry executes same frozen updater'
-  check "$(cat "$c/recovery-state")" active 'Retry fulfills restart obligation'
-  check "$(test -e "$c/operations/altay-update/restart-required" && printf present || printf absent)" absent 'Retry retires obligation only after health'
+  check "$(cat "$c/recovery-state")" inactive 'Retry leaves service stopped for user'
+  check "$(cat "$c/order")" $'context\nbinary\nchecksums\nversion\nbackup\npublish' 'Retry never controls service lifecycle'
   check "$(altay_saved_state)" "$(cat "$c/saved-state")" 'Retry preserves operator state'
 }
 
 runtime_hooks_more_cases() {
-  # A health failure follows attempted activation, unlike generic preactivation
-  # recovery. Assert that contract directly rather than claiming old-runtime
-  # recovery or rolling back a database after new code may have accepted writes.
+  # The shared failure observer assumes no independent administrator. Exercise
+  # external activation here without changing that observer or inventing a lock.
   local status
   for mode in no yes; do
-    variant=health role=update fault=health
-    c="$work/$app-$mode-health"
-    mkdir -p "$c/"{payload,external,root,state}
-    : > "$c/services"
-    runtime_hooks_setup
-    runtime_hooks_prepare
-    status=0
-    runtime_hooks_invoke update health "$c/output" "$c/build.log" "$c/errors.log" || status=$?
-    check "$status" 1 'Failed native health propagates'
-    check "$(cat "$c/order")" $'context\nbinary\nchecksums\nversion\nbackup\nstop\npublish\nstart\nhealth' 'Health failure follows activation without rollback'
-    check "$(cat "$c/state/altay")" normal 'Health failure retains framework pending'
-    expected=1
-    runtime_hooks_assert
-    runtime_hooks_retry_needed
-    status=0
-    runtime_hooks_invoke update none "$c/retry-output" "$c/retry.log" "$c/retry-errors.log" || status=$?
-    check "$status" 0 'Fresh frozen retry recovers failed health'
-    check "$(test -e "$c/state/altay" && printf present || printf absent)" absent 'Health retry clears framework pending'
-    runtime_hooks_retry_assert
+    for variant in external-before-backup external-before-publication; do
+      role=update fault=$variant
+      c="$work/$app-$mode-$variant"
+      mkdir -p "$c/"{payload,external,root,state}
+      : > "$c/services"
+      runtime_hooks_setup
+      runtime_hooks_prepare
+      status=0
+      runtime_hooks_invoke update "$fault" "$c/output" "$c/build.log" "$c/errors.log" || status=$?
+      expected=65
+      check "$status" "$expected" 'Independent activation refuses maintenance'
+      check "$(cat "$c/state/altay")" normal 'Refusal retains framework pending'
+      runtime_hooks_assert
+    done
   done
 }
 

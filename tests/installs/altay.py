@@ -297,7 +297,6 @@ def create(base, state, ctid):
     (state / "fixture.json").write_text(json.dumps(fixture))
     os.chmod(state / "fixture.json", 0o600)
     kept(changed, state, ctid)
-    refuse_drift(changed, state, ctid, fixture)
     print("ok: real setup, trusted HTTPS, device DAV and operator service context")
 
 
@@ -369,6 +368,20 @@ def update_identity(ctid):
     )
 
 
+def refuse_active_update(base, state, ctid, fixture):
+    before = update_identity(ctid)
+    result = guest(ctid, "update", "--clean", check=False)
+    output = result.stdout + result.stderr
+    require(result.returncode != 0 and "systemctl stop altay" in output
+            and "systemctl start altay" in output,
+            "Running update refuses with manual stop/update/start guidance")
+    require(update_identity(ctid) == before,
+            "Running refusal preserves PID, executable and exact backup inventory")
+    client, https = tls_client(state, base)
+    login(client, https)
+    read_items(client, https, fixture)
+
+
 def refuse_ancestor_drift(base, state, ctid, fixture, other):
     original_env = guest(ctid, "cat", ENVIRONMENT).stdout
     parent = "/etc/altay/operator"
@@ -383,22 +396,22 @@ def refuse_ancestor_drift(base, state, ctid, fixture, other):
     # Both valid targets and the original selector exist before this start.
     guest(ctid, "systemctl", "start", "altay")
     wait_ready(base)
-    before = update_identity(ctid)
     guest(ctid, "ln", "-sfn", "old-b", parent + "/current")
-    result = guest(ctid, "update", "--clean", check=False)
-    require(result.returncode != 0 and "Reconcile settings" in result.stdout + result.stderr,
-            "Repointed ancestor of old TOML targets refuses with restart guidance")
-    require(update_identity(ctid) == before,
-            "Ancestor refusal preserves PID, binary and exact backup inventory")
-    client, https = tls_client(state, base)
-    login(client, https)
-    read_items(client, https, fixture)
+    refuse_active_update(base, state, ctid, fixture)
+    guest(ctid, "ln", "-sfn", "old-a", parent + "/current")
+    # Replace an ancestor directory too. Both refusals are because the service
+    # is running, not a claim that the updater observes historical path identity.
+    guest(ctid, "mv", parent + "/old-a", parent + "/retained-a")
+    guest(ctid, "install", "-d", "-m", "0755", parent + "/old-a")
+    write_guest(ctid, parent + "/old-a/settings file.toml", settings(other))
+    refuse_active_update(base, state, ctid, fixture)
     write_guest(ctid, ENVIRONMENT, original_env, "root:altay", "0640")
     guest(ctid, "systemctl", "restart", "altay")
     wait_ready(base)
 
 
 def refuse_drift(base, state, ctid, fixture):
+    refuse_active_update(base, state, ctid, fixture)
     # A second valid native database makes a mistaken selector look plausible.
     other = "/var/lib/altay/second-valid"
     guest(ctid, "install", "-d", "-m", "0700", "-o", "altay", "-g", "altay", other)
@@ -416,45 +429,60 @@ def refuse_drift(base, state, ctid, fixture):
         write_guest(ctid, path, content, owner, mode)
         if reload_unit:
             guest(ctid, "systemctl", "daemon-reload")
-        before = update_identity(ctid)
-        result = guest(ctid, "update", "--clean", check=False)
-        require(result.returncode != 0 and "Reconcile settings" in result.stdout + result.stderr,
-                "Active settings drift refuses with deliberate-restart guidance")
-        require(update_identity(ctid) == before,
-                "Refusal preserves MainPID, executable and all update backups")
-        client, https = tls_client(state, base)
-        login(client, https)
-        read_items(client, https, fixture)
+        refuse_active_update(base, state, ctid, fixture)
         original = {ENVIRONMENT: original_env, CONFIG: original_config, DROPIN: original_dropin}[path]
         write_guest(ctid, path, original, owner, mode)
         if reload_unit:
             guest(ctid, "systemctl", "daemon-reload")
-        # Restoring bytes does not establish the old process loaded them.
+        # The fixture operator restores intended inputs and starts a fresh service.
         guest(ctid, "systemctl", "restart", "altay")
         wait_ready(base)
     refuse_ancestor_drift(base, state, ctid, fixture, other)
-    # Refused updates deliberately retain the framework's pending flag. Fulfil
-    # that real retry before the runner checks the ordinary no-update path.
-    guest(ctid, "update", "--clean")
-    client, https = tls_client(state, base)
-    login(client, https)
-    read_items(client, https, fixture)
+    # Leave framework pending intact for the following real stopped update.
     fixture["snapshot"] = snapshot(ctid)
     (state / "fixture.json").write_text(json.dumps(fixture))
-    print("ok: active EnvironmentFile, TOML, ancestor-link and loaded-unit drift refuse before effects")
+    print("ok: running service refuses update with unchanged PID, binary, backups and DAV values, including edited selectors")
 
 
-def update_backups(ctid):
-    return set(guest(ctid, "find", "/var/backups/altay", "-mindepth", "2",
+def update_backups(ctid, root="/var/backups/altay"):
+    return set(guest(ctid, "find", root, "-mindepth", "2",
                      "-name", "home.sqlite", "-type", "f").stdout.splitlines())
 
 
-def pre_force(base, state, ctid):
-    fixture = json.loads((state / "fixture.json").read_text())
-    kept(base, state, ctid)
-    fixture["pre_force_backups"] = sorted(update_backups(ctid))
+def require_stopped(ctid):
+    state = guest(ctid, "systemctl", "show", "-p", "ActiveState", "--value", "altay").stdout.strip()
+    pid = guest(ctid, "systemctl", "show", "-p", "MainPID", "--value", "altay").stdout.strip()
+    require(state == "inactive" and pid == "0", "Maintenance leaves Altay inactive with MainPID0")
+
+
+def manual_update(base, state, ctid, fixture, root="/var/backups/altay"):
+    guest(ctid, "systemctl", "stop", "altay")
+    require_stopped(ctid)
+    # Custom-account roots are intentionally created by the updater, not fixtures.
+    exists = guest(ctid, "test", "-d", root, check=False).returncode == 0
+    before = update_backups(ctid, root) if exists else set()
+    result = guest(ctid, "update", "--clean")
+    require_stopped(ctid)
+    require("Altay is still stopped" in result.stdout + result.stderr
+            and "systemctl start altay" in result.stdout + result.stderr,
+            "Successful update requires the operator's manual start")
+    added = update_backups(ctid, root) - before
+    require(len(added) == 1, "This stopped update produces exactly one new native backup")
+    backup = added.pop()
+    require(int(guest(ctid, "stat", "-c", "%s", backup).stdout) > 0,
+            "The exact stopped-update backup is nonempty")
+    fixture["forced_backup"] = backup
     (state / "fixture.json").write_text(json.dumps(fixture))
-    print("ok: captured the private backup inventory immediately before forced update")
+    guest(ctid, "systemctl", "start", "altay")
+    kept(base, state, ctid)
+    print("ok: manual stop/update/start, exactly one new native backup, health/TLS/DAV readback")
+    return backup
+
+
+def maintenance(base, state, ctid):
+    fixture = json.loads((state / "fixture.json").read_text())
+    refuse_drift(base, state, ctid, fixture)
+    manual_update(base, state, ctid, fixture)
 
 
 def custom_account(base, state, ctid, fixture):
@@ -475,14 +503,11 @@ def custom_account(base, state, ctid, fixture):
     fixture["snapshot"] = snapshot(ctid)
     (state / "fixture.json").write_text(json.dumps(fixture))
     kept(base, state, ctid)
-    guest(ctid, "update", "--clean")
     root = "/var/backups/altay-" + uid
+    backup = manual_update(base, state, ctid, fixture, root)
     require(guest(ctid, "stat", "-c", "%a:%u:%g", root).stdout.strip() == f"700:{uid}:{gid}",
             "Custom service account receives its own private backup root")
-    backups = guest(ctid, "find", root, "-mindepth", "2", "-name", "home.sqlite",
-                    "-type", "f").stdout.splitlines()
-    require(len(backups) == 1, "Custom account forced update creates one native backup")
-    restore_proof(base, state, ctid, fixture, backups[0])
+    restore_proof(base, state, ctid, fixture, backup)
     require(backup_inventory(ctid) == original_backups,
             "Original account backup root and all prior backups retain bytes and metadata")
     kept(base, state, ctid)
@@ -491,12 +516,6 @@ def custom_account(base, state, ctid, fixture):
 
 def final(base, state, ctid):
     fixture = json.loads((state / "fixture.json").read_text())
-    added = update_backups(ctid) - set(fixture["pre_force_backups"])
-    require(len(added) == 1, "This forced update creates exactly one new native backup")
-    fixture["forced_backup"] = added.pop()
-    require(int(guest(ctid, "stat", "-c", "%s", fixture["forced_backup"]).stdout) > 0,
-            "The exact forced-update backup is nonempty")
-    (state / "fixture.json").write_text(json.dumps(fixture))
     restore_proof(base, state, ctid, fixture, fixture["forced_backup"])
     manual = "/var/backups/altay/manual-install-test.sqlite"
     service_cli(ctid, "backup", manual)
@@ -510,7 +529,7 @@ def final(base, state, ctid):
 
 def main():
     action, base, directory, ctid = sys.argv[1:]
-    {"create": create, "kept": kept, "pre-force": pre_force, "final": final}[action](
+    {"create": create, "kept": kept, "maintenance": maintenance, "final": final}[action](
         base, Path(directory), ctid,
     )
 
